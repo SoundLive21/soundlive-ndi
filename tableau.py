@@ -3275,15 +3275,16 @@ class Request(BaseHTTPRequestHandler):
                     or "enabled" not in data or (enabled is not None and type(enabled) is not bool)):
                 raise ValueError("Sélection ou réglage QR code invalide.")
             selected = physical_selection(ids)
-            for key, indexes in selected.items():
-                overrides = SCREENS[key].setdefault("waiting_qr_outputs", {})
-                for index in indexes:
-                    if enabled is None:
-                        overrides.pop(index, None)
-                    else:
-                        overrides[index] = enabled
+            if any(not row.get("token") for row in selected.values()):
+                raise ValueError("Lecteur non associé.")
+            for (key, index), row in selected.items():
+                overrides = row.setdefault("waiting_qr_outputs", {})
+                if enabled is None:
+                    overrides.pop(index, None)
+                else:
+                    overrides[index] = enabled
             save()
-            return 200, {"count": sum(len(indexes) for indexes in selected.values())}
+            return 200, {"count": len(selected)}
         if path == "/api/identify":
             enabled = data.get("enabled")
             if type(enabled) is not bool:
