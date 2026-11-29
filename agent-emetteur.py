@@ -16,13 +16,24 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 
 from diagnostic import Diagnostic
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-def run(config):
+def run(config, status_path=None):
+    def status(state, detail="", last_success=None):
+        if status_path is None:
+            return
+        try:
+            tmp = status_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"state":state,"detail":detail,"last_success":last_success,"version":VERSION,"updated":time.time()}), encoding="utf-8")
+            tmp.replace(status_path)
+        except OSError:
+            pass
+    last_success = None
+    status("connecting")
     server = config["server"].rstrip("/")
     url = urlsplit(server)
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
@@ -48,18 +59,43 @@ def run(config):
             with opener.open(request,timeout=5) as response:
                 response.read(1024)
             latency = round((time.monotonic()-before)*1000,1)
+            last_success = time.time()
+            status("online", last_success=last_success)
         except Exception as exc:
             print("Diagnostic non transmis : "+str(exc),file=sys.stderr,flush=True)
             latency = None
+            status("offline", str(exc), last_success)
         time.sleep(max(0.25,3-(time.monotonic()-started)))
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--config",type=Path,required=True)
+    parser.add_argument("--status",type=Path)
+    parser.add_argument("--log",type=Path)
     args=parser.parse_args()
     if sys.platform != "win32" and not sys.platform.startswith("linux"):
         parser.error("Windows et Linux uniquement.")
-    run(json.loads(args.config.read_text(encoding="utf-8-sig")))
+    if args.log:
+        import logging
+        from logging.handlers import RotatingFileHandler
+        handler = RotatingFileHandler(args.log, maxBytes=512_000, backupCount=2, encoding="utf-8")
+        class LogStream:
+            def write(self, message):
+                if message.strip():
+                    logger.error(message.strip())
+            def flush(self):
+                pass
+        logger = logging.getLogger("emetteur")
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        sys.stderr = LogStream()
+        logger.info("Agent démarré")
+    try:
+        run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.status)
+    except Exception:
+        if args.log:
+            logger.exception("Arrêt de l’agent")
+        raise
 
 if __name__ == "__main__":
     main()
