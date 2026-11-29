@@ -1851,7 +1851,7 @@ class Request(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
-        if path == KEYS_PATH and not remote:
+        if path == KEYS_PATH:
             try:
                 with INSTALLATION_KEYS_LOCK:
                     keys = installation_keys(ROOT)
