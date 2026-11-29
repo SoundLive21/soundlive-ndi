@@ -30,6 +30,7 @@ main{width:min(1120px,90vw);margin:55px auto 80px}h1{margin:0;font-size:clamp(1.
 .toast-detail{font-size:.84rem;margin:3px 0 0;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .toast-detail:empty{display:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}
+#screens[data-columns] .screen-group>.grid{grid-template-columns:repeat(var(--reader-columns),minmax(0,1fr))}@media(max-width:1600px){#screens[data-columns] .screen-group>.grid{grid-template-columns:repeat(min(var(--reader-columns),4),minmax(0,1fr))}}@media(max-width:1180px){#screens[data-columns] .screen-group>.grid{grid-template-columns:repeat(min(var(--reader-columns),3),minmax(0,1fr))}}@media(max-width:850px){#screens[data-columns] .screen-group>.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:570px){#screens[data-columns] .screen-group>.grid{grid-template-columns:1fr}}#screens .grid>article{min-width:0}
 .preview-grid>[hidden],.screen-group[hidden],.screen-group .grid>[hidden]{display:none!important}.screen-group+.screen-group{margin-top:30px}.screen-group-title{font-size:1.16rem;overflow-wrap:anywhere}
 .screen-group-title small{font-size:.8rem;color:var(--sub);font-weight:400;margin-left:8px}
 .drag-handle{padding:4px;color:var(--sub);background:transparent;border:0;line-height:1;cursor:grab;flex:none}
@@ -364,7 +365,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <div class="preview-grid" id="preview-grid"></div>
   </details>
   <p id="message" role="status"></p>
-<div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><span id="reader-search-result" role="status"></span></div>
+<div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><label for="reader-state">État</label><select id="reader-state" style="width:auto"><option value="all">Tous les lecteurs</option><option value="online">En ligne</option><option value="offline">Hors ligne</option><option value="red">En erreur</option><option value="orange">Ressources élevées</option></select><label for="reader-columns">Colonnes</label><select id="reader-columns" style="width:auto"><option value="auto">Auto</option><option value="3">3</option><option value="4">4</option><option value="6">6</option></select><button id="reader-filter-reset" type="button">Réinitialiser</button><span id="reader-search-result" role="status"></span></div>
   <div id="screens"></div>
 </main>
 <footer class="project-credits">© 2026 Société SoundLive · Auteur : DUVERNOY Matthieu &amp; ChatGPT · <a href="mailto:contact@soundlive.fr">contact@soundlive.fr</a></footer>
@@ -3749,20 +3750,29 @@ function orderedScreenGroups(rows) {
 function normalizeReaderSearch(value){return String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();}
 function filterReaderCards(){
   const query=normalizeReaderSearch(document.getElementById("reader-search").value);
+  const state=document.getElementById("reader-state").value,active=!!query||state!=="all";
   let count=0;
   for(const section of holder.querySelectorAll(".screen-group")){
     let matches=0;
     for(const card of section.querySelector(".grid").children){
-      const visible=!query||normalizeReaderSearch(card.dataset.readerSearch).includes(query);
+      const matchesText=!query||normalizeReaderSearch(card.dataset.readerSearch).includes(query);
+      const matchesState=state==="all"||(state==="online"||state==="offline"?card.dataset.readerOnline===state:card.dataset.readerAlert===state);
+      const visible=matchesText&&matchesState;
       card.hidden=!visible;if(visible)matches++;
     }
-    section.hidden=!!query&&!matches;
-    if(query&&matches)section.open=true;
+    section.hidden=active&&!matches;
+    if(active&&matches)section.open=true;
     count+=matches;
   }
-  document.getElementById("reader-search-result").textContent=query?count+" résultat(s)":"";
+  document.getElementById("reader-search-result").textContent=count+" lecteur(s) affiché(s)";
 }
 document.getElementById("reader-search").addEventListener("input",filterReaderCards);
+const readerStateFilter=document.getElementById("reader-state"),readerColumns=document.getElementById("reader-columns");
+function applyReaderColumns(){const value=readerColumns.value;if(value==="auto"){delete holder.dataset.columns;holder.style.removeProperty("--reader-columns")}else{holder.dataset.columns=value;holder.style.setProperty("--reader-columns",value)}try{localStorage.setItem("soundlive-regie-reader-columns",value)}catch{}}
+try{const saved=localStorage.getItem("soundlive-regie-reader-columns");if(["auto","3","4","6"].includes(saved))readerColumns.value=saved}catch{}
+readerColumns.addEventListener("change",applyReaderColumns);readerStateFilter.addEventListener("change",filterReaderCards);applyReaderColumns();
+document.getElementById("reader-filter-reset").onclick=()=>{document.getElementById("reader-search").value="";readerStateFilter.value="all";readerColumns.value="auto";applyReaderColumns();filterReaderCards()};
+function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online||outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return status==="Hors ligne"||!!error&&status!=="Arrêté"}))return "red";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
 function positionScreens(rows) {
   const physical=physicalRows(rows);
   const sections = orderedScreenGroups(physical.filter(o=>o.output==="0" || (o.group||"")!==(cards.get(o.readerId)?.data.group||"")));
@@ -3797,6 +3807,9 @@ function positionScreens(rows) {
       if (!card) continue;
       const related=groupRows.filter(o=>o.readerId===row.readerId);
       card.dataset.readerSearch=[row.readerId,row.name,name,...related.map(o=>o.name)].join(" ");
+      const reader=cards.get(row.readerId)?.data||row;
+      card.dataset.readerOnline=reader.paired?(reader.online?"online":"offline"):"pending";
+      card.dataset.readerAlert=readerAlert(reader,related);
       if (card !== nextCard) grid.insertBefore(card, nextCard);
       nextCard = card.nextElementSibling;
     }
