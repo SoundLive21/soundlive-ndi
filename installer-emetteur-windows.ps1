@@ -66,7 +66,9 @@ if (-not $python) {
         if (-not $python) { throw "Python reste inutilisable. Journal : $log" }
     } finally { Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue }
 }
-Copy-Item (Join-Path $PSScriptRoot 'agent-emetteur.py'),(Join-Path $PSScriptRoot 'diagnostic.py') -Destination $dir -Force
+Copy-Item (Join-Path $PSScriptRoot 'agent-emetteur.py'),(Join-Path $PSScriptRoot 'diagnostic.py'),(Join-Path $PSScriptRoot 'logo_soundlive.py'),(Join-Path $PSScriptRoot 'logo-soundlive.txt') -Destination $dir -Force
+& $python (Join-Path $dir 'logo_soundlive.py')
+if ($LASTEXITCODE -ne 0) { throw 'Impossible de creer les icones SoundLive.' }
 @{server=$server;host=$hostname;token=$token} | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 (Join-Path $dir 'config.json')
 $token = $null
 & $python -I -c 'import sys; sys.path.insert(0,sys.argv[1]); import diagnostic' $dir
@@ -92,13 +94,15 @@ $configFile = Join-Path $InstallDir 'config.json'
 $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
 $script:child = $null
 $icons = @{}
+$brand = New-Object Drawing.Icon (Join-Path $InstallDir 'soundlive.ico')
 function Make-Icon([Drawing.Color]$color) {
     $bitmap = New-Object Drawing.Bitmap 32,32
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $brush = New-Object Drawing.SolidBrush $color
-    $graphics.FillEllipse($brush,3,3,26,26)
-    $graphics.DrawEllipse([Drawing.Pens]::White,3,3,26,26)
+    $graphics.DrawIcon($brand, (New-Object Drawing.Rectangle 0,0,32,32))
+    $graphics.FillEllipse([Drawing.Brushes]::White,19,19,13,13)
+    $graphics.FillEllipse($brush,20,20,11,11)
     $handle = $bitmap.GetHicon()
     $icon = [Drawing.Icon]::FromHandle($handle).Clone()
     [void][NativeIcon]::DestroyIcon($handle)
@@ -176,7 +180,7 @@ $timer.Interval = 1000
 $timer.add_Tick({Update-Status})
 try { Start-Agent; Update-Status; $timer.Start(); [Windows.Forms.Application]::Run() }
 catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'SoundLive NDI') }
-finally { $timer.Stop(); Stop-Agent; $notify.Visible = $false; $notify.Dispose(); $menu.Dispose(); $timer.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() }; $mutex.ReleaseMutex(); $mutex.Dispose() }
+finally { $timer.Stop(); Stop-Agent; $notify.Visible = $false; $notify.Dispose(); $menu.Dispose(); $timer.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() }; $brand.Dispose(); $mutex.ReleaseMutex(); $mutex.Dispose() }
 '@
 $trayPath = Join-Path $dir 'agent-tray.ps1'
 Set-Content -LiteralPath $trayPath -Value $tray -Encoding UTF8
@@ -185,6 +189,7 @@ foreach ($link in @($shortcut,$desktopShortcut)) {
     $lnk = $shell.CreateShortcut($link)
     $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $lnk.Arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Python "{1}" -InstallDir "{2}"' -f $trayPath,$windowed,$dir
+    $lnk.IconLocation = (Join-Path $dir 'soundlive.ico') + ',0'
     $lnk.WorkingDirectory = $dir
     $lnk.Description = 'Demarrer manuellement l agent emetteur SoundLive NDI'
     $lnk.Save()
