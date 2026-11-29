@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from commun import update_staging_directory, replace_preserving_permissions
 
 FILES = ("ecran.py", "commun.py", "diagnostic.py", "mise_a_jour.py")
 LIMIT = 512 * 1024
@@ -318,7 +319,7 @@ class ClientUpdate:
         self.versions.mkdir(mode=0o700, exist_ok=True)
         temp = self.file.with_suffix(".tmp")
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        temp.replace(self.file)
+        replace_preserving_permissions(temp, self.file)
 
     def report(self):
         return self.read().get("result")
@@ -342,7 +343,7 @@ class ClientUpdate:
             self.write(data)
             return False
         self.versions.mkdir(mode=0o700, exist_ok=True)
-        with TemporaryDirectory(dir=self.versions) as tmp:
+        with update_staging_directory(self.versions) as tmp:
             staged = Path(tmp) / version
             staged.mkdir()
             for name, content in files.items():
@@ -415,12 +416,12 @@ class ClientUpdate:
             launcher = self.current / "lancer-client.py"
             if launcher.is_file():
                 boot = self.app / "lancer-client.py"
-                with TemporaryDirectory(dir=self.app) as folder:
+                with update_staging_directory(self.app) as folder:
                     temporary = Path(folder) / boot.name
                     temporary.write_bytes(launcher.read_bytes())
                     if boot.is_file():
                         temporary.chmod(boot.stat().st_mode & 0o777)
-                    temporary.replace(boot)
+                    replace_preserving_permissions(temporary, boot)
             data["active"] = data.pop("candidate")
             data.pop("trial")
             data["result"] = dict(id=data.pop("trial_job"), state="updated", message="Client relancé.")
