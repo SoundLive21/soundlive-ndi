@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 from diagnostic import Diagnostic
+from commun import RegieTransport
 
 VERSION = "1.1.0"
 LOGGER = logging.getLogger("emetteur")
@@ -53,7 +54,7 @@ def run(config, status_path=None):
     host = config.get("host") or socket.gethostname()
     if not isinstance(host,str) or not 1 <= len(host) <= 128 or not host.isprintable():
         raise ValueError("Nom d'émetteur invalide.")
-    opener = build_opener(ProxyHandler({}), NoRedirect())
+    opener = RegieTransport(server, host, token, "agent")
     diag = Diagnostic()
     latency = None
     while True:
