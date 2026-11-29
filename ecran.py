@@ -1023,6 +1023,17 @@ def waiting_update_message(recommendation):
     return ""
 
 
+def waiting_qr_matrix(details):
+    details = details or {}
+    return details.get("qr_matrix", details.get("qr"))
+
+
+def waiting_qr_visible(details, index):
+    details = details or {}
+    outputs = details.get("qr_outputs")
+    return bool(waiting_qr_matrix(details)) and (outputs.get(str(index), False) is True if isinstance(outputs, dict) else True)
+
+
 def waiting_group(details):
     group = details.get("group")
     if isinstance(group, str) and 0 < len(group) <= 80 and group.strip() and group.isprintable():
@@ -2680,11 +2691,11 @@ def desktop():
             name = details.get("name")
             if not isinstance(name, str) or not name.strip() or len(name) > 80:
                 return False
-            matrix = details.get("qr")
+            matrix = waiting_qr_matrix(details)
             self.screen_name.set_text(name)
             group = waiting_group(details)
             self.group_label.set_text(group)
-            if matrix != (self.waiting_data or {}).get("qr"):
+            if matrix != waiting_qr_matrix(self.waiting_data):
                 bitmap = waiting_bitmap(matrix)
                 if bitmap:
                     side, pixels = bitmap
@@ -2695,6 +2706,7 @@ def desktop():
                 else:
                     self.qr_image.clear()
                     self.qr_panel.hide()
+            self.qr_panel.set_visible(waiting_qr_visible(details, "0"))
             self.waiting_data = details
             return True
 
@@ -2865,8 +2877,8 @@ def desktop():
                     window.present()
                 labels[2].set_visible(bool(texts[2]))
                 labels[7].set_visible(self.update_label.get_visible())
-                qr.set_visible(self.qr_panel.get_visible())
-                qr.get_parent().get_children()[-1].set_visible(self.qr_panel.get_visible())
+                qr.set_visible(waiting_qr_visible(self.waiting_data, index))
+                qr.get_parent().get_children()[-1].set_visible(waiting_qr_visible(self.waiting_data, index))
 
         def sync_extra_orientation(self):
             now = time.monotonic()
@@ -3496,15 +3508,15 @@ def run_windows_screen(tk, log):
         if not isinstance(screen_name, str) or not screen_name.strip() or len(screen_name) > 80:
             return False
         name.configure(text=screen_name)
-        matrix = details.get("qr")
-        if matrix != (waiting_data or {}).get("qr"):
+        matrix = waiting_qr_matrix(details)
+        if matrix != waiting_qr_matrix(waiting_data):
             bitmap = waiting_bitmap(matrix)
             if bitmap:
                 side, rgb = bitmap
                 picture = tk.PhotoImage(data=f"P6\n{side} {side}\n255\n".encode() + rgb, format="PPM")
             else:
                 picture = None
-            qr.configure(image=picture if picture else "", text="")
+        qr.configure(image=picture if picture and waiting_qr_visible(details, "0") else "", text="")
         waiting_data = details
         return True
 
@@ -3615,7 +3627,7 @@ def run_windows_screen(tk, log):
                 if widget.cget("text"):
                     if not widget.winfo_manager(): widget.pack(before=labels[5] if widget is labels[4] else image, pady=7)
                 else: widget.pack_forget()
-            image.configure(image=picture if picture else "")
+            image.configure(image=picture if picture and waiting_qr_visible(waiting_data, index) else "")
             if window.state() == "withdrawn":
                 window.deiconify()
                 window.update_idletasks()
