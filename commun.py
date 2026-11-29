@@ -263,6 +263,16 @@ class RegieTransport:
         proof = transport_proof(self.token, "transport-request", challenge)
         payload = json.dumps(dict(challenge, proof=proof)).encode()
         candidates = [(self.server, None)]
+        # Explicit HTTPS addresses can bootstrap through the signed LAN discovery
+        # endpoint; never disable certificate verification.
+        parsed = urlsplit(self.server)
+        if parsed.scheme == "https":
+            from ipaddress import ip_address
+            try:
+                ip_address(parsed.hostname)
+                candidates.append((f"http://{parsed.hostname}:8765", None))
+            except ValueError:
+                pass
         if self.profile and self.profile.get("private"):
             candidates.insert(0, (self.profile["private"], self.profile["ca"]))
         last = None
