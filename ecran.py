@@ -32,7 +32,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from commun import (APP_NAME, COPYRIGHT, DEFAULT_SOURCE, MEDIA_CHUNK, MEDIA_DISK_PERCENT, MEDIA_EXTENSIONS, MEDIA_LIBRARY_LIMIT,
+from commun import (RegieTransport, APP_NAME, COPYRIGHT, DEFAULT_SOURCE, MEDIA_CHUNK, MEDIA_DISK_PERCENT, MEDIA_EXTENSIONS, MEDIA_LIBRARY_LIMIT,
                     ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION, SSH_PAIRING_PREFIX, client_lock,
                     media_available, media_config, media_disk, media_items, media_revision, options, release_number,
                     ssh_fingerprints, ssh_pairing_proof)
@@ -1206,19 +1206,30 @@ def regie_unavailable(error):
     return REGIE_UNAVAILABLE
 
 
+_TRANSPORTS = {}
+_TRANSPORT_LOCK = threading.Lock()
+
+def reader_transport(server, identity, token):
+    key = (server, identity, token)
+    with _TRANSPORT_LOCK:
+        if key not in _TRANSPORTS:
+            _TRANSPORTS[key] = RegieTransport(server, identity, token, "reader")
+        return _TRANSPORTS[key]
+
 def post(server, path, data, token=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     request = Request(server + path, json.dumps(data).encode(), headers, method="POST")
+    opener = reader_transport(server, data["id"], token) if token else build_opener(NoRedirect)
     try:
         if path == "/api/client-package":
-            with build_opener(NoRedirect).open(request, timeout=20) as response:
+            with opener.open(request, timeout=20) as response:
                 body = response.read(2 * FULL_LIMIT + 1)
                 if len(body) > 2 * FULL_LIMIT:
                     raise ValueError("Paquet de mise à jour trop volumineux.")
                 return json.loads(body)
-        with urlopen(request, timeout=3) as response:
+        with opener.open(request, timeout=3) as response:
             return json.load(response)
     except HTTPError as error:
         code = None
@@ -1235,7 +1246,7 @@ def post(server, path, data, token=None):
 
 def server_address(server):
     url = urlsplit(server)
-    if (url.scheme != "http" or not url.hostname or url.port == 0
+    if (url.scheme not in ("http", "https") or not url.hostname or url.port == 0
             or url.path not in ("", "/") or url.query or url.fragment or url.username is not None):
         raise ValueError("Utilise http://ADRESSE_DU_PC:8765.")
     return server.rstrip("/")
@@ -1396,7 +1407,7 @@ class LocalMedia:
 
     def synchronize(self, items):
         self.folder.mkdir(parents=True, exist_ok=True)
-        opener = build_opener(NoRedirect)
+        opener = reader_transport(self.identity["server"], self.identity["id"], self.identity["token"])
         for item in items:
             if not self.download_wanted(item):
                 continue
