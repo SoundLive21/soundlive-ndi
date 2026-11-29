@@ -25,8 +25,9 @@ export XDG_CONFIG_HOME="$HOME/.config"
 
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP='ubuntu:GNOME'
 result=$(bash installer-bureau-distant-linux.sh ubuntu)
-grep -q 'TigerVNC Server X11 ne peut pas partager' <<< "$result"
-grep -q 'MSRDP' <<< "$result"
+grep -q 'GNOME Wayland : trousseau dédié RDP' <<< "$result"
+grep -q 'Compte non dédié : relance ce script en mode interactif' <<< "$result"
+[[ ! -e "$HOME/.local/share/keyrings/soundlive.keyring" ]]
 [[ ! -e "$HOME/.config/autostart/soundlive-vnc.desktop" ]]
 echo 'OK: Wayland GNOME => RDP, sans faux serveur VNC.'
 
