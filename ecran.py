@@ -1216,12 +1216,12 @@ def reader_transport(server, identity, token):
             _TRANSPORTS[key] = RegieTransport(server, identity, token, "reader")
         return _TRANSPORTS[key]
 
-def post(server, path, data, token=None):
+def post(server, path, data, token=None, transport=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     request = Request(server + path, json.dumps(data).encode(), headers, method="POST")
-    opener = reader_transport(server, data["id"], token) if token else build_opener(NoRedirect)
+    opener = transport or (reader_transport(server, data["id"], token) if token else build_opener(NoRedirect))
     try:
         if path == "/api/client-package":
             with opener.open(request, timeout=20) as response:
@@ -1300,6 +1300,7 @@ def local_ssh_fingerprints(directory=Path("/etc/ssh")):
 
 def pair(server, code):
     server = server_address(server)
+    transport = RegieTransport(server, "", code, "pair")
     board = serial()
     data = dict(serial=board, kind=DEVICE_KIND, options=initial_settings())
     if not WINDOWS and code.startswith(SSH_PAIRING_PREFIX):
@@ -1310,14 +1311,14 @@ def pair(server, code):
         data.update(nonce=nonce, ssh_user=pwd.getpwuid(os.getuid()).pw_name,
                     ssh_host_fingerprints=local_ssh_fingerprints())
         proof = ssh_pairing_proof(code, "request", data)
-        result = post(server, "/api/enroll", {**data, "proof": proof})
+        result = post(server, "/api/enroll", {**data, "proof": proof}, transport=transport)
         signed = result.pop("proof", None)
         if (not isinstance(signed, str) or not re.fullmatch(r"[a-f0-9]{64}", signed)
                 or not compare_digest(signed, ssh_pairing_proof(code, "response", {**result, "nonce": nonce}))):
             raise ValueError("Impossible de vérifier la réponse d’association de la régie.")
         print("Les empreintes SSH du lecteur ont été enregistrées sur la régie.")
     else:
-        result = post(server, "/api/enroll", {**data, "code": code})
+        result = post(server, "/api/enroll", {**data, "code": code}, transport=transport)
     write_json(PAIRING, dict(server=server, serial=board, **result))
     print("Écran associé. Ouvre une nouvelle session pour lancer le lecteur.")
 
