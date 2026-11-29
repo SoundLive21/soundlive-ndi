@@ -2060,8 +2060,8 @@ class Request(BaseHTTPRequestHandler):
             return
         payload = self.rfile.read(length)
         if path in RECEIVER_PATHS:
-            if remote:
-                self.reply(404, {"error": "Les récepteurs utilisent le port d’association habituel."})
+            if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
+                self.reply(403, {"error": "Adresse bloquée."})
                 return
         elif not self.dashboard(path, write=True):
             return
@@ -2884,8 +2884,8 @@ class Request(BaseHTTPRequestHandler):
         self.reply(201, item)
 
     def send_media(self, raw_query, *, preview):
-        if not preview and getattr(self.server, "remote_dashboard", False):
-            self.reply(404, {"error": "Utilise le port d’association du récepteur."})
+        if not preview and getattr(self.server, "remote_dashboard", False) and self.server.remote_connections.is_blocked(self.client_address[0]):
+            self.reply(403, {"error": "Adresse bloquée."})
             return
         try:
             query = parse_qs(raw_query, max_num_fields=3)
