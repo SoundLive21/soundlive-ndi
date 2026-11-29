@@ -48,7 +48,7 @@ from terminal_ssh import GROUP_LIMIT, USER as SSH_USER, HostKeyCheck, Terminals
 from versions_regie import PublicationStatus
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.164"
+SOFTWARE_VERSION = "1.4.165"
 # Publication : arrêt indépendant des sorties vidéo.
 RESOLUTION_CONTROLS_ENABLED = False
 PREVIEW_AUTO_INTERVAL = 30
@@ -133,8 +133,9 @@ SHARED_ACTION_DIALOG = """<style>#sl-action[data-state="success"] .dialog-headin
 </dialog><script>{
  const d=document.getElementById("sl-action"),form=d.querySelector("form"),title=d.querySelector("#sl-title"),detail=d.querySelector("#sl-detail"),field=d.querySelector("#sl-field"),input=d.querySelector("#sl-value"),accept=d.querySelector("#sl-accept"),cancel=d.querySelector("#sl-cancel");
  let queue=Promise.resolve();
- function show(t,message,mode,value){const task=()=>new Promise(resolve=>{d.dataset.state=mode;title.textContent=t;detail.textContent=message||"";field.hidden=value===undefined;input.required=value!==undefined;input.value=value??"";accept.textContent=mode==="confirm"?(value===undefined?"Confirmer":"Enregistrer"):"Fermer";cancel.hidden=mode!=="confirm";d.returnValue="cancel";d.addEventListener("close",()=>resolve(d.returnValue==="accept"?(value===undefined?true:input.value.trim()):null),{once:true});d.showModal();if(value!==undefined){input.focus();input.select()}else if(mode!=="confirm")accept.focus();else cancel.focus()});const next=queue.then(task);queue=next.catch(()=>{});return next}
- window.slConfirm=(message,title="Confirmation")=>show(title,message,"confirm");
+ function show(t,message,mode,value,actionKind=""){const task=()=>new Promise(resolve=>{d.dataset.state=mode;d.dataset.actionKind=actionKind;title.textContent=t;detail.textContent=message||"";field.hidden=value===undefined;input.required=value!==undefined;input.value=value??"";accept.textContent=mode==="confirm"?(value===undefined?"Confirmer":"Enregistrer"):"Fermer";cancel.hidden=mode!=="confirm";d.returnValue="cancel";d.addEventListener("close",()=>resolve(d.returnValue==="accept"?(value===undefined?true:input.value.trim()):null),{once:true});d.showModal();if(value!==undefined){input.focus();input.select()}else if(mode!=="confirm")accept.focus();else cancel.focus()});const next=queue.then(task);queue=next.catch(()=>{});return next}
+ cancel.type="button";cancel.onclick=()=>d.close("cancel");d.addEventListener("close",()=>{if(!d.open)delete d.dataset.actionKind});
+ window.slConfirm=(message,title="Confirmation",actionKind="")=>show(title,message,"confirm",undefined,actionKind);
  window.slPrompt=(message,value="")=>show(message,"Renseigne le nom souhaité.","confirm",value);
  window.slResult=(message,error=false)=>{const notify=typeof showToast==="function"?showToast:window.showToast;notify(error?"Action impossible":"Action effectuée",error?"error":"success",message)};
 }</script>"""
@@ -364,7 +365,7 @@ q("identify-manager").addEventListener("cancel",e=>{if(identifyBusy)e.preventDef
 for(const [id,on] of [["identify-select-all",true],["identify-unselect-all",false]])q(id).onclick=()=>q("identify-manager-list").querySelectorAll("input").forEach(x=>x.checked=on);
 async function identifySelection(enabled,all=false){if(identifyBusy)return;const ids=all?identifyRows().map(s=>s.id):[...q("identify-manager-list").querySelectorAll("input:checked")].map(x=>x.value);if(!ids.length){slResult("Sélectionne au moins un écran.",true);return}identifyBusy=true;renderIdentifyManager();try{const result=await api("/api/operator/identify",{ids,enabled});q("identify-manager-message").textContent=result.count+" lecteur(s) modifié(s).";slResult(result.count+" lecteur(s) modifié(s).");await refresh()}catch(e){q("identify-manager-message").textContent=e.message;slResult(e.message,true)}finally{identifyBusy=false;renderIdentifyManager()}}
 q("identify-selected-show").onclick=()=>identifySelection(true);q("identify-selected-hide").onclick=()=>identifySelection(false);q("identify-hide-all").onclick=()=>identifySelection(false,true);
-q("logout").onclick=run(async()=>{if(!await slConfirm("Tu reviendras à la page de connexion de la régie.","Me déconnecter"))return;await api("/api/session/deconnexion",{});location.href="/connexion?etat=fermee"});refresh().catch(e=>q("message").textContent=e.message);setInterval(()=>refresh().catch(e=>q("message").textContent=e.message),3000);
+q("logout").onclick=run(async()=>{if(!await slConfirm("Tu reviendras à la page de connexion de la régie.","Me déconnecter","logout"))return;await api("/api/session/deconnexion",{});location.href="/connexion?etat=fermee"});refresh().catch(e=>q("message").textContent=e.message);setInterval(()=>refresh().catch(e=>q("message").textContent=e.message),3000);
 </script></html>"""
 _dashboard_markup = (ROOT / "tableau.html").read_text(encoding="utf-8")
 def shared_dashboard_template(name):
@@ -428,8 +429,8 @@ function show(){if(dialog.open)return;q("console-lock-title").textContent=curren
 lock.onclick=show;q("console-cancel").onclick=()=>dialog.close();
 q("console-lock-form").onsubmit=async e=>{e.preventDefault();const code=q("console-pin").value;if(!current.locked&&code!==q("console-pin-confirm").value){q("console-lock-error").textContent="Les codes diffèrent.";return}try{update(await request(current.locked?"/api/console/unlock":"/api/console/lock",{code}));dialog.close()}catch(e){q("console-lock-error").textContent=e.message}};
 window.fetch=async (...args)=>{const r=await originalFetch(...args);if(r.status===423){update({locked:true});show()}return r};
-document.addEventListener("click",e=>{if(!ready||!current.locked||dialog.contains(e.target)||lock.contains(e.target)||monitor.contains(e.target)||e.target.closest("summary")||e.target.closest("#reader-search,#source-search,#monitor-search,#monitor-filter,#monitor-columns,#monitor-return-dialog,#monitor-alert-dialog,#monitor-alert-toggle,#monitor-fullscreen,#monitor-exit-fullscreen,.monitor-group-label,.monitor-card .card-heading")||e.target.closest("#logout,#session-logout,#monitor-back")||e.target.closest("#sl-action")&&q("sl-title")?.textContent==="Me déconnecter"||e.target.closest("#confirm-action")&&q("confirm-title")?.textContent==="Me déconnecter")return;if(e.target.closest("button,a,input,select,textarea,[draggable=true]")){e.preventDefault();e.stopImmediatePropagation();show()}},true);
-document.addEventListener("submit",e=>{if(current.locked&&!dialog.contains(e.target)&&!(e.target.closest("#sl-action")&&q("sl-title")?.textContent==="Me déconnecter")&&!(e.target.closest("#confirm-action")&&q("confirm-title")?.textContent==="Me déconnecter")){e.preventDefault();e.stopImmediatePropagation();show()}},true);
+document.addEventListener("click",e=>{if(!ready||!current.locked||dialog.contains(e.target)||lock.contains(e.target)||monitor.contains(e.target)||e.target.closest("summary")||e.target.closest("#reader-search,#source-search,#monitor-search,#monitor-filter,#monitor-columns,#monitor-return-dialog,#monitor-alert-dialog,#monitor-alert-toggle,#monitor-fullscreen,#monitor-exit-fullscreen,.monitor-group-label,.monitor-card .card-heading")||e.target.closest("#logout,#session-logout,#monitor-back")||e.target.closest('dialog[data-action-kind="logout"]')||e.target.closest('dialog button[name="cancel"],#sl-cancel'))return;if(e.target.closest("button,a,input,select,textarea,[draggable=true]")){e.preventDefault();e.stopImmediatePropagation();show()}},true);
+document.addEventListener("submit",e=>{if(current.locked&&!dialog.contains(e.target)&&!e.target.closest('dialog[data-action-kind="logout"]')){e.preventDefault();e.stopImmediatePropagation();show()}},true);
 const refresh=()=>request("/api/console").then(update).catch(()=>{});refresh();setInterval(refresh,3000);
 })();</script>"""
 MONITOR_PAGE = r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monitoring · SoundLive NDI</title><style>__SHARED_STYLE__
