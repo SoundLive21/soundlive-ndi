@@ -339,7 +339,7 @@ function getReader(s){
   for(const child of [...el.children])if(![head,details].includes(child)&&!child.matches(".device-meta,.metrics,.screen-traffic"))child.remove();
    const target=el.querySelector(".identify");target.hidden=!s.identify;target.onclick=async()=>{if(identifyBusy)return;const current=latestRows.find(x=>x.id===s.id&&x.identify);if(!current)return;identifyBusy=true;target.disabled=true;try{await api("/api/operator/identify",{ids:[s.id],enabled:!current.identified});slResult(current.identified?"Identification masquée.":"Identification activée.");await refresh()}catch(e){slResult(e.message,true)}finally{identifyBusy=false;target.disabled=false;await refresh().catch(()=>{})}};for(const b of el.querySelectorAll(".metrics button,.screen-traffic button")){const d=document.createElement("div");d.className=b.className;d.innerHTML=b.innerHTML;b.replaceWith(d)}
   for(const child of [...details.children])if(child!==body&&child.tagName!=="SUMMARY")child.remove();
-  details.open=true;body.replaceChildren();body.onsubmit=e=>e.preventDefault();
+  details.open=false;body.replaceChildren();body.onsubmit=e=>e.preventDefault();
   getGroup(s.group||"").grid.append(el);r={el,title,badge,statuses,body,key,group:s.group||""};readerCards.set(key,r);head.insertBefore(dragHandle(el,key,"screens",r.group),badge)
  }return r
 }
