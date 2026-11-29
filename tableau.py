@@ -14,6 +14,8 @@ from ipaddress import IPv4Address
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import CookieError, SimpleCookie
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import re
@@ -49,6 +51,18 @@ from versions_regie import PublicationStatus
 
 ROOT = Path(__file__).resolve().parent
 SOFTWARE_VERSION = "1.4.189"
+REGIE_LOG = ROOT / "regie.log"
+LOGGER = logging.getLogger("soundlive.regie")
+
+def setup_regie_log():
+    if not LOGGER.handlers:
+        handler = RotatingFileHandler(REGIE_LOG, maxBytes=512_000, backupCount=2, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+        LOGGER.addHandler(handler)
+        LOGGER.setLevel(logging.INFO)
+        LOGGER.propagate = False
+    return REGIE_LOG
+
 # Publication : arrêt indépendant des sorties vidéo.
 RESOLUTION_CONTROLS_ENABLED = False
 PREVIEW_AUTO_INTERVAL = 30
@@ -1669,6 +1683,13 @@ class Request(BaseHTTPRequestHandler):
         else:
             body = json.dumps(value, ensure_ascii=False).encode()
             content_type = "application/json; charset=utf-8"
+        # Log only known mutation routes and HTTP errors, never query strings,
+        # request bodies, credentials or periodic receiver heartbeats.
+        path = urlsplit(self.path).path
+        if path.startswith("/api/") and path not in RECEIVER_PATHS:
+            if self.command == "POST" or status >= 400:
+                LOGGER.log(logging.WARNING if status >= 400 else logging.INFO,
+                           "Requête %s API — HTTP %s", self.command, status)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -3517,6 +3538,8 @@ class Regie:
         self.acme_renewal = None
 
     def start(self, remote_enabled=False):
+        setup_regie_log()
+        LOGGER.info("Démarrage de la régie")
         try:
             with LOCK:
                 screens = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
@@ -3547,6 +3570,7 @@ class Regie:
                 self.server.auth_lock = self.remote.auth_lock
                 self.remote.publication_status = self.server.publication_status
         except BaseException:
+            LOGGER.error("Échec du démarrage de la régie")
             self.server.terminals.close()
             if self.remote is not None:
                 self.remote.server_close()
@@ -3558,8 +3582,10 @@ class Regie:
                 self.acme_renewal = RenewalService(REMOTE_ACCESS)
                 self.acme_renewal.start()
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+        LOGGER.info("Régie démarrée — accès distant %s", "activé" if self.remote_url else "désactivé")
 
     def close(self):
+        LOGGER.info("Arrêt de la régie en cours")
         if self.acme_renewal is not None:
             self.acme_renewal.stop()
         self.server.terminals.close()
@@ -3567,6 +3593,7 @@ class Regie:
             if server is not None:
                 server.shutdown()
                 server.server_close()
+        LOGGER.info("Régie arrêtée")
 
 
 def main():
