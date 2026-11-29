@@ -158,7 +158,7 @@ $version.Enabled = $false
 $start = $menu.Items.Add('Demarrer')
 $restart = $menu.Items.Add('Redemarrer')
 $stop = $menu.Items.Add('Arreter')
-$logs = $menu.Items.Add('Ouvrir les journaux')
+$logs = $menu.Items.Add('Consulter les journaux')
 $quit = $menu.Items.Add('Quitter')
 $notify.ContextMenuStrip = $menu
 $notify.Icon = $icons.stopped
@@ -202,7 +202,109 @@ function Update-Status {
 $start.add_Click({try { Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
 $restart.add_Click({try { Stop-Agent; Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
 $stop.add_Click({Stop-Agent; Update-Status})
-$logs.add_Click({if (Test-Path -LiteralPath $logFile) { Start-Process notepad.exe -ArgumentList ('"' + $logFile + '"') } else { Start-Process explorer.exe -ArgumentList ('"' + $stateDir + '"') }})
+$script:logWindow = $null
+$script:logTimer = $null
+function Update-LogWindow {
+    if (-not $script:logWindow -or $script:logWindow.IsDisposed) { return }
+    $stream = $null
+    $reader = $null
+    try {
+        if (Test-Path -LiteralPath $logFile) {
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $stream = [IO.File]::Open($logFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+            $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+            $content = $reader.ReadToEnd()
+        } else { $content = '' }
+        if (-not $content) { $content = 'Aucune entree pour le moment.' }
+        if ($script:logText.Text -cne $content) {
+            $position = $script:logText.SelectionStart
+            $length = $script:logText.SelectionLength
+            $script:logText.Text = $content
+            if ($script:logFollow.Checked) {
+                $script:logText.SelectionStart = $script:logText.TextLength
+                $script:logText.SelectionLength = 0
+                $script:logText.ScrollToCaret()
+            } else {
+                $script:logText.Select([Math]::Min($position,$script:logText.TextLength), [Math]::Min($length,[Math]::Max(0,$script:logText.TextLength-$position)))
+            }
+        }
+        $script:logStatus.Text = 'Derniere lecture : ' + (Get-Date -Format 'HH:mm:ss')
+    } catch {
+        $script:logStatus.Text = 'Lecture temporairement indisponible : ' + $_.Exception.Message
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        elseif ($stream) { $stream.Dispose() }
+    }
+}
+function Open-LogWindow {
+    if ($script:logWindow -and -not $script:logWindow.IsDisposed) {
+        $script:logWindow.WindowState = [Windows.Forms.FormWindowState]::Normal
+        $script:logWindow.Activate()
+        return
+    }
+    $script:logWindow = New-Object Windows.Forms.Form
+    $script:logWindow.Text = 'SoundLive NDI - Journaux de l agent'
+    $script:logWindow.Size = New-Object Drawing.Size(900,500)
+    $script:logWindow.MinimumSize = New-Object Drawing.Size(620,300)
+    $script:logWindow.StartPosition = 'CenterScreen'
+    $script:logWindow.Icon = $icons.online
+    $layout = New-Object Windows.Forms.TableLayoutPanel
+    $layout.Dock = 'Fill'
+    $layout.Padding = New-Object Windows.Forms.Padding(10)
+    $layout.ColumnCount = 1
+    $layout.RowCount = 3
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle([Windows.Forms.SizeType]::Percent,100)))
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle([Windows.Forms.SizeType]::AutoSize)))
+    [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle([Windows.Forms.SizeType]::AutoSize)))
+    $script:logText = New-Object Windows.Forms.TextBox
+    $script:logText.Multiline = $true
+    $script:logText.ReadOnly = $true
+    $script:logText.WordWrap = $false
+    $script:logText.ScrollBars = 'Both'
+    $script:logText.Dock = 'Fill'
+    $script:logText.Font = New-Object Drawing.Font('Consolas',10)
+    $layout.Controls.Add($script:logText,0,0)
+    $actions = New-Object Windows.Forms.FlowLayoutPanel
+    $actions.Dock = 'Fill'
+    $actions.AutoSize = $true
+    $refresh = New-Object Windows.Forms.Button
+    $refresh.Text = 'Actualiser'
+    $refresh.AutoSize = $true
+    $refresh.add_Click({ Update-LogWindow })
+    $copy = New-Object Windows.Forms.Button
+    $copy.Text = 'Copier'
+    $copy.AutoSize = $true
+    $copy.add_Click({ if ($script:logText.Text) { [Windows.Forms.Clipboard]::SetText($script:logText.Text) } })
+    $script:logLive = New-Object Windows.Forms.CheckBox
+    $script:logLive.Text = 'En direct'
+    $script:logLive.Checked = $true
+    $script:logLive.AutoSize = $true
+    $script:logFollow = New-Object Windows.Forms.CheckBox
+    $script:logFollow.Text = 'Suivre les nouvelles lignes'
+    $script:logFollow.Checked = $true
+    $script:logFollow.AutoSize = $true
+    $close = New-Object Windows.Forms.Button
+    $close.Text = 'Fermer'
+    $close.AutoSize = $true
+    $close.add_Click({ $script:logWindow.Close() })
+    $actions.Controls.AddRange(@($refresh,$copy,$script:logLive,$script:logFollow,$close))
+    $layout.Controls.Add($actions,0,1)
+    $script:logStatus = New-Object Windows.Forms.Label
+    $script:logStatus.AutoSize = $true
+    $layout.Controls.Add($script:logStatus,0,2)
+    $script:logWindow.Controls.Add($layout)
+    $script:logTimer = New-Object Windows.Forms.Timer
+    $script:logTimer.Interval = 1000
+    $script:logTimer.add_Tick({ if ($script:logLive.Checked) { Update-LogWindow } })
+    $script:logWindow.add_FormClosed({
+        if ($script:logTimer) { $script:logTimer.Stop(); $script:logTimer.Dispose(); $script:logTimer = $null }
+        $script:logWindow = $null
+    })
+    Update-LogWindow
+    $script:logTimer.Start()
+    $script:logWindow.Show()
+}
+$logs.add_Click({try { Open-LogWindow } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'Journaux SoundLive NDI') }})
 $quit.add_Click({[Windows.Forms.Application]::ExitThread()})
 $notify.add_DoubleClick({[Windows.Forms.MessageBox]::Show(($info.Text + "`r`n" + $address.Text + "`r`n" + $last.Text + "`r`n" + $version.Text),'SoundLive NDI')})
 $timer = New-Object Windows.Forms.Timer
@@ -210,7 +312,7 @@ $timer.Interval = 1000
 $timer.add_Tick({Update-Status})
 try { Start-Agent; Update-Status; $timer.Start(); [Windows.Forms.Application]::Run() }
 catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'SoundLive NDI') }
-finally { $timer.Stop(); Stop-Agent; $notify.Visible = $false; $notify.Dispose(); $menu.Dispose(); $timer.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() }; $brand.Dispose(); $mutex.ReleaseMutex(); $mutex.Dispose() }
+finally { $timer.Stop(); if ($script:logWindow -and -not $script:logWindow.IsDisposed) { $script:logWindow.Close() }; Stop-Agent; $notify.Visible = $false; $notify.Dispose(); $menu.Dispose(); $timer.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() }; $brand.Dispose(); $mutex.ReleaseMutex(); $mutex.Dispose() }
 '@
 $trayPath = Join-Path $dir 'agent-tray.ps1'
 Set-Content -LiteralPath $trayPath -Value $tray -Encoding UTF8
