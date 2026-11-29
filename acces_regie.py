@@ -137,6 +137,29 @@ def credentials_valid(username, password, expected):
     return hmac.compare_digest(hashlib.sha256(credentials).hexdigest(), expected)
 
 
+def change_console_lock(row, code, unlock=False):
+    import time as clock
+    now = clock.monotonic()
+    if unlock:
+        if not row.get("console_pin"):
+            return True
+        if now < row.get("console_retry", 0):
+            return False
+        salt, expected = row["console_pin"]
+        actual = hashlib.pbkdf2_hmac("sha256", code.encode(), salt, 200000)
+        if not hmac.compare_digest(actual, expected):
+            row["console_retry"] = now + 3
+            return False
+        row.pop("console_pin", None)
+        row.pop("console_retry", None)
+        return True
+    if row.get("console_pin"):
+        return False
+    salt = secrets.token_bytes(16)
+    row["console_pin"] = (salt, hashlib.pbkdf2_hmac("sha256", code.encode(), salt, 200000))
+    return True
+
+
 class RemoteConnections:
     def __init__(self, blocked_file):
         self.lock = Lock()
@@ -158,7 +181,7 @@ class RemoteConnections:
             if len(self.rows) >= 200:
                 oldest = min(self.rows, key=lambda key: self.rows[key]["activity"])
                 del self.rows[oldest]
-            self.rows[identifier] = dict(ip=address, agent=agent, username=username, seen=time(), activity=now,
+            self.rows[identifier] = dict(ip=address, agent=agent, username=username, seen=time(), connected_at=time(), activity=now,
                                          expires=now + SESSION_DURATION)
             return identifier
 
@@ -186,6 +209,18 @@ class RemoteConnections:
     def principal(self, identifier):
         with self.lock:
             return self.rows.get(identifier, {}).get("username")
+
+    def console_status(self, identifier):
+        with self.lock:
+            row = self.rows.get(identifier, {})
+            return {"locked": bool(row.get("console_pin")), "connected_at": row.get("connected_at")}
+
+    def console_change(self, identifier, code, unlock=False):
+        with self.lock:
+            row = self.rows.get(identifier)
+            if row is None:
+                return False
+            return change_console_lock(row, code, unlock)
 
     def revoke_user(self, username):
         with self.lock:
