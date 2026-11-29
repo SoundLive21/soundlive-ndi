@@ -3266,6 +3266,24 @@ class Request(BaseHTTPRequestHandler):
 
     def apply(self, path, data):
         now = time.time()
+        if path == "/api/group-waiting-qr":
+            if getattr(self, "grants", None) is not None:
+                return 403, {"error": "Administration uniquement."}
+            ids, enabled = data.get("ids"), data.get("enabled")
+            if (not isinstance(ids, list) or not ids or len(ids) > 500
+                    or any(not isinstance(key, str) for key in ids)
+                    or "enabled" not in data or (enabled is not None and type(enabled) is not bool)):
+                raise ValueError("Sélection ou réglage QR code invalide.")
+            selected = physical_selection(ids)
+            for key, indexes in selected.items():
+                overrides = SCREENS[key].setdefault("waiting_qr_outputs", {})
+                for index in indexes:
+                    if enabled is None:
+                        overrides.pop(index, None)
+                    else:
+                        overrides[index] = enabled
+            save()
+            return 200, {"count": sum(len(indexes) for indexes in selected.values())}
         if path == "/api/identify":
             enabled = data.get("enabled")
             if type(enabled) is not bool:
