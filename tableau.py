@@ -2049,6 +2049,14 @@ class Request(BaseHTTPRequestHandler):
                 token = SCREENS.get(identity, {}).get("token")
             elif kind == "agent":
                 token = emitter_keys().get(identity.strip().casefold())
+            elif kind == "pair" and identity == "":
+                request_proof = value.get("proof")
+                token = next((row["pairing"] for row in SCREENS.values()
+                              if row.get("pairing_until", 0) > time.time()
+                              and isinstance(row.get("pairing"), str)
+                              and isinstance(request_proof, str)
+                              and hmac.compare_digest(request_proof, transport_proof(
+                                  row["pairing"], "transport-request", challenge))), None)
             else:
                 token = None
         proof = value.get("proof")
