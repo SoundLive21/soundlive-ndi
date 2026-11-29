@@ -94,13 +94,13 @@ $configFile = Join-Path $InstallDir 'config.json'
 $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
 $script:child = $null
 $icons = @{}
-$brand = New-Object Drawing.Icon (Join-Path $InstallDir 'soundlive.ico')
+$brand = New-Object Drawing.Bitmap (Join-Path $InstallDir 'soundlive.png')
 function Make-Icon([Drawing.Color]$color) {
     $bitmap = New-Object Drawing.Bitmap 32,32
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $brush = New-Object Drawing.SolidBrush $color
-    $graphics.DrawIcon($brand, (New-Object Drawing.Rectangle 0,0,32,32))
+    $graphics.DrawImage($brand, (New-Object Drawing.Rectangle 0,0,32,32))
     $graphics.FillEllipse([Drawing.Brushes]::White,19,19,13,13)
     $graphics.FillEllipse($brush,20,20,11,11)
     $handle = $bitmap.GetHicon()
