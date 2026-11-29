@@ -68,3 +68,16 @@ jobs:
             exit 1
           fi
           gh release create "$tag" "$RUNNER_TEMP/dist/"*.zip "$RUNNER_TEMP/dist/"*.sig --target "$GITHUB_SHA" --title "SoundLive-NDI $version" --generate-notes
+      - name: Conserver les dix dernières releases stables
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only numbered stable SoundLive releases; keep Git tags and source history.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr)
+          mapfile -t versions <<< "$tags"
+          for tag in "${versions[@]:10}"; do
+            echo "Suppression de la release $tag (tag Git conservé)"
+            gh release delete "$tag" --yes --repo "$GITHUB_REPOSITORY"
+          done
