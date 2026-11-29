@@ -760,6 +760,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <ul class="interfaces"></ul>
     <p class="small">Débit total de chaque interface. Latence HTTP entre le récepteur et la régie.</p>
     <div class="test-result" role="status"></div>
+    <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
     <div class="actions remote-actions">
       <button type="button" id="latency-run">Tester la latence</button>
       <button type="button" class="open-ssh" hidden>
@@ -776,7 +777,6 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <form method="dialog"><button autofocus>Fermer</button></form>
     </div>
     <p class="small desktop-address" hidden></p>
-    <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
   </div>
 </dialog>
 <dialog id="regie-diagnostics" aria-labelledby="regie-diagnostics-title">
