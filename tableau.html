@@ -30,7 +30,7 @@ main{width:min(1120px,90vw);margin:55px auto 80px}h1{margin:0;font-size:clamp(1.
 .toast-detail{font-size:.84rem;margin:3px 0 0;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .toast-detail:empty{display:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}
-.screen-group+.screen-group{margin-top:30px}.screen-group-title{font-size:1.16rem;overflow-wrap:anywhere}
+.screen-group[hidden],.screen-group .grid>[hidden]{display:none!important}.screen-group+.screen-group{margin-top:30px}.screen-group-title{font-size:1.16rem;overflow-wrap:anywhere}
 .screen-group-title small{font-size:.8rem;color:var(--sub);font-weight:400;margin-left:8px}
 .drag-handle{padding:4px;color:var(--sub);background:transparent;border:0;line-height:1;cursor:grab;flex:none}
 .drag-handle:active{cursor:grabbing}
@@ -363,6 +363,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <div class="preview-grid" id="preview-grid"></div>
   </details>
   <p id="message" role="status"></p>
+<div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><span id="reader-search-result" role="status"></span></div>
   <div id="screens"></div>
 </main>
 <footer class="project-credits">© 2026 Société SoundLive · Auteur : DUVERNOY Matthieu &amp; ChatGPT · <a href="mailto:contact@soundlive.fr">contact@soundlive.fr</a></footer>
@@ -3732,6 +3733,23 @@ function orderedScreenGroups(rows) {
     rank(a.screen_order) - rank(b.screen_order) ||
     screenNames.compare(a.name,b.name) || screenNames.compare(a.id,b.id))]));
 }
+function normalizeReaderSearch(value){return String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();}
+function filterReaderCards(){
+  const query=normalizeReaderSearch(document.getElementById("reader-search").value);
+  let count=0;
+  for(const section of holder.querySelectorAll(".screen-group")){
+    let matches=0;
+    for(const card of section.querySelector(".grid").children){
+      const visible=!query||normalizeReaderSearch(card.dataset.readerSearch).includes(query);
+      card.hidden=!visible;if(visible)matches++;
+    }
+    section.hidden=!!query&&!matches;
+    if(query&&matches)section.open=true;
+    count+=matches;
+  }
+  document.getElementById("reader-search-result").textContent=query?count+" résultat(s)":"";
+}
+document.getElementById("reader-search").addEventListener("input",filterReaderCards);
 function positionScreens(rows) {
   const physical=physicalRows(rows);
   const sections = orderedScreenGroups(physical.filter(o=>o.output==="0" || (o.group||"")!==(cards.get(o.readerId)?.data.group||"")));
@@ -3756,12 +3774,16 @@ function positionScreens(rows) {
     const {el, count, grid} = screenSections.get(name);
     if (el !== nextSection) holder.insertBefore(el, nextSection);
     nextSection = el.nextElementSibling;
-    const countScreens=physical.filter(o=>(o.group||"")===name).length;
-    count.textContent = countScreens + (countScreens === 1 ? " écran" : " écrans");
+    const groupRows=physical.filter(o=>(o.group||"")===name);
+    const total=new Set(groupRows.map(o=>o.readerId)).size;
+    const online=new Set(groupRows.filter(o=>o.online).map(o=>o.readerId)).size;
+    count.textContent = online+" / "+total+" lecteur(s) actif(s) · "+groupRows.length+" écran(s)";
     let nextCard = grid.firstElementChild;
     for (const row of members) {
       const card = row.output === "0" ? cards.get(row.readerId).el : secondaryCards.get(row.id)?.el;
       if (!card) continue;
+      const related=groupRows.filter(o=>o.readerId===row.readerId);
+      card.dataset.readerSearch=[row.readerId,row.name,name,...related.map(o=>o.name)].join(" ");
       if (card !== nextCard) grid.insertBefore(card, nextCard);
       nextCard = card.nextElementSibling;
     }
@@ -3812,6 +3834,7 @@ async function refreshScreens() {
     identifyControls();
     renderMediaManager();
     positionScreens(rows);
+    filterReaderCards();
     renderSourceGallery(rows);
     organizerButton.disabled = !rows.length;
     groupOpen.disabled = !rows.some(row => row.paired);
