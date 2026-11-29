@@ -6,14 +6,24 @@ echo 1. Regie
 echo 2. Lecteur (raccordement ulterieur)
 echo 3. Desinstaller la regie
 echo 4. Desinstaller le lecteur
-echo 5. Quitter
-choice /c 12345 /n /m "Choix : "
-if errorlevel 5 exit /b 0
+echo 5. Agent emetteur NDI
+echo 6. Desinstaller l agent emetteur
+echo 7. Quitter
+choice /c 1234567 /n /m "Choix : "
+if errorlevel 7 exit /b 0
+if errorlevel 6 goto uninstallagent
+if errorlevel 5 goto agent
 if errorlevel 4 goto uninstallplayer
 if errorlevel 3 goto uninstallregie
 if errorlevel 2 goto player
 call "%~dp0installer-regie-windows.cmd"
 exit /b %errorlevel%
+:agent
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer-emetteur-windows.ps1"
+goto finish
+:uninstallagent
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0installer-emetteur-windows.ps1" -Desinstaller
+goto finish
 :player
 call "%~dp0installer-client.cmd" --installer-seul
 if errorlevel 1 (
