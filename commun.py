@@ -197,48 +197,106 @@ def transport_proof(token, purpose, value):
 
 
 class RegieTransport:
-    """Resolve a signed TLS profile, then use only verified TLS for requests."""
-    def __init__(self, server, identity, token, kind):
+    """Discover authenticated TLS endpoints and retain private access offline."""
+    def __init__(self, server, identity, token, kind, cache_path=None):
         self.server = server.rstrip("/")
         self.identity, self.token, self.kind = identity, token, kind
+        self.cache_path = Path(cache_path) if cache_path else None
         self.profile = None
         self.checked = 0
         self.secured = False
+        self.active_address = None
+        self.active_kind = None
+        self.public_retry_at = 0
+        self._load_cache()
+
+    def _load_cache(self):
+        import hmac
+        if self.cache_path is None:
+            return
+        try:
+            cached = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            signature = cached.pop("signature")
+            if (cached.get("server"), cached.get("identity"), cached.get("kind")) != (self.server, self.identity, self.kind):
+                return
+            if hmac.compare_digest(signature, transport_proof(self.token, "transport-cache", cached)):
+                profile = cached["profile"]
+                if profile.get("private") and profile.get("ca"):
+                    self.profile = profile
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    def _save_cache(self):
+        from tempfile import NamedTemporaryFile
+        if self.cache_path is None or not self.profile.get("private"):
+            return
+        cached = dict(server=self.server, identity=self.identity, kind=self.kind, profile=self.profile)
+        cached["signature"] = transport_proof(self.token, "transport-cache", cached)
+        temporary = None
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.cache_path.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(cached, stream)
+            replace_preserving_permissions(temporary, self.cache_path)
+        except OSError:
+            pass
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def discover(self):
         import secrets
         import time
         import hmac
-        from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+        from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler, HTTPSHandler
+        from urllib.error import HTTPError, URLError
         from urllib.parse import urlsplit
+        import ssl
         class NoRedirect(HTTPRedirectHandler):
             def redirect_request(self, *args):
                 return None
         now = time.monotonic()
-        if self.profile is not None and now - self.checked < 60:
-            return self.profile
-        url = urlsplit(self.server)
-        if url.scheme == "https":
-            self.profile = {"public": self.server}
-            self.checked = now
+        if self.profile is not None and now < self.checked:
             return self.profile
         challenge = dict(kind=self.kind, identity=self.identity, nonce=secrets.token_hex(32))
         proof = transport_proof(self.token, "transport-request", challenge)
-        request = Request(self.server + "/api/transport", json.dumps(dict(challenge, proof=proof)).encode(),
-                          {"Content-Type": "application/json"}, method="POST")
-        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=3) as response:
-            data = json.loads(response.read(32768))
-        signed = data.pop("proof", "")
-        if data.get("nonce") != challenge["nonce"] or not hmac.compare_digest(
-                signed, transport_proof(self.token, "transport-response", data)):
-            raise ValueError("Profil HTTPS de la régie non authentifié.")
-        if not data.get("private") and not data.get("public"):
-            raise ValueError("HTTPS indisponible : active l’accès HTTPS de la régie.")
-        self.profile, self.checked = data, now
-        return data
+        payload = json.dumps(dict(challenge, proof=proof)).encode()
+        candidates = [(self.server, None)]
+        if self.profile and self.profile.get("private"):
+            candidates.insert(0, (self.profile["private"], self.profile["ca"]))
+        last = None
+        for address, ca in candidates:
+            try:
+                context = ssl.create_default_context()
+                if ca:
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    context.load_verify_locations(cadata=ca)
+                request = Request(address + "/api/transport", payload,
+                                  {"Content-Type": "application/json"}, method="POST")
+                with build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=context)).open(request, timeout=3) as response:
+                    data = json.loads(response.read(32768))
+                signed = data.pop("proof", "")
+                if data.get("nonce") != challenge["nonce"] or not hmac.compare_digest(
+                        signed, transport_proof(self.token, "transport-response", data)):
+                    raise ValueError("Profil HTTPS de la régie non authentifié.")
+                if not data.get("private") and not data.get("public"):
+                    raise ValueError("HTTPS indisponible sur la régie.")
+                self.profile, self.checked = data, now + 60
+                self._save_cache()
+                return data
+            except (URLError, OSError) as error:
+                last = error
+        if self.profile is not None:
+            # Discovery failure is not a reason to discard authenticated TLS
+            # endpoints. TLS still validates the certificate on every request.
+            self.checked = now + 15
+            return self.profile
+        raise OSError("Découverte de la régie impossible. Vérifie son adresse IP locale.") from last
 
     def open(self, request, timeout=5):
         import ssl
+        import time
         from urllib.request import Request, build_opener, ProxyHandler, HTTPSHandler, HTTPRedirectHandler
         from urllib.error import HTTPError, URLError
         from urllib.parse import urlsplit
@@ -249,7 +307,8 @@ class RegieTransport:
         original = urlsplit(request.full_url)
         suffix = original.path + (("?" + original.query) if original.query else "")
         last = None
-        for kind in ("public", "private"):
+        order = ("private", "public") if time.monotonic() < self.public_retry_at else ("public", "private")
+        for kind in order:
             address = profile.get(kind)
             if not address:
                 continue
@@ -264,9 +323,14 @@ class RegieTransport:
             try:
                 response = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=context)).open(outgoing, timeout=timeout)
                 self.secured = True
+                self.active_address, self.active_kind = address, kind
+                if kind == "public":
+                    self.public_retry_at = 0
                 return response
             except HTTPError:
                 raise
             except (URLError, OSError) as error:
                 last = error
+                if kind == "public":
+                    self.public_retry_at = time.monotonic() + 30
         raise OSError("Connexion HTTPS à la régie impossible.") from last
