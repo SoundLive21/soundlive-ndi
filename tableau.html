@@ -599,6 +599,9 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <option value="unmute">Rétablir le son</option>
       <option value="stop">Arrêter la diffusion</option>
       <option value="play">Reprendre la diffusion</option>
+      <option value="qr-show">Afficher le QR code</option>
+      <option value="qr-hide">Masquer le QR code</option>
+      <option value="qr-inherit">QR code : hériter du lecteur</option>
       <option value="volume">Régler le volume</option>
       <option value="bandwidth">Régler la qualité NDI</option>
       <option value="orientation">Changer l’orientation des écrans</option>
@@ -749,7 +752,6 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <h2 id="diagnostics-title">Informations du récepteur</h2>
     </div>
     <p id="diagnostics-state"></p>
-    <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
     <dl class="facts"></dl>
     <h3 class="network-title">Interfaces réseau</h3>
     <label id="receiver-interface-label" hidden>Interface pour le débit affiché sur la fiche
@@ -774,6 +776,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <form method="dialog"><button autofocus>Fermer</button></form>
     </div>
     <p class="small desktop-address" hidden></p>
+    <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
   </div>
 </dialog>
 <dialog id="regie-diagnostics" aria-labelledby="regie-diagnostics-title">
@@ -4603,6 +4606,21 @@ groupForm.onsubmit = action(() => {
   if (operation === "media") {
     group.close();
     openMediaManager(physicalReaders(ids),"0",ids);
+    return;
+  }
+  if (["qr-show","qr-hide","qr-inherit"].includes(operation)) {
+    const enabled = operation === "qr-inherit" ? null : operation === "qr-show";
+    const title = operation === "qr-show" ? "Afficher le QR code" : operation === "qr-hide" ? "Masquer le QR code" : "QR code : hériter du lecteur";
+    showAction({
+      title, detail:ids.length + " écran(s) · " + ids.map(id=>physicalData(id)?.name || id).join(", ") + "\nLe réglage général de la régie reste prioritaire.",
+      label:"Confirmer", successTitle:"Réglages QR code enregistrés",
+      async perform() {
+        const result = await call("/api/group-waiting-qr",{ids,enabled});
+        group.close();
+        await refresh(true);
+        return result.count + " écran(s) configuré(s)";
+      }
+    });
     return;
   }
   const deviceAction = groupDeviceActions[operation];
