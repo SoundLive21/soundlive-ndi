@@ -500,7 +500,8 @@ class Launcher:
         self.release_button = ttk.Button(actions, text="Versions", command=self.publications)
         for button in (self.start_button, self.stop_button, self.open_button):
             button.pack(side="left", padx=(0, 8))
-        self.release_button.pack(side="left")
+        self.release_button.pack(side="left", padx=(0, 8))
+        ttk.Button(actions, text="Consulter les journaux", command=self.open_regie_log).pack(side="left")
         address = ttk.Frame(setup)
         address.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         ttk.Label(address, textvariable=self.remote_address).pack(side="left")
@@ -717,6 +718,38 @@ class Launcher:
         self.password.set(secrets.token_urlsafe(18))
         self.visible.set(True)
         self.reveal_password()
+
+    def open_regie_log(self):
+        try:
+            path = self.tableau.setup_regie_log()
+            dialog = tk.Toplevel(self.window)
+            dialog.title("SoundLive NDI — Journaux de la régie")
+            dialog.geometry("900x500")
+            frame = ttk.Frame(dialog, padding=10)
+            frame.pack(fill="both", expand=True)
+            text = tk.Text(frame, wrap="none")
+            scroll = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
+            text.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            text.pack(side="left", fill="both", expand=True)
+            actions = ttk.Frame(dialog, padding=10)
+            actions.pack(fill="x")
+            def refresh():
+                try:
+                    content = path.read_text(encoding="utf-8", errors="replace")
+                except OSError as error:
+                    content = str(error)
+                text.configure(state="normal")
+                text.delete("1.0", "end")
+                text.insert("1.0", content or "Aucune entrée pour le moment.")
+                text.configure(state="disabled")
+                text.see("end")
+            ttk.Button(actions, text="Actualiser", command=refresh).pack(side="left")
+            ttk.Button(actions, text="Copier", command=lambda: (dialog.clipboard_clear(), dialog.clipboard_append(text.get("1.0", "end-1c")))).pack(side="left", padx=8)
+            ttk.Button(actions, text="Fermer", command=dialog.destroy).pack(side="right")
+            refresh()
+        except OSError as error:
+            messagebox.showerror("Journaux de la régie", str(error), parent=self.window)
 
     def open_configuration_folder(self):
         folder = self.tableau.ROOT
@@ -962,6 +995,7 @@ class Launcher:
                 regie.start(enabled)
                 self.results.put(("started", regie, generated, certificate))
             except Exception as error:
+                self.tableau.LOGGER.error("Impossible de démarrer la régie")
                 self.results.put(("error", str(error)))
 
         threading.Thread(target=launch, daemon=True).start()
