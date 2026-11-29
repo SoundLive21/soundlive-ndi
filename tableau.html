@@ -30,7 +30,7 @@ main{width:min(1120px,90vw);margin:55px auto 80px}h1{margin:0;font-size:clamp(1.
 .toast-detail{font-size:.84rem;margin:3px 0 0;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .toast-detail:empty{display:none}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px;align-items:start}
-.screen-group[hidden],.screen-group .grid>[hidden]{display:none!important}.screen-group+.screen-group{margin-top:30px}.screen-group-title{font-size:1.16rem;overflow-wrap:anywhere}
+.preview-grid>[hidden],.screen-group[hidden],.screen-group .grid>[hidden]{display:none!important}.screen-group+.screen-group{margin-top:30px}.screen-group-title{font-size:1.16rem;overflow-wrap:anywhere}
 .screen-group-title small{font-size:.8rem;color:var(--sub);font-weight:400;margin-left:8px}
 .drag-handle{padding:4px;color:var(--sub);background:transparent;border:0;line-height:1;cursor:grab;flex:none}
 .drag-handle:active{cursor:grabbing}
@@ -357,7 +357,8 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     </div>
   </section>
   <details class="preview-section" id="source-previews" open>
-    <summary>Aperçu des sources NDI disponibles</summary>
+    <summary>Aperçu des sources NDI disponibles <small id="source-count"></small></summary>
+    <div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><label for="source-search">Rechercher un flux NDI</label><input type="search" id="source-search" placeholder="Nom du flux…" style="flex:1;min-width:180px;max-width:520px"><span id="source-search-result" role="status"></span></div>
     <label class="check preview-auto"><input type="checkbox" id="preview-auto" checked> Actualiser automatiquement les aperçus visibles</label>
     <p class="small" id="sources-empty">Aucun flux détecté par un lecteur en ligne.</p>
     <div class="preview-grid" id="preview-grid"></div>
@@ -1502,6 +1503,14 @@ previewAuto.addEventListener("change", () => {
 previewSection.addEventListener("toggle", refreshVisiblePreviews);
 document.addEventListener("visibilitychange", refreshVisiblePreviews);
 
+function filterSourceCards(){
+  const term=normalizeReaderSearch(document.getElementById("source-search").value);
+  let visible=0;
+  for(const [name,view] of previewCards){const show=!term||normalizeReaderSearch(name).includes(term);view.element.hidden=!show;if(show)visible++;}
+  document.getElementById("source-count").textContent=" · "+previewCards.size+" flux disponible(s)";
+  document.getElementById("source-search-result").textContent=term?visible+" / "+previewCards.size+" flux":"";
+}
+document.getElementById("source-search").addEventListener("input",filterSourceCards);
 function renderSourceGallery(rows) {
   const detected = new Set();
   for (const row of rows) if (row.paired && row.online) {
@@ -1524,6 +1533,7 @@ function renderSourceGallery(rows) {
     if (element !== next) previewGrid.insertBefore(element, next);
     next = element.nextElementSibling;
   }
+  filterSourceCards();
 }
 
 {
