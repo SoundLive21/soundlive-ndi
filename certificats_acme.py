@@ -155,6 +155,30 @@ class ReloadableCertificate:
         self.fallback = self._fallback_context(fallback_pem)
         self.context = self.fallback
         self.current(force=True)
+        self.fallback.set_servername_callback(self._select_certificate)
+
+    def _select_certificate(self, connection, server_name, initial_context):
+        # IP connections have no SNI; they use the private SoundLive CA.
+        # Only the configured public DNS name selects the public certificate.
+        self.current()
+        with self.lock:
+            if (server_name and self.identifier and self.expires
+                    and server_name.lower().rstrip(".") == self.identifier.lower()
+                    and datetime.now(timezone.utc) < self.expires):
+                connection.context = self.context
+
+    def listener_context(self):
+        self.current()
+        # Public IP certificates have no SNI either. Preserve their existing
+        # behaviour; dual mode on the same port requires a public DNS name.
+        with self.lock:
+            try:
+                identifier = ip_address(self.identifier) if self.identifier else None
+            except ValueError:
+                identifier = None
+            if identifier and self.expires and datetime.now(timezone.utc) < self.expires:
+                return self.context
+        return self.fallback
 
     def _fallback_context(self, pem):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
