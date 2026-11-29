@@ -3,7 +3,10 @@ $ErrorActionPreference = 'Stop'
 $name = 'SoundLive-NDI-Emetteur'
 $dir = Join-Path $env:ProgramData $name
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Lance PowerShell en administrateur.' }
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'SoundLive-NDI Agent emetteur.lnk'
+$desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'SoundLive-NDI Agent emetteur.lnk'
 if ($Desinstaller) {
+    foreach ($link in @($shortcut,$desktopShortcut)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
     if (Test-Path $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
@@ -24,11 +27,12 @@ $secure = Read-Host 'Jeton individuel de la regie' -AsSecureString
 $token = [Net.NetworkCredential]::new('', $secure).Password
 if ($token -cnotmatch '^[0-9a-f]{64}$') { throw 'Jeton invalide.' }
 Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de proteger le dossier.' }
 # Use the ordinary CPython installation under the desktop account, never
-# execute user-writable Python as SYSTEM. The agent starts at user logon.
+# execute user-writable Python as SYSTEM. The agent starts manually.
 function Find-UserPython {
     $candidates = @((Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'), (Join-Path $env:ProgramFiles 'Python313\python.exe'))
     foreach ($root in @('HKCU:\Software\Python\PythonCore','HKLM:\Software\Python\PythonCore')) {
@@ -70,13 +74,119 @@ if ($LASTEXITCODE -ne 0) { throw 'Impossible de charger les diagnostics.' }
 Write-Host 'Diagnostic Python OK.'
 $windowed = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $windowed)) { $windowed = $python }
-$action = New-ScheduledTaskAction -Execute $windowed -Argument ('"{0}" --config "{1}"' -f (Join-Path $dir 'agent-emetteur.py'),(Join-Path $dir 'config.json')) -WorkingDirectory $dir
 $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 & icacls.exe $dir /grant:r "${account}:(OI)(CI)RX" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de donner acces au compte de bureau.' }
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $account
-$principal = New-ScheduledTaskPrincipal -UserId $account -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-Start-ScheduledTask -TaskName $name
-Write-Host 'Agent installe. Verifie son etat dans le monitoring NDI.'
+$tray = @'
+param([string]$Python,[string]$InstallDir)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$mutex = New-Object Threading.Mutex($false,'Local\SoundLive-NDI-Emetteur-Tray')
+if (-not $mutex.WaitOne(0)) { $mutex.Dispose(); return }
+$stateDir = Join-Path $env:LOCALAPPDATA 'SoundLive-NDI-Emetteur'
+New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+$statusFile = Join-Path $stateDir 'status.json'
+$logFile = Join-Path $stateDir 'agent.log'
+$configFile = Join-Path $InstallDir 'config.json'
+$config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
+$script:child = $null
+$icons = @{}
+function Make-Icon([Drawing.Color]$color) {
+    $bitmap = New-Object Drawing.Bitmap 32,32
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $brush = New-Object Drawing.SolidBrush $color
+    $graphics.FillEllipse($brush,3,3,26,26)
+    $graphics.DrawEllipse([Drawing.Pens]::White,3,3,26,26)
+    $handle = $bitmap.GetHicon()
+    $icon = [Drawing.Icon]::FromHandle($handle).Clone()
+    [void][NativeIcon]::DestroyIcon($handle)
+    $brush.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+    return $icon
+}
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class NativeIcon { [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h); }'
+$icons.online = Make-Icon ([Drawing.Color]::SeaGreen)
+$icons.connecting = Make-Icon ([Drawing.Color]::DarkOrange)
+$icons.offline = Make-Icon ([Drawing.Color]::Crimson)
+$icons.stopped = Make-Icon ([Drawing.Color]::Gray)
+$notify = New-Object Windows.Forms.NotifyIcon
+$menu = New-Object Windows.Forms.ContextMenuStrip
+$info = $menu.Items.Add('Agent SoundLive NDI')
+$info.Enabled = $false
+$address = $menu.Items.Add(('Regie : ' + $config.server))
+$address.Enabled = $false
+$last = $menu.Items.Add('Derniere communication : aucune')
+$last.Enabled = $false
+$version = $menu.Items.Add('Version : 1.1.0')
+$version.Enabled = $false
+[void]$menu.Items.Add((New-Object Windows.Forms.ToolStripSeparator))
+$start = $menu.Items.Add('Demarrer')
+$restart = $menu.Items.Add('Redemarrer')
+$stop = $menu.Items.Add('Arreter')
+$logs = $menu.Items.Add('Ouvrir les journaux')
+$quit = $menu.Items.Add('Quitter')
+$notify.ContextMenuStrip = $menu
+$notify.Icon = $icons.stopped
+$notify.Text = 'SoundLive NDI - Agent arrete'
+$notify.Visible = $true
+function Stop-Agent {
+    if ($script:child) {
+        if (-not $script:child.HasExited) { $script:child.Kill(); $script:child.WaitForExit() }
+        $script:child.Dispose()
+        $script:child = $null
+    }
+}
+function Start-Agent {
+    if ($script:child -and -not $script:child.HasExited) { return }
+    Stop-Agent
+    Remove-Item -LiteralPath $statusFile -Force -ErrorAction SilentlyContinue
+    $argsLine = '"{0}" --config "{1}" --status "{2}" --log "{3}"' -f (Join-Path $InstallDir 'agent-emetteur.py'),$configFile,$statusFile,$logFile
+    $script:child = Start-Process -FilePath $Python -ArgumentList $argsLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru
+}
+function Update-Status {
+    $state = 'stopped'
+    $label = 'Arrete'
+    if ($script:child -and -not $script:child.HasExited) {
+        $state = 'connecting'; $label = 'Connexion en cours'
+        try {
+            $data = Get-Content -LiteralPath $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json
+            $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [double]$data.updated
+            if ($age -gt 20) { $state = 'offline'; $label = 'Diagnostic sans reponse' }
+            elseif ($data.state -eq 'online') { $state = 'online'; $label = 'Connecte' }
+            elseif ($data.state -eq 'offline') { $state = 'offline'; $label = 'Regie inaccessible' }
+            if ($data.last_success) { $last.Text = 'Derniere communication : ' + [DateTimeOffset]::FromUnixTimeSeconds([long]$data.last_success).ToLocalTime().ToString('dd/MM/yyyy HH:mm:ss') }
+            if ($data.version) { $version.Text = 'Version : ' + $data.version }
+        } catch {}
+    } elseif ($script:child) { $state = 'offline'; $label = 'Agent interrompu' }
+    $notify.Icon = $icons[$state]
+    $notify.Text = 'SoundLive NDI - ' + $label
+    $info.Text = 'Agent : ' + $label
+    $start.Enabled = -not ($script:child -and -not $script:child.HasExited)
+    $stop.Enabled = -not $start.Enabled
+}
+$start.add_Click({try { Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
+$restart.add_Click({try { Stop-Agent; Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
+$stop.add_Click({Stop-Agent; Update-Status})
+$logs.add_Click({if (Test-Path -LiteralPath $logFile) { Start-Process notepad.exe -ArgumentList ('"' + $logFile + '"') } else { Start-Process explorer.exe -ArgumentList ('"' + $stateDir + '"') }})
+$quit.add_Click({[Windows.Forms.Application]::ExitThread()})
+$notify.add_DoubleClick({[Windows.Forms.MessageBox]::Show(($info.Text + "`r`n" + $address.Text + "`r`n" + $last.Text + "`r`n" + $version.Text),'SoundLive NDI')})
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 1000
+$timer.add_Tick({Update-Status})
+try { Start-Agent; Update-Status; $timer.Start(); [Windows.Forms.Application]::Run() }
+catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message,'SoundLive NDI') }
+finally { $timer.Stop(); Stop-Agent; $notify.Visible = $false; $notify.Dispose(); $menu.Dispose(); $timer.Dispose(); foreach ($icon in $icons.Values) { $icon.Dispose() }; $mutex.ReleaseMutex(); $mutex.Dispose() }
+'@
+$trayPath = Join-Path $dir 'agent-tray.ps1'
+Set-Content -LiteralPath $trayPath -Value $tray -Encoding UTF8
+$shell = New-Object -ComObject WScript.Shell
+foreach ($link in @($shortcut,$desktopShortcut)) {
+    $lnk = $shell.CreateShortcut($link)
+    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $lnk.Arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Python "{1}" -InstallDir "{2}"' -f $trayPath,$windowed,$dir
+    $lnk.WorkingDirectory = $dir
+    $lnk.Description = 'Demarrer manuellement l agent emetteur SoundLive NDI'
+    $lnk.Save()
+}
+Write-Host 'Agent installe, sans demarrage automatique. Lance le raccourci SoundLive-NDI Agent emetteur depuis le bureau ou le menu Demarrer.'
