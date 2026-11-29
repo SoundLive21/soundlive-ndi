@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
 from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, USERNAME,
-                         RemoteConnections, RemoteDashboard, prepare_access)
+                         RemoteConnections, RemoteDashboard, prepare_access, change_console_lock)
 from commun import (APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
                     MEDIA_LIBRARY_LIMIT, MEDIA_TOTAL_LIMIT,
                     ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
@@ -56,6 +56,9 @@ DATA = ROOT / "ecrans.json"
 SCREEN_ORDER_FILE = ROOT / "disposition-ecrans.json"
 MEDIA_ROOT = ROOT / ".soundlive-medias"
 MEDIA_WRITE_LOCK = threading.Lock()
+CONSOLE_LOCK = threading.Lock()
+LOCAL_CONSOLE = {"connected_at": time.time()}
+
 MEDIA_DEFAULT_FOLDER = "general"
 MEDIA_TYPES = {
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4",
@@ -413,6 +416,44 @@ function showToast(title, tone, detail = "") {
 }
 window.showToast=showToast;}</script>"""
 OPERATOR_PAGE = OPERATOR_PAGE.replace("</html>", OPERATOR_TOASTS + SHARED_ACTION_DIALOG + PERSONAL_MEDIA_DIALOG + "</html>").replace("__SHARED_STYLE__", _dashboard_markup.split("<style>", 1)[1].split("</style>", 1)[0]).replace("__OP_VERSION__", SOFTWARE_VERSION).replace("__SHARED_TEMPLATES__", shared_dashboard_template("card") + shared_dashboard_template("preview-template"))
+CONSOLE_UI = r"""<style>
+#console-lock-dialog{width:min(440px,92vw)}#console-lock-dialog label{display:block;margin:12px 0}#console-lock-dialog input{width:100%}#console-lock-state{color:#ffc56c;font-weight:700}body.console-locked main{outline:1px solid #bc8643;outline-offset:-1px}
+</style><dialog id="console-lock-dialog"><form class="dialog-body" id="console-lock-form"><h2 id="console-lock-title"></h2><p id="console-lock-info"></p><label>Code (6 à 12 chiffres)<input id="console-pin" type="password" inputmode="numeric" pattern="[0-9]{6,12}" required autocomplete="off"></label><label id="console-confirm-label">Confirmer le code<input id="console-pin-confirm" type="password" inputmode="numeric" autocomplete="off"></label><p id="console-lock-error" role="alert"></p><div class="actions"><button type="button" id="console-cancel">Annuler</button><button class="primary" id="console-submit">Valider</button><button type="button" id="console-logout">Me déconnecter</button></div></form></dialog><script>
+(()=>{const q=id=>document.getElementById(id),header=document.querySelector("header"),dialog=q("console-lock-dialog");if(!header)return;
+const lock=document.createElement("button"),monitor=document.createElement("a"),state=document.createElement("span");lock.type="button";lock.textContent="Verrouiller";monitor.href="/monitoring";monitor.textContent="Monitoring";state.id="console-lock-state";header.append(monitor,lock,state);
+let current={locked:false},ready=false;const originalFetch=window.fetch.bind(window);
+async function request(path,data){const r=await originalFetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Error(v.error||"Requête refusée");return v}
+function update(v){current={...current,...v};ready=true;document.body.classList.toggle("console-locked",current.locked);lock.textContent=current.locked?"Déverrouiller":"Verrouiller";state.textContent=current.locked?"Console verrouillée":""}
+function show(){if(dialog.open)return;q("console-lock-title").textContent=current.locked?"Déverrouiller la console":"Verrouiller la console";q("console-lock-info").textContent="Connecté : "+(current.username||"regie")+(current.connected_at?" · depuis "+new Date(current.connected_at*1000).toLocaleString("fr-FR"):"");q("console-confirm-label").hidden=current.locked;q("console-pin-confirm").required=!current.locked;q("console-pin").value=q("console-pin-confirm").value="";q("console-lock-error").textContent="";q("console-logout").hidden=!current.remote;dialog.showModal()}
+lock.onclick=show;q("console-cancel").onclick=()=>dialog.close();q("console-logout").onclick=async()=>{try{await request("/api/session/deconnexion",{});location.href="/connexion?etat=fermee"}catch(e){q("console-lock-error").textContent=e.message}};
+q("console-lock-form").onsubmit=async e=>{e.preventDefault();const code=q("console-pin").value;if(!current.locked&&code!==q("console-pin-confirm").value){q("console-lock-error").textContent="Les codes diffèrent.";return}try{update(await request(current.locked?"/api/console/unlock":"/api/console/lock",{code}));dialog.close()}catch(e){q("console-lock-error").textContent=e.message}};
+window.fetch=async (...args)=>{const r=await originalFetch(...args);if(r.status===423){update({locked:true});show()}return r};
+document.addEventListener("click",e=>{if(!ready||!current.locked||dialog.contains(e.target)||lock.contains(e.target)||monitor.contains(e.target)||e.target.closest("summary")||e.target.closest("#reader-search,#source-search")||e.target.closest("#logout"))return;if(e.target.closest("button,a,input,select,textarea,[draggable=true]")){e.preventDefault();e.stopImmediatePropagation();show()}},true);
+document.addEventListener("submit",e=>{if(current.locked&&!dialog.contains(e.target)){e.preventDefault();e.stopImmediatePropagation();show()}},true);
+const refresh=()=>request("/api/console").then(update).catch(()=>{});refresh();setInterval(refresh,3000);
+})();</script>"""
+MONITOR_PAGE = r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monitoring · SoundLive NDI</title><style>__SHARED_STYLE__
+.monitor-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}.monitor-card{padding:16px;border:1px solid var(--edge);border-radius:12px;background:#201b25}.monitor-card[data-alert="red"]{background:#471b26;border-color:#e25768}.monitor-card[data-alert="orange"]{background:#493019;border-color:#e9a34b}.monitor-card h2{margin:0 0 10px;font-size:1.15rem}.monitor-output{border-top:1px solid #ffffff28;padding:10px 0}.monitor-output img{width:100%;display:block;margin-top:8px;border-radius:6px}.monitor-output img[hidden],.monitor-card[hidden],.monitor-group[hidden]{display:none!important}.monitor-group{margin:24px 0}.monitor-group summary{font-weight:700;cursor:pointer}.monitor-toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:16px 0}.monitor-toolbar input{flex:1;min-width:180px}.monitor-metrics{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}.monitor-metrics span{background:#100d1288;padding:6px 9px;border-radius:6px}.monitor-status{font-weight:700}.monitor-handle{cursor:grab;color:#c9bdcc}.monitor-card[data-alert="red"] .monitor-status{color:#ffbac2}.monitor-card[data-alert="orange"] .monitor-status{color:#ffd094}
+</style><header><span class="mark"></span><strong>SoundLive-NDI · Monitoring</strong><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><a href="/">Retour au pilotage</a></header><main><div class="heading"><h1>Monitoring des lecteurs et écrans</h1></div><article class="monitor-card" id="monitor-regie"><h2>État de la régie</h2><p id="monitor-regie-status">Connexion…</p><div class="monitor-metrics" id="monitor-regie-metrics"></div></article><div class="monitor-toolbar"><label for="monitor-search">Rechercher</label><input type="search" id="monitor-search" placeholder="Lecteur, écran, groupe…"><span id="monitor-count" role="status"></span></div><p id="monitor-error" role="alert"></p><div id="monitor-groups"></div></main><script>
+(()=>{const q=id=>document.getElementById(id),groups=new Map(),cards=new Map();let user="",busy=false,previewBusy=false,drag=null;
+const norm=s=>String(s??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
+async function api(path,data){const r=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});if(r.status===401){location.href="/connexion?etat=expiree";throw Error("Session expirée")}const v=await r.json();if(!r.ok)throw Error(v.error||"Requête refusée");return v}
+const ratio=(a,b)=>typeof a==="number"&&b>0?100*a/b:null;
+function metrics(m){return [["CPU",m.cpu_pct],["RAM",ratio(m.ram_used,m.ram_total)],["Disque",ratio(m.disk_used,m.disk_total)]]}
+function high(m){return metrics(m).some(([k,v])=>typeof v==="number"&&v>=85)}
+function drawMetrics(node,m){node.replaceChildren(...metrics(m).map(([k,v])=>el("span","",k+" : "+(typeof v==="number"?Math.round(v)+" %":"—"))))}
+function orderKey(group){return "soundlive-monitor-order:"+user+":"+group}
+function order(g){let saved=[];try{saved=JSON.parse(localStorage.getItem(orderKey(g.name))||"[]")}catch{}const rank=k=>{const i=saved.indexOf(k);return i<0?1e9:i};for(const c of [...g.grid.children].sort((a,b)=>rank(a.dataset.key)-rank(b.dataset.key)))g.grid.append(c)}
+function group(name){if(groups.has(name))return groups.get(name);const d=el("details","monitor-group"),title=el("summary","",name||"Sans groupe"),grid=el("div","monitor-grid");d.open=true;d.append(title,grid);q("monitor-groups").append(d);const g={name,d,title,grid};groups.set(name,g);return g}
+function card(key,g){if(cards.has(key))return cards.get(key);const a=el("article","monitor-card"),h=el("h2"),handle=el("span","monitor-handle","⠿ "),name=el("span"),meta=el("p"),m=el("div","monitor-metrics"),outputs=el("div");h.append(handle,name);a.append(h,meta,m,outputs);a.dataset.key=key;handle.draggable=true;handle.ondragstart=e=>{drag={key,group:g.name};e.dataTransfer.setData("text/plain",key)};handle.ondragend=()=>drag=null;a.ondragover=e=>{if(drag?.group===g.name)e.preventDefault()};a.ondrop=e=>{if(!drag||drag.group!==g.name)return;e.preventDefault();const from=cards.get(drag.key)?.a;if(from&&from!==a){g.grid.insertBefore(from,a);try{localStorage.setItem(orderKey(g.name),JSON.stringify([...g.grid.children].map(x=>x.dataset.key)))}catch{}}drag=null};g.grid.append(a);const c={a,name,meta,m,outputs,views:new Map(),g};cards.set(key,c);return c}
+function output(c,s){let v=c.views.get(s.output);if(!v){const box=el("div","monitor-output"),label=el("strong","monitor-status"),button=el("button","","◎ Identifier"),error=el("p"),d=el("details"),title=el("summary","","Aperçu de l’écran"),img=el("img"),note=el("p","","Aperçu à la demande");img.hidden=true;button.type="button";d.append(title,img,note);box.append(label,button,error,d);c.outputs.append(box);v={box,label,button,error,d,img,note,s};c.views.set(s.output,v);d.ontoggle=()=>{if(d.open)capture(v)};button.onclick=async()=>{button.disabled=true;try{await api("/api/monitoring/identify",{id:v.s.id,output:v.s.output,enabled:!v.s.identified});await refresh()}catch(e){q("monitor-error").textContent=e.message}finally{button.disabled=false}}}v.s=s;v.label.textContent="Écran "+(Number(s.output)+1)+(s.output_name?" · "+s.output_name:"")+" — "+s.status+(s.width&&s.height?" · "+s.width+" × "+s.height:"");v.error.textContent=s.error||"";v.button.hidden=!s.identify;v.button.textContent=s.identified?"◎ Masquer":"◎ Identifier";v.button.disabled=!s.online;v.d.hidden=!s.preview;if(!s.preview){v.img.removeAttribute("src");v.img.hidden=true;v.d.open=false}return v}
+async function capture(v){if(previewBusy||!v.s.preview||!v.s.online||!v.d.open||v.box.closest("[hidden]"))return;previewBusy=true;try{let p=await api("/api/monitoring/preview",{id:v.s.id,output:v.s.output});const end=Date.now()+18000;while(p.state==="pending"&&Date.now()<end&&v.d.open){await new Promise(r=>setTimeout(r,1000));p=await api("/api/preview?"+new URLSearchParams({screen:v.s.id,output:v.s.output}))}if(p.state==="ready"&&p.image&&v.d.open&&v.s.preview){v.img.src="data:image/png;base64,"+p.image;v.img.hidden=false;v.note.textContent="Capture : "+new Date(p.captured*1000).toLocaleTimeString("fr-FR")}else if(v.d.open)v.note.textContent=p.error||"Aperçu indisponible"}catch(e){v.note.textContent=e.message}finally{previewBusy=false}}
+function filter(){const term=norm(q("monitor-search").value);let n=0;for(const g of groups.values()){let count=0;for(const a of g.grid.children){a.hidden=!!term&&!norm(a.dataset.search).includes(term);if(!a.hidden)count++}g.d.hidden=!!term&&!count;if(term&&count)g.d.open=true;n+=count}q("monitor-count").textContent=n+" lecteur(s) affiché(s)"}
+q("monitor-search").oninput=filter;
+async function refresh(){if(busy)return;busy=true;try{const data=await api("/api/monitoring");user=data.username;q("monitor-error").textContent="";q("monitor-regie-status").textContent="En ligne · v"+data.version;q("monitor-regie").dataset.alert=high(data.regie)?"orange":"";drawMetrics(q("monitor-regie-metrics"),data.regie);const active=new Map();for(const s of data.rows){const key=JSON.stringify([s.group,s.id]);if(!active.has(key))active.set(key,[]);active.get(key).push(s)}for(const [key,c] of cards)if(!active.has(key)){c.a.remove();cards.delete(key)}for(const [key,rows] of active){const s=rows[0],g=group(s.group),c=card(key,g);c.name.textContent=s.name;c.meta.textContent=[s.ip,s.version?"v"+s.version:"",s.latency!=null?Math.round(s.latency)+" ms":""].filter(Boolean).join(" · ");drawMetrics(c.m,s.metrics);c.a.dataset.alert=rows.some(x=>!x.online||x.status==="Hors ligne"||x.error&&x.status!=="Arrêté")?"red":high(s.metrics)?"orange":"";c.a.dataset.search=[s.group,s.name,...rows.map(x=>x.output_name+" Écran "+(Number(x.output)+1))].join(" ");const ids=new Set(rows.map(x=>x.output));for(const [id,v] of c.views)if(!ids.has(id)){v.box.remove();c.views.delete(id)}for(const x of rows)output(c,x)}for(const [name,g] of groups){if(!g.grid.children.length){g.d.remove();groups.delete(name);continue}const rows=data.rows.filter(x=>x.group===name);g.title.textContent=(name||"Sans groupe")+" · "+new Set(rows.filter(x=>x.online).map(x=>x.id)).size+" / "+new Set(rows.map(x=>x.id)).size+" lecteurs actifs · "+rows.length+" écrans";if(!drag)order(g)}filter()}catch(e){q("monitor-regie").dataset.alert="red";q("monitor-regie-status").textContent="Régie inaccessible";q("monitor-error").textContent=e.message}finally{busy=false}}
+refresh();setInterval(refresh,3000);let cursor=0;setInterval(()=>{const views=[...cards.values()].flatMap(c=>[...c.views.values()]).filter(v=>v.d.open&&v.s.preview&&v.s.online&&!v.box.closest("[hidden]"));if(views.length&&!previewBusy)capture(views[cursor++%views.length])},5000);
+})();</script></html>""".replace("__SHARED_STYLE__",_dashboard_markup.split("<style>",1)[1].split("</style>",1)[0])
 TERMINAL_PAGE = (ROOT / "terminal.html").read_bytes()
 BLOCKED_MESSAGE = "Cette adresse IP est bloquée sur la régie. Contacte la régie pour demander le déblocage."
 LOGIN_NOTICES = {
@@ -1523,10 +1564,10 @@ class Request(BaseHTTPRequestHandler):
             self.reply(403, {"error": "Adresse d’accès au tableau non autorisée."})
             return False
         if not remote:
-            return True
+            return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -1544,7 +1585,7 @@ class Request(BaseHTTPRequestHandler):
             self.principal = connections.principal(self.remote_session)
             self.grants = None if self.principal == USERNAME else self.server.grants(self.principal)
             if self.principal == USERNAME or self.grants is not None:
-                return True
+                return self.console_guard(path, write)
             reason = "remote_disconnected"
         if reason == "remote_blocked":
             self.refuse_blocked(page)
@@ -1554,6 +1595,35 @@ class Request(BaseHTTPRequestHandler):
         else:
             self.reply(401, {"code": reason, "error": LOGIN_NOTICES["expiree"]})
         return False
+
+    def console_state(self):
+        if getattr(self.server, "remote_dashboard", False):
+            return self.server.remote_connections.console_status(self.remote_session)
+        with CONSOLE_LOCK:
+            return {"locked": bool(LOCAL_CONSOLE.get("console_pin")), "connected_at": LOCAL_CONSOLE["connected_at"]}
+
+    def console_guard(self, path, write):
+        if not self.console_state()["locked"]:
+            return True
+        permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
+                     "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file")):
+            self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
+            return False
+        return True
+
+    def console_command(self, path, data):
+        code = data.get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6,12}", code):
+            self.reply(400, {"error":"Saisis un code de 6 à 12 chiffres."})
+            return
+        unlock = path.endswith("/unlock")
+        if getattr(self.server,"remote_dashboard",False):
+            ok = self.server.remote_connections.console_change(self.remote_session, code, unlock)
+        else:
+            with CONSOLE_LOCK:
+                ok = change_console_lock(LOCAL_CONSOLE, code, unlock)
+        self.reply(200 if ok else 403, self.console_state() if ok else {"error":"Code incorrect ou nouvelle tentative trop rapide."})
 
     def login_page(self, status=200, notice="", error="", blocked=False):
         description = BLOCKED_MESSAGE if blocked else "Accède au tableau de régie pour piloter tes écrans."
@@ -1620,6 +1690,18 @@ class Request(BaseHTTPRequestHandler):
             return
         if not self.dashboard(path):
             return
+        if path == "/api/console":
+            self.reply(200, {**self.console_state(), "username":getattr(self,"principal",USERNAME), "remote":remote})
+            return
+        if path == "/monitoring":
+            self.reply(200, MONITOR_PAGE.replace("__CONNECTED_USER__",escape(self.connected_user_label())).encode("utf-8"))
+            return
+        if path == "/api/monitoring":
+            with LOCK:
+                rows = self.monitor_rows()
+            stats = self.server.interface_traffic.read().get("diagnostic") or {}
+            self.reply(200, {"rows":rows,"regie":{k:stats.get(k) for k in ("cpu_pct","ram_used","ram_total","disk_used","disk_total")},"version":SOFTWARE_VERSION,"username":getattr(self,"principal",USERNAME)})
+            return
         if path == "/medias-personnels":
             style = _dashboard_markup.split("<style>",1)[1].split("</style>",1)[0]
             self.reply(200,PERSONAL_MEDIA_PAGE.replace("__SHARED_STYLE__",style).replace("__CONNECTED_USER__",escape(self.connected_user_label())).encode("utf-8"))
@@ -1629,7 +1711,7 @@ class Request(BaseHTTPRequestHandler):
             return
         if remote and getattr(self,"grants",None) is not None:
             if path == "/":
-                self.reply(200, OPERATOR_PAGE.replace("__CONNECTED_USER__", escape(self.connected_user_label())).encode("utf-8"))
+                self.reply(200, OPERATOR_PAGE.replace("__CONNECTED_USER__", escape(self.connected_user_label())).replace("</html>", CONSOLE_UI + "</html>").encode("utf-8"))
             elif path == "/api/operator/screens":
                 with LOCK:
                     self.reply(200,self.operator_screens())
@@ -1666,7 +1748,7 @@ class Request(BaseHTTPRequestHandler):
         elif path == "/api/media-download":
             self.send_media_archive(url.query)
         elif path == "/":
-            self.reply(200, PAGE.replace(b"</body>", (SHARED_ACTION_DIALOG + PERSONAL_MEDIA_DIALOG).encode("utf-8") + b"</body>").replace(b"onclick=\"location.href=\'/medias-personnels\'\"", b"data-personal-media").replace(b"__REMOTE_ONLY__", b"" if remote else b"hidden").replace(b"__CONNECTED_USER__", escape(getattr(self,"principal",USERNAME)).encode("utf-8")))
+            self.reply(200, PAGE.replace(b"</body>", (SHARED_ACTION_DIALOG + PERSONAL_MEDIA_DIALOG + CONSOLE_UI).encode("utf-8") + b"</body>").replace(b"onclick=\"location.href=\'/medias-personnels\'\"", b"data-personal-media").replace(b"__REMOTE_ONLY__", b"" if remote else b"hidden").replace(b"__CONNECTED_USER__", escape(getattr(self,"principal",USERNAME)).encode("utf-8")))
         elif path == "/terminal":
             self.reply(200, TERMINAL_PAGE)
         elif path == "/setup":
@@ -1821,6 +1903,14 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path in ("/api/console/lock", "/api/console/unlock"):
+                self.console_command(path,value)
+                return
+            if path in ("/api/monitoring/identify", "/api/monitoring/preview"):
+                with LOCK:
+                    status,result=self.monitor_action(path,value)
+                self.reply(status,result)
+                return
             if path == "/api/personal-media":
                 try:
                     with LOCK:
@@ -2070,6 +2160,45 @@ class Request(BaseHTTPRequestHandler):
         temp.write_text(json.dumps(state,ensure_ascii=False),encoding="utf-8")
         temp.replace(path)
         return 200,state
+
+    def monitor_rows(self):
+        rows=[]
+        grants=getattr(self,"grants",None)
+        assignments=self.operator_layout().get("assignments",{}) if grants is not None else {}
+        for key,row in SCREENS.items():
+            if not row.get("token"):
+                continue
+            report=row.get("report",{})
+            online=time.time()-report.get("seen",0)<ONLINE_AGE
+            outputs=physical_outputs(row)
+            identify=grants is None or all(self.allowed(key,i,"view") and self.allowed(key,i,"identify") for i in outputs)
+            for index in outputs:
+                if grants is not None and not self.allowed(key,index,"view"):
+                    continue
+                settings=row.get("options",{}) if index=="0" else row.get("extra_outputs",{}).get(index,{})
+                out=next((o for o in report.get("outputs",[]) if o["id"]==index),{})
+                playing=out.get("playing",report.get("state")=="Lecture" if index=="0" else False)
+                status="Hors ligne" if not online or index!="0" and not out else "Lecture" if playing else "Démarrage" if index=="0" and settings.get("enabled") and report.get("state")=="Démarrage" else "En attente" if settings.get("enabled") else "Arrêté"
+                error=(report.get("error") if index=="0" else out.get("media_error")) or ""
+                diag=report.get("diagnostic") or {}
+                rows.append(dict(id=key,output=index,name=row["name"],output_name=row.get("output_names",{}).get(index,""),group=assignments.get(key+":"+index,physical_group(row,index) or ""),status=status,error=error,online=online,preview=grants is None or self.allowed(key,index,"preview"),identify=identify,identified=row.get("identify") is True,ip=report.get("ip"),version=report.get("client_release"),latency=report.get("latency_ms"),width=out.get("width"),height=out.get("height"),metrics={k:diag.get(k) for k in ("cpu_pct","ram_used","ram_total","disk_used","disk_total")}))
+        return rows
+
+    def monitor_action(self,path,data):
+        key,index=data.get("id"),data.get("output","0")
+        if not isinstance(key,str) or not isinstance(index,str):
+            return 400,{"error":"Écran invalide."}
+        row=SCREENS.get(key)
+        if not row or not row.get("token") or index not in physical_outputs(row):
+            return 404,{"error":"Écran indisponible."}
+        grants=getattr(self,"grants",None)
+        if path.endswith("/preview"):
+            if grants is not None and not (self.allowed(key,index,"view") and self.allowed(key,index,"preview")):
+                return 403,{"error":"Aperçu non autorisé."}
+            return request_preview({"screen":key,"output":index,"automatic":True},time.time())
+        if grants is not None and not all(self.allowed(key,i,"view") and self.allowed(key,i,"identify") for i in physical_outputs(row)):
+            return 403,{"error":"Identification non autorisée."}
+        return self.apply("/api/identify",{"id":key,"enabled":data.get("enabled")})
 
     def operator_screens(self):
         rows=[]
