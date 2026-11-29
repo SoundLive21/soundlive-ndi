@@ -32,7 +32,7 @@ def main():
         raise ValueError("Ce lecteur possède déjà une association. Elle est conservée.")
     print("SoundLive NDI — Raccorder le lecteur")
     print("Dans la régie, ajoute un écran du type correspondant.")
-    server = server_address(input("Adresse HTTP de la régie (avec le port) : ").strip())
+    server = server_address(input("Adresse de la régie HTTP ou HTTPS (avec le port) : ").strip())
     code = input("Code d’association : ").strip()
     fingerprint = input("Empreinte des clés (64 caractères, affichée par la régie) : ").strip()
     if not code or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
