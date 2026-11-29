@@ -18,7 +18,7 @@ read -rp "Nom du PC émetteur annoncé par NDI : " host
 read -rsp "Jeton individuel de la régie : " token; echo
 umask 077
 install -d -m 700 "$dir"
-install -m 600 "$src/agent-emetteur.py" "$src/diagnostic.py" "$dir/"
+install -m 600 "$src/commun.py" "$src/agent-emetteur.py" "$src/diagnostic.py" "$dir/"
 SOUNDLIVE_SERVER="$server" SOUNDLIVE_HOST="$host" SOUNDLIVE_TOKEN="$token" python3 - "$dir/config.json" <<'PY'
 import json, os, sys, re
 from pathlib import Path
