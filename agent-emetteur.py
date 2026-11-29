@@ -18,14 +18,16 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 from diagnostic import Diagnostic
 from commun import RegieTransport
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-def run(config, status_path=None):
+def run(config, status_path=None, cache_path=None):
+    opener = None
+    previous_transport = None
     previous_state = None
     def status(state, detail="", last_success=None):
         nonlocal previous_state
@@ -38,7 +40,7 @@ def run(config, status_path=None):
             return
         try:
             tmp = status_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"state":state,"detail":detail,"last_success":last_success,"version":VERSION,"updated":time.time()}), encoding="utf-8")
+            tmp.write_text(json.dumps({"state":state,"detail":detail,"last_success":last_success,"version":VERSION,"updated":time.time(),"transport":opener.active_kind if opener else None,"address":opener.active_address if opener else None}), encoding="utf-8")
             tmp.replace(status_path)
         except OSError:
             pass
@@ -54,13 +56,14 @@ def run(config, status_path=None):
     host = config.get("host") or socket.gethostname()
     if not isinstance(host,str) or not 1 <= len(host) <= 128 or not host.isprintable():
         raise ValueError("Nom d'émetteur invalide.")
-    opener = RegieTransport(server, host, token, "agent")
+    opener = RegieTransport(server, host, token, "agent", cache_path=cache_path)
     diag = Diagnostic()
     latency = None
     while True:
         started = time.monotonic()
         try:
-            data = diag.sample(server)
+            profile = opener.discover()
+            data = diag.sample(profile.get("private") or server)
             data = {k:data.get(k) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free","interfaces","os","architecture")}
             payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
@@ -70,6 +73,10 @@ def run(config, status_path=None):
                 response.read(1024)
             latency = round((time.monotonic()-before)*1000,1)
             last_success = time.time()
+            current_transport = (opener.active_kind, opener.active_address)
+            if current_transport != previous_transport:
+                LOGGER.info("Transport HTTPS : %s — %s", "ACME/public" if opener.active_kind == "public" else "privé SoundLive", opener.active_address)
+                previous_transport = current_transport
             status("online", last_success=last_success)
         except Exception as exc:
             print("Diagnostic non transmis : "+str(exc),file=sys.stderr,flush=True)
@@ -103,7 +110,8 @@ def main():
         sys.stderr = LogStream()
         logger.info("Agent démarré")
     try:
-        run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.status)
+        run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.status,
+            (args.status.parent if args.status else args.config.parent) / "transport.json")
     except Exception:
         if args.log:
             logger.exception("Arrêt de l’agent")
