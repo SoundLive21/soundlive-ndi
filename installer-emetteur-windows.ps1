@@ -66,7 +66,7 @@ if (-not $python) {
         if (-not $python) { throw "Python reste inutilisable. Journal : $log" }
     } finally { Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue }
 }
-Copy-Item (Join-Path $PSScriptRoot 'agent-emetteur.py'),(Join-Path $PSScriptRoot 'diagnostic.py'),(Join-Path $PSScriptRoot 'logo_soundlive.py'),(Join-Path $PSScriptRoot 'logo-soundlive.txt') -Destination $dir -Force
+Copy-Item (Join-Path $PSScriptRoot 'commun.py'),(Join-Path $PSScriptRoot 'agent-emetteur.py'),(Join-Path $PSScriptRoot 'diagnostic.py'),(Join-Path $PSScriptRoot 'logo_soundlive.py'),(Join-Path $PSScriptRoot 'logo-soundlive.txt') -Destination $dir -Force
 & $python (Join-Path $dir 'logo_soundlive.py')
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de creer les icones SoundLive.' }
 @{server=$server;host=$hostname;token=$token} | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 (Join-Path $dir 'config.json')
