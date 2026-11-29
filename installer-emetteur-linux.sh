@@ -13,7 +13,7 @@ fi
 command -v python3 >/dev/null
 command -v ip >/dev/null || { echo "Installe iproute2."; exit 1; }
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-read -rp "Adresse HTTP de la régie (ex. http://192.168.56.1:8765) : " server
+read -rp "Adresse de la régie (ex. https://192.168.56.1:8766 ou http://192.168.56.1:8765) : " server
 read -rp "Nom du PC émetteur annoncé par NDI : " host
 read -rsp "Jeton individuel de la régie : " token; echo
 umask 077
