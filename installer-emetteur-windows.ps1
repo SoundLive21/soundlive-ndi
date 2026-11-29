@@ -5,11 +5,39 @@ $dir = Join-Path $env:ProgramData $name
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Lance PowerShell en administrateur.' }
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'SoundLive-NDI Agent emetteur.lnk'
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'SoundLive-NDI Agent emetteur.lnk'
+function Stop-InstalledAgent {
+    # Stop only this installation's tray, launcher and Python agent.
+    $paths = @('agent-tray.ps1','agent-emetteur.py','lancer-agent.vbs') | ForEach-Object {
+        [regex]::Escape((Join-Path $dir $_))
+    }
+    $pattern = '(?i)(?:^|[\s"])(' + ($paths -join '|') + ')(?=["\s]|$)'
+    $processNames = @('powershell.exe','pwsh.exe','python.exe','pythonw.exe','wscript.exe','cscript.exe')
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        $running = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ProcessId -ne $PID -and $_.Name -in $processNames -and $_.CommandLine -match $pattern
+        })
+        if (-not $running.Count) { return }
+        foreach ($process in ($running | Sort-Object @{Expression={if ($_.Name -in @('powershell.exe','pwsh.exe','wscript.exe','cscript.exe')) {0} else {1}}})) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $remaining = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ProcessId -ne $PID -and $_.Name -in $processNames -and $_.CommandLine -match $pattern
+    })
+    if ($remaining.Count) { throw 'Impossible d arreter les processus de cet agent. Ferme son icone puis reessaie.' }
+}
 if ($Desinstaller) {
     foreach ($link in @($shortcut,$desktopShortcut)) { Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue }
     Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-    if (Test-Path $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    Stop-InstalledAgent
+    if (Test-Path -LiteralPath $dir) {
+        if ((Get-Location).Provider.Name -eq 'FileSystem' -and ((Get-Location).Path -eq $dir -or (Get-Location).Path.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase))) {
+            Set-Location $env:TEMP
+        }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
     return
 }
 do {
@@ -28,6 +56,7 @@ $token = [Net.NetworkCredential]::new('', $secure).Password
 if ($token -cnotmatch '^[0-9a-f]{64}$') { throw 'Jeton invalide.' }
 Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+Stop-InstalledAgent
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de proteger le dossier.' }
@@ -94,7 +123,8 @@ $configFile = Join-Path $InstallDir 'config.json'
 $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
 $script:child = $null
 $icons = @{}
-$brand = New-Object Drawing.Bitmap (Join-Path $InstallDir 'soundlive.png')
+$brandFile = New-Object Drawing.Bitmap (Join-Path $InstallDir 'soundlive.png')
+try { $brand = New-Object Drawing.Bitmap ($brandFile) } finally { $brandFile.Dispose() }
 function Make-Icon([Drawing.Color]$color) {
     $bitmap = New-Object Drawing.Bitmap 32,32
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
