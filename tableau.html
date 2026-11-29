@@ -867,7 +867,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <p class="small error reader-error" role="status" hidden></p>
     <button class="os-upgrade" type="button" hidden>Mettre à jour le système</button>
     <button class="client-upgrade full-action" type="button" hidden>Mettre à jour le lecteur</button>
-    <details class="screen-controls" open>
+    <details class="screen-controls">
       <summary><span class="summary-statuses" hidden></span><span>Commandes et réglages</span></summary>
       <section class="pending"></section>
       <form class="config">
@@ -3051,12 +3051,7 @@ function cardFor(id) {
   card.preview = createPreview(select(el, ".screen-preview"), "Capture de l’écran", id, true);
   card.extraPreviews = new Map();
   const controls = select(el, "details");
-  try { controls.open = true; }
-  catch { /* Storage can be unavailable in private mode. */ }
-  controls.addEventListener("toggle", () => {
-    try { localStorage.setItem("soundlive-controls-" + id, controls.open ? "open" : "closed"); }
-    catch { /* The open state remains usable without storage. */ }
-  });
+  controls.open = false;
   list.addEventListener("change", () => {
     if (!list.value) return;
     card.dirty = true;
@@ -3350,7 +3345,7 @@ function renderExtraOutputs(card, row) {
       select(el,".rename-reader").onclick=()=>openRenameReader(card.data);
       select(el,".identify").onclick=action(()=>changeIdentification(!card.data.identify,row.id));
       entry={el,title,badge,preview,controls,body,readerId:row.id,outputId:item.output};
-      try { controls.open=localStorage.getItem("soundlive-controls-"+item.id)==="open"; } catch {}
+      controls.open=false;
       controls.addEventListener("toggle",()=>{try{localStorage.setItem("soundlive-controls-"+item.id,controls.open?"open":"closed");}catch{}});
       secondaryCards.set(item.id,entry);
     }
@@ -3652,7 +3647,6 @@ function render(row) {
   ui.reboot.parentElement.hidden = !row.paired;
   ui.reboot.hidden = ui.poweroff.hidden = !row.paired;
   if (!row.paired) {
-    if (row.pairing && !card.pairingRevision) select(el, "details").open = true;
     renderPairing(card);
     return;
   }
