@@ -384,7 +384,7 @@ class RemoteDashboard(ThreadingHTTPServer):
     def finish_request(self, request, client_address):
         request.settimeout(8)
         try:
-            secured = self.certificates.current().wrap_socket(request, server_side=True)
+            secured = self.certificates.listener_context().wrap_socket(request, server_side=True)
         except OSError:
             return
         with secured:
