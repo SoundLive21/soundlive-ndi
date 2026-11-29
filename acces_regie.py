@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import monotonic, time
 
-from commun import APP_NAME
+from commun import APP_NAME, replace_preserving_permissions
 from certificats_acme import ReloadableCertificate
 
 
@@ -113,7 +113,7 @@ def save_access(folder, settings):
     with NamedTemporaryFile(dir=folder, delete=False) as temporary:
         temporary.write(json.dumps(settings).encode())
     try:
-        Path(temporary.name).replace(folder / "acces.json")
+        replace_preserving_permissions(Path(temporary.name), folder / "acces.json")
     finally:
         Path(temporary.name).unlink(missing_ok=True)
 
@@ -246,7 +246,7 @@ class RemoteConnections:
             with NamedTemporaryFile(dir=self.blocked_file.parent, delete=False) as temporary:
                 temporary.write(json.dumps(sorted(updated)).encode("ascii"))
             try:
-                Path(temporary.name).replace(self.blocked_file)
+                replace_preserving_permissions(Path(temporary.name), self.blocked_file)
             finally:
                 Path(temporary.name).unlink(missing_ok=True)
             self.blocked = updated
@@ -371,7 +371,7 @@ class RemoteDashboard(ThreadingHTTPServer):
             with NamedTemporaryFile(dir=self.accounts_path.parent, delete=False) as tmp:
                 tmp.write(json.dumps(db).encode("utf-8"))
             try:
-                Path(tmp.name).replace(self.accounts_path)
+                replace_preserving_permissions(Path(tmp.name), self.accounts_path)
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
             if kind == "users" and getattr(self,"remote_connections",None):
