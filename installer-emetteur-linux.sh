@@ -45,6 +45,6 @@ PrivateTmp=true
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable "$name.service"
-systemctl restart "$name.service"
-systemctl is-active "$name.service"
+systemctl disable --now "$name.service"
+echo "Agent installé, arrêté. Démarrer : sudo systemctl start $name.service"
+echo "Arrêter : sudo systemctl stop $name.service"
