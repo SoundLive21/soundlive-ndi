@@ -779,6 +779,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   <div class="dialog-body">
     <h2 id="regie-diagnostics-title">Informations de la régie</h2>
     <p><label><input type="checkbox" id="https-required"> Exiger HTTPS pour les lecteurs et agents</label> <span id="https-policy-status"></span></p>
+    <p><label><input type="checkbox" id="waiting-qr-enabled" disabled> Afficher le QR code sur les écrans d’attente</label> <span class="small" id="waiting-qr-status" aria-live="polite"></span></p>
     <dl class="facts"></dl>
     <label>Adresse pour le bureau distant<select class="desktop-target"></select></label>
     <div class="actions remote-actions">
@@ -1699,6 +1700,23 @@ httpsRequired.onchange=async()=>{
   try{await call("/api/transport-policy",{required});}catch(e){alert(e.message||e);}
   await loadHttpsPolicy();
 };
+const waitingQrEnabled = document.querySelector("#waiting-qr-enabled");
+const waitingQrStatus = document.querySelector("#waiting-qr-status");
+async function loadWaitingQr(){
+  waitingQrEnabled.disabled=true;
+  try{
+    const result=await call("/api/waiting-qr");
+    waitingQrEnabled.checked=result.enabled;
+    waitingQrEnabled.disabled=false;
+    waitingQrStatus.textContent=result.available ? (result.enabled?"Activé":"Masqué") : "Accès web distant désactivé : aucun QR code affiché.";
+  }catch(e){waitingQrStatus.textContent=String(e.message||e);}
+}
+waitingQrEnabled.onchange=async()=>{
+  waitingQrEnabled.disabled=true;
+  try{await call("/api/waiting-qr",{enabled:waitingQrEnabled.checked});}
+  catch(e){alert(e.message||e);}
+  await loadWaitingQr();
+};
 const regieFacts = select(regieDiagnostics, ".facts");
 const trafficFormat = new Intl.NumberFormat("fr-FR", {maximumFractionDigits:2});
 function rateText(rate) {
@@ -2067,6 +2085,7 @@ document.querySelector("#regie-system-open").onclick = action(async () => {
   refresh();
   regieDiagnostics.showModal();
   loadHttpsPolicy();
+  loadWaitingQr();
 });
 function renderDiagnostics(card) {
   const row = card.data;
