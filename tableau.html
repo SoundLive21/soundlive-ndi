@@ -749,6 +749,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <h2 id="diagnostics-title">Informations du récepteur</h2>
     </div>
     <p id="diagnostics-state"></p>
+    <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
     <dl class="facts"></dl>
     <h3 class="network-title">Interfaces réseau</h3>
     <label id="receiver-interface-label" hidden>Interface pour le débit affiché sur la fiche
@@ -2087,10 +2088,38 @@ document.querySelector("#regie-system-open").onclick = action(async () => {
   loadHttpsPolicy();
   loadWaitingQr();
 });
+function renderReaderQr(row) {
+  const box = document.querySelector("#reader-waiting-qr .qr-settings");
+  const outputs = row.physical_outputs || ["0"];
+  const signature = JSON.stringify([row.id,row.waiting_qr_reader,row.waiting_qr_outputs,row.output_names,outputs]);
+  if (box.dataset.signature === signature) return;
+  box.dataset.signature = signature;
+  box.replaceChildren();
+  const field = (title, output, value) => {
+    const label=document.createElement("label");
+    label.textContent=title;
+    const select=document.createElement("select");
+    select.replaceChildren(new Option(output===null?"Hériter de la régie":"Hériter du lecteur","inherit"),new Option("Afficher","yes"),new Option("Masquer","no"));
+    select.value=value===true?"yes":value===false?"no":"inherit";
+    select.onchange=async()=>{
+      select.disabled=true;
+      try{
+        await call("/api/reader-waiting-qr",{id:row.id,output,enabled:select.value==="inherit"?null:select.value==="yes"});
+        await refresh(true);
+      }catch(e){box.dataset.signature="";noticeError(e);renderReaderQr(row);}
+      finally{select.disabled=false;}
+    };
+    label.append(select);
+    box.append(label);
+  };
+  field("Lecteur entier",null,row.waiting_qr_reader);
+  for(const output of outputs) field(outputLabel(Number(output)+1,row.output_names?.[output]),output,row.waiting_qr_outputs?.[output]);
+}
 function renderDiagnostics(card) {
   const row = card.data;
   const report = row.report;
   const data = report.diagnostic || {};
+  renderReaderQr(row);
   setupRemoteControls(diagnostics, {id:row.id, address:report.ip,
     support:row.support,desktop_ports:row.desktop_ports,
     online:row.online && row.paired});
