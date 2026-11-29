@@ -307,7 +307,9 @@ class RegieTransport:
         original = urlsplit(request.full_url)
         suffix = original.path + (("?" + original.query) if original.query else "")
         last = None
-        order = ("private", "public") if time.monotonic() < self.public_retry_at else ("public", "private")
+        # LAN management must not wait for DNS or Internet. Prefer the
+        # authenticated private endpoint whenever one is available.
+        order = ("private", "public")
         for kind in order:
             address = profile.get(kind)
             if not address:
