@@ -79,13 +79,29 @@ class NoRedirect(HTTPRedirectHandler):
 
 def fetch_keys(server, fingerprint, destination):
     url = urlsplit(server)
-    if (url.scheme != "http" or not url.hostname or url.port == 0 or url.username is not None
+    if (url.scheme not in ("http", "https") or not url.hostname or url.port == 0 or url.username is not None
             or url.path not in ("", "/") or url.query or url.fragment):
         raise ValueError("Indique l’adresse HTTP de la régie des lecteurs.")
     if not isinstance(fingerprint, str) or not SAFE_ID.fullmatch(fingerprint):
         raise ValueError("Utilise l’empreinte du kit fournie dans la commande d’association.")
-    with build_opener(NoRedirect).open(server.rstrip("/") + KEYS_PATH, timeout=10) as response:
-        contents = response.read(LIMIT + 1)
+    # Public installation keys are authenticated by the independently supplied SHA-256 fingerprint.
+    from urllib.request import ProxyHandler
+    from ipaddress import ip_address
+    addresses = [server.rstrip("/")]
+    if url.scheme == "https":
+        try:
+            ip_address(url.hostname)
+            addresses.append(f"http://{url.hostname}:8765")
+        except ValueError:
+            pass
+    for index, address in enumerate(addresses):
+        try:
+            with build_opener(ProxyHandler({}), NoRedirect).open(address + KEYS_PATH, timeout=10) as response:
+                contents = response.read(LIMIT + 1)
+            break
+        except OSError:
+            if index == len(addresses) - 1:
+                raise
     if len(contents) > LIMIT or not compare_digest(fingerprint, sha256(contents).hexdigest()):
         raise ValueError("Les clés de la régie ont changé. Génère une nouvelle commande d’association.")
     keys = json.loads(contents)
