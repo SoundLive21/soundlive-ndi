@@ -41,10 +41,10 @@ if ($Desinstaller) {
     return
 }
 do {
-    $server = (Read-Host 'Adresse HTTP de la regie (ex. http://192.168.56.1:8765)').Trim()
+    $server = (Read-Host 'Adresse de la regie (ex. https://192.168.56.1:8766 ou http://192.168.56.1:8765)').Trim()
     $uri = $null
-    $validServer = [Uri]::TryCreate($server,[UriKind]::Absolute,[ref]$uri) -and $uri.Scheme -eq 'http' -and $uri.Host -and -not $uri.UserInfo -and $uri.AbsolutePath -eq '/' -and -not $uri.Query -and -not $uri.Fragment
-    if (-not $validServer) { Write-Host 'Adresse HTTP invalide. Saisis une adresse complete avec le port de la regie.' -ForegroundColor Yellow }
+    $validServer = [Uri]::TryCreate($server,[UriKind]::Absolute,[ref]$uri) -and $uri.Scheme -in @('http','https') -and $uri.Host -and -not $uri.UserInfo -and $uri.AbsolutePath -eq '/' -and -not $uri.Query -and -not $uri.Fragment
+    if (-not $validServer) { Write-Host 'Adresse de regie invalide. Saisis une adresse complete avec le port de la regie.' -ForegroundColor Yellow }
 } until ($validServer)
 $server = $server.TrimEnd('/')
 do {
@@ -191,6 +191,7 @@ function Update-Status {
             elseif ($data.state -eq 'offline') { $state = 'offline'; $label = 'Regie inaccessible' }
             if ($data.last_success) { $last.Text = 'Derniere communication : ' + [DateTimeOffset]::FromUnixTimeSeconds([long]$data.last_success).ToLocalTime().ToString('dd/MM/yyyy HH:mm:ss') }
             if ($data.version) { $version.Text = 'Version : ' + $data.version }
+            if ($data.address) { $address.Text = 'Regie : ' + $data.address + ' (' + $(if ($data.transport -eq 'private') { 'HTTPS prive SoundLive' } else { 'HTTPS ACME/public' }) + ')' }
         } catch {}
     } elseif ($script:child) { $state = 'offline'; $label = 'Agent interrompu' }
     $notify.Icon = $icons[$state]
