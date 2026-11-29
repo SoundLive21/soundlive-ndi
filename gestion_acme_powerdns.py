@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from tempfile import NamedTemporaryFile
+from commun import replace_preserving_permissions
 
 from acme_powerdns import (AcmeClient, AcmeFailure, PowerDNS, check_identifier,
                            create_account_key, create_certificate_key,
@@ -42,7 +43,7 @@ def _atomic(path, data):
         temporary = Path(stream.name)
     try:
         temporary.chmod(0o600)
-        temporary.replace(path)
+        replace_preserving_permissions(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -245,8 +246,8 @@ def renew_once(folder, progress=None, force=False):
             check_certificate(config["domain"], temporary_chain, temporary_key)
             # Le chargeur TLS garde l'ancien certificat en cas de rotation
             # incomplète et valide la nouvelle paire avant son activation.
-            temporary_chain.replace(folder / CERT)
-            temporary_key.replace(folder / KEY)
+            replace_preserving_permissions(temporary_chain, folder / CERT)
+            replace_preserving_permissions(temporary_key, folder / KEY)
             configure_certificate(folder, config["domain"], folder / CERT, folder / KEY)
             notify("Certificat Let's Encrypt obtenu et installé.")
             update_status(folder, "current", "Certificat ACME valide. Renouvellement automatique actif.")
