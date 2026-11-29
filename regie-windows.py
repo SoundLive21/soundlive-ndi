@@ -417,6 +417,7 @@ class Launcher:
         self.results = Queue()
         self.interfaces = []
         self.remote = tk.BooleanVar(value=(tableau.REMOTE_ACCESS / "acces.json").is_file() and not (tableau.REMOTE_ACCESS / "web-disabled").exists())
+        self.waiting_qr = tk.BooleanVar(value=not (tableau.REMOTE_ACCESS / "waiting-qr-disabled").exists())
         self.visible = tk.BooleanVar()
         self.password = tk.StringVar()
         self.interface = tk.StringVar()
@@ -502,6 +503,7 @@ class Launcher:
             button.pack(side="left", padx=(0, 8))
         self.release_button.pack(side="left", padx=(0, 8))
         ttk.Button(actions, text="Consulter les journaux", command=self.open_regie_log).pack(side="left")
+        ttk.Checkbutton(setup, text="Afficher le QR code sur les écrans d’attente", variable=self.waiting_qr, command=self.change_waiting_qr).grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
         address = ttk.Frame(setup)
         address.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         ttk.Label(address, textvariable=self.remote_address).pack(side="left")
@@ -715,6 +717,18 @@ class Launcher:
         close.pack(side="right")
         selector.bind("<<ComboboxSelected>>", lambda _event: refresh())
         refresh()
+
+    def change_waiting_qr(self):
+        marker = self.tableau.REMOTE_ACCESS / "waiting-qr-disabled"
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            if self.waiting_qr.get():
+                marker.unlink(missing_ok=True)
+            else:
+                marker.touch()
+        except OSError as error:
+            self.waiting_qr.set(not marker.exists())
+            messagebox.showerror("QR code", str(error), parent=self.window)
 
     def reveal_password(self):
         self.entry.configure(show="" if self.visible.get() else "•")
@@ -1088,6 +1102,7 @@ class Launcher:
         threading.Thread(target=close_servers, daemon=True).start()
 
     def tick(self):
+        self.waiting_qr.set(not (self.tableau.REMOTE_ACCESS / "waiting-qr-disabled").exists())
         try:
             result = self.results.get_nowait()
         except Empty:
