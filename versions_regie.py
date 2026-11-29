@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-from commun import APP_NAME, release_number
+from commun import APP_NAME, release_number, update_staging_directory, replace_preserving_permissions
 from mise_a_jour import ssh_keygen
 
 NAMESPACE = "soundlive-release"
@@ -343,7 +343,7 @@ def install(root, release, public=None):
     signature = download(url + ".sig", 16 * 1024)
     verify_release(DEFAULT_PUBLICATION_KEY, archive, signature, archive_name)
     files = archive_files(archive, version, archive_name, signature_verified=True)
-    with TemporaryDirectory(dir=root, prefix=".soundlive-publication-") as folder:
+    with update_staging_directory(root, prefix=".soundlive-publication-") as folder:
         stage = Path(folder)
         backup = stage / "backup"
         backup.mkdir()
@@ -360,14 +360,16 @@ def install(root, release, public=None):
         applied = []
         try:
             for filename in files:
-                os.replace(stage / filename, root / filename)
+                replace_preserving_permissions(stage / filename, root / filename)
                 applied.append(filename)
+                if (root / filename).read_bytes() != files[filename]:
+                    raise OSError(f"Vérification du fichier installé échouée : {filename}")
         except OSError:
             for filename in reversed(applied):
                 previous = backup / filename
                 if previous.exists():
                     previous.chmod((root / filename).stat().st_mode & 0o777)
-                    os.replace(previous, root / filename)
+                    replace_preserving_permissions(previous, root / filename)
                 else:
                     (root / filename).unlink()
             raise
