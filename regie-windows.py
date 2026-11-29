@@ -416,7 +416,7 @@ class Launcher:
         self.closing = False
         self.results = Queue()
         self.interfaces = []
-        self.remote = tk.BooleanVar(value=(tableau.REMOTE_ACCESS / "acces.json").is_file())
+        self.remote = tk.BooleanVar(value=(tableau.REMOTE_ACCESS / "acces.json").is_file() and not (tableau.REMOTE_ACCESS / "web-disabled").exists())
         self.visible = tk.BooleanVar()
         self.password = tk.StringVar()
         self.interface = tk.StringVar()
@@ -1058,6 +1058,11 @@ class Launcher:
                 except Exception:
                     regie.server.server_close()
                     raise
+                if enabled:
+                    (self.tableau.REMOTE_ACCESS / "web-disabled").unlink(missing_ok=True)
+                else:
+                    self.tableau.REMOTE_ACCESS.mkdir(parents=True, exist_ok=True)
+                    (self.tableau.REMOTE_ACCESS / "web-disabled").touch()
                 regie.start(enabled)
                 self.results.put(("started", regie, generated, certificate))
             except Exception as error:
