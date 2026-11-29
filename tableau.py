@@ -549,7 +549,7 @@ function tile(k,v,level="",cls=""){const n=el("div","metric "+cls);n.dataset.lev
 const level=(v,low=65,high=85)=>!Number.isFinite(v)?"":v>=high?"bad":v>=low?"warn":"good";
 const rate=v=>Number.isFinite(v)?v.toLocaleString("fr-FR",{maximumFractionDigits:2})+" Mbit/s":"—";
 function drawMetrics(node,m,latency,online=true){const network=tile("Réseau",!online?"Hors ligne":Number.isFinite(latency)?Math.round(latency)+" ms":"—",online?level(latency,30,100):"bad","connection");const resources=metrics(m).map(([k,v])=>tile(k,online&&Number.isFinite(v)?Math.round(v)+" %":"—",online?level(v):"",k==="Disque"?"disk":k.toLowerCase()));if(Number.isFinite(m.disk_free))resources[2].append(el("span","disk-free",(m.disk_free/2**30).toLocaleString("fr-FR",{maximumFractionDigits:1})+" Gio libres"));const regie=node.id==="monitor-regie-metrics";const links=m.interfaces||[];let chosen="";try{chosen=localStorage.getItem("soundlive-traffic-interface")||""}catch{}const link=regie?(links.find(x=>x.id===chosen)||(links.length===1?links[0]:null)):m;const traffic=regie?q("monitor-regie-traffic"):el("div","traffic-readings");const rx=tile("Réception",rate(online?link?.rx_mbps:null),"rx","rate-rx"),tx=tile("Émission",rate(online?link?.tx_mbps:null),"tx","rate-tx");traffic.replaceChildren(...(regie?[tx,rx]:[rx,tx]));if(regie){const select=q("monitor-regie-interface");const label=link?[link.name,...(link.addresses||[])].filter(Boolean).join(" · "):links.length?"Aucune interface sélectionnée":"Mesure indisponible";select.replaceChildren(new Option(label,link?.id||""));node.replaceChildren(...resources,network)}else{const caption=el("p","small traffic-interface-label",!online?"Hors ligne":[m.interface_name,m.interface_kind==="wifi"?"Wi-Fi":m.interface_kind==="ethernet"?"Ethernet":"",m.interface_ssid,Number.isFinite(m.rx_mbps)||Number.isFinite(m.tx_mbps)?"Trafic total":"Mesure indisponible"].filter(Boolean).join(" · "));node.replaceChildren(network,...resources,traffic,caption)}}
-function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");box.append(status);if(!a)return;box.append(g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:""].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online)}
+function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");box.append(status);if(!a)return;box.append(g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol,a.transport?.certificate,a.transport?.address].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online)}
 q("source-agent").onclick=async()=>{const host=prompt("Nom du PC émetteur (exactement comme annoncé par NDI)");if(!host?.trim())return;if(!confirm("Créer ou remplacer le jeton de cet agent ?"))return;try{const r=await api("/api/emetteur/config",{host:host.trim()});prompt("Copie ce jeton dans l’installateur de l’agent :",r.token);await refresh()}catch(e){error(e.message)}};
 function filter(){let count=0;const term=q("source-search").value.toLocaleLowerCase("fr-FR"),state=q("source-filter").value;for(const c of cards.values()){c.a.hidden=!c.name.toLocaleLowerCase("fr-FR").includes(term)||(state!=="all"&&String(c.online)!==state);if(!c.a.hidden)count++}for(const g of groups.values()){const nodes=[...g.body.children],visible=nodes.filter(n=>!n.hidden);g.a.hidden=!visible.length&&!(g.registered&&!term&&state==="all");g.title.textContent=g.host+" · "+nodes.filter(n=>cards.get(n.dataset.source)?.online).length+"/"+nodes.length+" sources détectées";nodes.forEach((n,i)=>{const c=cards.get(n.dataset.source);if(c)c.caption.textContent=g.host+" · "+(i+1)+"/"+nodes.length})}q("source-count").textContent=count+" source(s) affichée(s)"}q("source-search").oninput=filter;q("source-filter").onchange=filter;window.addEventListener("resize",filter);
 function reorder(parent,items,attr){const rank=n=>{const i=items.indexOf(n);return i<0?1e9:i};const sorted=[...parent.children].sort((a,b)=>rank(a.dataset[attr])-rank(b.dataset[attr])||a.dataset[attr].localeCompare(b.dataset[attr],"fr"));sorted.forEach((n,i)=>{if(parent.children[i]!==n)parent.insertBefore(n,parent.children[i]||null)})}
@@ -1860,6 +1860,8 @@ class Request(BaseHTTPRequestHandler):
                 return
             self.reply(200, keys, content_type="application/json; charset=utf-8")
             return
+        if self.reject_legacy_http(path):
+            return
         if path == "/api/client-media":
             self.send_media(url.query, preview=False)
             return
@@ -1959,6 +1961,11 @@ class Request(BaseHTTPRequestHandler):
             self.login_page(notice=notice)
         elif remote and path == "/api/session":
             self.session_status()
+        elif path == "/api/transport-policy":
+            if getattr(self, "grants", None) is not None:
+                self.reply(403, {"error": "Administration uniquement."})
+                return
+            self.reply(200, {"required": (REMOTE_ACCESS / "https-required").exists()})
         elif path == "/api/network":
             self.reply(200, {"addresses": local_addresses(),
                              "port": getattr(self.server, "receiver_port", self.server.server_port),
@@ -2042,6 +2049,26 @@ class Request(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "Page introuvable."})
 
+    def connection_transport(self):
+        if not getattr(self.server, "remote_dashboard", False):
+            return {"protocol": "HTTP", "certificate": "—", "address": ""}
+        listener = self.server
+        certificates = listener.certificates
+        import ssl
+        private = self.connection.context is certificates.fallback
+        name = listener.server_address[0] if private else certificates.identifier
+        return {"protocol": "HTTPS", "certificate": "Privé SoundLive" if private else "ACME/public",
+                "address": f"https://{name}:{listener.server_port}"}
+
+    def reject_legacy_http(self, path):
+        if (not getattr(self.server, "remote_dashboard", False)
+                and path != "/api/transport"
+                and (path in RECEIVER_PATHS or path == "/api/client-media")
+                and (REMOTE_ACCESS / "https-required").exists()):
+            self.reply(426, {"error": "HTTPS obligatoire pour les lecteurs et agents."})
+            return True
+        return False
+
     def transport_profile(self, value):
         challenge = {key: value.get(key) for key in ("kind", "identity", "nonce")}
         kind, identity, nonce = (challenge[key] for key in ("kind", "identity", "nonce"))
@@ -2122,6 +2149,8 @@ class Request(BaseHTTPRequestHandler):
         if not 0 < length <= limit:
             self.reply(400, {"error": "Requête invalide."})
             return
+        if self.reject_legacy_http(path):
+            return
         payload = self.rfile.read(length)
         if path in RECEIVER_PATHS:
             if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
@@ -2142,7 +2171,25 @@ class Request(BaseHTTPRequestHandler):
             if path == "/api/emetteur/poll":
                 with LOCK:
                     status,result=emitter_poll(value,payload,self.headers.get("X-SoundLive-Agent",""),self.client_address[0])
+                if status == 200:
+                    with LOCK:
+                        EMITTER_REPORTS[value["host"].strip().casefold()]["transport"] = self.connection_transport()
                 self.reply(status,result)
+                return
+            if path == "/api/transport-policy":
+                if getattr(self, "grants", None) is not None or type(value.get("required")) is not bool:
+                    self.reply(403, {"error": "Administration uniquement."})
+                    return
+                REMOTE_ACCESS.mkdir(parents=True, exist_ok=True)
+                marker = REMOTE_ACCESS / "https-required"
+                if value["required"]:
+                    if getattr(self.server, "tls_listener", None) is None:
+                        self.reply(409, {"error": "Serveur HTTPS indisponible."})
+                        return
+                    marker.touch()
+                else:
+                    marker.unlink(missing_ok=True)
+                self.reply(200, {"required": marker.exists()})
                 return
             if path == "/api/emetteur/config":
                 if getattr(self,"grants",None) is not None:
@@ -3384,7 +3431,7 @@ class Request(BaseHTTPRequestHandler):
             audio_devices = [dict(id=d["id"], label=str(d.get("label", d["id"]))[:200]) for d in audio_devices[:32]
                              if isinstance(d, dict) and isinstance(d.get("id"), str) and 0 < len(d["id"]) <= 256
                              and not any(ord(c) < 32 for c in d["id"])] if isinstance(audio_devices, list) else []
-            row["report"] = dict(audio_devices=audio_devices, outputs=outputs, seen=now, ip=self.client_address[0], state=state, boot=boot,
+            row["report"] = dict(transport=self.connection_transport(), audio_devices=audio_devices, outputs=outputs, seen=now, ip=self.client_address[0], state=state, boot=boot,
                                  os_capability=os_capability,
                                  os_health=os_update_report(data.get("os_health")),
                                  identification=identification,
