@@ -1651,6 +1651,7 @@ async function prolongSession() {
 }
 function confirmLogout() {
   showAction({
+    actionKind:"logout",
     title:"Me déconnecter",
     detail:"Tu reviendras à la page de connexion de la régie.",
     label:"Me déconnecter",
@@ -1805,13 +1806,14 @@ function sortHandle(target, scope, key, keys, move, label) {
   }));
   return handle;
 }
-function showAction({title, detail, label, successTitle, perform}) {
+function showAction({title, detail, label, successTitle, perform, actionKind=""}) {
   if (confirmation.open) return;
   confirmCommand.hidden = true;
   pairCommand.value = "";
   confirmCopyStatus.textContent = "";
   pendingAction = {title, successTitle, perform};
   confirmation.dataset.state = "confirm";
+  confirmation.dataset.actionKind = actionKind;
   confirmTitle.textContent = title + " ?";
   confirmDetail.textContent = detail;
   confirmAccept.textContent = label;
@@ -1844,6 +1846,9 @@ function batchOutcome(detail, title, failures, total) {
     failed:failures > 0
   };
 }
+confirmation.addEventListener("close", () => { if (!confirmation.open) delete confirmation.dataset.actionKind; });
+confirmCancel.type = "button";
+confirmCancel.onclick = () => { if (confirmation.dataset.state !== "busy") confirmation.close("cancel"); };
 confirmation.addEventListener("cancel", event => {
   if (confirmation.dataset.state === "busy") event.preventDefault();
 });
