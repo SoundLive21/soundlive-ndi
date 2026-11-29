@@ -725,34 +725,95 @@ class Launcher:
         self.reveal_password()
 
     def open_regie_log(self):
+        import re
+        from datetime import datetime
+        existing = getattr(self, "_log_dialog", None)
+        if existing is not None and existing.winfo_exists():
+            existing.deiconify()
+            existing.lift()
+            return
         try:
             path = self.tableau.setup_regie_log()
-            dialog = tk.Toplevel(self.window)
+            dialog = self._log_dialog = tk.Toplevel(self.window)
             dialog.title("SoundLive NDI — Journaux de la régie")
             dialog.geometry("900x500")
+            dialog.minsize(620, 300)
             frame = ttk.Frame(dialog, padding=10)
             frame.pack(fill="both", expand=True)
-            text = tk.Text(frame, wrap="none")
-            scroll = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
-            text.configure(yscrollcommand=scroll.set)
-            scroll.pack(side="right", fill="y")
-            text.pack(side="left", fill="both", expand=True)
-            actions = ttk.Frame(dialog, padding=10)
+            frame.columnconfigure(0, weight=1)
+            frame.rowconfigure(0, weight=1)
+            text = tk.Text(frame, wrap="none", font="TkFixedFont", state="disabled")
+            vertical = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
+            horizontal = ttk.Scrollbar(frame, orient="horizontal", command=text.xview)
+            text.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            text.grid(row=0, column=0, sticky="nsew")
+            vertical.grid(row=0, column=1, sticky="ns")
+            horizontal.grid(row=1, column=0, sticky="ew")
+            actions = ttk.Frame(dialog, padding=(10, 0, 10, 6))
             actions.pack(fill="x")
+            live = tk.BooleanVar(master=dialog, value=True)
+            follow = tk.BooleanVar(master=dialog, value=True)
+            level = tk.StringVar(master=dialog, value="Tous")
+            status = tk.StringVar(master=dialog)
+            previous = None
+            timer = None
             def refresh():
+                nonlocal previous
                 try:
-                    content = path.read_text(encoding="utf-8", errors="replace")
+                    content = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+                    if level.get() != "Tous":
+                        selected = []
+                        include = False
+                        for line in content.splitlines(keepends=True):
+                            match = re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \[(\w+)\]", line)
+                            if match:
+                                include = match.group(1) == level.get()
+                            if include:
+                                selected.append(line)
+                        content = "".join(selected)
+                    content = content or "Aucune entrée pour le moment."
+                    if content != previous:
+                        position = text.index("@0,0")
+                        x = text.xview()[0]
+                        selection = text.tag_ranges("sel")
+                        text.configure(state="normal")
+                        text.delete("1.0", "end")
+                        text.insert("1.0", content)
+                        text.configure(state="disabled")
+                        if follow.get():
+                            text.see("end")
+                        else:
+                            text.yview(position)
+                            text.xview_moveto(x)
+                            if selection:
+                                text.tag_add("sel", *selection)
+                        previous = content
+                    status.set("Dernière lecture : " + datetime.now().strftime("%H:%M:%S"))
                 except OSError as error:
-                    content = str(error)
-                text.configure(state="normal")
-                text.delete("1.0", "end")
-                text.insert("1.0", content or "Aucune entrée pour le moment.")
-                text.configure(state="disabled")
-                text.see("end")
+                    status.set("Lecture temporairement indisponible : " + str(error))
+            def tick():
+                nonlocal timer
+                if live.get():
+                    refresh()
+                timer = dialog.after(1000, tick)
+            def close():
+                if timer is not None:
+                    dialog.after_cancel(timer)
+                self._log_dialog = None
+                dialog.destroy()
             ttk.Button(actions, text="Actualiser", command=refresh).pack(side="left")
-            ttk.Button(actions, text="Copier", command=lambda: (dialog.clipboard_clear(), dialog.clipboard_append(text.get("1.0", "end-1c")))).pack(side="left", padx=8)
-            ttk.Button(actions, text="Fermer", command=dialog.destroy).pack(side="right")
+            ttk.Button(actions, text="Copier", command=lambda: (dialog.clipboard_clear(), dialog.clipboard_append(text.get("1.0", "end-1c")))).pack(side="left", padx=6)
+            ttk.Checkbutton(actions, text="En direct", variable=live).pack(side="left", padx=4)
+            ttk.Checkbutton(actions, text="Suivre les nouvelles lignes", variable=follow).pack(side="left", padx=4)
+            ttk.Label(actions, text="Niveau :").pack(side="left", padx=(8, 2))
+            selector = ttk.Combobox(actions, textvariable=level, values=("Tous", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"), state="readonly", width=9)
+            selector.pack(side="left")
+            selector.bind("<<ComboboxSelected>>", lambda event: refresh())
+            ttk.Button(actions, text="Fermer", command=close).pack(side="right")
+            ttk.Label(dialog, textvariable=status, padding=(10, 0, 10, 8)).pack(anchor="w")
+            dialog.protocol("WM_DELETE_WINDOW", close)
             refresh()
+            timer = dialog.after(1000, tick)
         except OSError as error:
             messagebox.showerror("Journaux de la régie", str(error), parent=self.window)
 
