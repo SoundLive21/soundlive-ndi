@@ -485,16 +485,18 @@ async function refresh(){if(busy||drag||groupDrag!==null)return;busy=true;let re
 refresh();setInterval(refresh,3000);let cursor=0;setInterval(()=>{const views=[...cards.values()].flatMap(c=>[...c.views.values()]).filter(v=>v.d.open&&v.s.preview&&v.s.online&&!v.box.closest("[hidden]"));if(views.length&&!previewBusy)capture(views[cursor++%views.length])},5000);
 })();</script></html>""".replace("__SHARED_STYLE__",_dashboard_markup.split("<style>",1)[1].split("</style>",1)[0]).replace("</html>",OPERATOR_TOASTS+"</html>")
 NDI_MONITOR_PAGE = r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Monitoring des sources NDI · SoundLive NDI</title><style>__SHARED_STYLE__
-body main{width:96vw;max-width:none}.source-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}.source-toolbar input{flex:1;min-width:160px}.source-toolbar select{width:auto}#source-monitor-grid{display:grid;grid-template-columns:repeat(var(--source-columns,3),minmax(0,1fr));gap:12px;align-items:start}.source-group{grid-column:span var(--group-span,1);min-width:0;padding:10px;border:1px solid var(--group-color,var(--edge));border-radius:10px;background:#ffffff03}.source-group[hidden]{display:none!important}.source-group .monitor-group-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;cursor:grab;user-select:none}.source-group .screen-group-title{margin:0;font-size:.9rem}.source-group-grid{display:grid;grid-template-columns:repeat(var(--group-span,1),minmax(0,1fr));gap:10px;align-items:start}.source-group .group-caption{margin:0 0 10px;padding:6px 8px;border-left:3px solid var(--group-color,var(--edge));background:#ffffff08;font-size:.78rem;color:var(--sub)}.source-group.drop-target{outline:2px solid #a9d6ff}.source-group.dragging{opacity:.55}.source-monitor-card{min-width:0;padding:14px;background:var(--panel);overflow-wrap:anywhere}.source-monitor-card[data-online="true"]{background:color-mix(in srgb,var(--panel) 90%,#8de0ad 10%);border-color:#8de0ad66}.source-monitor-card[data-online="false"]{background:color-mix(in srgb,var(--panel) 88%,#e25768 12%);border-color:#e2576866}.source-monitor-card[hidden],.source-monitor-card img[hidden],#source-exit[hidden],#source-full[hidden]{display:none!important}.source-monitor-card img{width:100%;border-radius:6px;margin-top:8px;display:block}.source-monitor-card .card-heading{cursor:grab;user-select:none}.source-monitor-card.drop-target{outline:2px solid #a9d6ff}.source-monitor-card.dragging{opacity:.55}#source-exit{position:fixed;bottom:8px;right:8px;z-index:9;padding:6px;border-radius:8px;background:var(--panel)}#source-exit svg,#source-full svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;vertical-align:middle}@media(max-width:1200px){#source-monitor-grid{grid-template-columns:repeat(min(var(--source-columns,3),3),minmax(0,1fr))}}@media(max-width:800px){#source-monitor-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:550px){#source-monitor-grid{grid-template-columns:1fr}}
-</style><header><span class="mark"></span><strong>SoundLive-NDI · Monitoring des sources</strong><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><button type="button" id="source-full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg> Plein écran</button><button type="button" id="source-back">Retour au monitoring des lecteurs</button></header><button type="button" id="source-exit" title="Quitter le plein écran (Échap)" aria-label="Quitter le plein écran (Échap)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h6V3m12 6h-6V3M9 21v-6H3m12 6v-6h6"/></svg></button><main><div class="heading"><h1>Monitoring des sources NDI</h1></div><div class="source-toolbar"><label for="source-search">Rechercher</label><input type="search" id="source-search" placeholder="Nom de la source…"><label for="source-filter">État</label><select id="source-filter"><option value="all">Toutes les sources</option><option value="true">Détectées</option><option value="false">Non détectées</option></select><label for="source-columns">Colonnes</label><select id="source-columns"><option>3</option><option>4</option><option>6</option></select><span id="source-count" role="status"></span></div><p id="source-error" role="alert"></p><div id="source-monitor-grid"></div></main><dialog id="source-return"><div class="dialog-body"><h2>Retour au monitoring des lecteurs</h2><p>Fermer cette fenêtre ?</p><div class="actions"><button id="source-cancel" type="button">Annuler</button><button id="source-confirm" type="button" class="primary">Confirmer</button></div></div></dialog>__TOASTS__<script>
+body main{width:96vw;max-width:none}.source-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}.source-toolbar input{flex:1;min-width:160px}.source-toolbar select{width:auto}#source-monitor-grid{display:grid;grid-template-columns:repeat(var(--source-columns,3),minmax(0,1fr));gap:12px;align-items:start}.source-group{grid-column:span var(--group-span,1);min-width:0;padding:10px;border:1px solid var(--group-color,var(--edge));border-radius:10px;background:#ffffff03}.source-group[hidden]{display:none!important}.source-group .monitor-group-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;cursor:grab;user-select:none}.source-group .screen-group-title{margin:0;font-size:.9rem}.source-group-grid{display:grid;grid-template-columns:repeat(var(--group-span,1),minmax(0,1fr));gap:10px;align-items:start}.source-group .group-caption{margin:0 0 10px;padding:6px 8px;border-left:3px solid var(--group-color,var(--edge));background:#ffffff08;font-size:.78rem;color:var(--sub)}.emitter-info{margin:0 0 10px;padding:8px;border:1px solid var(--edge);border-radius:6px}.emitter-info .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.emitter-info p{margin:4px 0;font-size:.78rem}.emitter-info[data-state="offline"]{background:#e2576818}.emitter-info[data-state="orange"]{background:#e9a34b18}.source-group.drop-target{outline:2px solid #a9d6ff}.source-group.dragging{opacity:.55}.source-monitor-card{min-width:0;padding:14px;background:var(--panel);overflow-wrap:anywhere}.source-monitor-card[data-online="true"]{background:color-mix(in srgb,var(--panel) 90%,#8de0ad 10%);border-color:#8de0ad66}.source-monitor-card[data-online="false"]{background:color-mix(in srgb,var(--panel) 88%,#e25768 12%);border-color:#e2576866}.source-monitor-card[hidden],.source-monitor-card img[hidden],#source-exit[hidden],#source-full[hidden]{display:none!important}.source-monitor-card img{width:100%;border-radius:6px;margin-top:8px;display:block}.source-monitor-card .card-heading{cursor:grab;user-select:none}.source-monitor-card.drop-target{outline:2px solid #a9d6ff}.source-monitor-card.dragging{opacity:.55}#source-exit{position:fixed;bottom:8px;right:8px;z-index:9;padding:6px;border-radius:8px;background:var(--panel)}#source-exit svg,#source-full svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;vertical-align:middle}@media(max-width:1200px){#source-monitor-grid{grid-template-columns:repeat(min(var(--source-columns,3),3),minmax(0,1fr))}}@media(max-width:800px){#source-monitor-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:550px){#source-monitor-grid{grid-template-columns:1fr}}
+</style><header><span class="mark"></span><strong>SoundLive-NDI · Monitoring des sources</strong><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><button type="button" id="source-full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg> Plein écran</button><button type="button" id="source-back">Retour au monitoring des lecteurs</button></header><button type="button" id="source-exit" title="Quitter le plein écran (Échap)" aria-label="Quitter le plein écran (Échap)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h6V3m12 6h-6V3M9 21v-6H3m12 6v-6h6"/></svg></button><main><div class="heading"><h1>Monitoring des sources NDI</h1></div><div class="source-toolbar"><label for="source-search">Rechercher</label><input type="search" id="source-search" placeholder="Nom de la source…"><label for="source-filter">État</label><select id="source-filter"><option value="all">Toutes les sources</option><option value="true">Détectées</option><option value="false">Non détectées</option></select><label for="source-columns">Colonnes</label><select id="source-columns"><option>3</option><option>4</option><option>6</option></select><button id="source-agent" type="button" hidden>Associer un agent</button><span id="source-count" role="status"></span></div><p id="source-error" role="alert"></p><div id="source-monitor-grid"></div></main><dialog id="source-return"><div class="dialog-body"><h2>Retour au monitoring des lecteurs</h2><p>Fermer cette fenêtre ?</p><div class="actions"><button id="source-cancel" type="button">Annuler</button><button id="source-confirm" type="button" class="primary">Confirmer</button></div></div></dialog>__TOASTS__<script>
 (()=>{const q=id=>document.getElementById(id),grid=q("source-monitor-grid"),cards=new Map(),groups=new Map();let busy=false,capturing=false,drag=null,cursor=0,accessible=true,user="",order=[],groupOrder=[];const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n};const toast=(title,detail)=>window.showToast?.(title,"error",detail);const error=msg=>{q("source-error").textContent=msg;toast("Monitoring NDI",msg)};
 async function api(path,data){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),path==="/api/monitoring-sources"?5000:15000);try{const r=await fetch(path,{...(data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}),signal:controller.signal,cache:"no-store"});if(r.status===401){location.href="/connexion?etat=expiree";throw Error("Session expirée")}const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error||"Requête refusée"),{status:r.status});return v}catch(e){if(e.name==="AbortError")throw Error("Délai de réponse dépassé");throw e}finally{clearTimeout(timer)}}
 const full=q("source-full"),exit=q("source-exit");function sync(){full.hidden=!!document.fullscreenElement;exit.hidden=!document.fullscreenElement}full.disabled=!document.fullscreenEnabled;full.onclick=()=>document.documentElement.requestFullscreen().catch(e=>error(e.message));exit.onclick=()=>document.exitFullscreen().catch(e=>error(e.message));document.addEventListener("fullscreenchange",sync);sync();
 const back=q("source-return");q("source-back").onclick=()=>back.showModal();q("source-cancel").onclick=()=>back.close();q("source-confirm").onclick=()=>{back.close();try{if(window.opener&&!window.opener.closed){window.opener.focus();window.close();if(window.closed)return}}catch{}location.href="/monitoring"};
 const columns=q("source-columns");try{const n=localStorage.getItem("soundlive-source-columns");if(["3","4","6"].includes(n))columns.value=n}catch{}columns.onchange=()=>{grid.style.setProperty("--source-columns",columns.value);requestAnimationFrame(filter);try{localStorage.setItem("soundlive-source-columns",columns.value)}catch{}};columns.onchange();
 function hostOf(name){const match=/^(.+?) \((.*)\)$/.exec(name);return match&&match[1].trim()?match[1].trim():"Émetteur non identifié"}
-function group(host){if(groups.has(host))return groups.get(host);const a=el("section","source-group"),head=el("div","monitor-group-header"),title=el("h2","screen-group-title",host),handle=el("span","drag-handle","⠿"),body=el("div","source-group-grid");a.dataset.host=host;let hash=0;for(const ch of host)hash=(hash*31+ch.codePointAt(0))>>>0;a.style.setProperty("--group-color","hsl("+(hash%360)+" 45% 58%)");head.append(title,handle);a.append(head,body);head.draggable=true;head.title="Déplacer le groupe de sources";head.ondragstart=e=>{e.stopPropagation();drag={type:"group",host};e.dataTransfer.setData("text/plain",host);e.dataTransfer.effectAllowed="move";a.classList.add("dragging")};head.ondragend=finish;grid.append(a);const g={host,a,head,title,body};groups.set(host,g);return g}
-function filter(){let count=0;const term=q("source-search").value.toLocaleLowerCase("fr-FR"),state=q("source-filter").value;const cols=getComputedStyle(grid).gridTemplateColumns.split(/\s+/).filter(Boolean).length||3;for(const c of cards.values()){c.a.hidden=!c.name.toLocaleLowerCase("fr-FR").includes(term)||(state!=="all"&&String(c.online)!==state);if(!c.a.hidden)count++}for(const g of groups.values()){const nodes=[...g.body.children],visible=nodes.filter(n=>!n.hidden);g.a.hidden=!visible.length;g.a.style.setProperty("--group-span",String(Math.min(cols,Math.max(1,visible.length))));g.title.textContent=g.host+" · "+nodes.filter(n=>cards.get(n.dataset.source)?.online).length+"/"+nodes.length+" sources détectées";nodes.forEach((n,i)=>{const c=cards.get(n.dataset.source);if(c)c.caption.textContent=g.host+" · "+(i+1)+"/"+nodes.length})}q("source-count").textContent=count+" source(s) affichée(s)"}q("source-search").oninput=filter;q("source-filter").onchange=filter;window.addEventListener("resize",filter);
+function group(host){if(groups.has(host))return groups.get(host);const a=el("section","source-group"),head=el("div","monitor-group-header"),title=el("h2","screen-group-title",host),handle=el("span","drag-handle","⠿"),body=el("div","source-group-grid");a.dataset.host=host;let hash=0;for(const ch of host)hash=(hash*31+ch.codePointAt(0))>>>0;a.style.setProperty("--group-color","hsl("+(hash%360)+" 45% 58%)");head.append(title,handle);a.append(head,body);head.draggable=true;head.title="Déplacer le groupe de sources";head.ondragstart=e=>{e.stopPropagation();drag={type:"group",host};e.dataTransfer.setData("text/plain",host);e.dataTransfer.effectAllowed="move";a.classList.add("dragging")};head.ondragend=finish;grid.append(a);const agent=el("div","emitter-info");a.insertBefore(agent,body);const g={host,a,head,title,body,agent};groups.set(host,g);return g}
+function drawAgent(g,a){const box=g.agent;box.replaceChildren();box.dataset.state=!a?"":!a.online?"offline":"";box.append(el("p","",!a?"Agent non installé":!a.online?"Agent hors ligne":[a.os,a.ip,a.version?"Agent v"+a.version:""].filter(Boolean).join(" · ")));if(!a?.online)return;const m=a.metrics||{},pct=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null,fmt=v=>Number.isFinite(v)?Math.round(v)+" %":"—";const values=[["Réseau",Number.isFinite(a.latency)?Math.round(a.latency)+" ms":"—"],["CPU",fmt(m.cpu_pct)],["RAM",fmt(pct(m.ram_used,m.ram_total))],["Disque",fmt(pct(m.disk_used,m.disk_total))]];if([m.cpu_pct,pct(m.ram_used,m.ram_total),pct(m.disk_used,m.disk_total)].some(v=>v>=85))box.dataset.state="orange";const tiles=el("div","metrics");for(const [name,value] of values){const t=el("div","metric");t.append(el("span","",name),el("strong","",value));tiles.append(t)}box.append(tiles);const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0],rate=v=>Number.isFinite(v)?v.toLocaleString("fr-FR",{maximumFractionDigits:2})+" Mbit/s":"—";if(link)box.append(el("p","",link.name+" · Rx "+rate(link.rx_mbps)+" · Tx "+rate(link.tx_mbps)));if(Number.isFinite(m.disk_free))box.append(el("p","",(m.disk_free/2**30).toLocaleString("fr-FR",{maximumFractionDigits:1})+" Gio libres"))}
+q("source-agent").onclick=async()=>{const host=prompt("Nom du PC émetteur (exactement comme annoncé par NDI)");if(!host?.trim())return;if(!confirm("Créer ou remplacer le jeton de cet agent ?"))return;try{const r=await api("/api/emetteur/config",{host:host.trim()});prompt("Copie ce jeton dans l’installateur de l’agent :",r.token);await refresh()}catch(e){error(e.message)}};
+function filter(){let count=0;const term=q("source-search").value.toLocaleLowerCase("fr-FR"),state=q("source-filter").value;const cols=getComputedStyle(grid).gridTemplateColumns.split(/\s+/).filter(Boolean).length||3;for(const c of cards.values()){c.a.hidden=!c.name.toLocaleLowerCase("fr-FR").includes(term)||(state!=="all"&&String(c.online)!==state);if(!c.a.hidden)count++}for(const g of groups.values()){const nodes=[...g.body.children],visible=nodes.filter(n=>!n.hidden);g.a.hidden=!visible.length&&!(g.registered&&!term&&state==="all");g.a.style.setProperty("--group-span",String(Math.min(cols,Math.max(1,visible.length))));g.title.textContent=g.host+" · "+nodes.filter(n=>cards.get(n.dataset.source)?.online).length+"/"+nodes.length+" sources détectées";nodes.forEach((n,i)=>{const c=cards.get(n.dataset.source);if(c)c.caption.textContent=g.host+" · "+(i+1)+"/"+nodes.length})}q("source-count").textContent=count+" source(s) affichée(s)"}q("source-search").oninput=filter;q("source-filter").onchange=filter;window.addEventListener("resize",filter);
 function reorder(parent,items,attr){const rank=n=>{const i=items.indexOf(n);return i<0?1e9:i};const sorted=[...parent.children].sort((a,b)=>rank(a.dataset[attr])-rank(b.dataset[attr])||a.dataset[attr].localeCompare(b.dataset[attr],"fr"));sorted.forEach((n,i)=>{if(parent.children[i]!==n)parent.insertBefore(n,parent.children[i]||null)})}
 function sort(){reorder(grid,groupOrder,"host");for(const g of groups.values())reorder(g.body,order,"source")}
 function finish(){drag=null;grid.querySelectorAll(".dragging,.drop-target").forEach(n=>n.classList.remove("dragging","drop-target"))}
@@ -503,7 +505,7 @@ function targetFor(e){if(!drag)return null;if(drag.type==="group"){const a=e.tar
 grid.addEventListener("dragover",e=>{const target=targetFor(e);grid.querySelectorAll(".drop-target").forEach(n=>{if(n!==target)n.classList.remove("drop-target")});if(target){e.preventDefault();e.dataTransfer.dropEffect="move";target.classList.add("drop-target")}});
 grid.addEventListener("drop",e=>{const target=targetFor(e);if(!target){finish();return}e.preventDefault();const from=drag.type==="group"?groups.get(drag.host)?.a:cards.get(drag.name)?.a;if(from&&from!==target){const parent=target.parentNode,nodes=[...parent.children];parent.insertBefore(from,nodes.indexOf(from)<nodes.indexOf(target)?target.nextSibling:target);groupOrder=[...grid.children].map(n=>n.dataset.host);order=[...grid.querySelectorAll(".source-monitor-card")].map(n=>n.dataset.source);try{localStorage.setItem("soundlive-source-order:"+user,JSON.stringify(order));localStorage.setItem("soundlive-source-group-order:"+user,JSON.stringify(groupOrder))}catch{}}finish();filter()});document.addEventListener("dragend",finish);
 async function capture(c){if(capturing||!accessible||!c.online||!c.preview||!c.d.open||c.a.hidden)return;capturing=true;const epoch=c.epoch,valid=()=>c.epoch===epoch&&c.d.open&&c.online&&c.preview&&!c.a.hidden&&accessible;try{let p=await api("/api/preview",{source:c.name,automatic:true});const end=Date.now()+18000;while(p.state==="pending"&&Date.now()<end&&valid()){await new Promise(r=>setTimeout(r,1000));if(!valid())return;p=await api("/api/preview?"+new URLSearchParams({source:c.name}))}if(!valid())return;if(p.state==="ready"&&p.image){c.img.src="data:image/png;base64,"+p.image;c.img.hidden=false;c.note.textContent="Capture : "+new Date(p.captured*1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hourCycle:"h23"})}else if(c.d.open&&c.online)c.note.textContent=p.error||"Aperçu indisponible"}catch(e){if(!valid())return;c.note.textContent=e.message;if(e.status!==429)toast("Aperçu NDI indisponible",c.name+" · "+e.message)}finally{capturing=false}}
-async function refresh(){if(busy||drag!==null)return;busy=true;try{const data=await api("/api/monitoring-sources");if(drag!==null)return;accessible=true;q("source-error").textContent="";if(user!==data.username){user=data.username;try{order=JSON.parse(localStorage.getItem("soundlive-source-order:"+user)||"[]");if(!Array.isArray(order))order=[]}catch{order=[]}for(const g of groups.values())g.a.remove();groups.clear();cards.clear();try{groupOrder=JSON.parse(localStorage.getItem("soundlive-source-group-order:"+user)||"[]");if(!Array.isArray(groupOrder))groupOrder=[]}catch{groupOrder=[]}}if(!data.authorized){for(const g of groups.values())g.a.remove();groups.clear();cards.clear();filter();return}const active=new Map(data.sources.map(x=>[x.name,x]));for(const x of data.sources){const c=cards.get(x.name)||card(x.name);c.online=true;c.seen=true;c.preview=x.preview;c.a.dataset.online="true";c.status.textContent="Détectée";c.status.className="badge online";c.info.textContent=[x.resolution?"Résolution annoncée : "+x.resolution:"",x.detectors+" lecteur(s) détecteur(s)"].filter(Boolean).join(" · ");c.d.hidden=!c.preview;if(!c.preview){c.img.hidden=true;c.img.removeAttribute("src")}}for(const c of cards.values())if(!active.has(c.name)){if(c.online&&c.seen)toast("Source NDI non détectée",c.name);c.online=false;c.a.dataset.online="false";c.status.textContent="Non détectée";c.status.className="badge offline";c.info.textContent="Aucun lecteur ne détecte actuellement cette source.";c.img.hidden=true;c.img.removeAttribute("src");c.note.textContent="Source indisponible"}sort();filter()}catch(e){accessible=false;error(e.message);for(const c of cards.values()){c.status.textContent="État inconnu";c.status.className="badge";delete c.a.dataset.online;c.img.hidden=true;c.img.removeAttribute("src");c.note.textContent="Connexion indisponible"}}finally{busy=false}}
+async function refresh(){if(busy||drag!==null)return;busy=true;try{const data=await api("/api/monitoring-sources");if(drag!==null)return;accessible=true;q("source-error").textContent="";if(user!==data.username){user=data.username;try{order=JSON.parse(localStorage.getItem("soundlive-source-order:"+user)||"[]");if(!Array.isArray(order))order=[]}catch{order=[]}for(const g of groups.values())g.a.remove();groups.clear();cards.clear();try{groupOrder=JSON.parse(localStorage.getItem("soundlive-source-group-order:"+user)||"[]");if(!Array.isArray(groupOrder))groupOrder=[]}catch{groupOrder=[]}}if(!data.authorized){for(const g of groups.values())g.a.remove();groups.clear();cards.clear();filter();return}q("source-agent").hidden=!data.admin;const active=new Map(data.sources.map(x=>[x.name,x]));for(const x of data.sources){const c=cards.get(x.name)||card(x.name);c.online=true;c.seen=true;c.preview=x.preview;c.a.dataset.online="true";c.status.textContent="Détectée";c.status.className="badge online";c.info.textContent=[x.resolution?"Résolution annoncée : "+x.resolution:"",x.detectors+" lecteur(s) détecteur(s)"].filter(Boolean).join(" · ");c.d.hidden=!c.preview;if(!c.preview){c.img.hidden=true;c.img.removeAttribute("src")}}for(const c of cards.values())if(!active.has(c.name)){if(c.online&&c.seen)toast("Source NDI non détectée",c.name);c.online=false;c.a.dataset.online="false";c.status.textContent="Non détectée";c.status.className="badge offline";c.info.textContent="Aucun lecteur ne détecte actuellement cette source.";c.img.hidden=true;c.img.removeAttribute("src");c.note.textContent="Source indisponible"}const agents=data.agents||{};if(data.admin)for(const host of Object.keys(agents))if(![...groups.keys()].some(x=>x.toLocaleLowerCase("fr-FR")===host))group(host);for(const g of groups.values()){const a=agents[g.host.toLocaleLowerCase("fr-FR")];g.registered=!!a;drawAgent(g,a)}sort();filter()}catch(e){accessible=false;for(const g of groups.values())drawAgent(g,null);error(e.message);for(const c of cards.values()){c.status.textContent="État inconnu";c.status.className="badge";delete c.a.dataset.online;c.img.hidden=true;c.img.removeAttribute("src");c.note.textContent="Connexion indisponible"}}finally{busy=false}}
 refresh();setInterval(refresh,3000);setInterval(()=>{const open=[...cards.values()].filter(c=>c.online&&c.preview&&c.d.open&&!c.a.hidden);if(open.length&&!capturing)capture(open[cursor++%open.length])},5000);
 })();</script></html>""".replace("__SHARED_STYLE__",_dashboard_markup.split("<style>",1)[1].split("</style>",1)[0]).replace("__TOASTS__",OPERATOR_TOASTS)
 
@@ -524,6 +526,61 @@ RESOLUTION_SUFFIX = re.compile(
 LATENCY_TEST_AGE = 15
 DEVICE_KINDS = ("pi", "ubuntu", "windows")
 SCREENS = {}
+EMITTER_REPORTS = {}
+EMITTER_KEYS = ROOT / ".soundlive-acces" / "emetteurs.json"
+
+def emitter_keys():
+    if not EMITTER_KEYS.is_file():
+        return {}
+    return json.loads(EMITTER_KEYS.read_text(encoding="utf-8"))
+
+def emitter_key_change(host, revoke=False):
+    if not isinstance(host,str) or not 1 <= len(host) <= 128 or not host.isprintable() or not host.strip():
+        raise ValueError("Nom du PC invalide.")
+    host = host.strip().casefold()
+    with LOCK:
+        keys = emitter_keys()
+        token = None if revoke else secrets.token_hex(32)
+        if revoke:
+            keys.pop(host,None)
+        else:
+            keys[host] = token
+        EMITTER_KEYS.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with NamedTemporaryFile(mode="w",encoding="utf-8",dir=EMITTER_KEYS.parent,delete=False) as f:
+            tmp=Path(f.name)
+            json.dump(keys,f)
+        try:
+            tmp.replace(EMITTER_KEYS)
+        finally:
+            tmp.unlink(missing_ok=True)
+        EMITTER_REPORTS.pop(host,None)
+    return token
+
+def emitter_poll(value,payload,signature,ip):
+    host=value.get("host")
+    if not isinstance(host,str) or len(host)>128 or not host.isprintable():
+        return 400,{"error":"Nom invalide."}
+    host=host.strip().casefold()
+    token=emitter_keys().get(host)
+    if not token or not hmac.compare_digest(hmac.new(bytes.fromhex(token),payload,sha256).hexdigest(),signature):
+        return 403,{"error":"Agent non autorisé."}
+    stamp=value.get("timestamp")
+    if type(stamp) is not int or abs(time.time()-stamp)>90 or stamp < EMITTER_REPORTS.get(host,{}).get("timestamp",0):
+        return 400,{"error":"Horodatage invalide."}
+    raw=value.get("diagnostic")
+    if not isinstance(raw,dict):
+        return 400,{"error":"Diagnostic invalide."}
+    def number(v,maximum=10**16):
+        return v if type(v) in (int,float) and 0<=v<=maximum else None
+    def label(v):
+        return v[:128] if isinstance(v,str) else ""
+    d={k:number(raw.get(k),100 if k=="cpu_pct" else 10**16) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free")}
+    links=raw.get("interfaces")
+    links=links if isinstance(links,list) else []
+    d["interfaces"]=[dict(name=label(x.get("name")),kind=label(x.get("kind")),connected=x.get("connected") is True,to_regie=x.get("to_regie") is True,rx_mbps=number(x.get("rx_mbps")),tx_mbps=number(x.get("tx_mbps"))) for x in links[:12] if isinstance(x,dict)]
+    EMITTER_REPORTS[host]=dict(host=host,seen=time.time(),timestamp=stamp,ip=ip,version=label(value.get("version")),os=label(raw.get("os")),architecture=label(raw.get("architecture")),latency=number(value.get("latency_ms")),metrics=d)
+    return 200,{"ok":True}
+
 SCREEN_ORDER = {"groups": [], "screens": {}}
 MEDIA_EXPORTS = {}
 LATENCY_TESTS = {}
@@ -551,7 +608,7 @@ except (OSError, ValueError) as error:
     print(f"Clé publique SSH de la régie : {error}", file=sys.stderr)
     FULL_UPDATES = build_full_updates()
 
-RECEIVER_PATHS = {"/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
+RECEIVER_PATHS = {"/api/emetteur/poll", "/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
 PREVIEWS = {}
 PREVIEW_WAIT = 16
 PREVIEW_CONSENT_WAIT = 90
@@ -1759,7 +1816,10 @@ class Request(BaseHTTPRequestHandler):
                 names = self.available_ndi_sources() if authorized else []
                 now = time.time()
                 sources = [dict(name=name,resolution=source_resolution(name),preview=grants is None or self.operator_preview_allowed(("source",name)),detectors=sum(1 for key,row in SCREENS.items() if row.get("token") and now-row.get("report",{}).get("seen",0)<ONLINE_AGE and (grants is None or any(self.allowed(key,i,"view") for i in physical_outputs(row))) and (name in row.get("report",{}).get("sources",[]) or name==row.get("report",{}).get("active_source")))) for name in names]
-            self.reply(200,{"sources":sources,"authorized":authorized,"username":getattr(self,"principal",USERNAME)})
+                keys=emitter_keys()
+                hosts={name.partition(" (")[0].strip().casefold() for name in names}
+                agents={host:{**EMITTER_REPORTS.get(host,{}),"online":now-EMITTER_REPORTS.get(host,{}).get("seen",0)<ONLINE_AGE} for host in keys if grants is None or host in hosts}
+            self.reply(200,{"sources":sources,"agents":agents,"admin":grants is None,"authorized":authorized,"username":getattr(self,"principal",USERNAME)})
             return
         if path == "/api/monitoring":
             with LOCK:
@@ -1971,6 +2031,18 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path == "/api/emetteur/poll":
+                with LOCK:
+                    status,result=emitter_poll(value,payload,self.headers.get("X-SoundLive-Agent",""),self.client_address[0])
+                self.reply(status,result)
+                return
+            if path == "/api/emetteur/config":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                token=emitter_key_change(value.get("host"),value.get("revoke") is True)
+                self.reply(200,{"token":token})
+                return
             if path in ("/api/console/lock", "/api/console/unlock"):
                 self.console_command(path,value)
                 return
@@ -3460,6 +3532,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--creer-agent-emetteur", metavar="PC")
+    setup.add_argument("--retirer-agent-emetteur", metavar="PC")
     setup.add_argument("--preparer-mises-a-jour", action="store_true",
                        help="créer ou réexporter la clé publique des mises à jour")
     setup.add_argument("--tester-mises-a-jour", action="store_true",
@@ -3476,6 +3550,12 @@ def main():
     setup.add_argument("--retirer-certificat-acme", action="store_true",
                        help="revenir au certificat HTTPS local à la prochaine ouverture")
     args = parser.parse_args()
+    if args.creer_agent_emetteur:
+        print(emitter_key_change(args.creer_agent_emetteur))
+        return
+    if args.retirer_agent_emetteur:
+        emitter_key_change(args.retirer_agent_emetteur,True)
+        return
     if args.configurer_certificat_acme:
         try:
             identifier = configure_certificate(REMOTE_ACCESS, *args.configurer_certificat_acme)
