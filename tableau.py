@@ -32,7 +32,7 @@ from zipfile import ZipFile
 
 from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, USERNAME,
                          RemoteConnections, RemoteDashboard, prepare_access, change_console_lock)
-from commun import (APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
+from commun import (replace_preserving_permissions, APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
                     MEDIA_LIBRARY_LIMIT, MEDIA_TOTAL_LIMIT,
                     ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
                     media_available, media_config, media_disk, media_name, media_revision, media_timing,
@@ -107,7 +107,7 @@ def save_personal(directory, data):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = directory / "catalog.tmp"
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(directory / "catalog.json")
+    replace_preserving_permissions(tmp, directory / "catalog.json")
 
 def personal_copy_prefix(owner):
     return "personal-" + sha256(owner.encode("utf-8")).hexdigest()[:32] + "-"
@@ -605,7 +605,7 @@ def emitter_key_change(host, revoke=False):
             tmp=Path(f.name)
             json.dump(keys,f)
         try:
-            tmp.replace(EMITTER_KEYS)
+            replace_preserving_permissions(tmp, EMITTER_KEYS)
         finally:
             tmp.unlink(missing_ok=True)
         EMITTER_REPORTS.pop(host,None)
@@ -1266,7 +1266,7 @@ def enroll_reader(data, now):
 def save():
     temporary = DATA.with_suffix(".tmp")
     temporary.write_text(json.dumps(SCREENS, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(DATA)
+    replace_preserving_permissions(temporary, DATA)
 
 
 def order_screens(data):
@@ -1286,7 +1286,7 @@ def order_screens(data):
         return 409, {"error": "La liste des écrans a changé. Réessaie avec la liste à jour."}
     temporary = SCREEN_ORDER_FILE.with_suffix(".tmp")
     temporary.write_text(json.dumps(layout, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(SCREEN_ORDER_FILE)
+    replace_preserving_permissions(temporary, SCREEN_ORDER_FILE)
     SCREEN_ORDER.update(layout)
     return 200, {"ok": True}
 
@@ -2360,7 +2360,7 @@ class Request(BaseHTTPRequestHandler):
         path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         temp=path.with_suffix(".tmp")
         temp.write_text(json.dumps(state,ensure_ascii=False),encoding="utf-8")
-        temp.replace(path)
+        replace_preserving_permissions(temp, path)
         return 200,state
 
     def monitor_rows(self):
