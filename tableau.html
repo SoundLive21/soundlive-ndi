@@ -778,6 +778,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
 <dialog id="regie-diagnostics" aria-labelledby="regie-diagnostics-title">
   <div class="dialog-body">
     <h2 id="regie-diagnostics-title">Informations de la régie</h2>
+    <p><label><input type="checkbox" id="https-required"> Exiger HTTPS pour les lecteurs et agents</label> <span id="https-policy-status"></span></p>
     <dl class="facts"></dl>
     <label>Adresse pour le bureau distant<select class="desktop-target"></select></label>
     <div class="actions remote-actions">
@@ -1685,6 +1686,19 @@ const regieSystem = document.querySelector(".regie-system");
 const regieTiles = Object.fromEntries(["cpu","ram","disk"].map(key => [key, select(regieSystem,"." + key)]));
 const regieLatency = document.querySelector("#regie-latency");
 const regieDiagnostics = document.querySelector("#regie-diagnostics");
+const httpsRequired = document.querySelector("#https-required");
+const httpsPolicyStatus = document.querySelector("#https-policy-status");
+async function loadHttpsPolicy(){
+  try { const result=await call("/api/transport-policy"); httpsRequired.checked=result.required; httpsRequired.disabled=false; httpsPolicyStatus.textContent=""; }
+  catch(e){httpsRequired.disabled=true;httpsPolicyStatus.textContent=String(e.message||e);}
+}
+httpsRequired.onchange=async()=>{
+  const required=httpsRequired.checked;
+  if(required&&!confirm("Les anciens lecteurs et agents HTTP seront déconnectés. Continuer ?")){httpsRequired.checked=false;return;}
+  httpsRequired.disabled=true;
+  try{await call("/api/transport-policy",{required});}catch(e){alert(e.message||e);}
+  await loadHttpsPolicy();
+};
 const regieFacts = select(regieDiagnostics, ".facts");
 const trafficFormat = new Intl.NumberFormat("fr-FR", {maximumFractionDigits:2});
 function rateText(rate) {
@@ -2052,6 +2066,7 @@ document.querySelector("#regie-system-open").onclick = action(async () => {
   control.onchange = refresh;
   refresh();
   regieDiagnostics.showModal();
+  loadHttpsPolicy();
 });
 function renderDiagnostics(card) {
   const row = card.data;
@@ -2071,6 +2086,9 @@ function renderDiagnostics(card) {
   const primaryInfo = report.display && (!multiple || (primary?.connector && primary.connector === report.display.connector)) ? report.display : null;
   const facts = [
     ["Récepteur", deviceLabels[row.kind] || "—"],
+    ["Protocole", report.transport?.protocol || "—"],
+    ["Certificat", report.transport?.certificate || "—"],
+    ["Adresse de connexion", report.transport?.address || "—"],
     [multiple ? "Résolution de l’écran 1" : "Résolution de l’écran", primary ? outputResolution(primary) : displayResolution(report.display)],
     [multiple ? "Type / modèle de l’écran 1" : "Type / modèle de l’écran", primary?.model || primaryInfo?.model || "—"],
     [multiple ? "Sortie d’affichage de l’écran 1" : "Sortie d’affichage", primary?.connector || primaryInfo?.connector || "—"],
