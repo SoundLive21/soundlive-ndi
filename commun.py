@@ -6,10 +6,13 @@ from contextlib import contextmanager
 from hashlib import sha256
 from hmac import digest as hmac_digest
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 DEFAULT_SOURCE = "OBS (Programme)"
 APP_NAME = "SoundLive-NDI"
@@ -148,3 +151,39 @@ def options(value):
             raise ValueError("État audio ou lecture invalide.")
     return dict(source=source.strip(), bandwidth=mode, volume=volume, orientation=orientation,
                 enabled=value["enabled"], muted=value["muted"])
+
+
+@contextmanager
+def update_staging_directory(parent, prefix=".soundlive-stage-"):
+    """Stage executable updates with the application directory's inherited ACL."""
+    if sys.platform != "win32":
+        with TemporaryDirectory(dir=parent, prefix=prefix) as folder:
+            yield Path(folder)
+        return
+    # Python 3.13 mkdir(0700) (used by tempfile.mkdtemp) gives Windows
+    # staging directories a restrictive ACL. A rename retains that ACL.
+    # Normal mkdir inherits the application directory's existing DACL.
+    folder = Path(parent) / (prefix + uuid4().hex)
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder)
+
+
+def replace_preserving_permissions(source, destination):
+    """Atomically replace a file without discarding its existing Windows DACL."""
+    source, destination = Path(source), Path(destination)
+    if sys.platform != "win32" or not destination.exists():
+        os.replace(source, destination)
+        return
+    import ctypes
+    from ctypes import wintypes
+    replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+    replace.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID)
+    replace.restype = wintypes.BOOL
+    # Do not ignore ACL merge errors. ReplaceFileW preserves the destination
+    # DACL, unlike a simple MoveFileEx/os.replace of a staged file.
+    if not replace(str(destination), str(source), None, 0, None, None):
+        raise ctypes.WinError(ctypes.get_last_error())
