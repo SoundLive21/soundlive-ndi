@@ -578,7 +578,12 @@ class Launcher:
         viewport.configure(width=min(panel.winfo_reqwidth(), window.winfo_screenwidth() * 9 // 10),
                            height=min(panel.winfo_reqheight(), window.winfo_screenheight() * 4 // 5))
         self.list.bind("<<TreeviewSelect>>", lambda _event: self.moderation_controls())
-        window.protocol("WM_DELETE_WINDOW", self.close)
+        self.tray = None
+        self.tray_ready = threading.Event()
+        self.tray_commands = Queue()
+        self.tray_state = None
+        self.setup_tray()
+        window.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         if not tableau.DATA.exists():
             self.status.set("Aucun écran associé dans ce dossier de régie")
         self.load_interfaces()
@@ -1053,6 +1058,7 @@ class Launcher:
         if self.closing and not self.busy and self.regie is None:
             self.finish_close()
             return
+        self.poll_tray()
         self.refresh_remote_list()
         self.refresh_acme_summary()
         self.refresh_services()
@@ -1080,6 +1086,77 @@ class Launcher:
                 self.list.insert("", index, iid=identifier, values=values)
         self.moderation_controls()
 
+    def setup_tray(self):
+        if sys.platform != "win32":
+            return
+        try:
+            import pystray
+            from PIL import Image, ImageDraw
+            from io import BytesIO
+            from logo_soundlive import png_bytes
+            base = Image.open(BytesIO(png_bytes())).convert("RGBA").resize((32, 32))
+            self.tray_images = {}
+            for state, color in (("running", "#2e8b57"), ("busy", "#ff8c00"), ("stopped", "#808080")):
+                image = base.copy()
+                draw = ImageDraw.Draw(image)
+                draw.ellipse((19, 19, 31, 31), fill="white")
+                draw.ellipse((20, 20, 30, 30), fill=color)
+                self.tray_images[state] = image
+            def enqueue(action):
+                return lambda icon, item: self.tray_commands.put(action)
+            self.tray = pystray.Icon("SoundLive-NDI-Regie", self.tray_images["stopped"],
+                "SoundLive NDI — Régie arrêtée", menu=pystray.Menu(
+                    pystray.MenuItem("Ouvrir la régie", enqueue("show"), default=True),
+                    pystray.MenuItem("Ouvrir la console web", enqueue("web")),
+                    pystray.MenuItem("Consulter les journaux", enqueue("logs")),
+                    pystray.MenuItem("Quitter la régie", enqueue("quit"))))
+            def ready(icon):
+                icon.visible = True
+                self.tray_ready.set()
+            def run_tray():
+                try:
+                    self.tray.run(setup=ready)
+                finally:
+                    self.tray_ready.clear()
+            threading.Thread(target=run_tray, daemon=True).start()
+        except Exception:
+            self.tray = None
+
+    def hide_to_tray(self):
+        if self.tray_ready.is_set() and not self.closing:
+            self.window.withdraw()
+        else:
+            self.close()
+
+    def poll_tray(self):
+        if self.tray_ready.is_set():
+            state = "busy" if self.busy else "running" if self.regie else "stopped"
+            if state != self.tray_state:
+                self.tray.icon = self.tray_images[state]
+                self.tray.title = {"busy": "SoundLive NDI — Régie en cours de transition",
+                                   "running": "SoundLive NDI — Régie active",
+                                   "stopped": "SoundLive NDI — Régie arrêtée"}[state]
+                self.tray_state = state
+        while True:
+            try:
+                action = self.tray_commands.get_nowait()
+            except Empty:
+                break
+            if self.closing:
+                continue
+            if action == "show":
+                self.window.deiconify()
+                self.window.lift()
+                self.window.focus_force()
+            elif action == "web" and self.regie:
+                self.open_dashboard()
+            elif action == "logs":
+                self.open_regie_log()
+            elif action == "quit":
+                self.window.deiconify()
+                if messagebox.askyesno("Quitter la régie", "Arrêter et quitter SoundLive NDI ?", parent=self.window):
+                    self.close()
+
     def close(self):
         if self.closing:
             return
@@ -1103,6 +1180,8 @@ class Launcher:
             if not self.dhcp_shutdown.done():
                 self.window.after(120, finish)
                 return
+            if self.tray is not None:
+                self.tray.stop()
             if restart:
                 try:
                     relaunch(self.tableau.ROOT)
