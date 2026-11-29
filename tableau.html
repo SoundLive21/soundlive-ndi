@@ -291,6 +291,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
 @media(max-width:720px){#users-dialog .users-layout,#users-dialog .users-fields{grid-template-columns:1fr}#users-dialog .users-list{max-height:160px}}
 .connected-user{font-size:.85rem;color:var(--sub);padding:5px 10px;border:1px solid var(--edge);border-radius:20px}.connected-user strong{font-size:inherit;color:var(--text)}
 #remote-connections{width:min(760px,94vw)}#connections-list li,#connection-accounts li{padding:12px;border:1px solid var(--edge);border-radius:10px;margin:8px 0;overflow-wrap:anywhere}#remote-connections .connection-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#remote-connections .connection-meta{color:var(--sub);font-size:.82rem}#remote-connections .locked{color:#ffc078}
+#diagnostics fieldset{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--edge);border-radius:10px}#diagnostics fieldset legend{padding:0 7px;font-weight:600;color:var(--text)}#diagnostics fieldset .facts{margin-bottom:0}#diagnostics fieldset .small:last-child{margin-bottom:0}
 </style>
 </head>
 <body>
@@ -751,15 +752,20 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-6-9h3l2-4 2 5 2-2h3"/></svg>
       <h2 id="diagnostics-title">Informations du récepteur</h2>
     </div>
-    <p id="diagnostics-state"></p>
-    <dl class="facts"></dl>
-    <h3 class="network-title">Interfaces réseau</h3>
-    <label id="receiver-interface-label" hidden>Interface pour le débit affiché sur la fiche
-      <select id="receiver-interface"></select>
-    </label>
-    <ul class="interfaces"></ul>
-    <p class="small">Débit total de chaque interface. Latence HTTP entre le récepteur et la régie.</p>
-    <div class="test-result" role="status"></div>
+    <fieldset class="reader-info-fields">
+      <legend>Informations du lecteur</legend>
+      <p id="diagnostics-state"></p>
+      <dl class="facts"></dl>
+    </fieldset>
+    <fieldset class="reader-network-fields">
+      <legend>Interfaces réseau</legend>
+      <label id="receiver-interface-label" hidden>Interface pour le débit affiché sur la fiche
+        <select id="receiver-interface"></select>
+      </label>
+      <ul class="interfaces"></ul>
+      <p class="small">Débit total de chaque interface. Latence des communications entre le récepteur et la régie.</p>
+      <div class="test-result" role="status"></div>
+    </fieldset>
     <fieldset id="reader-waiting-qr"><legend>QR code des écrans d’attente</legend><div class="qr-settings"></div><p class="small">Le réglage général de la régie reste prioritaire.</p></fieldset>
     <div class="actions remote-actions">
       <button type="button" id="latency-run">Tester la latence</button>
