@@ -2032,7 +2032,7 @@ class Request(BaseHTTPRequestHandler):
                                                 (report.get("diagnostic") or {}).get("desktop_protocol"),
                                                 (report.get("diagnostic") or {}).get("desktop_services")),
                         desktop_ports=(report.get("diagnostic") or {}).get("desktop_services", {}),
-                        group=row.get("group"), output_groups=row.get("output_groups", {}), output_names=row.get("output_names", {}), physical_outputs=physical_outputs(row),
+                        group=row.get("group"), output_groups=row.get("output_groups", {}), output_names=row.get("output_names", {}), physical_outputs=physical_outputs(row), waiting_qr_reader=row.get("waiting_qr_reader"), waiting_qr_outputs=row.get("waiting_qr_outputs", {}),
                         physical_order={index: dict(group=group_order.get(physical_group(row,index) or ""), screen=screen_order.get(physical_group(row,index) or "", {}).get(key if index=="0" else key+":"+index)) for index in physical_outputs(row)}, identify=row.get("identify") is True,
                         resolution_limit=row.get("resolution_limit"),
                         group_order=group_order.get(group), screen_order=screen_order.get(group, {}).get(key),
@@ -2073,6 +2073,13 @@ class Request(BaseHTTPRequestHandler):
             self.reply(426, {"error": "HTTPS obligatoire pour les lecteurs et agents."})
             return True
         return False
+
+    def waiting_qr_payload(self, row):
+        matrix = getattr(self.server, "waiting_qr", None) if self.waiting_qr_settings()["enabled"] else None
+        reader = row.get("waiting_qr_reader") is not False
+        overrides = row.get("waiting_qr_outputs", {})
+        outputs = {index: bool(matrix) and overrides.get(index, reader) for index in physical_outputs(row)}
+        return dict(qr=matrix if outputs.get("0") else None, qr_matrix=matrix if any(outputs.values()) else None, qr_outputs=outputs)
 
     def waiting_qr_settings(self):
         return {"enabled": not (REMOTE_ACCESS / "waiting-qr-disabled").exists(),
@@ -3493,13 +3500,34 @@ class Request(BaseHTTPRequestHandler):
                              preview_request=preview,
                              output_groups=row.get("output_groups", {}),
                              waiting=dict(name=row["name"], group=row.get("group"), output_names=row.get("output_names", {}),
-                                          qr=getattr(self.server, "waiting_qr", None) if self.waiting_qr_settings()["enabled"] else None),
+                                          **self.waiting_qr_payload(row)),
                              reader_update=recommendation, os_job=os_job,
                              reboot=power["id"] if operation == "reboot" else None,
                              poweroff=power["id"] if operation == "poweroff" else None,
                              latency_test=test["id"] if test else None,
                              client_update=job["id"] if can_update and not maintaining and job and result is None
                              and now < job["until"] else None)
+        if path == "/api/reader-waiting-qr":
+            if getattr(self, "grants", None) is not None:
+                return 403, {"error": "Administration uniquement."}
+            index, enabled = data.get("output"), data.get("enabled")
+            if enabled is not None and type(enabled) is not bool:
+                raise ValueError("Réglage QR code invalide.")
+            if index is not None and index not in physical_outputs(row):
+                raise ValueError("Écran inconnu.")
+            if index is None:
+                if enabled is None:
+                    row.pop("waiting_qr_reader", None)
+                else:
+                    row["waiting_qr_reader"] = enabled
+            else:
+                overrides = row.setdefault("waiting_qr_outputs", {})
+                if enabled is None:
+                    overrides.pop(index, None)
+                else:
+                    overrides[index] = enabled
+            save()
+            return 200, {"ok": True}
         if path == "/api/rename":
             name = safe_text(data.get("name"))
             names = data.get("output_names", {})
