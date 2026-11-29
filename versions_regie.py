@@ -35,6 +35,7 @@ LEGACY_LAUNCHER_NAMES = {"SoundLive-NDI.c": "SoundLive-Regie.c",
                          "SoundLive-NDI.exe": "SoundLive-Regie.exe"}
 MAX_ARCHIVE = 64 * 1024 * 1024
 FILES = frozenset((
+    "agent-emetteur.py", "installer-emetteur-linux.sh", "installer-emetteur-windows.ps1",
     "desinstaller_soundlive.py", "logo-soundlive.txt", "logo_soundlive.py", "sauvegarde_regie.py", "tableau.py", "tableau.html", "acces_regie.py", "certificats_acme.py", "acme_powerdns.py", "gestion_acme_powerdns.py", "acces-refuse.html", "commun.py", "qrencoder.py", "regie-windows.py",
     "demarrer-windows.bat", "demarrer-regie-ubuntu.sh", "SoundLive-NDI.c", "SoundLive-NDI.exe",
     "ecran.py", "diagnostic.py", "mise_a_jour.py", "lancer-client.py",
@@ -117,6 +118,8 @@ def required_files(version):
         files.update(("setup.html", "setup-linux.sh", "setup-windows.cmd", "raccorder-lecteur.py"))
     if version >= (1, 4, 131):
         files.add("setup-reseau-windows.ps1")
+    if version >= (1, 4, 170):
+        files.update(("agent-emetteur.py", "installer-emetteur-linux.sh", "installer-emetteur-windows.ps1"))
     return files
 
 
