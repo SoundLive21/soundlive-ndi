@@ -1192,10 +1192,12 @@ function renderPairing(card) {
 function notice(text, error=false) {
   message.textContent = text;
   message.dataset.error = String(error);
+  if(error&&text)showToast("Erreur", "error", text);
 }
 const toastStack = document.querySelector("#toasts");
 const toastTemplate = document.querySelector("#toast-template");
 const visibleToasts = new Map();
+const recentErrorToasts = new Map();
 function dismissToast(key) {
   const toast = visibleToasts.get(key);
   if (!toast) return;
@@ -1208,7 +1210,8 @@ function dismissToast(key) {
   }
 }
 function showToast(title, tone, detail = "") {
-  const key = JSON.stringify([title, tone, detail]);
+  const key = tone === "error" && detail ? JSON.stringify(["error",detail]) : JSON.stringify([title,tone,detail]);
+  if(tone==="error"){const now=Date.now();for(const [k,t] of recentErrorToasts)if(now-t>=30000)recentErrorToasts.delete(k);if(recentErrorToasts.has(key))return;recentErrorToasts.set(key,now)}
   let toast = visibleToasts.get(key);
   if (!toast) {
     if (visibleToasts.size >= 4) dismissToast(visibleToasts.keys().next().value);
@@ -1227,10 +1230,10 @@ function showToast(title, tone, detail = "") {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => dismissToast(key), 7000);
 }
+window.showToast=showToast;
 function noticeError(error) {
   if (error.code === "regie_unavailable") return;
   notice(error.message, true);
-  showToast("Action impossible", "error", error.message);
 }
 let remoteSessionEnded = false;
 function endRemoteSession(destination) {
@@ -1268,6 +1271,7 @@ async function call(path, data, timeout = 6000) {
       showToast("La gestion des écrans ne répond pas.", "error");
       throw Object.assign(Error("Réponse de la régie indisponible."), {code:"regie_unavailable"});
     }
+    if(error.status!==401&&error.status!==423)showToast("Erreur", "error", error.message);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -1540,7 +1544,7 @@ function renderSourceGallery(rows) {
   const u=id=>document.getElementById("users-"+id), modal=u("dialog");
   const rights={view:"Voir",preview:"Aperçu",play:"Lecture / arrêt",source:"Source / qualité",audio:"Audio",media:"Médias",identify:"Identifier",maintenance:"Maintenance",configuration:"Orientation"};
   let db,kind="users",selected="",busy=false,dirty=false;
-  const message=(text="",error=false)=>{u("message").textContent=text;u("message").dataset.error=String(error)};
+  const message=(text="",error=false)=>{u("message").textContent=text;u("message").dataset.error=String(error);if(error&&text)showToast("Gestion des utilisateurs","error",text)};
   const discard=()=>!dirty||confirm("Abandonner les modifications non enregistrées ?");
   function list(){
     u("admin").hidden=kind!=="users";
