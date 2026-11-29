@@ -184,11 +184,16 @@ finally { $timer.Stop(); Stop-Agent; $notify.Visible = $false; $notify.Dispose()
 '@
 $trayPath = Join-Path $dir 'agent-tray.ps1'
 Set-Content -LiteralPath $trayPath -Value $tray -Encoding UTF8
+$powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$command = '"{0}" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{1}" -Python "{2}" -InstallDir "{3}"' -f $powershellPath,$trayPath,$windowed,$dir
+$vbsPath = Join-Path $dir 'lancer-agent.vbs'
+$vbs = 'CreateObject("WScript.Shell").Run "' + $command.Replace('"','""') + '", 0, False'
+Set-Content -LiteralPath $vbsPath -Value $vbs -Encoding Unicode
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in @($shortcut,$desktopShortcut)) {
     $lnk = $shell.CreateShortcut($link)
-    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $lnk.Arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Python "{1}" -InstallDir "{2}"' -f $trayPath,$windowed,$dir
+    $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $lnk.Arguments = '"{0}"' -f $vbsPath
     $lnk.IconLocation = (Join-Path $dir 'soundlive.ico') + ',0'
     $lnk.WorkingDirectory = $dir
     $lnk.Description = 'Demarrer manuellement l agent emetteur SoundLive NDI'
