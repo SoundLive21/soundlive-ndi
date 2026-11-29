@@ -187,3 +187,86 @@ def replace_preserving_permissions(source, destination):
     # DACL, unlike a simple MoveFileEx/os.replace of a staged file.
     if not replace(str(destination), str(source), None, 0, None, None):
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+# Authenticated transport discovery. No bearer token is sent during discovery.
+def transport_proof(token, purpose, value):
+    import hmac
+    data = json.dumps([purpose, value], sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hmac.new(token.encode("utf-8"), data, "sha256").hexdigest()
+
+
+class RegieTransport:
+    """Resolve a signed TLS profile, then use only verified TLS for requests."""
+    def __init__(self, server, identity, token, kind):
+        self.server = server.rstrip("/")
+        self.identity, self.token, self.kind = identity, token, kind
+        self.profile = None
+        self.checked = 0
+        self.secured = False
+
+    def discover(self):
+        import secrets
+        import time
+        import hmac
+        from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+        from urllib.parse import urlsplit
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        now = time.monotonic()
+        if self.profile is not None and now - self.checked < 60:
+            return self.profile
+        url = urlsplit(self.server)
+        if url.scheme == "https":
+            self.profile = {"public": self.server}
+            self.checked = now
+            return self.profile
+        challenge = dict(kind=self.kind, identity=self.identity, nonce=secrets.token_hex(32))
+        proof = transport_proof(self.token, "transport-request", challenge)
+        request = Request(self.server + "/api/transport", json.dumps(dict(challenge, proof=proof)).encode(),
+                          {"Content-Type": "application/json"}, method="POST")
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=3) as response:
+            data = json.loads(response.read(32768))
+        signed = data.pop("proof", "")
+        if data.get("nonce") != challenge["nonce"] or not hmac.compare_digest(
+                signed, transport_proof(self.token, "transport-response", data)):
+            raise ValueError("Profil HTTPS de la régie non authentifié.")
+        if not data.get("private") and not data.get("public"):
+            raise ValueError("HTTPS indisponible : active l’accès HTTPS de la régie.")
+        self.profile, self.checked = data, now
+        return data
+
+    def open(self, request, timeout=5):
+        import ssl
+        from urllib.request import Request, build_opener, ProxyHandler, HTTPSHandler, HTTPRedirectHandler
+        from urllib.error import HTTPError, URLError
+        from urllib.parse import urlsplit
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        profile = self.discover()
+        original = urlsplit(request.full_url)
+        suffix = original.path + (("?" + original.query) if original.query else "")
+        last = None
+        for kind in ("public", "private"):
+            address = profile.get(kind)
+            if not address:
+                continue
+            if urlsplit(address).scheme != "https":
+                raise ValueError("Adresse HTTPS invalide.")
+            context = ssl.create_default_context() if kind == "public" else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            if kind == "private":
+                context.load_verify_locations(cadata=profile["ca"])
+            outgoing = Request(address.rstrip("/") + suffix, data=request.data,
+                               headers=dict(request.header_items()), method=request.get_method())
+            try:
+                response = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=context)).open(outgoing, timeout=timeout)
+                self.secured = True
+                return response
+            except HTTPError:
+                raise
+            except (URLError, OSError) as error:
+                last = error
+        raise OSError("Connexion HTTPS à la régie impossible.") from last
