@@ -9,8 +9,45 @@ if ($Desinstaller) {
     if (Test-Path $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
     return
 }
-$python = (Get-Command python.exe -ErrorAction Stop).Source
-if ($python -like '*WindowsApps*' -or $python -like "$env:USERPROFILE*") { throw 'Installe Python 3 pour tous les utilisateurs avant de lancer cet installateur.' }
+# SYSTEM must never execute an interpreter from a user-writable directory.
+function Find-MachinePython {
+    $roots = @('HKLM:\Software\Python\PythonCore')
+    foreach ($root in $roots) {
+        foreach ($key in (Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Sort-Object PSChildName -Descending)) {
+            $entry = Get-Item -Path ($key.PSPath + '\InstallPath') -ErrorAction SilentlyContinue
+            if (-not $entry) { continue }
+            $folder = $entry.GetValue('')
+            if (-not $folder) { continue }
+            $candidate = Join-Path $folder 'python.exe'
+            $programFiles = [IO.Path]::GetFullPath($env:ProgramFiles).TrimEnd('\') + '\'
+            if (-not ([IO.Path]::GetFullPath($candidate).StartsWith($programFiles,[StringComparison]::OrdinalIgnoreCase))) { continue }
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                & $candidate -I -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)'
+                if ($LASTEXITCODE -eq 0) { return $candidate }
+            }
+        }
+    }
+    return $null
+}
+$python = Find-MachinePython
+if (-not $python) {
+    Write-Host 'Installation automatique de Python pour tous les utilisateurs...'
+    $version = '3.13.17'
+    $expected = '5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190'
+    $download = Join-Path $env:TEMP ('soundlive-python-' + [Guid]::NewGuid().ToString('N') + '.exe')
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri "https://www.python.org/ftp/python/$version/python-$version-amd64.exe" -OutFile $download
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) { throw 'Le controle SHA-256 de Python a echoue.' }
+        $target = Join-Path $env:ProgramFiles 'SoundLive-Python313'
+        $flags = '/quiet /norestart InstallAllUsers=1 Include_launcher=0 PrependPath=0 Include_tcltk=0 Include_pip=0 Include_test=0 Include_doc=0 TargetDir="{0}"' -f $target
+        $result = Start-Process -FilePath $download -ArgumentList $flags -Wait -PassThru
+        if ($result.ExitCode -notin @(0,3010)) { throw "Installation Python impossible (code $($result.ExitCode))." }
+        $python = Find-MachinePython
+        if (-not $python) { throw 'Python systeme introuvable apres installation.' }
+    } finally { Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue }
+}
+Write-Host "Python systeme : $python"
 $server = Read-Host 'Adresse HTTP de la regie (ex. http://192.168.56.1:8765)'
 $hostname = Read-Host 'Nom du PC emetteur annonce par NDI'
 $secure = Read-Host 'Jeton individuel de la regie' -AsSecureString
