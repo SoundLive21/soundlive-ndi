@@ -1213,7 +1213,7 @@ def reader_transport(server, identity, token):
     key = (server, identity, token)
     with _TRANSPORT_LOCK:
         if key not in _TRANSPORTS:
-            _TRANSPORTS[key] = RegieTransport(server, identity, token, "reader")
+            _TRANSPORTS[key] = RegieTransport(server, identity, token, "reader", cache_path=PAIRING.with_name("transport.json"))
         return _TRANSPORTS[key]
 
 def post(server, path, data, token=None, transport=None):
@@ -1248,7 +1248,7 @@ def server_address(server):
     url = urlsplit(server)
     if (url.scheme not in ("http", "https") or not url.hostname or url.port == 0
             or url.path not in ("", "/") or url.query or url.fragment or url.username is not None):
-        raise ValueError("Utilise http://ADRESSE_DU_PC:8765.")
+        raise ValueError("Utilise https://ADRESSE_DU_PC:8766 ou http://ADRESSE_DU_PC:8765.")
     return server.rstrip("/")
 
 def association():
