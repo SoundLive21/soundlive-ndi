@@ -9,8 +9,17 @@ if ($Desinstaller) {
     if (Test-Path $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
     return
 }
-$server = Read-Host 'Adresse HTTP de la regie (ex. http://192.168.56.1:8765)'
-$hostname = Read-Host 'Nom du PC emetteur annonce par NDI'
+do {
+    $server = (Read-Host 'Adresse HTTP de la regie (ex. http://192.168.56.1:8765)').Trim()
+    $uri = $null
+    $validServer = [Uri]::TryCreate($server,[UriKind]::Absolute,[ref]$uri) -and $uri.Scheme -eq 'http' -and $uri.Host -and -not $uri.UserInfo -and $uri.AbsolutePath -eq '/' -and -not $uri.Query -and -not $uri.Fragment
+    if (-not $validServer) { Write-Host 'Adresse HTTP invalide. Saisis une adresse complete avec le port de la regie.' -ForegroundColor Yellow }
+} until ($validServer)
+$server = $server.TrimEnd('/')
+do {
+    $hostname = (Read-Host "Nom du PC emetteur annonce par NDI [$env:COMPUTERNAME]").Trim()
+    if (-not $hostname) { $hostname = $env:COMPUTERNAME }
+} until ($hostname.Length -le 128 -and $hostname.Length -gt 0)
 $secure = Read-Host 'Jeton individuel de la regie' -AsSecureString
 $token = [Net.NetworkCredential]::new('', $secure).Password
 if ($token -cnotmatch '^[0-9a-f]{64}$') { throw 'Jeton invalide.' }
@@ -56,8 +65,9 @@ if (-not $python) {
 Copy-Item (Join-Path $PSScriptRoot 'agent-emetteur.py'),(Join-Path $PSScriptRoot 'diagnostic.py') -Destination $dir -Force
 @{server=$server;host=$hostname;token=$token} | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 (Join-Path $dir 'config.json')
 $token = $null
-& $python -I -c 'import sys; sys.path.insert(0,sys.argv[1]); import diagnostic; print("Diagnostic OK")' $dir
+& $python -I -c 'import sys; sys.path.insert(0,sys.argv[1]); import diagnostic' $dir
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de charger les diagnostics.' }
+Write-Host 'Diagnostic Python OK.'
 $windowed = Join-Path (Split-Path -Parent $python) 'pythonw.exe'
 if (-not (Test-Path -LiteralPath $windowed)) { $windowed = $python }
 $action = New-ScheduledTaskAction -Execute $windowed -Argument ('"{0}" --config "{1}"' -f (Join-Path $dir 'agent-emetteur.py'),(Join-Path $dir 'config.json')) -WorkingDirectory $dir
