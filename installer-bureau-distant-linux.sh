@@ -59,22 +59,93 @@ if [[ $mode == pi && $session != x11 ]] && command -v raspi-config >/dev/null; t
     sudo raspi-config nonint do_vnc 0
     echo 'VNC activé sur Raspberry Pi OS. Utilise les identifiants du Pi avec un client compatible WayVNC.'
 elif [[ $mode == ubuntu && $session == wayland && ( $desktop == *gnome* || $desktop == *ubuntu* ) ]]; then
-    # GNOME/Wayland (Ubuntu récent) partage l'écran via GNOME Remote Desktop (RDP).
-    # Aucun mot de passe RDP ne doit être inventé ou enregistré par l'installateur.
     install_package gnome-remote-desktop
+    install_package gnome-keyring
     rm -f -- "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/soundlive-vnc.desktop"
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    if [[ -S $XDG_RUNTIME_DIR/bus ]]; then
-        export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
-        # Respect existing credentials and configuration. Do not enable an unauthenticated service.
-        if command -v grdctl >/dev/null && grdctl status 2>/dev/null | grep -Eiq "Status:[[:space:]]*enabled"; then
-            systemctl --user start gnome-remote-desktop.service || true
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    keydir="${XDG_DATA_HOME:-$HOME/.local/share}/keyrings"
+    collection=/org/freedesktop/secrets/collection/soundlive
+    secret_call() {
+        busctl --user --timeout=5s call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service "$@"
+    }
+    secret_property() {
+        busctl --user --timeout=5s get-property org.freedesktop.secrets "$collection" org.freedesktop.Secret.Collection "$1"
+    }
+    echo 'GNOME Wayland : trousseau dédié RDP sans chiffrement au repos.'
+    if [[ $(id -un) != soundlive ]]; then
+        if [[ $noninteractive == 1 || ! -t 0 ]]; then
+            echo 'Compte non dédié : relance ce script en mode interactif pour configurer RDP.'
+            exit 0
         fi
+        read -r -p 'Utiliser un trousseau non chiffré sur ce compte dédié ? [o/N] ' consent
+        [[ $consent == o || $consent == O ]] || exit 0
     fi
-    echo 'Ubuntu GNOME / Wayland détecté : TigerVNC Server X11 ne peut pas partager ce bureau.'
-    echo 'Active Paramètres > Système > Bureau à distance > Partage du bureau (et Contrôle à distance).'
-    echo 'Définis les identifiants RDP dans les paramètres Ubuntu, puis utilise le bouton MSRDP de la régie.'
-    echo 'La session utilisateur doit être ouverte pour le partage du bureau.'
+    install -d -m 700 "$keydir"
+    if [[ ! -e $keydir/soundlive.keyring ]]; then
+        (umask 077; set -o noclobber; cat > "$keydir/soundlive.keyring" <<'KEYRING'
+[keyring]
+display-name=soundlive
+ctime=0
+mtime=0
+lock-on-idle=false
+lock-after=false
+KEYRING
+        )
+    fi
+    if ! grep -Iq '^\[keyring\]$' "$keydir/soundlive.keyring"; then
+        echo 'Trousseau soundlive existant non textuel : conservé. Configuration manuelle requise.' >&2
+        exit 1
+    fi
+    chmod 600 "$keydir/soundlive.keyring"
+    if [[ -f $keydir/default && ! -e $keydir/default.before-soundlive ]]; then
+        (umask 077; cp -- "$keydir/default" "$keydir/default.before-soundlive")
+    fi
+    if [[ -S $XDG_RUNTIME_DIR/bus ]] && secret_property Locked >/dev/null 2>&1; then
+        secret_call SetAlias so default "$collection" >/dev/null
+        secret_call Unlock ao 1 "$collection" >/dev/null
+        if [[ $(secret_property Locked) != 'b false' ]]; then
+            echo 'Déverrouille le trousseau soundlive dans Seahorse puis relance ce script.' >&2
+            exit 1
+        fi
+    else
+        alias_tmp=$(mktemp "$keydir/.soundlive-default.XXXXXX")
+        printf '%s' soundlive > "$alias_tmp"
+        chmod 600 "$alias_tmp"
+        mv -f -- "$alias_tmp" "$keydir/default"
+        echo 'Trousseau préparé. Après redémarrage de la session GNOME, relance ce script pour définir les identifiants RDP.'
+        exit 0
+    fi
+    status=$(LC_ALL=C grdctl status 2>/dev/null || true)
+    if [[ $(secret_property Items) == 'ao 0' || $status != *'Username: (hidden)'* || $status != *'Password: (hidden)'* ]]; then
+        if [[ $noninteractive == 1 || ! -t 0 ]]; then
+            echo 'Trousseau configuré. Relance ce script en SSH interactif pour définir le mot de passe RDP.'
+            exit 0
+        fi
+        read -r -s -p 'Mot de passe RDP (distinct du mot de passe Ubuntu) : ' rdp_password
+        echo
+        [[ -n $rdp_password ]] || { echo 'Mot de passe vide refusé.' >&2; exit 1; }
+        grdctl rdp set-credentials "$(id -un)" "$rdp_password"
+        unset rdp_password
+    fi
+    tlsdir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-remote-desktop"
+    install -d -m 700 "$tlsdir"
+    if ! grep -Eq 'TLS certificate:[[:space:]]+/' <<< "$status" || ! grep -Eq 'TLS key:[[:space:]]+/' <<< "$status"; then
+        install_package openssl
+        if [[ ! -s $tlsdir/rdp-tls.key && ! -s $tlsdir/rdp-tls.crt ]]; then
+            (umask 077; openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=$(hostname)" -keyout "$tlsdir/rdp-tls.key" -out "$tlsdir/rdp-tls.crt")
+        fi
+        [[ -s $tlsdir/rdp-tls.key && -s $tlsdir/rdp-tls.crt ]] || exit 1
+        chmod 600 "$tlsdir/rdp-tls.key"
+        grdctl rdp set-tls-key "$tlsdir/rdp-tls.key"
+        grdctl rdp set-tls-cert "$tlsdir/rdp-tls.crt"
+    fi
+    grdctl rdp disable-view-only
+    grdctl rdp enable
+    systemctl --user enable --now gnome-remote-desktop.service
+    systemctl --user restart gnome-remote-desktop.service
+    grdctl status
+    echo 'Partage RDP configuré. Vérifie la connexion après redémarrage.'
 elif [[ $session == x11 ]]; then
     install_package tigervnc-scraping-server
     install_package tigervnc-tools
