@@ -1961,6 +1961,11 @@ class Request(BaseHTTPRequestHandler):
             self.login_page(notice=notice)
         elif remote and path == "/api/session":
             self.session_status()
+        elif path == "/api/waiting-qr":
+            if getattr(self, "grants", None) is not None:
+                self.reply(403, {"error": "Administration uniquement."})
+                return
+            self.reply(200, self.waiting_qr_settings())
         elif path == "/api/transport-policy":
             if getattr(self, "grants", None) is not None:
                 self.reply(403, {"error": "Administration uniquement."})
@@ -2069,6 +2074,10 @@ class Request(BaseHTTPRequestHandler):
             return True
         return False
 
+    def waiting_qr_settings(self):
+        return {"enabled": not (REMOTE_ACCESS / "waiting-qr-disabled").exists(),
+                "available": bool(getattr(self.server, "waiting_qr", None))}
+
     def transport_profile(self, value):
         challenge = {key: value.get(key) for key in ("kind", "identity", "nonce")}
         kind, identity, nonce = (challenge[key] for key in ("kind", "identity", "nonce"))
@@ -2175,6 +2184,18 @@ class Request(BaseHTTPRequestHandler):
                     with LOCK:
                         EMITTER_REPORTS[value["host"].strip().casefold()]["transport"] = self.connection_transport()
                 self.reply(status,result)
+                return
+            if path == "/api/waiting-qr":
+                if getattr(self, "grants", None) is not None or type(value.get("enabled")) is not bool:
+                    self.reply(403, {"error": "Administration uniquement."})
+                    return
+                REMOTE_ACCESS.mkdir(parents=True, exist_ok=True)
+                marker = REMOTE_ACCESS / "waiting-qr-disabled"
+                if value["enabled"]:
+                    marker.unlink(missing_ok=True)
+                else:
+                    marker.touch()
+                self.reply(200, self.waiting_qr_settings())
                 return
             if path == "/api/transport-policy":
                 if getattr(self, "grants", None) is not None or type(value.get("required")) is not bool:
@@ -3472,7 +3493,7 @@ class Request(BaseHTTPRequestHandler):
                              preview_request=preview,
                              output_groups=row.get("output_groups", {}),
                              waiting=dict(name=row["name"], group=row.get("group"), output_names=row.get("output_names", {}),
-                                          qr=getattr(self.server, "waiting_qr", None)),
+                                          qr=getattr(self.server, "waiting_qr", None) if self.waiting_qr_settings()["enabled"] else None),
                              reader_update=recommendation, os_job=os_job,
                              reboot=power["id"] if operation == "reboot" else None,
                              poweroff=power["id"] if operation == "poweroff" else None,
@@ -3670,7 +3691,7 @@ class Regie:
                 self.remote.network_control = self.server.network_control
                 public_address = self.remote.certificate_name or self.remote.server_address[0]
                 if remote_enabled:
-                    self.server.waiting_qr = waiting_access(public_address, self.remote.server_port)
+                    self.server.waiting_qr = self.remote.waiting_qr = waiting_access(public_address, self.remote.server_port)
                     formatted = f"[{public_address}]" if ":" in public_address else public_address
                     self.remote_url = f"https://{formatted}:{self.remote.server_port}"
                 self.server.remote_connections = self.remote.remote_connections = self.connections
