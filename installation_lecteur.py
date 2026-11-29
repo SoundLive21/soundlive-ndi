@@ -81,7 +81,7 @@ def fetch_keys(server, fingerprint, destination):
     url = urlsplit(server)
     if (url.scheme not in ("http", "https") or not url.hostname or url.port == 0 or url.username is not None
             or url.path not in ("", "/") or url.query or url.fragment):
-        raise ValueError("Indique l’adresse HTTP de la régie des lecteurs.")
+        raise ValueError("Indique l’adresse HTTP ou HTTPS de la régie des lecteurs.")
     if not isinstance(fingerprint, str) or not SAFE_ID.fullmatch(fingerprint):
         raise ValueError("Utilise l’empreinte du kit fournie dans la commande d’association.")
     # Public installation keys are authenticated by the independently supplied SHA-256 fingerprint.
