@@ -44,6 +44,7 @@ function Invoke-Hidden([string]$Executable, [string]$Arguments) {
     $startInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
     $startInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
     $startInfo.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
+    foreach ($variable in @('PYTHONHOME','PYTHONPATH','TCL_LIBRARY','TK_LIBRARY')) { $startInfo.EnvironmentVariables.Remove($variable) }
 
     $process = [Diagnostics.Process]::Start($startInfo)
     if ($null -eq $process) { throw "Impossible de démarrer $Executable." }
@@ -71,7 +72,7 @@ function Invoke-Hidden([string]$Executable, [string]$Arguments) {
 function Test-Python([string]$Executable) {
     if (-not $Executable -or -not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return }
     $probe = "import sys, struct, tkinter as tk; assert (3, 10) <= sys.version_info and struct.calcsize('P') == 8; tk.Tcl().eval('info patchlevel'); print(sys.executable)"
-    $result = Invoke-Hidden $Executable "-c `"$probe`""
+    $result = Invoke-Hidden $Executable "-I -c `"$probe`""
     if ($result.ExitCode -ne 0 -or -not $result.Output) { return }
     $path = $result.Output[-1].Trim()
     $windowed = Join-Path (Split-Path -Parent $path) 'pythonw.exe'
@@ -96,9 +97,10 @@ function Find-Python {
         }
     }
 
-    $standard = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
-    $usable = Test-Python $standard
-    if ($usable) { return $usable }
+    foreach ($standard in @((Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'), (Join-Path $env:ProgramFiles 'Python313\python.exe'), (Join-Path $env:ProgramFiles 'SoundLive-Python313\python.exe'))) {
+        $usable = Test-Python $standard
+        if ($usable) { return $usable }
+    }
 
     $python = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($python -and $python.Source -notlike '*\Microsoft\WindowsApps\*') { Test-Python $python.Source }
@@ -137,6 +139,13 @@ function Install-Python {
         throw "L'installateur de Python a échoué (code $($result.ExitCode), $hex).`r`nJournal Python : $pythonLog"
     }
     if ($result.ExitCode -eq 3010) { Write-Log 'Python a demandé un redémarrage.' }
+    if (-not (Find-Python)) {
+        Set-Status 'Réparation de Python et Tcl/Tk…'
+        $repairLog = Join-Path $env:LOCALAPPDATA 'SoundLive-NDI-python-repair.log'
+        $repair = Invoke-Hidden $download ('/repair /quiet /norestart /log "{0}"' -f $repairLog)
+        if ($repair.ExitCode -notin @(0,3010)) { throw "La réparation Python a échoué (code $($repair.ExitCode)).`r`nJournal : $repairLog" }
+        if (-not (Find-Python)) { throw "Python reste inutilisable après réparation. Vérifie les chemins Python enregistrés et le journal : $repairLog. Aucune désinstallation automatique n’a été effectuée." }
+    }
 }
 
 if (-not [Environment]::Is64BitProcess) {
