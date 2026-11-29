@@ -16,8 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Vérifier les sources
         run: |
-          python3 -m py_compile ecran.py tableau.py commun.py publier-version.py
+          python3 -m py_compile ecran.py tableau.py commun.py publier-version.py agent-emetteur.py
           bash -n installer-ubuntu.sh
+          bash -n installer-emetteur-linux.sh
           python3 tests/test-multi-output-media.py
           python3 -c 'from pathlib import Path; s=Path("tableau.html").read_text(); Path("/tmp/soundlive-tableau.js").write_text(s.split("<script>",1)[1].split("</script>",1)[0])'
           node --check /tmp/soundlive-tableau.js
