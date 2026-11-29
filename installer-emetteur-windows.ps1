@@ -215,7 +215,19 @@ function Update-LogWindow {
             $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
             $content = $reader.ReadToEnd()
         } else { $content = '' }
+        if ($script:logLevel.SelectedItem -ne 'Tous') {
+            $selected = New-Object 'System.Collections.Generic.List[string]'
+            $include = $false
+            foreach ($line in ($content -split '\r?\n')) {
+                if ($line -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? \[(\w+)\]') {
+                    $include = $Matches[1] -eq [string]$script:logLevel.SelectedItem
+                }
+                if ($include) { $selected.Add($line) }
+            }
+            $content = $selected -join "`r`n"
+        }
         if (-not $content) { $content = 'Aucune entree pour le moment.' }
+        $content = $content -replace '\r?\n', "`r`n"
         if ($script:logText.Text -cne $content) {
             $position = $script:logText.SelectionStart
             $length = $script:logText.SelectionLength
@@ -287,7 +299,17 @@ function Open-LogWindow {
     $close.Text = 'Fermer'
     $close.AutoSize = $true
     $close.add_Click({ $script:logWindow.Close() })
-    $actions.Controls.AddRange(@($refresh,$copy,$script:logLive,$script:logFollow,$close))
+    $levelLabel = New-Object Windows.Forms.Label
+    $levelLabel.Text = 'Niveau :'
+    $levelLabel.AutoSize = $true
+    $levelLabel.Margin = New-Object Windows.Forms.Padding(8,7,0,0)
+    $script:logLevel = New-Object Windows.Forms.ComboBox
+    $script:logLevel.DropDownStyle = 'DropDownList'
+    $script:logLevel.Width = 100
+    $script:logLevel.Items.AddRange(@('Tous','DEBUG','INFO','WARNING','ERROR','CRITICAL'))
+    $script:logLevel.SelectedIndex = 0
+    $script:logLevel.add_SelectedIndexChanged({ Update-LogWindow })
+    $actions.Controls.AddRange(@($refresh,$copy,$script:logLive,$script:logFollow,$levelLabel,$script:logLevel,$close))
     $layout.Controls.Add($actions,0,1)
     $script:logStatus = New-Object Windows.Forms.Label
     $script:logStatus.AutoSize = $true
