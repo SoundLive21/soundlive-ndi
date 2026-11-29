@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
 from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, USERNAME,
-                         RemoteConnections, RemoteDashboard, prepare_access, change_console_lock)
+                         RemoteConnections, RemoteDashboard, prepare_access, change_console_lock, is_local_ip)
 from commun import (transport_proof, replace_preserving_permissions, APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
                     MEDIA_LIBRARY_LIMIT, MEDIA_TOTAL_LIMIT,
                     ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
@@ -1717,6 +1717,9 @@ class Request(BaseHTTPRequestHandler):
         port = self.server.server_port
         remote = getattr(self.server, "remote_dashboard", False)
         if remote:
+            if not getattr(self.server, "web_enabled", True):
+                self.reply(403, {"error": "Accès web distant désactivé."})
+                return False
             hosts = {f"{self.server.server_address[0]}:{port}"}
             # N'autoriser que le nom du certificat effectivement chargé.
             certificates = getattr(self.server, "certificates", None)
@@ -3580,7 +3583,7 @@ class Regie:
         self.remote = None
         self.acme_renewal = None
 
-    def start(self, remote_enabled=False):
+    def start(self, remote_enabled=False, transport_address=None):
         setup_regie_log()
         LOGGER.info("Démarrage de la régie")
         try:
@@ -3598,9 +3601,20 @@ class Regie:
                 CLIENT_UPDATES.clear()
                 LATENCY_TESTS.clear()
                 PREVIEWS.clear()
-            if remote_enabled:
+            address = None
+            if not remote_enabled:
+                settings_path = REMOTE_ACCESS / "acces.json"
+                settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+                addresses = [row["ip"] for row in local_addresses() if is_local_ip(row["ip"])]
+                address = transport_address if transport_address in addresses else settings.get("ip")
+                if address not in addresses:
+                    address = next(iter(addresses), None)
+                if address:
+                    prepare_access(REMOTE_ACCESS, address)
+            if remote_enabled or address:
                 self.connections = RemoteConnections(REMOTE_ACCESS / "adresses-bloquees.json")
                 self.remote = RemoteDashboard(REMOTE_ACCESS, Request, self.server.server_port)
+                self.remote.web_enabled = remote_enabled
                 self.server.tls_listener = self.remote
                 self.remote.tls_listener = self.remote
                 self.remote.interface_traffic = self.server.interface_traffic
@@ -3608,9 +3622,10 @@ class Regie:
                 self.remote.os_update_check = self.server.os_update_check
                 self.remote.network_control = self.server.network_control
                 public_address = self.remote.certificate_name or self.remote.server_address[0]
-                self.server.waiting_qr = waiting_access(public_address, self.remote.server_port)
-                formatted = f"[{public_address}]" if ":" in public_address else public_address
-                self.remote_url = f"https://{formatted}:{self.remote.server_port}"
+                if remote_enabled:
+                    self.server.waiting_qr = waiting_access(public_address, self.remote.server_port)
+                    formatted = f"[{public_address}]" if ":" in public_address else public_address
+                    self.remote_url = f"https://{formatted}:{self.remote.server_port}"
                 self.server.remote_connections = self.remote.remote_connections = self.connections
                 self.server.auth_lock = self.remote.auth_lock
                 self.remote.publication_status = self.server.publication_status
@@ -3688,13 +3703,14 @@ def main():
             password, certificate = prepare_access(REMOTE_ACCESS, args.activer_acces_distant, renew=True)
         except (OSError, ValueError) as error:
             sys.exit(str(error))
+        (REMOTE_ACCESS / "web-disabled").unlink(missing_ok=True)
         print(f"Adresse du tableau : https://{args.activer_acces_distant}:{REMOTE_PORT}")
         print(f"Identifiant : regie\nMot de passe : {password}")
         print(f"Certificat à installer sur les appareils de commande : {certificate}")
         print("Garde le mot de passe et relance le tableau.")
         return
     if args.desactiver_acces_distant:
-        (REMOTE_ACCESS / "acces.json").unlink(missing_ok=True)
+        (REMOTE_ACCESS / "web-disabled").touch()
         print("L’accès distant sera désactivé au prochain démarrage du tableau.")
         return
     if args.preparer_mises_a_jour:
@@ -3722,7 +3738,7 @@ def main():
         return
     regie = Regie(args.port)
     try:
-        regie.start((REMOTE_ACCESS / "acces.json").exists())
+        regie.start((REMOTE_ACCESS / "acces.json").exists() and not (REMOTE_ACCESS / "web-disabled").exists())
     except (OSError, ValueError, KeyError, TypeError) as error:
         if not (REMOTE_ACCESS / "acces.json").exists():
             raise
