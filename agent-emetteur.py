@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -17,13 +18,21 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 from diagnostic import Diagnostic
 
 VERSION = "1.1.0"
+LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 def run(config, status_path=None):
+    previous_state = None
     def status(state, detail="", last_success=None):
+        nonlocal previous_state
+        if state != previous_state:
+            labels = {"connecting": "Connexion à la régie en cours", "online": "Agent connecté à la régie", "offline": "Connexion à la régie perdue"}
+            LOGGER.log(logging.WARNING if state == "offline" else logging.INFO,
+                       "%s%s", labels.get(state, state), f" : {detail}" if detail else "")
+            previous_state = state
         if status_path is None:
             return
         try:
@@ -76,16 +85,18 @@ def main():
     if sys.platform != "win32" and not sys.platform.startswith("linux"):
         parser.error("Windows et Linux uniquement.")
     if args.log:
-        import logging
         from logging.handlers import RotatingFileHandler
         handler = RotatingFileHandler(args.log, maxBytes=512_000, backupCount=2, encoding="utf-8")
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s.%(msecs)03d [%(levelname)s] %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S"))
         class LogStream:
             def write(self, message):
                 if message.strip():
                     logger.error(message.strip())
             def flush(self):
                 pass
-        logger = logging.getLogger("emetteur")
+        logger = LOGGER
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
         sys.stderr = LogStream()
