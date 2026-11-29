@@ -32,7 +32,7 @@ from zipfile import ZipFile
 
 from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, USERNAME,
                          RemoteConnections, RemoteDashboard, prepare_access, change_console_lock)
-from commun import (replace_preserving_permissions, APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
+from commun import (transport_proof, replace_preserving_permissions, APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
                     MEDIA_LIBRARY_LIMIT, MEDIA_TOTAL_LIMIT,
                     ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
                     media_available, media_config, media_disk, media_name, media_revision, media_timing,
@@ -663,7 +663,7 @@ except (OSError, ValueError) as error:
     print(f"Clé publique SSH de la régie : {error}", file=sys.stderr)
     FULL_UPDATES = build_full_updates()
 
-RECEIVER_PATHS = {"/api/emetteur/poll", "/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
+RECEIVER_PATHS = {"/api/transport", "/api/emetteur/poll", "/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
 PREVIEWS = {}
 PREVIEW_WAIT = 16
 PREVIEW_CONSENT_WAIT = 90
@@ -2039,6 +2039,38 @@ class Request(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "Page introuvable."})
 
+    def transport_profile(self, value):
+        challenge = {key: value.get(key) for key in ("kind", "identity", "nonce")}
+        kind, identity, nonce = (challenge[key] for key in ("kind", "identity", "nonce"))
+        if not isinstance(identity, str) or not isinstance(nonce, str) or not SAFE_ID.fullmatch(nonce):
+            return 400, {"error": "Demande TLS invalide."}
+        with LOCK:
+            if kind == "reader":
+                token = SCREENS.get(identity, {}).get("token")
+            elif kind == "agent":
+                token = emitter_keys().get(identity.strip().casefold())
+            else:
+                token = None
+        proof = value.get("proof")
+        if not token or not isinstance(proof, str) or not hmac.compare_digest(
+                proof, transport_proof(token, "transport-request", challenge)):
+            return 403, {"error": "Demande TLS non autorisée."}
+        listener = getattr(self.server, "tls_listener", None)
+        if listener is None:
+            profile = {"nonce": nonce}
+        else:
+            import ssl
+            ca = ssl.DER_cert_to_PEM_cert((REMOTE_ACCESS / "autorite-soundlive.cer").read_bytes())
+            profile = {"nonce": nonce, "private": f"https://{listener.server_address[0]}:{listener.server_port}", "ca": ca}
+            listener.certificates.current()
+            name = listener.certificates.identifier
+            if name and listener.certificates.expires:
+                from datetime import datetime, timezone
+                if datetime.now(timezone.utc) < listener.certificates.expires:
+                    profile["public"] = f"https://{name}:{listener.server_port}"
+        profile["proof"] = transport_proof(token, "transport-response", profile)
+        return 200, profile
+
     def do_POST(self):
         url = urlsplit(self.path)
         path = url.path
@@ -2093,6 +2125,9 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path == "/api/transport":
+                self.reply(*self.transport_profile(value))
+                return
             if path == "/api/emetteur/poll":
                 with LOCK:
                     status,result=emitter_poll(value,payload,self.headers.get("X-SoundLive-Agent",""),self.client_address[0])
@@ -3558,6 +3593,8 @@ class Regie:
             if remote_enabled:
                 self.connections = RemoteConnections(REMOTE_ACCESS / "adresses-bloquees.json")
                 self.remote = RemoteDashboard(REMOTE_ACCESS, Request, self.server.server_port)
+                self.server.tls_listener = self.remote
+                self.remote.tls_listener = self.remote
                 self.remote.interface_traffic = self.server.interface_traffic
                 self.remote.terminals = self.server.terminals
                 self.remote.os_update_check = self.server.os_update_check
