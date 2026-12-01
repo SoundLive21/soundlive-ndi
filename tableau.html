@@ -366,8 +366,8 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <div class="preview-grid" id="preview-grid"></div>
   </details>
   <p id="message" role="status"></p>
-<div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><label for="reader-state">État</label><select id="reader-state" style="width:auto"><option value="all">Tous les lecteurs</option><option value="online">En ligne</option><option value="offline">Hors ligne</option><option value="red">En erreur</option><option value="orange">Ressources élevées</option></select><label for="reader-columns">Colonnes</label><select id="reader-columns" style="width:auto"><option value="auto">Auto</option><option value="3">3</option><option value="4">4</option><option value="6">6</option></select><button id="reader-filter-reset" type="button">Réinitialiser</button><span id="reader-search-result" role="status"></span></div>
-  <div id="screens"></div>
+<div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><label for="reader-state">État</label><select id="reader-state" style="width:auto"><option value="all">Tous les lecteurs</option><option value="online">En ligne</option><option value="offline">Hors ligne</option><option value="red">En erreur</option><option value="orange">Avertissement</option></select><label for="reader-columns">Colonnes</label><select id="reader-columns" style="width:auto"><option value="auto">Auto</option><option value="3">3</option><option value="4">4</option><option value="6">6</option></select><button id="reader-filter-reset" type="button">Réinitialiser</button><span id="reader-search-result" role="status"></span></div>
+  <div id="reader-filter-empty" class="empty" role="status" hidden>Aucun lecteur ne correspond aux critères de recherche.</div><div id="screens"></div><dialog id="reader-loss-dialog"><div class="dialog-body"><h2>Lecteur indisponible</h2><p>Aucun écran connecté sur les lecteurs suivants :</p><ul id="reader-loss-list"></ul><div class="actions"><button type="button" class="primary" id="reader-loss-close">Fermer</button></div></div></dialog>
 </main>
 <footer class="project-credits">© 2026 Société SoundLive · Auteur : DUVERNOY Matthieu &amp; ChatGPT · <a href="mailto:contact@soundlive.fr">contact@soundlive.fr</a></footer>
 <dialog id="users-dialog" aria-labelledby="users-title">
@@ -3342,7 +3342,7 @@ function physicalStatus(row, index) {
   if (!row.online) return "Hors ligne";
   const output = (row.report.outputs || []).find(o => o.id === index);
   if (index === "0") {
-    if (!output) return row.report.state || "En attente";
+    if (!output) return row.report.outputs_reported ? "Hors ligne" : row.report.state || "En attente";
     if (output.playing) return "Lecture";
     return row.options?.enabled === false ? "Arrêté" :
       row.report.state === "Démarrage" ? "Démarrage" : "En attente";
@@ -3840,6 +3840,7 @@ function filterReaderCards(){
     count+=matches;
   }
   document.getElementById("reader-search-result").textContent=count+" lecteur(s) affiché(s)";
+  document.getElementById("reader-filter-empty").hidden=!(active&&count===0&&cards.size>0);
 }
 document.getElementById("reader-search").addEventListener("input",filterReaderCards);
 const readerStateFilter=document.getElementById("reader-state"),readerColumns=document.getElementById("reader-columns");
@@ -3847,7 +3848,7 @@ function applyReaderColumns(){const value=readerColumns.value;if(value==="auto")
 try{const saved=localStorage.getItem("soundlive-regie-reader-columns");if(["auto","3","4","6"].includes(saved))readerColumns.value=saved}catch{}
 readerColumns.addEventListener("change",applyReaderColumns);readerStateFilter.addEventListener("change",filterReaderCards);applyReaderColumns();
 document.getElementById("reader-filter-reset").onclick=()=>{document.getElementById("reader-search").value="";readerStateFilter.value="all";readerColumns.value="auto";applyReaderColumns();filterReaderCards()};
-function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online||outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return status==="Hors ligne"||!!error&&status!=="Arrêté"}))return "red";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
+function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online)return "red";const missing=outputs.filter(o=>physicalStatus(row,o.output)==="Hors ligne").length;if(outputs.length&&missing===outputs.length)return "red";if(outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return !!error&&status!=="Arrêté"&&status!=="Hors ligne"}))return "red";if(missing)return "orange";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
 function positionScreens(rows) {
   const physical=physicalRows(rows);
   const sections = orderedScreenGroups(physical.filter(o=>o.output==="0" || (o.group||"")!==(cards.get(o.readerId)?.data.group||"")));
@@ -3884,7 +3885,7 @@ function positionScreens(rows) {
       card.dataset.readerSearch=[row.readerId,row.name,name,...related.map(o=>o.name)].join(" ");
       const reader=cards.get(row.readerId)?.data||row;
       card.dataset.readerOnline=reader.paired?(reader.online?"online":"offline"):"pending";
-      card.dataset.readerAlert=readerAlert(reader,related);
+      card.dataset.readerAlert=readerAlert(reader,physicalRows([reader]));
       if (card !== nextCard) grid.insertBefore(card, nextCard);
       nextCard = card.nextElementSibling;
     }
@@ -3901,7 +3902,13 @@ function refresh(afterAction = false) {
   refreshing = refreshScreens().finally(() => { refreshing = null; });
   return refreshing;
 }
+const readerLossStates=new Map(),readerLossPending=new Map(),readerLossDialog=document.getElementById("reader-loss-dialog");
+function showReaderLoss(){if(!readerLossPending.size||readerLossDialog.open||document.querySelector("dialog[open]"))return;document.getElementById("reader-loss-list").replaceChildren(...[...readerLossPending.values()].map(name=>{const li=document.createElement("li");li.textContent=name;return li}));readerLossDialog.showModal()}
+document.getElementById("reader-loss-close").onclick=()=>{readerLossPending.clear();readerLossDialog.close()};readerLossDialog.addEventListener("cancel",e=>e.preventDefault());
 function reportScreenChanges(rows) {
+  const ids=new Set(rows.map(r=>r.id));for(const id of readerLossStates.keys())if(!ids.has(id)){readerLossStates.delete(id);readerLossPending.delete(id)}
+  for(const row of rows){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))continue;const lost=!row.online||physicalRows([row]).every(o=>physicalStatus(row,o.output)==="Hors ligne");if(lost&&readerLossStates.get(row.id)===false)readerLossPending.set(row.id,row.name);readerLossStates.set(row.id,lost)}
+  if(readerLossDialog.open)document.getElementById("reader-loss-list").replaceChildren(...[...readerLossPending.values()].map(name=>{const li=document.createElement("li");li.textContent=name;return li}));else showReaderLoss();
   const unreachable = [];
   for (const row of rows) {
     const previous = cards.get(row.id)?.data;
@@ -3926,7 +3933,7 @@ async function refreshScreens() {
     reportScreenChanges(rows);
     notice("");
     const physicalCount = physicalRows(rows);
-    document.querySelector("#count").textContent = physicalCount.filter(x => x.online).length + " / " + physicalCount.length + " écrans connecté(s)";
+    document.querySelector("#count").textContent = physicalCount.filter(x => x.paired && physicalStatus(x,x.output)!=="Hors ligne").length + " / " + physicalCount.length + " écrans connecté(s)";
     const ids = new Set(rows.map(row => row.id));
     for (const [id,card] of cards) if (!ids.has(id)) {card.el.remove();cards.delete(id);}
     for (const [id,entry] of secondaryCards) if (!ids.has(entry.readerId)) {entry.el.remove();secondaryCards.delete(id);}
