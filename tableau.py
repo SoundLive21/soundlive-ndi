@@ -994,7 +994,7 @@ def group_device_action(targets, operation, now):
 def physical_outputs(row):
     return ["0", *sorted({o["id"] for o in row.get("report", {}).get("outputs", [])
                           if o.get("id") in tuple(map(str, range(1, 8)))}
-                         | set(row.get("output_groups", {})) | set(row.get("known_outputs", [])), key=int)]
+                         | set(row.get("output_groups", {})) | {i for i in row.get("known_outputs", []) if i in tuple(map(str, range(1, 8)))}, key=int)]
 
 
 def physical_group(row, index):
