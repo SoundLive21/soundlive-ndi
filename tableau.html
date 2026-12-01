@@ -881,7 +881,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
     <button class="os-upgrade" type="button" hidden>Mettre à jour le système</button>
     <button class="client-upgrade full-action" type="button" hidden>Mettre à jour le lecteur</button>
     <details class="screen-controls">
-      <summary><span class="summary-statuses" hidden></span><span>Commandes et réglages</span></summary>
+      <summary>Commandes et réglages</summary>
       <section class="pending"></section>
       <form class="config">
       <fieldset class="primary-output video-output"><legend>Écran 1</legend>
@@ -3357,11 +3357,6 @@ function paintPhysicalStatus(badge, state) {
   badge.classList.toggle("waiting", state === "En attente" || state === "Démarrage");
   badge.classList.toggle("stopped", state === "Arrêté");
 }
-function renderSummaryStatuses(el,row,outputs) {
-  const holder=select(el,".summary-statuses");
-  holder.hidden=outputs.length<=1;
-  holder.replaceChildren(...(outputs.length>1?outputs.map(output=>{const badge=document.createElement("span");badge.className="badge";const state=physicalStatus(row,output.output);paintPhysicalStatus(badge,state);badge.textContent="Écran "+(Number(output.output)+1)+" : "+state;return badge}):[]));
-}
 function audioRouteControl(row, index) {
   const devices = row.report.audio_devices || [];
   const label = document.createElement("label");
@@ -3394,6 +3389,7 @@ function renderExtraOutputs(card, row) {
     button.disabled = identifyBusy || !row.paired;
     button.title = (row.identify ? "Masquer l’identification de " : "Identifier ") + entry.title.textContent;
     paintPhysicalStatus(entry.badge, physicalStatus(row,entry.outputId));
+    entry.badge.textContent="Écran "+(Number(entry.outputId)+1)+" : "+physicalStatus(row,entry.outputId);
   }
   for (const field of box.querySelectorAll("fieldset[data-output-id]")) {
     const badge = select(field,".output-status");
@@ -3440,6 +3436,7 @@ function renderExtraOutputs(card, row) {
     if (inline) entry.el.remove();
     entry.title.textContent=item.name;
     paintPhysicalStatus(entry.badge,physicalStatus(row,output.id));
+    entry.badge.textContent="Écran "+(Number(output.id)+1)+" : "+physicalStatus(row,output.id);
     const current = row.extra_outputs?.[output.id] || {};
     const mediaFolder = row.extra_media?.[output.id];
     const line = document.createElement("fieldset");
@@ -3609,10 +3606,10 @@ function render(row) {
     ui.badge.after(headerStatuses);
   }
   const multiHeader = headerOutputs.length > 1;
-  renderSummaryStatuses(el,row,headerOutputs);
   ui.badge.hidden = multiHeader;
   headerStatuses.hidden = !multiHeader;
   paintPhysicalStatus(ui.badge,physicalStatus(row,"0"));
+  ui.badge.textContent="Écran 1 : "+physicalStatus(row,"0");
   if (multiHeader) {
     const signature = JSON.stringify(headerOutputs.map(o=>[o.output,physicalStatus(row,o.output)]));
     if (headerStatuses.dataset.signature !== signature) {
