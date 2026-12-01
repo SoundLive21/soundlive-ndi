@@ -3848,7 +3848,7 @@ function applyReaderColumns(){const value=readerColumns.value;if(value==="auto")
 try{const saved=localStorage.getItem("soundlive-regie-reader-columns");if(["auto","3","4","6"].includes(saved))readerColumns.value=saved}catch{}
 readerColumns.addEventListener("change",applyReaderColumns);readerStateFilter.addEventListener("change",filterReaderCards);applyReaderColumns();
 document.getElementById("reader-filter-reset").onclick=()=>{document.getElementById("reader-search").value="";readerStateFilter.value="all";readerColumns.value="auto";applyReaderColumns();filterReaderCards()};
-function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online)return "red";const missing=outputs.filter(o=>physicalStatus(row,o.output)==="Hors ligne").length;if(outputs.length&&missing===outputs.length)return "red";if(outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return !!error&&status!=="Arrêté"&&status!=="Hors ligne"}))return "red";if(missing)return "orange";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
+function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online)return "red";const missing=outputs.filter(o=>physicalStatus(row,o.output)==="Hors ligne").length;if(physicalRows([row]).every(o=>physicalStatus(row,o.output)==="Hors ligne"))return "red";if(outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return !!error&&status!=="Arrêté"&&status!=="Hors ligne"}))return "red";if(missing)return "orange";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
 function positionScreens(rows) {
   const physical=physicalRows(rows);
   const sections = orderedScreenGroups(physical.filter(o=>o.output==="0" || (o.group||"")!==(cards.get(o.readerId)?.data.group||"")));
@@ -3885,7 +3885,7 @@ function positionScreens(rows) {
       card.dataset.readerSearch=[row.readerId,row.name,name,...related.map(o=>o.name)].join(" ");
       const reader=cards.get(row.readerId)?.data||row;
       card.dataset.readerOnline=reader.paired?(reader.online?"online":"offline"):"pending";
-      card.dataset.readerAlert=readerAlert(reader,physicalRows([reader]));
+      card.dataset.readerAlert=readerAlert(reader,related);
       if (card !== nextCard) grid.insertBefore(card, nextCard);
       nextCard = card.nextElementSibling;
     }
