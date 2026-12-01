@@ -2153,6 +2153,7 @@ def desktop():
             self.sources = []
             self.player = None
             self.outputs = []
+            self.display_suspended = False
             self.audio_routes = {}
             self.audio_devices = audio_sinks()
             self.audio_request = None
@@ -2576,6 +2577,9 @@ def desktop():
             return "text"
 
         def waiting(self):
+            if self.display_suspended:
+                self.window.hide()
+                return
             text = ("En attente d’un média local" if self.media.enabled else "En attente du flux vidéo")
             if self.maintenance.active:
                 text = "Mise à jour système, veuillez patienter.\nLe système redémarrera automatiquement."
@@ -2766,7 +2770,7 @@ def desktop():
             result = subprocess.run([self.video_engine, "--displays"], capture_output=True,
                                     text=True, timeout=4)
             if result.returncode:
-                return []
+                raise RuntimeError("Détection SDL des écrans indisponible.")
             outputs = []
             for line in result.stdout.splitlines():
                 index, x, y, width, height = map(int, line.split())
@@ -2927,14 +2931,13 @@ def desktop():
 
         def sync_outputs(self):
             self.sync_audio()
-            if not UBUNTU:
+            if self.display_suspended or not UBUNTU:
                 return
             now = time.monotonic()
             if self.output_request and self.output_request.done():
                 try:
                     discovered = self.output_request.result()
-                    if discovered:
-                        self.outputs = discovered
+                    self.outputs = discovered
                     # GTK monitor enumeration runs on the GUI thread.
                     display = self.window.get_display()
                     for output in self.outputs:
@@ -2945,7 +2948,7 @@ def desktop():
                         output.update(linux_monitor_identity(display, monitor, monitor_index))
                         output["resolution_width"] = output["width"] * monitor.get_scale_factor()
                         output["resolution_height"] = output["height"] * monitor.get_scale_factor()
-                except (OSError, ValueError, subprocess.SubprocessError):
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     # A failed probe is not a monitor disconnection.
                     pass
                 self.output_request = None
@@ -2959,8 +2962,7 @@ def desktop():
             for i in range(display.get_n_monitors()):
                 rect = display.get_monitor(i).get_geometry()
                 geometries.add((rect.x, rect.y, rect.width, rect.height))
-            if geometries:
-                self.outputs = [o for o in self.outputs if tuple(o[k] for k in ("x", "y", "width", "height")) in geometries]
+            self.outputs = [o for o in self.outputs if tuple(o[k] for k in ("x", "y", "width", "height")) in geometries]
             wanted = {}
             if not self.maintenance.active and len(self.outputs) > 1:
                 for output in self.outputs:
@@ -3007,7 +3009,7 @@ def desktop():
         def sync_local_outputs(self):
             wanted = {}
             primary_managed = len(self.outputs) > 1 and self.media.enabled and self.settings["enabled"]
-            if not self.maintenance.active:
+            if not self.maintenance.active and not self.display_suspended:
                 for output in self.outputs:
                     index = output["id"]
                     config = self.media.applied if index == "0" and primary_managed else self.extra_media_settings.get(index)
@@ -3039,7 +3041,7 @@ def desktop():
                         self.waiting()
 
         def start(self):
-            if self.maintenance.active:
+            if self.maintenance.active or self.display_suspended:
                 return
             volume = 0 if self.settings["muted"] else self.settings["volume"]
             command = [
@@ -3099,6 +3101,25 @@ def desktop():
                 self.stop_at = GLib.get_monotonic_time() + 3 * GLib.USEC_PER_SEC
 
         def check(self):
+            suspended = self.window.get_display().get_n_monitors() == 0
+            if suspended != self.display_suspended:
+                self.display_suspended = suspended
+                print("Diffusion suspendue : aucun écran détecté." if suspended else "Écran reconnecté : reprise automatique de la diffusion.", file=self.log, flush=True)
+                self.next_outputs = 0
+                if suspended:
+                    self.outputs = []
+                    self.terminate()
+                    for index in list(self.extra_players):
+                        self.stop_extra(index)
+                    for local in self.extra_media_players.values():
+                        local.close()
+                    self.extra_media_players.clear()
+                    self.video_ready = self.playing_local = False
+                    self.active_source = None
+                    self.window.hide()
+                else:
+                    self.retry_at = 0
+                    self.waiting()
             maintaining = self.maintenance.active
             self.maintenance.refresh()
             if maintaining and not self.maintenance.active:
@@ -3396,6 +3417,7 @@ def run_windows_screen(tk, log):
     flags = subprocess.CREATE_NO_WINDOW
     retry_at = 0
     displays = []
+    display_suspended = False
     extra_settings = {}
     extra_players = {}
     extra_waiting = {}
@@ -3521,6 +3543,9 @@ def run_windows_screen(tk, log):
         return True
 
     def show_waiting():
+        if display_suspended:
+            root.withdraw()
+            return
         text = "En attente d’un média local" if media.enabled else "En attente du flux vidéo"
         status.configure(text=text if settings["enabled"] else "Diffusion arrêtée")
         root.deiconify()
@@ -3563,7 +3588,7 @@ def run_windows_screen(tk, log):
         result = subprocess.run([PLAYER, "--displays"], capture_output=True, text=True,
                                 timeout=4, creationflags=flags)
         if result.returncode:
-            return []
+            raise RuntimeError("Détection SDL des écrans indisponible.")
         found = []
         for line in result.stdout.splitlines():
             index, x, y, width, height = map(int, line.split())
@@ -3696,16 +3721,29 @@ def run_windows_screen(tk, log):
     def update():
         nonlocal request, discovery, next_poll, next_probe, player, settings, sources
         nonlocal failure, restart, ready, power_id, retry_at
-        nonlocal playing_local, local_name, identification, displays, extra_settings, next_displays, extra_media_settings, output_groups
+        nonlocal playing_local, local_name, identification, displays, extra_settings, next_displays, extra_media_settings, output_groups, display_suspended
         now = time.monotonic()
         try:
             if now >= next_displays:
                 next_displays = now + 10
                 try:
                     detected = detect_displays()
-                    if detected:
-                        displays = detected
-                except (OSError, ValueError, subprocess.SubprocessError):
+                    displays = detected
+                    suspended = not displays
+                    if suspended != display_suspended:
+                        display_suspended = suspended
+                        print("Diffusion suspendue : aucun écran détecté." if suspended else "Écran reconnecté : reprise automatique de la diffusion.", file=log, flush=True)
+                        if suspended:
+                            stop_player()
+                            for index in list(extra_players):
+                                stop_extra(index)
+                            for local in extra_media_players.values():
+                                local.close()
+                            extra_media_players.clear()
+                            root.withdraw()
+                        else:
+                            retry_at = 0
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                     pass  # Keep the last known monitor layout on transient discovery errors.
             if media.tick():
                 stop_player()
@@ -3772,7 +3810,7 @@ def run_windows_screen(tk, log):
             if player and not ready and READY.exists():
                 ready = True
                 root.withdraw()
-            if not player and now >= retry_at and settings["enabled"] and not (media.enabled and len(displays) > 1):
+            if not display_suspended and not player and now >= retry_at and settings["enabled"] and not (media.enabled and len(displays) > 1):
                 if media.enabled:
                     try:
                         command, local_name = media.command(settings)
