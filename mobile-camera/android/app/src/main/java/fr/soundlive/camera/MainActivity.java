@@ -41,6 +41,9 @@ public class MainActivity extends ComponentActivity {
  private Preview preview;
  private Camera camera;
  private PreviewView view;
+ private LinearLayout controls;
+ private Button full;
+ private boolean immersive=false;
  private EditText name;
  private Switch mic,front,portrait;
  private Spinner quality;
@@ -60,17 +63,21 @@ public class MainActivity extends ComponentActivity {
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
  if(wifi!=null){multicast=wifi.createMulticastLock("soundlive-ndi");multicast.setReferenceCounted(false);}
- LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(16,16,16,16);root.setBackgroundColor(0xff17191f);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(22);title.setTextColor(Color.WHITE);root.addView(title);
- name=new EditText(this);name.setSingleLine(true);name.setText("SoundLive "+Build.MODEL);root.addView(name);
- view=new PreviewView(this);root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
+ FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);
+ view=new PreviewView(this);view.setScaleType(PreviewView.ScaleType.FIT_CENTER);view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+ controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(8,4,8,4);controls.setBackgroundColor(0xdd17191f);
+ FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(22);title.setTextColor(Color.WHITE);controls.addView(title);
+ name=new EditText(this);name.setSingleLine(true);name.setText("SoundLive "+Build.MODEL);controls.addView(name);
  LinearLayout switches=new LinearLayout(this);switches.setOrientation(LinearLayout.HORIZONTAL);
  mic=new Switch(this);mic.setText("Micro");front=new Switch(this);front.setText("Avant");portrait=new Switch(this);portrait.setText("Portrait");portrait.setChecked(true);
- for(Switch s:new Switch[]{mic,front,portrait}){switches.addView(s,new LinearLayout.LayoutParams(0,-2,1));}root.addView(switches);
- quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));root.addView(quality);
- status=new TextView(this);status.setText("Hors diffusion");root.addView(status);
- start=new Button(this);start.setText("Démarrer la diffusion");root.addView(start);
- TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());root.addView(legal);
+ for(Switch s:new Switch[]{mic,front,portrait}){switches.addView(s,new LinearLayout.LayoutParams(0,-2,1));}controls.addView(switches);
+ quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
+ status=new TextView(this);status.setText("Hors diffusion");controls.addView(status);
+ start=new Button(this);start.setText("Démarrer la diffusion");controls.addView(start);
+ TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
+ full=new Button(this);full.setText("Plein écran");full.setTextSize(12);FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);root.addView(full,fp);
+ full.setOnClickListener(v->setImmersive(!immersive));view.setOnClickListener(v->setImmersive(!immersive));
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->bind());
@@ -81,6 +88,11 @@ public class MainActivity extends ComponentActivity {
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
  }
+ private void setImmersive(boolean enabled){
+ immersive=enabled;controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
+ getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
+ }
+ @Override public void onBackPressed(){if(immersive)setImmersive(false);else super.onBackPressed();}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)initCamera();if(r==2){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED&&live&&mic.isChecked())startMic();else mic.setChecked(false);}}
  private void initCamera(){ListenableFuture<ProcessCameraProvider> f=ProcessCameraProvider.getInstance(this);f.addListener(()->{try{provider=f.get();bind();}catch(Exception e){status.setText(e.toString());}},ContextCompat.getMainExecutor(this));}
  private void bind(){
@@ -91,9 +103,9 @@ public class MainActivity extends ComponentActivity {
  int q=quality.getSelectedItemPosition();
  Size size=q%2==1?new Size(1920,1080):new Size(1280,720);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
- preview=new Preview.Builder().setTargetRotation(rotation).build();preview.setSurfaceProvider(view.getSurfaceProvider());
+ preview=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
- analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&now-lastFrame>=1000000000L/fps){lastFrame=now;ImageProxy.PlaneProxy p=img.getPlanes()[0];video(p.getBuffer().slice(),img.getWidth(),img.getHeight(),p.getRowStride(),p.getPixelStride(),img.getImageInfo().getRotationDegrees(),fps);}}finally{img.close();}});
+ analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy p=img.getPlanes()[0];video(p.getBuffer().slice(),img.getWidth(),img.getHeight(),p.getRowStride(),p.getPixelStride(),img.getImageInfo().getRotationDegrees(),fps);}}finally{img.close();}});
  camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);
  }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
  }
