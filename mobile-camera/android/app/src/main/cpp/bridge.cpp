@@ -64,3 +64,7 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_audio(JN
  auto* p=e->GetFloatArrayElements(samples,nullptr);if(!p)return;
  sl_audio(sender,p,n,1,48000);e->ReleaseFloatArrayElements(samples,p,JNI_ABORT);
 }
+
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_tally(JNIEnv*,jclass){
+ std::lock_guard<std::mutex> g(lock);return sl_tally(sender);
+}
