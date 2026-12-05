@@ -10,6 +10,8 @@ void sl_mute(sl_sender* sender, int muted);
 int sl_video(sl_sender* sender, const uint8_t* bgra, int width, int height, int stride, int fps);
 int sl_audio(sl_sender* sender, const float* interleaved, int frames, int channels, int rate);
 int sl_connections(sl_sender* sender);
+// bit 0 = preview, bit 1 = program
+int sl_tally(sl_sender* sender);
 #ifdef __cplusplus
 }
 #endif
