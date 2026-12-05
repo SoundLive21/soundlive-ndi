@@ -29,6 +29,7 @@ public class MainActivity extends ComponentActivity {
  static native void close();
  static native void mute(boolean m);
  static native int connections();
+ static native int tally();
  static native void video(ByteBuffer b,int w,int h,int row,int pixel,int rotation,int fps);
  static native void audio(float[] a,int n);
  private final ExecutorService frames=Executors.newSingleThreadExecutor();
@@ -46,6 +47,11 @@ public class MainActivity extends ComponentActivity {
  private boolean immersive=false;
  private TextView zoomBadge;
  private View grid;
+ private View tallyBorder;
+ private TextView tallyBadge;
+ private boolean tallyEnabled=true, tallyVibrate=false;
+ private int tallyWidth=4, tallyState=0;
+ private boolean tallyText=true;
  private boolean gridEnabled=false;
  private float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
@@ -59,8 +65,8 @@ public class MainActivity extends ComponentActivity {
  private volatile int fps=25;
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
- if(live)status.setText("EN DIRECT • "+connections()+" récepteur(s)");
- ui.postDelayed(this,1000);
+ if(live){int count=connections(), bits=tally();status.setText("EN DIRECT • "+count+" récepteur(s)");updateTally((bits&2)!=0?4:(bits&1)!=0?3:count>0?2:1);}else updateTally(0);
+ ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
  super.onCreate(savedInstanceState);
@@ -95,6 +101,11 @@ public class MainActivity extends ComponentActivity {
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
  LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}Button gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->{gridEnabled=!gridEnabled;grid.invalidate();styleButton(gridButton,gridEnabled?0xff167d57:0xff344256);});controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
  full.setOnClickListener(v->setCameraFullscreen(!immersive));view.setOnClickListener(v->setCameraFullscreen(!immersive));
+ tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
+ tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
+ Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);controls.addView(tallyButton,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());
+ android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
+ renderTally();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;bind();});
@@ -104,6 +115,29 @@ public class MainActivity extends ComponentActivity {
  setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
+ }
+ private void updateTally(int state){
+ if(state==tallyState)return;
+ if(state==4&&tallyEnabled&&tallyVibrate&&tallyState!=4)tallyBadge.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+ tallyState=state;renderTally();
+ }
+ private void renderTally(){
+ if(tallyBorder==null)return;
+ int[] colors={0xff606873,0xffeeeeee,0xff2889ef,0xff19bd68,0xffec303d};
+ String[] labels={"ARRÊT","DISPONIBLE","CONNECTÉ","PREVIEW","À L’ANTENNE"};
+ int color=colors[tallyState];
+ android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();border.setColor(Color.TRANSPARENT);border.setStroke(dp(tallyWidth),color);tallyBorder.setBackground(border);
+ tallyBorder.setVisibility(tallyEnabled?View.VISIBLE:View.GONE);
+ tallyBadge.setText(labels[tallyState]);tallyBadge.setBackground(round(tallyState==1?0xff454b55:color,8));tallyBadge.setVisibility(tallyEnabled&&tallyText?View.VISIBLE:View.GONE);
+ }
+ private void saveTally(){getPreferences(MODE_PRIVATE).edit().putBoolean("tallyEnabled",tallyEnabled).putBoolean("tallyText",tallyText).putBoolean("tallyVibrate",tallyVibrate).putInt("tallyWidth",tallyWidth).apply();renderTally();}
+ private void showTallySettings(){
+ LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
+ Switch enabled=new Switch(this),label=new Switch(this),vibrate=new Switch(this);enabled.setText("Afficher le Tally");label.setText("Afficher le statut");vibrate.setText("Vibration à l’antenne");enabled.setChecked(tallyEnabled);label.setChecked(tallyText);vibrate.setChecked(tallyVibrate);
+ for(Switch item:new Switch[]{enabled,label,vibrate})box.addView(item);
+ TextView caption=new TextView(this);caption.setText("Épaisseur de la bordure");box.addView(caption);
+ Spinner widths=new Spinner(this);widths.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"2 dp","4 dp","6 dp","10 dp"}));int[] values={2,4,6,10};for(int i=0;i<values.length;i++)if(values[i]==tallyWidth)widths.setSelection(i);box.addView(widths);
+ new android.app.AlertDialog.Builder(this).setTitle("Tally NDI").setView(box).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{tallyEnabled=enabled.isChecked();tallyText=label.isChecked();tallyVibrate=vibrate.isChecked();tallyWidth=values[widths.getSelectedItemPosition()];saveTally();}).show();
  }
  private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
  private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -145,7 +179,7 @@ public class MainActivity extends ComponentActivity {
  if(name.getText().toString().trim().isEmpty()){name.setError("Nom requis");return;}
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim())){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
- live=true;start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);
+ live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -163,7 +197,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){live=false;stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){live=false;updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStop(){stop();super.onStop();}
  @Override protected void onDestroy(){ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }
