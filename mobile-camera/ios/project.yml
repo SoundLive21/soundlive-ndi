@@ -1,0 +1,32 @@
+name: SoundLiveCamera
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  SoundLiveCamera:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - ../native/sender.cpp
+      - ../native/sender.h
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.soundlive.camera
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        HEADER_SEARCH_PATHS: "$(NDI_SDK_DIR)/include"
+        LIBRARY_SEARCH_PATHS: "$(NDI_SDK_DIR)/lib"
+        OTHER_LDFLAGS: "-lndi -lc++"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: SoundLive Camera
+        NSCameraUsageDescription: Capturer la vidéo pour la diffusion sur le réseau local.
+        NSMicrophoneUsageDescription: Diffuser le son lorsque le microphone est activé.
+        NSLocalNetworkUsageDescription: Découvrir et transmettre aux récepteurs NDI sur le réseau local.
+        NSBonjourServices: ["_ndi._tcp."]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
