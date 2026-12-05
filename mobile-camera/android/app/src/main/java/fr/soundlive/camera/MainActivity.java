@@ -8,6 +8,13 @@ import android.net.nsd.NsdManager;
 import android.net.wifi.WifiManager;
 import android.os.*;
 import android.util.Size;
+import android.util.Range;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CaptureRequest;
+import androidx.camera.camera2.interop.Camera2CameraControl;
+import androidx.camera.camera2.interop.Camera2CameraInfo;
+import androidx.camera.camera2.interop.CaptureRequestOptions;
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import android.view.*;
 import android.widget.*;
 import android.graphics.Color;
@@ -23,6 +30,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.*;
 import com.google.common.util.concurrent.ListenableFuture;
 
+@ExperimentalCamera2Interop
 public class MainActivity extends ComponentActivity {
  static {System.loadLibrary("soundlive_jni");}
  static native boolean open(String n);
@@ -41,6 +49,13 @@ public class MainActivity extends ComponentActivity {
  private ImageAnalysis analysis;
  private Preview preview;
  private Camera camera;
+ private boolean manualFocus, manualExposure, aeLock, awbLock, afLock;
+ private float focusDistance;
+ private int iso=100, wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO, flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;
+ private long exposureNs=10000000L;
+ private GestureDetector gestures;
+ private TextView focusMarker;
+ private FrameLayout cameraRoot;
  private PreviewView view;
  private LinearLayout controls;
  private Button full;
@@ -74,7 +89,7 @@ public class MainActivity extends ComponentActivity {
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
  if(wifi!=null){multicast=wifi.createMulticastLock("soundlive-ndi");multicast.setReferenceCounted(false);}
- FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);
+ FrameLayout root=new FrameLayout(this);cameraRoot=root;root.setBackgroundColor(Color.BLACK);
  view=new PreviewView(this);view.setScaleType(PreviewView.ScaleType.FIT_CENTER);view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
  grid=new View(this){
  private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -100,21 +115,92 @@ public class MainActivity extends ComponentActivity {
  full=new Button(this);full.setText("⛶  Plein écran");styleButton(full,0xdd263345);full.setTextSize(12);FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);fp.setMargins(dp(8),dp(8),dp(8),dp(8));root.addView(full,fp);
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
  LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}Button gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->{gridEnabled=!gridEnabled;grid.invalidate();styleButton(gridButton,gridEnabled?0xff167d57:0xff344256);});controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
- full.setOnClickListener(v->setCameraFullscreen(!immersive));view.setOnClickListener(v->setCameraFullscreen(!immersive));
+ full.setOnClickListener(v->setCameraFullscreen(!immersive));gestures=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+ @Override public boolean onDown(MotionEvent e){return true;}
+ @Override public boolean onSingleTapConfirmed(MotionEvent e){focusAt(e.getX(),e.getY());return true;}
+ @Override public boolean onDoubleTap(MotionEvent e){setCameraFullscreen(!immersive);return true;}
+ });view.setOnTouchListener((v,e)->gestures.onTouchEvent(e));
  tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
  tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
- Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);controls.addView(tallyButton,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());
+ Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
  android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
+ focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
- front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;bind();});
+ front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;resetProValues();bind();});
  portrait.setOnCheckedChangeListener((v,c)->{setRequestedOrientation(c?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);view.postDelayed(this::bind,300);});
  mic.setOnCheckedChangeListener((v,c)->{if(!live)return;if(c){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}else startMic();}else stopMic();});
  quality.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){fps=i>=2?30:25;bind();}public void onNothingSelected(AdapterView<?> p){}});
  setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
+ }
+ private void resetProValues(){manualFocus=false;manualExposure=false;aeLock=false;awbLock=false;afLock=false;focusDistance=0;iso=100;exposureNs=10000000L;wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO;flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;}
+ private <T> T characteristic(CameraCharacteristics.Key<T> key){return camera==null?null:Camera2CameraInfo.from(camera.getCameraInfo()).getCameraCharacteristic(key);}
+ private boolean hasMode(int[] modes,int value){if(modes!=null)for(int mode:modes)if(mode==value)return true;return false;}
+ private boolean manualSensor(){return hasMode(characteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES),CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);}
+ private void applyPro(){
+ if(camera==null)return;
+ CaptureRequestOptions.Builder b=new CaptureRequestOptions.Builder();
+ Float maxFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+ if(manualFocus&&maxFocus!=null&&maxFocus>0){b.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE,Math.max(0,Math.min(maxFocus,focusDistance)));}
+ Range<Integer> ir=characteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);Range<Long> er=characteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+ if(manualExposure&&manualSensor()&&ir!=null&&er!=null){long limit=Math.min(er.getUpper(),1000000000L/fps);b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY,ir.clamp(iso));b.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME,er.clamp(Math.min(exposureNs,limit)));}
+ else if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)))b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK,aeLock);
+ if(hasMode(characteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),wbMode))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE,wbMode);
+ if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK,awbLock);
+ if(hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),flicker))b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,flicker);
+ ListenableFuture<Void> f=Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(b.build());
+ f.addListener(()->{try{f.get();}catch(java.util.concurrent.CancellationException ignored){}catch(Exception e){if(!(e.getCause() instanceof CameraControl.OperationCanceledException))Toast.makeText(this,"Réglage PRO non appliqué",Toast.LENGTH_SHORT).show();}},ContextCompat.getMainExecutor(this));
+ }
+ private void focusAt(float x,float y){
+ if(camera==null||manualFocus||afLock)return;
+ MeteringPoint p=view.getMeteringPointFactory().createPoint(x,y);
+ FocusMeteringAction.Builder builder=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF);
+ if(!aeLock&&!manualExposure)builder.addPoint(p,FocusMeteringAction.FLAG_AE);
+ FocusMeteringAction action=builder.setAutoCancelDuration(3,TimeUnit.SECONDS).build();
+ if(!camera.getCameraInfo().isFocusMeteringSupported(action))return;
+ FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)focusMarker.getLayoutParams();lp.leftMargin=Math.round(x-dp(27));lp.topMargin=Math.round(y-dp(27));focusMarker.setLayoutParams(lp);focusMarker.setVisibility(View.VISIBLE);focusMarker.postDelayed(()->focusMarker.setVisibility(View.GONE),1000);
+ camera.getCameraControl().startFocusAndMetering(action);
+ }
+ private Switch proSwitch(LinearLayout box,String title,boolean value,boolean supported){Switch sw=new Switch(this);sw.setText(title);sw.setChecked(value&&supported);sw.setEnabled(supported);box.addView(sw);return sw;}
+ private SeekBar proSlider(LinearLayout box,String title,int max,int value,boolean enabled,java.util.function.IntFunction<String> format){TextView label=new TextView(this);label.setText(title+" : "+format.apply(value));box.addView(label);SeekBar bar=new SeekBar(this);bar.setMax(Math.max(1,max));bar.setProgress(value);bar.setEnabled(enabled);box.addView(bar);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int v,boolean user){label.setText(title+" : "+format.apply(v));}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});return bar;}
+ private void showProSettings(){
+ if(camera==null)return;
+ ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
+ TextView intro=new TextView(this);intro.setText("Appui sur l’image : autofocus • Double appui : plein écran");box.addView(intro);
+ Float focusMax=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);float mf=focusMax==null?0:focusMax;
+ Switch focus=proSwitch(box,"Mise au point manuelle",manualFocus,mf>0);
+ SeekBar distance=proSlider(box,"Distance focale",100,mf>0?Math.round(focusDistance/mf*100):0,focus.isChecked(),v->v==0?"∞":String.format(java.util.Locale.FRANCE,"%.2f m",1f/(mf*v/100f)));
+ Switch lockAF=proSwitch(box,"Verrouiller autofocus (AF-L)",afLock,mf>0);
+ focus.setOnCheckedChangeListener((v,c)->{distance.setEnabled(c);lockAF.setEnabled(!c&&mf>0);if(c)lockAF.setChecked(false);});
+ Range<Integer> ir=characteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);Range<Long> er=characteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);boolean sensor=manualSensor()&&ir!=null&&er!=null;
+ Switch exposure=proSwitch(box,"Exposition manuelle",manualExposure,sensor);
+ int lo=ir==null?100:ir.getLower(),hi=ir==null?100:ir.getUpper();
+ SeekBar sensitivity=proSlider(box,"ISO",hi-lo,Math.max(0,Math.min(hi-lo,iso-lo)),exposure.isChecked(),v->String.valueOf(lo+v));
+ long minNs=er==null?1000000L:er.getLower(),maxNs=er==null?10000000L:Math.max(minNs,Math.min(er.getUpper(),1000000000L/fps));
+ SeekBar shutter=proSlider(box,"Obturation",100,Math.max(0,Math.min(100,(int)Math.round(100.0*Math.log(Math.max(minNs,Math.min(maxNs,exposureNs))/(double)minNs)/Math.max(0.000001,Math.log(maxNs/(double)minNs))))),exposure.isChecked(),v->String.format(java.util.Locale.FRANCE,"1/%.0f s",1e9/(minNs*Math.pow(maxNs/(double)minNs,v/100.0))));
+ boolean aeSupported=Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE));
+ Switch lockAE=proSwitch(box,"Verrouiller exposition (AE-L)",aeLock,aeSupported);
+ exposure.setOnCheckedChangeListener((v,c)->{sensitivity.setEnabled(c);shutter.setEnabled(c);lockAE.setEnabled(!c&&aeSupported);if(c)lockAE.setChecked(false);});
+ TextView wbl=new TextView(this);wbl.setText("Balance des blancs");box.addView(wbl);
+ java.util.ArrayList<Integer> wbValues=new java.util.ArrayList<>();java.util.ArrayList<String> wbNames=new java.util.ArrayList<>();
+ int[] modes={1,2,3,4,5,6,7,8};String[] names={"Auto","Incandescent","Fluorescent","Fluorescent chaud","Soleil","Nuageux","Crépuscule","Ombre"};
+ for(int i=0;i<modes.length;i++)if(hasMode(characteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),modes[i])){wbValues.add(modes[i]);wbNames.add(names[i]);}
+ if(wbValues.isEmpty()){wbValues.add(1);wbNames.add("Auto");}
+ Spinner wb=new Spinner(this);wb.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,wbNames));wb.setSelection(Math.max(0,wbValues.indexOf(wbMode)));box.addView(wb);
+ Switch lockWB=proSwitch(box,"Verrouiller balance des blancs (AWB-L)",awbLock,Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)));
+ TextView fl=new TextView(this);fl.setText("Anti-scintillement (exposition auto)");box.addView(fl);
+ java.util.ArrayList<Integer> flickerValues=new java.util.ArrayList<>();java.util.ArrayList<String> flickerNames=new java.util.ArrayList<>();String[] fn={"Désactivé","50 Hz","60 Hz","Auto"};
+ for(int i=0;i<4;i++)if(hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),i)){flickerValues.add(i);flickerNames.add(fn[i]);}
+ if(flickerValues.isEmpty()){flickerValues.add(3);flickerNames.add("Auto");}
+ Spinner anti=new Spinner(this);anti.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,flickerNames));anti.setSelection(Math.max(0,flickerValues.indexOf(flicker)));box.addView(anti);
+ new android.app.AlertDialog.Builder(this).setTitle("Réglages PRO").setView(scroll).setNeutralButton("Tout en auto",(d,w)->{resetProValues();camera.getCameraControl().cancelFocusAndMetering();applyPro();}).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{
+ manualFocus=focus.isChecked();focusDistance=mf*distance.getProgress()/100f;manualExposure=exposure.isChecked();iso=lo+sensitivity.getProgress();exposureNs=Math.round(minNs*Math.pow(maxNs/(double)minNs,shutter.getProgress()/100.0));aeLock=!manualExposure&&lockAE.isChecked();awbLock=lockWB.isChecked();wbMode=wbValues.get(wb.getSelectedItemPosition());flicker=flickerValues.get(anti.getSelectedItemPosition());afLock=!manualFocus&&lockAF.isChecked();
+ camera.getCameraControl().cancelFocusAndMetering();applyPro();
+ if(afLock){MeteringPoint p=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);FocusMeteringAction a=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF).disableAutoCancel().build();if(camera.getCameraInfo().isFocusMeteringSupported(a))camera.getCameraControl().startFocusAndMetering(a);}
+ }).show();
  }
  private void updateTally(int state){
  if(state==tallyState)return;
@@ -170,7 +256,7 @@ public class MainActivity extends ComponentActivity {
  preview=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
  analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy p=img.getPlanes()[0];video(p.getBuffer().slice(),img.getWidth(),img.getHeight(),p.getRowStride(),p.getPixelStride(),img.getImageInfo().getRotationDegrees(),fps);}}finally{img.close();}});
- camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);grid.postInvalidate();
+ camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);applyPro();grid.postInvalidate();
  }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
  }
  @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);view.post(this::bind);grid.postInvalidate();}
