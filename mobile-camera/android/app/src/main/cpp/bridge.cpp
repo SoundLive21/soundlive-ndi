@@ -2,6 +2,10 @@
 #include "sender.h"
 #include <vector>
 #include <mutex>
+#include <cstring>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 static std::mutex lock;
 static sl_sender* sender=nullptr;
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_open(JNIEnv* e,jclass,jstring name){
@@ -27,6 +31,22 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_video(JN
  int ow=rotation%180?h:w,oh=rotation%180?w:h;
  std::lock_guard<std::mutex> g(lock); if(!sender)return;
  static std::vector<uint8_t> out;out.resize((size_t)ow*oh*4);
+ if(rotation==0 && pixel==4){
+  for(int y=0;y<h;y++){
+   const uint8_t* src=p+(size_t)y*stride;
+   uint8_t* dst=out.data()+(size_t)y*w*4;
+   int x=0;
+#if defined(__aarch64__)
+   for(;x+16<=w;x+=16){
+    uint8x16x4_t rgba=vld4q_u8(src+x*4);
+    uint8x16x4_t bgra;
+    bgra.val[0]=rgba.val[2];bgra.val[1]=rgba.val[1];bgra.val[2]=rgba.val[0];bgra.val[3]=vdupq_n_u8(255);
+    vst4q_u8(dst+x*4,bgra);
+   }
+#endif
+   for(;x<w;x++){dst[4*x]=src[4*x+2];dst[4*x+1]=src[4*x+1];dst[4*x+2]=src[4*x];dst[4*x+3]=255;}
+  }
+ }else{
  for(int y=0;y<h;y++)for(int x=0;x<w;x++){
  int dx=x,dy=y;
  if(rotation==90){dx=h-1-y;dy=x;}
@@ -34,6 +54,7 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_video(JN
  if(rotation==270){dx=y;dy=w-1-x;}
  auto* src=p+y*stride+x*pixel;auto* dst=&out[((size_t)dy*ow+dx)*4];
  dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
+ }
  }
  sl_video(sender,out.data(),ow,oh,ow*4,fps);
 }
