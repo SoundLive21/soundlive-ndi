@@ -45,6 +45,8 @@ public class MainActivity extends ComponentActivity {
  private Button full;
  private boolean immersive=false;
  private TextView zoomBadge;
+ private View grid;
+ private boolean gridEnabled=false;
  private float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
@@ -60,14 +62,24 @@ public class MainActivity extends ComponentActivity {
  if(live)status.setText("EN DIRECT • "+connections()+" récepteur(s)");
  ui.postDelayed(this,1000);
  }};
- @Override public void onCreate(Bundle b){
- super.onCreate(b);
+ @Override public void onCreate(Bundle savedInstanceState){
+ super.onCreate(savedInstanceState);
  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
  if(wifi!=null){multicast=wifi.createMulticastLock("soundlive-ndi");multicast.setReferenceCounted(false);}
  FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.BLACK);
  view=new PreviewView(this);view.setScaleType(PreviewView.ScaleType.FIT_CENTER);view.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+ grid=new View(this){
+ private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+ @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);if(!gridEnabled)return;
+ android.graphics.RectF bounds=new android.graphics.RectF(0,0,getWidth(),getHeight());
+ float aspect=portrait!=null&&portrait.isChecked()?9f/16f:16f/9f;
+ if(analysis!=null&&analysis.getResolutionInfo()!=null){androidx.camera.core.ResolutionInfo info=analysis.getResolutionInfo();android.util.Size size=info.getResolution();aspect=info.getRotationDegrees()%180==0?(float)size.getWidth()/size.getHeight():(float)size.getHeight()/size.getWidth();}
+ float w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
+ if(w/h>aspect){float fitted=h*aspect;bounds.left=(w-fitted)/2;bounds.right=bounds.left+fitted;}else{float fitted=w/aspect;bounds.top=(h-fitted)/2;bounds.bottom=bounds.top+fitted;}
+ paint.setColor(0xaaffffff);paint.setStrokeWidth(dp(1));for(int i=1;i<3;i++){float x=bounds.left+bounds.width()*i/3f,y=bounds.top+bounds.height()*i/3f;c.drawLine(x,bounds.top,x,bounds.bottom,paint);c.drawLine(bounds.left,y,bounds.right,y,paint);}
+ }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
  TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
@@ -81,7 +93,7 @@ public class MainActivity extends ComponentActivity {
  TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
  full=new Button(this);full.setText("⛶  Plein écran");styleButton(full,0xdd263345);full.setTextSize(12);FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);fp.setMargins(dp(8),dp(8),dp(8),dp(8));root.addView(full,fp);
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
- LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
+ LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}Button gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->{gridEnabled=!gridEnabled;grid.invalidate();styleButton(gridButton,gridEnabled?0xff167d57:0xff344256);});controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
  full.setOnClickListener(v->setCameraFullscreen(!immersive));view.setOnClickListener(v->setCameraFullscreen(!immersive));
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
@@ -124,10 +136,10 @@ public class MainActivity extends ComponentActivity {
  preview=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
  analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy p=img.getPlanes()[0];video(p.getBuffer().slice(),img.getWidth(),img.getHeight(),p.getRowStride(),p.getPixelStride(),img.getImageInfo().getRotationDegrees(),fps);}}finally{img.close();}});
- camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);
+ camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);grid.postInvalidate();
  }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
  }
- @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);view.post(this::bind);}
+ @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);view.post(this::bind);grid.postInvalidate();}
  private void begin(){
  if(camera==null){status.setText("Caméra indisponible");return;}
  if(name.getText().toString().trim().isEmpty()){name.setError("Nom requis");return;}
