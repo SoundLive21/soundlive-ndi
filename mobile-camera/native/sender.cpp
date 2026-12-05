@@ -74,3 +74,11 @@ extern "C" int sl_connections(sl_sender* s) {
     std::lock_guard<std::mutex> guard(s->lock);
     return NDIlib_send_get_no_connections(s->instance,0);
 }
+
+extern "C" int sl_tally(sl_sender* s) {
+    if (!s) return 0;
+    std::lock_guard<std::mutex> guard(s->lock);
+    NDIlib_tally_t tally{};
+    NDIlib_send_get_tally(s->instance, &tally, 0);
+    return (tally.on_preview ? 1 : 0) | (tally.on_program ? 2 : 0);
+}
