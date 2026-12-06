@@ -60,6 +60,52 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_video(JN
  }
  sl_video(sender,out.data(),ow,oh,ow*4,fps);
 }
+// CameraX YUV_420_888: honor each plane's row/pixel stride and rotate luma/chroma
+// together. Output limited-range packed 4:2:2 (UYVY), without an RGB conversion.
+extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_videoYuv(JNIEnv* e,jclass,jobject yb,jobject ub,jobject vb,jint w,jint h,jint yr,jint ur,jint vr,jint yp,jint up,jint vp,jint rotation,jint fps){
+ if(w<2||h<2||w>8192||h>8192||(w&1)||(h&1))return JNI_FALSE;
+ if(rotation!=0&&rotation!=90&&rotation!=180&&rotation!=270)return JNI_FALSE;
+ auto* y=(const uint8_t*)e->GetDirectBufferAddress(yb);
+ auto* u=(const uint8_t*)e->GetDirectBufferAddress(ub);
+ auto* v=(const uint8_t*)e->GetDirectBufferAddress(vb);
+ auto valid=[&](jobject b,int width,int height,int row,int pixel){
+    return row>0&&pixel>0&&e->GetDirectBufferCapacity(b)>=(int64_t)(height-1)*row+(int64_t)(width-1)*pixel+1;
+ };
+ if(!y||!u||!v||!valid(yb,w,h,yr,yp)||!valid(ub,w/2,h/2,ur,up)||!valid(vb,w/2,h/2,vr,vp))return JNI_FALSE;
+ int ow=rotation%180?h:w,oh=rotation%180?w:h;
+ std::lock_guard<std::mutex> g(lock);if(!sender)return JNI_FALSE;
+ static std::vector<uint8_t> packed;
+ try{packed.resize((size_t)ow*oh*2);}catch(...){return JNI_FALSE;}
+ auto coordinate=[&](int dx,int dy,int& sx,int& sy){
+    switch(rotation){case 90:sx=dy;sy=h-1-dx;break;case 180:sx=w-1-dx;sy=h-1-dy;break;case 270:sx=w-1-dy;sy=dx;break;default:sx=dx;sy=dy;}
+ };
+ for(int dy=0;dy<oh;++dy){
+    auto* out=packed.data()+(size_t)dy*ow*2;
+    if(rotation==0 && yp==1){
+      int dx=0;
+#if defined(__aarch64__)
+      if(up==1&&vp==1){
+       for(;dx+16<=ow;dx+=16){
+        uint8x8x4_t p;
+        auto yy=vld2_u8(y+(size_t)dy*yr+dx);
+        p.val[0]=vld1_u8(u+(size_t)(dy/2)*ur+dx/2);p.val[1]=yy.val[0];
+        p.val[2]=vld1_u8(v+(size_t)(dy/2)*vr+dx/2);p.val[3]=yy.val[1];
+        vst4_u8(out+2*dx,p);
+       }
+      }
+#endif
+      for(;dx<ow;dx+=2){out[2*dx]=u[(size_t)(dy/2)*ur+(dx/2)*up];out[2*dx+1]=y[(size_t)dy*yr+dx];out[2*dx+2]=v[(size_t)(dy/2)*vr+(dx/2)*vp];out[2*dx+3]=y[(size_t)dy*yr+dx+1];}
+    }else{
+      for(int dx=0;dx<ow;dx+=2){int ax,ay,bx,by;coordinate(dx,dy,ax,ay);coordinate(dx+1,dy,bx,by);
+        out[2*dx]=(u[(size_t)(ay/2)*ur+(ax/2)*up]+u[(size_t)(by/2)*ur+(bx/2)*up]+1)/2;
+        out[2*dx+1]=y[(size_t)ay*yr+ax*yp];
+        out[2*dx+2]=(v[(size_t)(ay/2)*vr+(ax/2)*vp]+v[(size_t)(by/2)*vr+(bx/2)*vp]+1)/2;
+        out[2*dx+3]=y[(size_t)by*yr+bx*yp];
+      }
+    }
+ }
+ return sl_video_uyvy(sender,packed.data(),ow,oh,ow*2,fps)?JNI_TRUE:JNI_FALSE;
+}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_audio(JNIEnv* e,jclass,jfloatArray samples,jint n){
  if(n<1||n>e->GetArrayLength(samples))return;
  std::lock_guard<std::mutex> g(lock);if(!sender)return;

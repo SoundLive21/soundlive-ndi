@@ -40,6 +40,12 @@ public class MainActivity extends ComponentActivity {
  static native int connections();
  static native int tally();
  static native void video(ByteBuffer b,int w,int h,int row,int pixel,int rotation,int fps);
+ static native boolean videoYuv(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int ur,int vr,int yp,int up,int vp,int rotation,int fps);
+ private volatile boolean fastYuv=true;
+ private volatile int sentWidth=0,sentHeight=0;
+ private final java.util.concurrent.atomic.AtomicInteger sentFrames=new java.util.concurrent.atomic.AtomicInteger();
+ private volatile double measuredFps=0;
+ private long statsTime=0;
  static native void audio(float[] a,int n);
  private final ExecutorService frames=Executors.newSingleThreadExecutor();
  private final Handler ui=new Handler(Looper.getMainLooper());
@@ -96,7 +102,8 @@ public class MainActivity extends ComponentActivity {
  private volatile int fps=25;
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
- if(live){int count=connections(), bits=tally();status.setText("Source NDI active • "+count+" récepteur(s) connecté(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
+ if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
+ long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
  if(immersive)updateBattery();
  ui.postDelayed(this,250);
  }};
@@ -134,6 +141,7 @@ public class MainActivity extends ComponentActivity {
  for(Switch s:new Switch[]{mic,front}){s.setSwitchPadding(dp(6));LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);sp.setMargins(dp(4),0,dp(8),0);switches.addView(s,sp);}
  orientationMode=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("orientationMode",0)));
  orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(-2,-2));controls.addView(switches);
+ fastYuv=getPreferences(MODE_PRIVATE).getBoolean("fastYuv",true);
  quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");controls.addView(status);
  start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
@@ -173,7 +181,7 @@ public class MainActivity extends ComponentActivity {
  });
  tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
  tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
- Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
+ Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}Button videoSettings=new Button(this);videoSettings.setText("Image");styleButton(videoSettings,0xff344256);toolsRow.addView(videoSettings,new LinearLayout.LayoutParams(0,dp(42),1));videoSettings.setOnClickListener(v->showVideoSettings());controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
  android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
  focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
@@ -300,6 +308,12 @@ public class MainActivity extends ComponentActivity {
  batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"Batterie ")+level+" %":"Batterie —");
  batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
  }
+ private void showVideoSettings(){
+ LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
+ Switch yuv=new Switch(this);yuv.setText("Transmission YUV optimisée");yuv.setChecked(fastYuv);box.addView(yuv);
+ TextView hint=new TextView(this);hint.setText("UYVY 4:2:2 réduit les conversions. Désactive cette option si les couleurs ou les performances sont incorrectes.");box.addView(hint);
+ new android.app.AlertDialog.Builder(this).setTitle("Qualité d’image").setView(box).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{if(fastYuv!=yuv.isChecked()){fastYuv=yuv.isChecked();getPreferences(MODE_PRIVATE).edit().putBoolean("fastYuv",fastYuv).apply();bind();}}).show();
+ }
  private void updateCameraNameBadge(){
  if(cameraNameBadge!=null&&name!=null){String label=name.getText().toString().trim();cameraNameBadge.setText(label.isEmpty()?"Caméra sans nom":label);}
  }
@@ -331,8 +345,11 @@ public class MainActivity extends ComponentActivity {
  Size size=q%2==1?new Size(1920,1080):new Size(1280,720);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
  preview=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
- analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
- analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy p=img.getPlanes()[0];video(p.getBuffer().slice(),img.getWidth(),img.getHeight(),p.getRowStride(),p.getPixelStride(),img.getImageInfo().getRotationDegrees(),fps);}}finally{img.close();}});
+ analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(fastYuv?ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888:ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
+ analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
+ if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];sent=videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
+ else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);sent=true;}
+ if(sent){sentWidth=rot%180==0?w:h;sentHeight=rot%180==0?h:w;sentFrames.incrementAndGet();}}}finally{img.close();}});
  camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);applyPro();grid.postInvalidate();
  }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
  }

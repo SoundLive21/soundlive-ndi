@@ -51,6 +51,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var micInput: AVCaptureDeviceInput?
     private var microphone = false
     private var fps = 25
+    private var frameCount = 0
+    private var statsStart = ProcessInfo.processInfo.systemUptime
+    @Published private(set) var actualWidth = 0
+    @Published private(set) var actualHeight = 0
+    @Published private(set) var actualFPS = 0.0
+    @Published private(set) var actualFormat = "—"
     private var device: AVCaptureDevice?
     private var captureOrientation: AVCaptureVideoOrientation = .portrait
     private var activePro = ProSettings()
@@ -63,7 +69,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published var live = false
     @Published var status = "Hors diffusion"
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
-    func configure(front: Bool, high: Bool, rate: Int) {
+    func configure(front: Bool, high: Bool, rate: Int, fastYuv: Bool) {
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else { self.report("Autorisation caméra refusée"); return }
             self.queue.async {
@@ -79,7 +85,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     self.session.commitConfiguration(); self.report("Caméra indisponible"); return
                 }
                 self.session.addInput(input)
-                self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+                self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: fastYuv && self.videoOutput.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_422YpCbCr8) ? kCVPixelFormatType_422YpCbCr8 : kCVPixelFormatType_32BGRA]
                 self.videoOutput.alwaysDiscardsLateVideoFrames = true
                 self.videoOutput.setSampleBufferDelegate(self, queue: self.queue)
                 guard self.session.canAddOutput(self.videoOutput) else {
@@ -276,7 +282,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             CVPixelBufferLockBaseAddress(image, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
             guard let p = CVPixelBufferGetBaseAddress(image) else { return }
-            _ = sl_video(s, p.assumingMemoryBound(to: UInt8.self), Int32(CVPixelBufferGetWidth(image)), Int32(CVPixelBufferGetHeight(image)), Int32(CVPixelBufferGetBytesPerRow(image)), Int32(fps))
+            let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image)), stride = Int32(CVPixelBufferGetBytesPerRow(image))
+            let uyvy = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_422YpCbCr8
+            let bytes = p.assumingMemoryBound(to: UInt8.self)
+            let sent = uyvy ? sl_video_uyvy(s, bytes, w, h, stride, Int32(fps)) : sl_video(s, bytes, w, h, stride, Int32(fps))
+            if sent != 0 {
+                frameCount += 1
+                let t = ProcessInfo.processInfo.systemUptime
+                if t - statsStart >= 1 {
+                    let measured = Double(frameCount) / (t - statsStart)
+                    frameCount = 0; statsStart = t
+                    DispatchQueue.main.async { self.actualWidth = Int(w); self.actualHeight = Int(h); self.actualFPS = measured; self.actualFormat = uyvy ? "UYVY" : "BGRA" }
+                }
+            }
         } else if output === audioOutput && microphone {
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = AVAudioFormat(cmAudioFormatDescription: description) as AVAudioFormat?,
@@ -440,6 +458,8 @@ struct CameraScreen: View {
     @AppStorage("tallyVibrate") private var tallyVibrate = false
     @AppStorage("tallyWidth") private var tallyWidth = 4
     @AppStorage("gridEnabled") private var grid = false
+    @AppStorage("fastYuv") private var fastYuv = true
+    @State private var showImage = false
     @AppStorage("ndiCameraName") private var name = "SoundLive " + UIDevice.current.model
     @AppStorage("ndiMachineName") private var machineName = ""
     @State private var showIdentity = false
@@ -462,7 +482,7 @@ struct CameraScreen: View {
     @State private var charging = false
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
-    private func refresh() { engine.configure(front: front, high: high, rate: rate) }
+    private func refresh() { engine.configure(front: front, high: high, rate: rate, fastYuv: fastYuv) }
     private func revealZoom() { zoomUntil = Date().addingTimeInterval(1.5); now = Date() }
     private func compactToggle(_ title: String, _ value: Binding<Bool>) -> some View {
         HStack(spacing: 5) { Text(title); Toggle(title, isOn: value).labelsHidden().fixedSize() }.font(.caption)
@@ -501,8 +521,10 @@ struct CameraScreen: View {
                 Button("Grille") { grid.toggle() }.tint(grid ? .green : .white)
                 Button("Tally") { showTally = true }
                 Button("PRO") { showPro = true }
+                Button("Image") { showImage = true }
             }.buttonStyle(.bordered).font(.caption.bold())
             Text(engine.status).font(.caption)
+            if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
             Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                 Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
             }.buttonStyle(.borderedProminent).tint(engine.live ? .red : .green)
@@ -542,6 +564,7 @@ struct CameraScreen: View {
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: high) { _ in refresh() }
+        .onChange(of: fastYuv) { _ in refresh() }
         .onChange(of: rate) { _ in refresh() }
         .onChange(of: mic) { engine.setMicrophone($0) }
         .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
@@ -564,6 +587,15 @@ struct CameraScreen: View {
                         ToolbarItem(placement: .cancellationAction) { Button("Annuler") { showIdentity = false } }
                         ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") { machineName = machineDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(); showIdentity = false }.disabled(!validMachineName) }
                     }
+            }
+        }
+        .sheet(isPresented: $showImage) {
+            NavigationStack {
+                Form {
+                    Toggle("Transmission YUV optimisée", isOn: $fastYuv)
+                    Text("UYVY 4:2:2 si disponible, sinon BGRA. Désactive pour comparer le rendu et la latence.").font(.caption)
+                }.navigationTitle("Qualité d’image")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showImage = false } } }
             }
         }
         .sheet(isPresented: $showPro) { ProPanel(settings: pro, cap: engine.capabilities) { settings in pro = settings; engine.applyPro(settings) } }

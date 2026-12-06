@@ -48,11 +48,11 @@ extern "C" void sl_mute(sl_sender* s, int muted) {
     std::lock_guard<std::mutex> guard(s->lock);
     s->muted = muted != 0;
 }
-extern "C" int sl_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps) {
-    if (!s || !data || w < 2 || h < 2 || w > 8192 || h > 8192 || stride < w*4 || fps < 1 || fps > 120) return 0;
+static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps, bool uyvy) {
+    if (!s || !data || w < 2 || h < 2 || w > 8192 || h > 8192 || (uyvy && (w & 1)) || stride < w*(uyvy ? 2 : 4) || fps < 1 || fps > 120) return 0;
     std::lock_guard<std::mutex> guard(s->lock);
     NDIlib_video_frame_v2_t f{};
-    f.xres=w; f.yres=h; f.FourCC=NDIlib_FourCC_video_type_BGRA;
+    f.xres=w; f.yres=h; f.FourCC=uyvy ? NDIlib_FourCC_video_type_UYVY : NDIlib_FourCC_video_type_BGRA;
     f.frame_rate_N=fps; f.frame_rate_D=1;
     f.picture_aspect_ratio=static_cast<float>(w)/h;
     f.frame_format_type=NDIlib_frame_format_type_progressive;
@@ -60,6 +60,12 @@ extern "C" int sl_video(sl_sender* s, const uint8_t* data, int w, int h, int str
     f.p_data=const_cast<uint8_t*>(data); f.line_stride_in_bytes=stride;
     NDIlib_send_send_video_v2(s->instance,&f);
     return 1;
+}
+extern "C" int sl_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps) {
+    return send_video(s,data,w,h,stride,fps,false);
+}
+extern "C" int sl_video_uyvy(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps) {
+    return send_video(s,data,w,h,stride,fps,true);
 }
 extern "C" int sl_audio(sl_sender* s, const float* data, int frames, int channels, int rate) {
     if (!s || !data || frames < 1 || frames > 65536 || channels < 1 || channels > 2 || rate < 8000 || rate > 192000) return 0;
