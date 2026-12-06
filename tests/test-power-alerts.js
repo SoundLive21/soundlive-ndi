@@ -1,0 +1,25 @@
+const assert=require("node:assert/strict");const fs=require("node:fs");
+const code=fs.readFileSync("tableau.py","utf8");
+const start=code.indexOf("NDI_MONITOR_PAGE =");
+const src=code.slice(start);
+const thermal=src.slice(src.indexOf("function thermalInfo(a)"),src.indexOf("\n",src.indexOf("function thermalInfo(a)")));
+const evaluator=src.slice(src.indexOf("function evaluatePowerAlerts("),src.indexOf("function checkSourceAlerts("));
+const evaluate=new Function(thermal+"\n"+evaluator+"\nreturn evaluatePowerAlerts")();
+let state={},old=new Map();
+function sample(metrics){const problems=new Map(),confirmed=new Map();evaluate("CAM",{metrics,os:"Android"},state,old,problems,confirmed);for(const [k,v] of old)if(!problems.has(k)&&!confirmed.has(k))problems.set(k,v);old=problems;return {problems,confirmed}}
+assert.equal(sample({battery_pct:80,plugged:false,charging:false}).problems.size,0);
+sample({battery_pct:80,plugged:true,charging:true});
+assert(sample({battery_pct:80,plugged:false,charging:false}).problems.has("power-loss"));
+assert(sample({battery_pct:79,plugged:false,charging:false}).problems.has("power-loss"));
+assert(sample({battery_pct:79,plugged:true,charging:true}).confirmed.has("power-loss"));
+assert(sample({battery_pct:80,plugged:true,charging:false}).problems.has("charge-paused"));
+assert(sample({battery_pct:81,plugged:true,charging:true}).confirmed.has("charge-paused"));
+assert(!sample({battery_pct:100,plugged:true,charging:false}).problems.has("charge-paused"));
+assert(sample({battery_temp_c:41,thermal:0}).problems.has("thermal"));
+assert(sample({battery_temp_c:46,thermal:0}).problems.has("thermal-critical"));
+assert(sample({battery_temp_c:39,thermal:0}).problems.has("thermal"));
+assert(sample({battery_temp_c:37,thermal:0}).confirmed.has("thermal"));
+state={};old=new Map();assert(sample({battery_pct:19,plugged:false}).problems.has("battery-low"));
+assert(sample({battery_pct:19,plugged:true}).confirmed.has("battery-low"));
+state={};old=new Map();sample({charging:true,battery_pct:90});assert(sample({charging:false,battery_pct:90}).problems.has("power-loss"));
+console.log("OK : alimentation, suspension, batterie pleine, seuils thermiques, retour à la normale.");
