@@ -213,7 +213,7 @@ final class MobileAgent {
         JSONObject link=new JSONObject().put("name","Trafic de l’application").put("kind",kind).put("connected",nc!=null).put("to_regie",true);
         long now=SystemClock.elapsedRealtime(),tx=TrafficStats.getUidTxBytes(android.os.Process.myUid()),rx=TrafficStats.getUidRxBytes(android.os.Process.myUid());
         if(previousAt>0&&now>previousAt&&tx>=previousTx&&rx>=previousRx&&previousTx>=0&&previousRx>=0){link.put("tx_mbps",(tx-previousTx)*0.008/(now-previousAt));link.put("rx_mbps",(rx-previousRx)*0.008/(now-previousAt));}
-        previousAt=now;previousTx=tx;previousRx=rx;d.put("interfaces",new JSONArray().put(link));return d;
+        previousAt=now;previousTx=tx;previousRx=rx;d.put("traffic_scope","process");d.put("interfaces",new JSONArray().put(link));return d;
     }
     static String hostOf(String source,String fallback){int split=source.indexOf(" (");return split>0?source.substring(0,split).trim():fallback.trim();}
     void test(String server,String token,String ca,String host){
@@ -236,7 +236,7 @@ final class MobileAgent {
                 JSONObject endpoints=discover(server,token,ca,host,test);
                 if(epoch!=generation)return;
                 if(test){state(epoch,"Test OK : nom/jeton validés, profil HTTPS authentifié");return;}
-                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.2").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
+                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.3").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
                 if(latency!=null)data.put("latency_ms",latency);
                 byte[] body=data.toString().getBytes(StandardCharsets.UTF_8);
                 Exception last=null;

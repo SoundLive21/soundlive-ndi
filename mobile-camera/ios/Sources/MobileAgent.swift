@@ -32,6 +32,8 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
     private var previousCPU: Double?
     private var previousCPUAt: Double?
     private var previousCores = 0
+    private struct InterfaceSample { let rx: UInt32; let tx: UInt32; let time: Double }
+    private var networkSamples: [String:InterfaceSample] = [:]
     private var profileKey = ""
     private var profile: [String: String]?
     private var profileUntil = Date.distantPast
@@ -195,6 +197,68 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
     func poll(server: String, token: String, certificate: String, source: String, fallback: String, width: Int, height: Int, fps: Double, tally: Int, receivers: Int, mic: Bool, format: String) {
         submit(server:server,token:token,certificate:certificate,host:Self.hostOf(source,fallback:fallback),source:source,width:width,height:height,fps:fps,tally:tally,receivers:receivers,mic:mic,format:format,test:false)
     }
+    // Active + wired + compressed pages: approximate occupied physical memory,
+    // excluding inactive/free cache. Do not equate this with the app footprint.
+    private func memoryUsed() -> UInt64? {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_,host) }
+        var stats = vm_statistics64_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to:&stats) { ptr in
+            ptr.withMemoryRebound(to:integer_t.self,capacity:Int(count)) { host_statistics64(host,HOST_VM_INFO64,$0,&count) }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        var pageSize: vm_size_t = 0
+        guard host_page_size(host,&pageSize) == KERN_SUCCESS, pageSize > 0 else { return nil }
+        let pages = UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
+        return min(ProcessInfo.processInfo.physicalMemory,pages*UInt64(pageSize))
+    }
+    // Darwin interface byte counters measure all traffic on that interface, not
+    // exclusively NDI. Use AF_LINK once per active en* interface; avoid duplicates
+    // from IPv4/IPv6 address records and exclude loopback/VPN/cellular interfaces.
+    private func networkMetrics() -> [[String:Any]] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
+        defer { freeifaddrs(first) }
+        let now = ProcessInfo.processInfo.systemUptime
+        var next: [String:InterfaceSample] = [:]
+        var links: [[String:Any]] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let ptr = cursor {
+            let item = ptr.pointee; cursor = item.ifa_next
+            guard let addr = item.ifa_addr, Int32(addr.pointee.sa_family) == AF_LINK,
+                  item.ifa_flags & UInt32(IFF_UP) != 0, item.ifa_flags & UInt32(IFF_RUNNING) != 0,
+                  let namePtr = item.ifa_name, let data = item.ifa_data else { continue }
+            let name = String(cString:namePtr)
+            guard name.hasPrefix("en"), next[name] == nil else { continue }
+            let stats = data.assumingMemoryBound(to:if_data.self).pointee
+            let sample = InterfaceSample(rx:UInt32(stats.ifi_ibytes),tx:UInt32(stats.ifi_obytes),time:now)
+            next[name] = sample
+            var link: [String:Any] = ["name":name,"kind":name=="en0" ? "wifi" : "ethernet","connected":true,"to_regie":false]
+            if let old = networkSamples[name], now > old.time, now-old.time < 30 {
+                // if_data exposes 32-bit counters; modulo delta handles a wrap.
+                let elapsed = now-old.time
+                let rx = Double(sample.rx &- old.rx)*8/elapsed/1_000_000
+                let tx = Double(sample.tx &- old.tx)*8/elapsed/1_000_000
+                // Reject implausible counter reset/rollover artefacts.
+                if rx <= 10_000 && tx <= 10_000 {
+                    link["rx_mbps"] = rx; link["tx_mbps"] = tx
+                    event(String(format:"Réseau %@ : émission %.2f / réception %.2f Mbit/s",name,tx,rx))
+                }
+            }
+            links.append(link)
+        }
+        networkSamples = next
+        // Wi-Fi is normally en0 on iPad/iPhone. If multiple interfaces are up,
+        // select the one with the largest measured traffic, not a claimed route.
+        links.sort {
+            let a = ($0["tx_mbps"] as? Double ?? 0) + ($0["rx_mbps"] as? Double ?? 0)
+            let b = ($1["tx_mbps"] as? Double ?? 0) + ($1["rx_mbps"] as? Double ?? 0)
+            if a != b { return a > b }
+            return ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "")
+        }
+        return links
+    }
     private func submit(server: String, token: String, certificate: String, host: String, source: String, width: Int, height: Int, fps: Double, tally: Int, receivers: Int, mic: Bool, format: String, test: Bool) {
         guard task == nil else { if test { event("Test ignoré : requête en cours") }; return }
         guard Self.validServer(server) else { state("Agent hors ligne : adresse invalide"); return }
@@ -221,6 +285,8 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
             }
             previousCPU = cpu; previousCPUAt = now; previousCores = cores
         }
+        if let used = memoryUsed() { d["ram_used"] = used; d["ram_scope"] = "system_estimate"; event("RAM système estimée : \(used / 1_048_576) Mio") }
+        d["traffic_scope"] = "interface"; d["interfaces"] = networkMetrics()
         if UIDevice.current.batteryLevel >= 0 { d["battery_pct"] = Double(UIDevice.current.batteryLevel) * 100 }
         if let values = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()), let total = values[.systemSize] as? NSNumber, let free = values[.systemFreeSize] as? NSNumber {
             d["disk_total"] = total; d["disk_free"] = free; d["disk_used"] = max(0, total.int64Value - free.int64Value)
@@ -234,7 +300,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
                 try Task.checkCancellation()
                 guard epoch == generation else { return }
                 if test { state("Test OK : nom/jeton validés, profil HTTPS authentifié"); return }
-                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.2","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
+                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.3","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
                 if let latency = latency { payload["latency_ms"] = latency }
                 let body = try JSONSerialization.data(withJSONObject:payload)
                 let signature = Self.sign(body,key:key)

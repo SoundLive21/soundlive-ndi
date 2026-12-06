@@ -588,11 +588,11 @@ struct CameraScreen: View {
          .padding(8).background(.black.opacity(0.75), in: Capsule())
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.2 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.3 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
-            Text("SOUNDLIVE / CAMERA · 0.3.2").font(.caption.bold())
+            Text("SOUNDLIVE / CAMERA · 0.3.3").font(.caption.bold())
             HStack(spacing: 6) {
                 TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
                 Button { machineDraft = machineName; showIdentity = true } label: {
@@ -615,9 +615,12 @@ struct CameraScreen: View {
                 Button("1×") { engine.setZoom(1); revealZoom() }
                 Button("+") { engine.setZoom(engine.zoom * 1.12); revealZoom() }
                 Button("Grille") { grid.toggle() }.tint(grid ? .green : .white)
+            }.buttonStyle(.bordered).font(.caption.bold())
+            HStack {
                 Button("Tally") { showTally = true }
                 Button("PRO") { showPro = true }
                 Button("Image") { showImage = true }
+                Button("Agent") { showAgent = true }
             }.buttonStyle(.bordered).font(.caption.bold())
             Text(engine.status).font(.caption)
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
@@ -637,12 +640,11 @@ struct CameraScreen: View {
                     HStack {
                         if tallyEnabled && tallyText { Text(engine.tally.text).font(.caption.bold()).padding(8).background(engine.tally.color.opacity(0.9), in: RoundedRectangle(cornerRadius: 8)) }
                         Spacer()
-                        Button { showAgent = true } label: {
-                            HStack(spacing:4) {
-                                Circle().fill(!agentEnabled ? Color.gray : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
-                                Text("Agent").font(.caption.bold()).fixedSize()
-                            }.padding(.horizontal,4)
-                        }.buttonStyle(.bordered).tint(.white).accessibilityLabel("Agent de monitoring").accessibilityValue(agentEnabled ? agent.status : "Désactivé")
+                        HStack(spacing:4) {
+                            Circle().fill(!agentEnabled ? Color.gray : !engine.live ? Color.orange : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
+                            Text("Agent").font(.caption.bold()).fixedSize()
+                        }.padding(8).background(.black.opacity(0.75),in:Capsule())
+                        .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !engine.live ? "En attente de diffusion" : agent.status)
                         batteryView
                         if !fullscreen { Button { fullscreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8) }.buttonStyle(.bordered) }
                     }.padding(10)
@@ -657,7 +659,7 @@ struct CameraScreen: View {
                             .padding(.horizontal, 12).padding(.bottom, 16).allowsHitTesting(false)
                     }
                     if !fullscreen {
-                        ScrollView { controls }.fixedSize(horizontal: false, vertical: false).frame(maxWidth: 600, maxHeight: min(290, geo.size.height * 0.68)).padding(8)
+                        ScrollView { controls }.fixedSize(horizontal: false, vertical: false).frame(maxWidth: 600, maxHeight: min(370, geo.size.height * 0.68)).padding(8)
                     }
                 }
             }.background(.black)
@@ -708,7 +710,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
-                    Text("SoundLive Camera 0.3.2").font(.caption)
+                    Text("SoundLive Camera 0.3.3").font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)

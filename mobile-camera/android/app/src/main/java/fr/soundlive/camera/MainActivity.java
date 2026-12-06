@@ -79,7 +79,8 @@ public class MainActivity extends ComponentActivity {
  private Button full;
  private boolean immersive=false;
  private TextView zoomBadge;
- private TextView batteryBadge;
+ private TextView batteryBadge,agentBadge;
+ private View agentDot;
  private BatteryManager batteryManager;
  private View grid;
  private View tallyBorder;
@@ -126,8 +127,8 @@ public class MainActivity extends ComponentActivity {
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
  if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
- if(agentButton!=null)agentButton.setText(agentEnabled?(agent.status().startsWith("Agent connecté")?"Agent ✓":agent.status().startsWith("Agent hors ligne")?"Agent !":"Agent …"):"Agent");
- if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}if(immersive)updateBattery();
+ updateAgentBadge();
+ if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}updateBattery();
  ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
@@ -151,7 +152,7 @@ public class MainActivity extends ComponentActivity {
  }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.3");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
  machineName=identity.getString("ndiMachineName",null);
  if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
@@ -168,11 +169,11 @@ public class MainActivity extends ComponentActivity {
  fastYuv=getPreferences(MODE_PRIVATE).getBoolean("fastYuv",true);
  quality=new Spinner(this);for(int h:new int[]{720,1080})for(int f:new int[]{25,30})videoModes.add(new VideoMode(h==720?1280:1920,h,f));quality.setAdapter(new ArrayAdapter<VideoMode>(this,android.R.layout.simple_spinner_dropdown_item,videoModes));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");
- LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
- agentButton=new Button(this);agentButton.setText("Agent");agentButton.setTextSize(11);styleButton(agentButton,0xff344256);statusRow.addView(agentButton,new LinearLayout.LayoutParams(-2,-2));agentButton.setOnClickListener(v->showAgent());controls.addView(statusRow);
+ controls.addView(status);
+ agentButton=new Button(this);agentButton.setText("Agent");styleButton(agentButton,0xff344256);agentButton.setOnClickListener(v->showAgent());
  start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
  TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
- full=new Button(this);full.setText("⛶  Plein écran");styleButton(full,0xdd263345);full.setTextSize(12);FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);fp.setMargins(dp(8),dp(8),dp(8),dp(8));root.addView(full,fp);
+ full=new Button(this);full.setText("⛶");full.setContentDescription("Plein écran");styleButton(full,0xdd263345);full.setTextSize(17);full.setMinWidth(dp(36));full.setMinimumWidth(dp(36));
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
  LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}Button gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->{gridEnabled=!gridEnabled;grid.invalidate();styleButton(gridButton,gridEnabled?0xff167d57:0xff344256);});controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
  full.setOnClickListener(v->setCameraFullscreen(!immersive));gestures=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
@@ -207,12 +208,19 @@ public class MainActivity extends ComponentActivity {
  });
  tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
  tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
- Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}Button videoSettings=new Button(this);videoSettings.setText("Image");styleButton(videoSettings,0xff344256);toolsRow.addView(videoSettings,new LinearLayout.LayoutParams(0,dp(42),1));videoSettings.setOnClickListener(v->showVideoSettings());controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
+ Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}Button videoSettings=new Button(this);videoSettings.setText("Image");styleButton(videoSettings,0xff344256);toolsRow.addView(videoSettings,new LinearLayout.LayoutParams(0,dp(42),1));LinearLayout.LayoutParams agentLp=new LinearLayout.LayoutParams(0,dp(42),1);agentLp.setMargins(dp(3),0,0,0);toolsRow.addView(agentButton,agentLp);videoSettings.setOnClickListener(v->showVideoSettings());controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
  android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
  focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
  batteryManager=(BatteryManager)getSystemService(BATTERY_SERVICE);
- batteryBadge=new TextView(this);batteryBadge.setTextSize(13);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(10),dp(6),dp(10),dp(6));batteryBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);bp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(batteryBadge,bp);batteryBadge.setVisibility(View.GONE);
+ LinearLayout topStatus=new LinearLayout(this);topStatus.setGravity(Gravity.CENTER_VERTICAL);topStatus.setOrientation(LinearLayout.HORIZONTAL);
+ LinearLayout badge=new LinearLayout(this);badge.setGravity(Gravity.CENTER_VERTICAL);badge.setPadding(dp(8),dp(6),dp(8),dp(6));badge.setBackground(round(0xcc101820,12));
+ agentDot=new View(this);badge.addView(agentDot,new LinearLayout.LayoutParams(dp(8),dp(8)));
+ agentBadge=new TextView(this);agentBadge.setText("Agent");agentBadge.setTextColor(Color.WHITE);agentBadge.setTextSize(12);agentBadge.setTypeface(null,android.graphics.Typeface.BOLD);agentBadge.setPadding(dp(4),0,0,0);badge.addView(agentBadge);
+ topStatus.addView(badge);
+ batteryBadge=new TextView(this);batteryBadge.setTextSize(12);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(8),dp(6),dp(8),dp(6));batteryBadge.setBackground(round(0xcc101820,12));LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(dp(4),0,dp(4),0);topStatus.addView(batteryBadge,bp);
+ topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
+ FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(6),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
  cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
  histogramView=new View(this){
  final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -348,10 +356,16 @@ public class MainActivity extends ComponentActivity {
  }
  @Override public boolean onKeyDown(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN){changeZoom(key==KeyEvent.KEYCODE_VOLUME_UP?1:-1);return true;}return super.onKeyDown(key,event);}
  @Override public boolean onKeyUp(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)return true;return super.onKeyUp(key,event);}
+ private void updateAgentBadge(){
+ if(agentDot==null||agentBadge==null||agent==null)return;
+ String value=agent.status();
+ int color=!agentEnabled?0xff9ca3af:!live?0xffffa43a:value.startsWith("Agent connecté")?0xff19bd68:value.startsWith("Agent hors ligne")?0xffec303d:0xffffa43a;
+ agentDot.setBackground(round(color,8));agentBadge.setContentDescription(!agentEnabled?"Agent désactivé":!live?"Agent en attente de diffusion":value);
+ }
  private void updateBattery(){
  if(batteryBadge==null||batteryManager==null)return;
  int level=batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);boolean charging=batteryManager.isCharging();
- batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"Batterie ")+level+" %":"Batterie —");
+ batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"")+level+" %":"Batterie —");
  batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
  }
  private void showAgent(){
@@ -376,7 +390,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.2 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera 0.3.3 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));
@@ -427,7 +441,7 @@ public class MainActivity extends ComponentActivity {
  try{out.write(root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));file.finishWrite(out);}catch(Exception e){file.failWrite(out);throw e;}return dir.getAbsolutePath();
  }
  private void setCameraFullscreen(boolean enabled){
- immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null){batteryBadge.setVisibility(enabled?View.VISIBLE:View.GONE);if(enabled)updateBattery();}controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
+ immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null)updateBattery();updateAgentBadge();controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
  }
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
