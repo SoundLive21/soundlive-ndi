@@ -1358,7 +1358,7 @@ function renderNetwork(result) {
   document.querySelector("#network-no-leases").hidden = Boolean(leases.length);
   document.querySelector("#network-leases").replaceChildren(...leases.map(row => {
     const item = document.createElement("li");
-    item.textContent = [row.ip, row.hostname, row.mac, new Date(row.expires * 1000).toLocaleDateString("fr-FR",{timeZone:"Europe/Paris",day:"2-digit",month:"2-digit",year:"numeric"})+" à "+new Date(row.expires * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"})]
+    item.textContent = [row.ip, row.hostname, row.mac, new Date(row.expires * 1000).toLocaleDateString("fr-FR",{timeZone:"Europe/Paris",day:"2-digit",month:"2-digit",year:"numeric"})+" à "+new Date(row.expires * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).replace(/^(\d{2}):(\d{2}):(\d{2})$/,"$1h$2s$3")]
       .filter(Boolean).join(" · ");
     return item;
   }));
@@ -1438,7 +1438,7 @@ function renderPreview(view) {
   view.button.disabled = !view.available || Boolean(view.pending);
   view.button.textContent = view.needsConsent ? "Autoriser la capture" :
     image ? "Actualiser l’aperçu" : "Capturer un aperçu";
-  const timestamp = image ? "Image capturée à " + new Date(snapshot.captured * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}) : "";
+  const timestamp = image ? "Image capturée à " + new Date(snapshot.captured * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).replace(/^(\d{2}):(\d{2}):(\d{2})$/,"$1h$2s$3") : "";
   const progress = view.pending ? (view.needsConsent ? "Sélectionne l’écran et valide le partage sur Ubuntu." :
     image ? "Actualisation…" : "Capture en cours…") : view.error;
   const message = view.available ? ([timestamp, progress].filter(Boolean).join(" · ") ||
@@ -4705,7 +4705,7 @@ async function refreshConnections() {
     const lock=(name,locked)=>{if(confirm((locked?"Verrouiller ":"Déverrouiller ")+name+" ?"))manage("/api/users",{kind:"users",name,locked})};
     list.replaceChildren(...connections.map(({id,ip,agent,seen,username,active}) => {
       const item=document.createElement("li"),name=document.createElement("strong"),meta=document.createElement("p"),actions=document.createElement("div"),disconnect=document.createElement("button");
-      name.textContent=username||"regie";meta.className="connection-meta";meta.textContent=ip+" · "+(active?"Actif":"Inactif")+" · "+new Date(seen*1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"})+(agent?" · "+agent:"");
+      name.textContent=username||"regie";meta.className="connection-meta";meta.textContent=ip+" · "+(active?"Actif":"Inactif")+" · "+new Date(seen*1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).replace(/^(\d{2}):(\d{2}):(\d{2})$/,"$1h$2s$3")+(agent?" · "+agent:"");
       actions.className="connection-actions";disconnect.type="button";disconnect.textContent="Fermer la session";disconnect.onclick=()=>{if(confirm("Déconnecter "+name.textContent+" de cette session ?"))manage("/api/remote-connections/disconnect",{id})};actions.append(disconnect);
       if(username!=="regie"&&users[username]){const button=document.createElement("button");button.type="button";button.textContent=users[username].enabled?"Verrouiller le compte":"Déverrouiller le compte";button.onclick=()=>lock(username,users[username].enabled);actions.append(button)}
       item.append(name,meta,actions);return item;
@@ -4738,7 +4738,7 @@ function renderOsHealth(element, health) {
     unsupported:"Système · Gestionnaire de mises à jour non reconnu"
   })[state] || "";
   element.title = health?.checked ?
-    "Dernier contrôle le " + new Date(health.checked * 1000).toLocaleDateString("fr-FR",{timeZone:"Europe/Paris",day:"2-digit",month:"2-digit",year:"numeric"})+" à "+new Date(health.checked * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}) : "";
+    "Dernier contrôle le " + new Date(health.checked * 1000).toLocaleDateString("fr-FR",{timeZone:"Europe/Paris",day:"2-digit",month:"2-digit",year:"numeric"})+" à "+new Date(health.checked * 1000).toLocaleTimeString("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).replace(/^(\d{2}):(\d{2}):(\d{2})$/,"$1h$2s$3") : "";
 }
 const regieOsOpen = document.querySelector("#regie-os-open");
 regieOsOpen.onclick = action(() => call("/api/os-health/open", {}));
