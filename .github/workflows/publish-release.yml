@@ -23,6 +23,7 @@ jobs:
           python3 tests/test-battery.py
           node tests/test-power-alerts.js
           python3 tests/test-agent-update.py
+          python3 tests/test-cpu-temperature.py
           python3 -c 'from pathlib import Path; s=Path("tableau.html").read_text(); Path("/tmp/soundlive-tableau.js").write_text(s.split("<script>",1)[1].split("</script>",1)[0])'
           node --check /tmp/soundlive-tableau.js
       - name: Vérifier les scripts PowerShell agent

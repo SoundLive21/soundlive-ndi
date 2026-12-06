@@ -300,6 +300,122 @@ def battery_info():
     return {}
 
 
+def temperature_reading(value):
+    """Reject missing, nonfinite and implausible CPU/zone readings."""
+    try:
+        value = float(value)
+        return round(value, 1) if 0 < value <= 130 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def linux_cpu_temperature(hwmon=Path("/sys/class/hwmon"), thermal=Path("/sys/class/thermal")):
+    def read(path):
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return ""
+    def milli(path):
+        try:
+            return temperature_reading(int(read(path))/1000)
+        except ValueError:
+            return None
+    candidates = []
+    for chip in sorted(hwmon.glob("hwmon*")):
+        name = read(chip/"name").lower()
+        # Explicit CPU drivers only: never mistake an SSD, GPU or ACPI
+        # motherboard sensor for a processor temperature.
+        if name not in ("coretemp", "k10temp", "zenpower", "k8temp", "cpu_thermal", "cpu-thermal", "cpu_thermal0", "x86_pkg_temp"):
+            continue
+        for sensor in chip.glob("temp*_input"):
+            label = read(chip/(sensor.name.replace("_input","_label")))
+            value = milli(sensor)
+            if value is not None:
+                # Tdie is a physical die reading. Tctl can include an offset.
+                kind = "control" if label.lower()=="tctl" else "cpu"
+                candidates.append((kind,value,name+(" / "+label if label else "")))
+    if candidates:
+        actual = [x for x in candidates if x[0]=="cpu"] or candidates
+        kind,value,label=max(actual,key=lambda x:x[1])
+        return {"cpu_temp_c":value,"cpu_temp_kind":kind,"cpu_temp_source":label}
+    for zone in sorted(thermal.glob("thermal_zone*")):
+        name=read(zone/"type").lower()
+        if name in ("x86_pkg_temp","cpu-thermal","cpu_thermal","cpu","cpu0-thermal","cpu0_thermal","soc_thermal"):
+            value=milli(zone/"temp")
+            if value is not None:
+                candidates.append(("cpu" if name!="soc_thermal" else "soc",value,name))
+    if candidates:
+        actual=[x for x in candidates if x[0]=="cpu"] or candidates
+        kind,value,label=max(actual,key=lambda x:x[1])
+        return {"cpu_temp_c":value,"cpu_temp_kind":kind,"cpu_temp_source":label}
+    return {}
+
+
+WINDOWS_TEMPERATURE_QUERY = r"""
+$ErrorActionPreference = 'Stop'
+foreach ($provider in @('LibreHardwareMonitor','OpenHardwareMonitor')) {
+    try {
+        $rows = @(Get-CimInstance -Namespace ("root\"+$provider) -ClassName Sensor -Filter "SensorType='Temperature'" -OperationTimeoutSec 3 -ErrorAction Stop |
+            Where-Object { $_.Identifier -match '^/(intelcpu|amdcpu|cpu)/' -and $_.Name -notmatch 'Distance|TjMax' -and $null -ne $_.Value -and $_.Value -gt 0 -and $_.Value -le 130 })
+        if ($rows.Count) {
+            $physical = @($rows | Where-Object { $_.Name -notmatch 'Tctl' -or $_.Name -match 'Tdie' })
+            if ($physical.Count) { $rows = $physical; $kind='cpu' } else { $kind='control' }
+            $hot = $rows | Sort-Object Value -Descending | Select-Object -First 1
+            @{cpu_temp_c=[double]$hot.Value;cpu_temp_kind=$kind;cpu_temp_source=($provider+' / '+$hot.Name)} | ConvertTo-Json -Compress
+            exit 0
+        }
+    } catch {}
+}
+# ACPI measures a firmware thermal zone, NOT necessarily the CPU.
+# Do not invent a CPU reading from a generic motherboard temperature.
+'{}'
+"""
+
+
+def windows_cpu_temperature():
+    result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",WINDOWS_TEMPERATURE_QUERY],
+                          capture_output=True,text=True,timeout=12,
+                          creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),check=True)
+    data=json.loads(result.stdout)
+    if not isinstance(data,dict):
+        return {}
+    temp=temperature_reading(data.get("cpu_temp_c"))
+    if temp is None or data.get("cpu_temp_kind") not in ("cpu","control"):
+        return {}
+    return {"cpu_temp_c":temp,"cpu_temp_kind":data["cpu_temp_kind"],
+            "cpu_temp_source":str(data.get("cpu_temp_source",""))[:128]}
+
+
+class CpuTemperature:
+    """Slow Windows sensor providers must never block the agent heartbeat."""
+    def __init__(self):
+        self._lock=threading.Lock()
+        self._value={}
+        self._sampled=0
+        self._next=0
+        self._busy=False
+
+    def _read(self):
+        try:
+            data=windows_cpu_temperature() if sys.platform=="win32" else linux_cpu_temperature()
+        except (OSError,ValueError,TypeError,subprocess.SubprocessError):
+            data={}
+        finally:
+            with self._lock:
+                self._value=data if "data" in locals() else {}
+                self._sampled=time.monotonic()
+                self._next=self._sampled+5
+                self._busy=False
+
+    def sample(self):
+        with self._lock:
+            now=time.monotonic()
+            if now>=self._next and not self._busy:
+                self._busy=True
+                threading.Thread(target=self._read,daemon=True).start()
+            return dict(self._value) if now-self._sampled<20 else {}
+
+
 def hardware_info():
     hostname = socket.gethostname()
     if sys.platform == "win32":

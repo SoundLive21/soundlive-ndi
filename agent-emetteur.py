@@ -16,11 +16,11 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
-from diagnostic import Diagnostic, battery_info
+from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):
@@ -70,6 +70,7 @@ def run(config, status_path=None, cache_path=None):
         raise ValueError("Nom d'émetteur invalide.")
     opener = RegieTransport(server, host, token, "agent", cache_path=cache_path)
     diag = Diagnostic()
+    temperature = CpuTemperature()
     latency = None
     def apply_update(job):
         try:
@@ -99,6 +100,7 @@ def run(config, status_path=None, cache_path=None):
             data = diag.sample(profile.get("private") or server)
             data = {k:data.get(k) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free","interfaces","os","architecture")}
             data.update(battery_info())
+            data.update(temperature.sample())
             payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data,"update_capable":True,"update":update_snapshot()},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
             request = Request(server+"/api/emetteur/poll",data=payload,headers={"Content-Type":"application/json","X-SoundLive-Agent":signature})
