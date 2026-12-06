@@ -31,7 +31,7 @@ jobs:
           foreach ($name in @('installer-emetteur-windows.ps1','agent-tray.ps1','agent-update-windows.ps1')) {
             $tokens=$null; $errors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $name),[ref]$tokens,[ref]$errors)
-            if ($errors.Count) { throw ($errors | Out-String) }
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $name,$_.Extent.StartLineNumber,$_.Message) }; throw "Syntaxe PowerShell invalide : $name" }
           }
       - name: Construire et signer
         env:
