@@ -4,7 +4,7 @@
 # contact@soundlive.fr
 # Société SoundLive
 import argparse
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from contextlib import contextmanager
 from getpass import getuser
 from hashlib import sha256
@@ -47,10 +47,11 @@ from mise_a_jour import (CLIENT_UPDATE_ISSUES, ENGINE_ASSETS, OS_NAMESPACE, SAFE
                          digest, engine_name, full_contents, maintenance_manifest, package, prepare_key, sign_manifest)
 from qrencoder import QRCode, QRErrorCorrectLevel
 from terminal_ssh import GROUP_LIMIT, USER as SSH_USER, HostKeyCheck, Terminals
-from versions_regie import PublicationStatus
+from versions_regie import PublicationStatus, download, verify_release, DEFAULT_PUBLICATION_KEY, DEFAULT_REPOSITORY, MAX_ARCHIVE, ARCHIVE
+from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.214"
+SOFTWARE_VERSION = "1.4.215"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -690,7 +691,7 @@ if(mobile){
 }
 if(row.children.length){const traffic=node.querySelector(".traffic-readings");if(traffic)traffic.after(row);else node.append(row)}return warn;
 }
-function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");const statusRow=el("div","agent-status-row");statusRow.append(status);box.append(statusRow);if(!a){if(!q("source-agent").hidden&&accessible){const add=el("button","button-red agent-add","Ajouter un agent");add.type="button";add.onclick=()=>openAgent(g.host);statusRow.append(add)}return}const actions=el("div","monitor-action-row agent-actions");const mobile=cameraAgent(a);g.lastAgent=a;const info=infoButton("Informations",()=>showFacts(g.key,mobile?"Informations caméra":"Informations agent",g.host,agentFacts(g.lastAgent)));actions.append(info,g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(actions);if(!q("source-agent").hidden&&accessible){const remove=el("button","button-red agent-remove","Supprimer l’agent");remove.type="button";remove.onclick=async()=>{if(!confirm("Supprimer l’agent "+g.host+" et révoquer son jeton ? "+(online?"L’agent est actuellement en ligne et ne pourra plus transmettre ses diagnostics. ":"")+"Une nouvelle association sera nécessaire."))return;remove.disabled=true;try{await api("/api/emetteur/config",{host:g.key,revoke:true});await refresh()}catch(e){error(e.message)}finally{remove.disabled=false}};g.removeButton=remove}else{g.removeButton=null}box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online);if(m.ram_scope==="system_estimate"){const ram=node.querySelector(".metric.ram");if(ram){ram.title="Estimation RAM système : pages actives, câblées et compressées (hors cache inactif).";const label=ram.querySelector("span");if(label)label.textContent="RAM (estim.)"}}if(m.cpu_scope==="process"){const cpu=node.querySelector(".metric.cpu");if(cpu){const label=cpu.querySelector("span");if(label)label.textContent="CPU app";cpu.title="Charge CPU de SoundLive Camera, rapportée à la capacité des processeurs logiques accessibles"+(m.cpu_cores?" ("+m.cpu_cores+")":"")}}if(drawPowerTiles(node,a)&&online)box.dataset.state="orange";const power=powerStates.get(g.key);if(online&&(power?.powerLost||power?.chargePaused)){box.dataset.state="orange";const warning=el("p","small","⚡ "+(power.powerLost?"Alimentation interrompue":"Charge suspendue"));warning.style.color="#ffc078";box.append(warning)}if(factsDialog.open&&factsKey===g.key)updateFacts(mobile?"Informations caméra":"Informations agent",g.host,agentFacts(a));if(g.removeButton)box.append(g.removeButton)}
+function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");const statusRow=el("div","agent-status-row");statusRow.append(status);box.append(statusRow);if(!a){if(!q("source-agent").hidden&&accessible){const add=el("button","button-red agent-add","Ajouter un agent");add.type="button";add.onclick=()=>openAgent(g.host);statusRow.append(add)}return}const actions=el("div","monitor-action-row agent-actions");const mobile=cameraAgent(a);g.lastAgent=a;const info=infoButton("Informations",()=>showFacts(g.key,mobile?"Informations caméra":"Informations agent",g.host,agentFacts(g.lastAgent)));actions.append(info,g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(actions);if(!mobile&&a.update_available&&accessible&&!q("source-agent").hidden){const busyUpdate=a.update&&!["success","failed"].includes(a.update.state);const button=el("button","monitor-info-button",a.update_capable?"Mettre à jour · v"+a.update_target:"Migration locale requise · v"+a.update_target);button.type="button";button.disabled=!a.online||!a.update_capable||!!busyUpdate;button.onclick=async()=>{if(!confirm("Mettre à jour l’agent "+g.host+" vers "+a.update_target+" ?"))return;button.disabled=true;try{await api("/api/emetteur/update",{host:g.key});await refresh()}catch(e){error(e.message);button.disabled=false}};actions.append(button)}if(!mobile&&a.update){const states={queued:"Mise à jour demandée",downloading:"Téléchargement de la publication signée",awaiting_approval:"Validation administrateur requise sur le PC",installing:"Installation en cours",success:"Agent mis à jour",failed:"Échec de mise à jour"};const update=el("p","small",states[a.update.state]||a.update.state);if(a.update.detail)update.textContent+=" · "+a.update.detail;box.append(update)}if(!q("source-agent").hidden&&accessible){const remove=el("button","button-red agent-remove","Supprimer l’agent");remove.type="button";remove.onclick=async()=>{if(!confirm("Supprimer l’agent "+g.host+" et révoquer son jeton ? "+(online?"L’agent est actuellement en ligne et ne pourra plus transmettre ses diagnostics. ":"")+"Une nouvelle association sera nécessaire."))return;remove.disabled=true;try{await api("/api/emetteur/config",{host:g.key,revoke:true});await refresh()}catch(e){error(e.message)}finally{remove.disabled=false}};g.removeButton=remove}else{g.removeButton=null}box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online);if(m.ram_scope==="system_estimate"){const ram=node.querySelector(".metric.ram");if(ram){ram.title="Estimation RAM système : pages actives, câblées et compressées (hors cache inactif).";const label=ram.querySelector("span");if(label)label.textContent="RAM (estim.)"}}if(m.cpu_scope==="process"){const cpu=node.querySelector(".metric.cpu");if(cpu){const label=cpu.querySelector("span");if(label)label.textContent="CPU app";cpu.title="Charge CPU de SoundLive Camera, rapportée à la capacité des processeurs logiques accessibles"+(m.cpu_cores?" ("+m.cpu_cores+")":"")}}if(drawPowerTiles(node,a)&&online)box.dataset.state="orange";const power=powerStates.get(g.key);if(online&&(power?.powerLost||power?.chargePaused)){box.dataset.state="orange";const warning=el("p","small","⚡ "+(power.powerLost?"Alimentation interrompue":"Charge suspendue"));warning.style.color="#ffc078";box.append(warning)}if(factsDialog.open&&factsKey===g.key)updateFacts(mobile?"Informations caméra":"Informations agent",g.host,agentFacts(a));if(g.removeButton)box.append(g.removeButton)}
 const agentDialog=q("source-agent-dialog"),agentForm=q("source-agent-form"),agentHost=q("source-agent-host"),agentSelect=q("source-agent-select"),agentRotate=q("source-agent-rotate"),agentSubmit=q("source-agent-submit"),agentClose=q("source-agent-close"),agentToken=q("source-agent-token"),agentMessage=q("source-agent-message");
 let agentCreating=false,agentCompleted=false;
 function agentExisting(){return groups.get(hostKey(agentHost.value.trim()))?.registered===true}
@@ -769,6 +770,11 @@ LATENCY_TEST_AGE = 15
 DEVICE_KINDS = ("pi", "ubuntu", "windows")
 SCREENS = {}
 EMITTER_REPORTS = {}
+EMITTER_UPDATES = {}
+EMITTER_PACKAGE_LOCK = threading.Lock()
+EMITTER_PACKAGE = None
+EMITTER_AGENT_VERSION = agent_version((ROOT / "agent-emetteur.py").read_bytes())
+EMITTER_UPDATE_AGE = 1800
 EMITTER_KEYS = ROOT / ".soundlive-acces" / "emetteurs.json"
 
 def emitter_keys():
@@ -798,7 +804,69 @@ def emitter_key_change(host, revoke=False, allow_replace=True):
         finally:
             tmp.unlink(missing_ok=True)
         EMITTER_REPORTS.pop(host,None)
+        EMITTER_UPDATES.pop(host,None)
     return token
+
+def emitter_update_view(host, report, now):
+    job = EMITTER_UPDATES.get(host)
+    if job and job["state"] not in ("success","failed"):
+        if release_number(report.get("version")) >= release_number(job["target"]):
+            job.update(state="success",detail="Mise à jour installée.")
+        elif now-job["created"] > EMITTER_UPDATE_AGE:
+            job.update(state="failed",detail="Délai de mise à jour dépassé.")
+    return dict(job) if job else None
+
+def emitter_update_request(host):
+    if not isinstance(host,str):
+        return 400,{"error":"Nom d’agent invalide."}
+    host=host.strip().casefold()
+    with LOCK:
+        report=EMITTER_REPORTS.get(host,{})
+        now=time.time()
+        if host not in emitter_keys() or now-report.get("seen",0)>=ONLINE_AGE:
+            return 409,{"error":"Agent hors ligne."}
+        if not report.get("update_capable") or not release_number(report.get("version")):
+            return 409,{"error":"Cet agent nécessite une première mise à jour locale."}
+        if release_number(report.get("version"))>=release_number(EMITTER_AGENT_VERSION):
+            return 409,{"error":"Agent déjà à jour."}
+        current=emitter_update_view(host,report,now)
+        if current and current["state"] not in ("success","failed"):
+            return 409,{"error":"Mise à jour déjà demandée."}
+        job=dict(id=secrets.token_hex(16),target=EMITTER_AGENT_VERSION,release=SOFTWARE_VERSION,state="queued",created=now,detail="")
+        EMITTER_UPDATES[host]=job
+        return 200,{"update":dict(job)}
+
+def emitter_package(value,payload,signature):
+    global EMITTER_PACKAGE
+    host=value.get("host")
+    if not isinstance(host,str) or not isinstance(value.get("id"),str) or type(value.get("timestamp")) is not int:
+        return 400,{"error":"Requête invalide."}
+    host=host.strip().casefold()
+    with LOCK:
+        token=emitter_keys().get(host)
+        if not token or not hmac.compare_digest(hmac.new(bytes.fromhex(token),payload,sha256).hexdigest(),signature):
+            return 403,{"error":"Agent non autorisé."}
+        if abs(time.time()-value["timestamp"])>90:
+            return 400,{"error":"Horodatage invalide."}
+        job=emitter_update_view(host,EMITTER_REPORTS.get(host,{}),time.time())
+        if not job or job["id"]!=value["id"] or job["state"] not in ("queued","downloading"):
+            return 409,{"error":"Mise à jour non demandée."}
+        release=job["release"]
+    # Relay the exact official signed ZIP to the local network.
+    # No agent-provided URL or arbitrary file is accepted.
+    try:
+        with EMITTER_PACKAGE_LOCK:
+            if EMITTER_PACKAGE is None or EMITTER_PACKAGE[0]!=release:
+                url=f"https://github.com/{DEFAULT_REPOSITORY}/releases/download/v{release}/{ARCHIVE}"
+                archive=download(url,MAX_ARCHIVE)
+                sig=download(url+".sig",16384)
+                verify_release(DEFAULT_PUBLICATION_KEY,archive,sig,ARCHIVE)
+                EMITTER_PACKAGE=(release,archive,sig)
+            _,archive,sig=EMITTER_PACKAGE
+        return 200,{"archive":b64encode(archive).decode("ascii"),"signature":b64encode(sig).decode("ascii")}
+    except (OSError,ValueError,RuntimeError) as error:
+        LOGGER.warning("Publication agent indisponible : %s",error)
+        return 503,{"error":"Publication signée indisponible sur la régie."}
 
 def emitter_poll(value,payload,signature,ip):
     host=value.get("host")
@@ -845,7 +913,16 @@ def emitter_poll(value,payload,signature,ip):
     links=links if isinstance(links,list) else []
     d["interfaces"]=[dict(name=label(x.get("name")),kind=label(x.get("kind")),connected=x.get("connected") is True,to_regie=x.get("to_regie") is True,rx_mbps=number(x.get("rx_mbps")),tx_mbps=number(x.get("tx_mbps"))) for x in links[:12] if isinstance(x,dict)]
     EMITTER_REPORTS[host]=dict(host=host,seen=time.time(),timestamp=stamp,ip=ip,version=label(value.get("version")),os=label(raw.get("os")),architecture=label(raw.get("architecture")),latency=number(value.get("latency_ms")),metrics=d)
-    return 200,{"ok":True}
+    report=EMITTER_REPORTS[host]
+    report["update_capable"]=value.get("update_capable") is True
+    job=emitter_update_view(host,report,time.time())
+    incoming=value.get("update")
+    if job and job["state"] not in ("success","failed") and isinstance(incoming,dict) and incoming.get("id")==job["id"]:
+        state=incoming.get("state")
+        if state in ("downloading","awaiting_approval","installing","failed"):
+            EMITTER_UPDATES[host].update(state=state,detail=label(incoming.get("detail")))
+            job=dict(EMITTER_UPDATES[host])
+    return 200,{"ok":True,**({"update":job} if report["update_capable"] and job and job["state"] not in ("success","failed") else {})}
 
 SCREEN_ORDER = {"groups": [], "screens": {}}
 MEDIA_EXPORTS = {}
@@ -874,7 +951,7 @@ except (OSError, ValueError) as error:
     print(f"Clé publique SSH de la régie : {error}", file=sys.stderr)
     FULL_UPDATES = build_full_updates()
 
-RECEIVER_PATHS = {"/api/transport", "/api/emetteur/poll", "/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
+RECEIVER_PATHS = {"/api/transport", "/api/emetteur/poll", "/api/emetteur/update-package", "/api/enroll", "/api/poll", "/api/client-package", "/api/preview-result"}
 PREVIEWS = {}
 PREVIEW_WAIT = 16
 PREVIEW_CONSENT_WAIT = 90
@@ -2097,6 +2174,12 @@ class Request(BaseHTTPRequestHandler):
                 keys=emitter_keys()
                 hosts={name.partition(" (")[0].strip().casefold() for name in names}
                 agents={host:{**EMITTER_REPORTS.get(host,{}),"online":now-EMITTER_REPORTS.get(host,{}).get("seen",0)<ONLINE_AGE} for host in keys if grants is None or host in hosts}
+                for host,agent in agents.items():
+                    version=release_number(agent.get("version"))
+                    if version:
+                        agent["update_available"]=version<release_number(EMITTER_AGENT_VERSION)
+                        agent["update_target"]=EMITTER_AGENT_VERSION
+                        agent["update"]=emitter_update_view(host,agent,now)
             self.reply(200,{"sources":sources,"agents":agents,"admin":grants is None,"authorized":authorized,"username":getattr(self,"principal",USERNAME)})
             return
         if path == "/api/monitoring":
@@ -2395,6 +2478,9 @@ class Request(BaseHTTPRequestHandler):
             if path == "/api/transport":
                 self.reply(*self.transport_profile(value))
                 return
+            if path == "/api/emetteur/update-package":
+                self.reply(*emitter_package(value,payload,self.headers.get("X-SoundLive-Agent","")))
+                return
             if path == "/api/emetteur/poll":
                 with LOCK:
                     status,result=emitter_poll(value,payload,self.headers.get("X-SoundLive-Agent",""),self.client_address[0])
@@ -2429,6 +2515,12 @@ class Request(BaseHTTPRequestHandler):
                 else:
                     marker.unlink(missing_ok=True)
                 self.reply(200, {"required": marker.exists()})
+                return
+            if path == "/api/emetteur/update":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                self.reply(*emitter_update_request(value.get("host")))
                 return
             if path == "/api/emetteur/config":
                 if getattr(self,"grants",None) is not None:

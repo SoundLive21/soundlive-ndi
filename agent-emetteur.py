@@ -12,13 +12,15 @@ import re
 import socket
 import sys
 import time
+import threading
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 from diagnostic import Diagnostic, battery_info
-from commun import RegieTransport
+from commun import RegieTransport, release_number
+from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):
@@ -29,6 +31,16 @@ def run(config, status_path=None, cache_path=None):
     opener = None
     previous_transport = None
     previous_state = None
+    update = {}
+    update_lock = threading.Lock()
+    restart = threading.Event()
+    attempted = set()
+    def update_status(job,state,detail=''):
+        with update_lock:
+            update.clear(); update.update(id=job['id'],target=job['target'],release=job['release'],state=state,detail=detail[:250])
+        LOGGER.info('Mise à jour agent %s : %s',job['target'],state)
+    def update_snapshot():
+        with update_lock: return dict(update)
     def status(state, detail="", last_success=None):
         nonlocal previous_state
         if state != previous_state:
@@ -40,7 +52,7 @@ def run(config, status_path=None, cache_path=None):
             return
         try:
             tmp = status_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"state":state,"detail":detail,"last_success":last_success,"version":VERSION,"updated":time.time(),"transport":opener.active_kind if opener else None,"address":opener.active_address if opener else None}), encoding="utf-8")
+            tmp.write_text(json.dumps({"state":state,"detail":detail,"last_success":last_success,"version":VERSION,"updated":time.time(),"transport":opener.active_kind if opener else None,"address":opener.active_address if opener else None,"update":update_snapshot()}), encoding="utf-8")
             tmp.replace(status_path)
         except OSError:
             pass
@@ -59,19 +71,46 @@ def run(config, status_path=None, cache_path=None):
     opener = RegieTransport(server, host, token, "agent", cache_path=cache_path)
     diag = Diagnostic()
     latency = None
+    def apply_update(job):
+        try:
+            update_status(job,"downloading")
+            transport=RegieTransport(server,host,token,"agent",cache_path=cache_path)
+            archive,signature=fetch_package(transport,server,host,token,job)
+            files=checked_package(archive,signature,job["release"],job["target"],VERSION)
+            if sys.platform=="win32":
+                if status_path is None:
+                    raise RuntimeError("Lance l'agent depuis son icône Windows.")
+                stage_windows(status_path.parent,job,archive,signature)
+                update_status(job,"awaiting_approval")
+            else:
+                update_status(job,"installing")
+                install_linux(Path(__file__).resolve().parent,files)
+                restart.set()
+        except Exception as exc:
+            update_status(job,"failed",str(exc))
+            LOGGER.warning("Mise à jour agent refusée : %s",str(exc))
     while True:
+        if restart.is_set():
+            logging.shutdown()
+            os.execv(sys.executable,[sys.executable,*sys.argv])
         started = time.monotonic()
         try:
             profile = opener.discover()
             data = diag.sample(profile.get("private") or server)
             data = {k:data.get(k) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free","interfaces","os","architecture")}
             data.update(battery_info())
-            payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data},allow_nan=False).encode()
+            payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data,"update_capable":True,"update":update_snapshot()},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
             request = Request(server+"/api/emetteur/poll",data=payload,headers={"Content-Type":"application/json","X-SoundLive-Agent":signature})
             before = time.monotonic()
             with opener.open(request,timeout=5) as response:
-                response.read(1024)
+                answer=json.loads(response.read(16384))
+            job=answer.get("update")
+            if isinstance(job,dict) and isinstance(job.get("id"),str) and re.fullmatch(r"[a-f0-9]{32}",job["id"]) and release_number(job.get("target"))>release_number(VERSION) and release_number(job.get("release")):
+                if job["id"] not in attempted:
+                    attempted.add(job["id"])
+                    update_status(job,"downloading")
+                    threading.Thread(target=apply_update,args=(job,),daemon=True).start()
             latency = round((time.monotonic()-before)*1000,1)
             last_success = time.time()
             current_transport = (opener.active_kind, opener.active_address)
