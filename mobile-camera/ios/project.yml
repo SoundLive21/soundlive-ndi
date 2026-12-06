@@ -17,16 +17,22 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
         HEADER_SEARCH_PATHS: "$(NDI_SDK_DIR)/include"
         LIBRARY_SEARCH_PATHS: "$(NDI_SDK_DIR)/lib"
-        OTHER_LDFLAGS: "-lndi -lc++"
+        OTHER_LDFLAGS: "-lndi_ios -lc++ -framework AVFoundation -framework VideoToolbox -framework AudioToolbox -framework CoreMedia -framework CoreVideo -framework CoreAudio -framework Accelerate -framework Security -framework SystemConfiguration -framework Network -framework Metal"
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"
         CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: SoundLive Camera
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSCameraUsageDescription: Capturer la vidéo pour la diffusion sur le réseau local.
         NSMicrophoneUsageDescription: Diffuser le son lorsque le microphone est activé.
         NSLocalNetworkUsageDescription: Découvrir et transmettre aux récepteurs NDI sur le réseau local.
         NSBonjourServices: ["_ndi._tcp."]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
