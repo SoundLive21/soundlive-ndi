@@ -8,6 +8,7 @@ import android.net.nsd.NsdManager;
 import android.net.wifi.WifiManager;
 import android.os.*;
 import android.util.Size;
+import android.hardware.display.DisplayManager;
 import android.util.Range;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
@@ -71,7 +72,15 @@ public class MainActivity extends ComponentActivity {
  private float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
- private Switch mic,front,portrait;
+ private Switch mic,front;
+ private Spinner orientation;
+ private int orientationMode;
+ private DisplayManager displayManager;
+ private final DisplayManager.DisplayListener rotationListener=new DisplayManager.DisplayListener(){
+ public void onDisplayAdded(int id){}
+ public void onDisplayRemoved(int id){}
+ public void onDisplayChanged(int id){if(view!=null&&view.getDisplay()!=null&&view.getDisplay().getDisplayId()==id)syncCameraRotation();}
+ };
  private Spinner quality;
  private Button start;
  private TextView status;
@@ -95,7 +104,7 @@ public class MainActivity extends ComponentActivity {
  private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
  @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);if(!gridEnabled)return;
  android.graphics.RectF bounds=new android.graphics.RectF(0,0,getWidth(),getHeight());
- float aspect=portrait!=null&&portrait.isChecked()?9f/16f:16f/9f;
+ float aspect=getResources().getConfiguration().orientation==Configuration.ORIENTATION_PORTRAIT?9f/16f:16f/9f;
  if(analysis!=null&&analysis.getResolutionInfo()!=null){androidx.camera.core.ResolutionInfo info=analysis.getResolutionInfo();android.util.Size size=info.getResolution();aspect=info.getRotationDegrees()%180==0?(float)size.getWidth()/size.getHeight():(float)size.getHeight()/size.getWidth();}
  float w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
  if(w/h>aspect){float fitted=h*aspect;bounds.left=(w-fitted)/2;bounds.right=bounds.left+fitted;}else{float fitted=w/aspect;bounds.top=(h-fitted)/2;bounds.bottom=bounds.top+fitted;}
@@ -106,8 +115,10 @@ public class MainActivity extends ComponentActivity {
  TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  name=new EditText(this);name.setSingleLine(true);name.setText("SoundLive "+Build.MODEL);controls.addView(name);
  LinearLayout switches=new LinearLayout(this);switches.setOrientation(LinearLayout.HORIZONTAL);
- mic=new Switch(this);mic.setText("Micro");front=new Switch(this);front.setText("Avant");portrait=new Switch(this);portrait.setText("Portrait");portrait.setChecked(true);
- for(Switch s:new Switch[]{mic,front,portrait}){switches.addView(s,new LinearLayout.LayoutParams(0,-2,1));}controls.addView(switches);
+ mic=new Switch(this);mic.setText("Micro");front=new Switch(this);front.setText("Avant");
+ for(Switch s:new Switch[]{mic,front}){switches.addView(s,new LinearLayout.LayoutParams(0,-2,1));}
+ orientationMode=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("orientationMode",0)));
+ orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(0,-2,1.3f));controls.addView(switches);
  quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");controls.addView(status);
  start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
@@ -129,10 +140,11 @@ public class MainActivity extends ComponentActivity {
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;resetProValues();bind();});
- portrait.setOnCheckedChangeListener((v,c)->{setRequestedOrientation(c?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);view.postDelayed(this::bind,300);});
+ orientation.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View item,int position,long id){if(position==orientationMode)return;orientationMode=position;getPreferences(MODE_PRIVATE).edit().putInt("orientationMode",position).apply();applyScreenOrientation();}public void onNothingSelected(AdapterView<?> parent){}});
  mic.setOnCheckedChangeListener((v,c)->{if(!live)return;if(c){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}else startMic();}else stopMic();});
  quality.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){fps=i>=2?30:25;bind();}public void onNothingSelected(AdapterView<?> p){}});
- setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+ displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);if(displayManager!=null)displayManager.registerDisplayListener(rotationListener,ui);
+ applyScreenOrientation();
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
  }
@@ -259,7 +271,19 @@ public class MainActivity extends ComponentActivity {
  camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);applyPro();grid.postInvalidate();
  }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
  }
- @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);view.post(this::bind);grid.postInvalidate();}
+ private void applyScreenOrientation(){
+ int target=orientationMode==1?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:orientationMode==2?ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:ActivityInfo.SCREEN_ORIENTATION_USER;
+ if(getRequestedOrientation()!=target)setRequestedOrientation(target);
+ if(view!=null)view.post(this::syncCameraRotation);
+ }
+ private void syncCameraRotation(){
+ if(view==null||view.getDisplay()==null)return;
+ int rotation=view.getDisplay().getRotation();
+ if(preview!=null&&preview.getTargetRotation()!=rotation)preview.setTargetRotation(rotation);
+ if(analysis!=null&&analysis.getTargetRotation()!=rotation)analysis.setTargetRotation(rotation);
+ if(grid!=null)grid.postInvalidate();
+ }
+ @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(view!=null)view.post(this::syncCameraRotation);}
  private void begin(){
  if(camera==null){status.setText("Caméra indisponible");return;}
  if(name.getText().toString().trim().isEmpty()){name.setError("Nom requis");return;}
@@ -285,5 +309,5 @@ public class MainActivity extends ComponentActivity {
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){live=false;updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStop(){stop();super.onStop();}
- @Override protected void onDestroy(){ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }
