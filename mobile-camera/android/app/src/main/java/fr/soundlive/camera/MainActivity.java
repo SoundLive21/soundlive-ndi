@@ -89,7 +89,7 @@ public class MainActivity extends ComponentActivity {
  private volatile int fps=25;
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
- if(live){int count=connections(), bits=tally();status.setText("EN DIRECT • "+count+" récepteur(s)");updateTally((bits&2)!=0?4:(bits&1)!=0?3:count>0?2:1);}else updateTally(0);
+ if(live){int count=connections(), bits=tally();status.setText("Source NDI active • "+count+" récepteur(s) connecté(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
  ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
@@ -216,17 +216,17 @@ public class MainActivity extends ComponentActivity {
  }
  private void updateTally(int state){
  if(state==tallyState)return;
- if(state==4&&tallyEnabled&&tallyVibrate&&tallyState!=4)tallyBadge.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+ if(state==3&&tallyEnabled&&tallyVibrate&&tallyState!=3)tallyBadge.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
  tallyState=state;renderTally();
  }
  private void renderTally(){
  if(tallyBorder==null)return;
- int[] colors={0xff606873,0xffeeeeee,0xff2889ef,0xff19bd68,0xffec303d};
- String[] labels={"ARRÊT","DISPONIBLE","CONNECTÉ","PREVIEW","À L’ANTENNE"};
+ int[] colors={0xff454b55,0xff9ca3af,0xff19bd68,0xffec303d};
+ String[] labels={"ARRÊT","DISPONIBLE","PREVIEW","À L’ANTENNE"};
  int color=colors[tallyState];
  android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();border.setColor(Color.TRANSPARENT);border.setStroke(dp(tallyWidth),color);tallyBorder.setBackground(border);
  tallyBorder.setVisibility(tallyEnabled?View.VISIBLE:View.GONE);
- tallyBadge.setText(labels[tallyState]);tallyBadge.setBackground(round(tallyState==1?0xff454b55:color,8));tallyBadge.setVisibility(tallyEnabled&&tallyText?View.VISIBLE:View.GONE);
+ tallyBadge.setText(labels[tallyState]);tallyBadge.setBackground(round(tallyState==1?0xff606873:color,8));tallyBadge.setVisibility(tallyEnabled&&tallyText?View.VISIBLE:View.GONE);
  }
  private void saveTally(){getPreferences(MODE_PRIVATE).edit().putBoolean("tallyEnabled",tallyEnabled).putBoolean("tallyText",tallyText).putBoolean("tallyVibrate",tallyVibrate).putInt("tallyWidth",tallyWidth).apply();renderTally();}
  private void showTallySettings(){
