@@ -588,11 +588,11 @@ struct CameraScreen: View {
          .padding(8).background(.black.opacity(0.75), in: Capsule())
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.1 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.2 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
-            Text("SOUNDLIVE / CAMERA").font(.caption.bold())
+            Text("SOUNDLIVE / CAMERA · 0.3.2").font(.caption.bold())
             HStack(spacing: 6) {
                 TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
                 Button { machineDraft = machineName; showIdentity = true } label: {
@@ -619,10 +619,7 @@ struct CameraScreen: View {
                 Button("PRO") { showPro = true }
                 Button("Image") { showImage = true }
             }.buttonStyle(.bordered).font(.caption.bold())
-            HStack {
-                Text(engine.status).font(.caption)
-                Button(agentEnabled ? (agent.status.hasPrefix("Agent connecté") ? "Agent ✓" : agent.status.hasPrefix("Agent hors ligne") ? "Agent !" : "Agent …") : "Agent") { showAgent = true }.buttonStyle(.bordered).font(.caption)
-            }
+            Text(engine.status).font(.caption)
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
             Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                 Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
@@ -640,6 +637,12 @@ struct CameraScreen: View {
                     HStack {
                         if tallyEnabled && tallyText { Text(engine.tally.text).font(.caption.bold()).padding(8).background(engine.tally.color.opacity(0.9), in: RoundedRectangle(cornerRadius: 8)) }
                         Spacer()
+                        Button { showAgent = true } label: {
+                            HStack(spacing:4) {
+                                Circle().fill(!agentEnabled ? Color.gray : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
+                                Text("Agent").font(.caption.bold()).fixedSize()
+                            }.padding(.horizontal,4)
+                        }.buttonStyle(.bordered).tint(.white).accessibilityLabel("Agent de monitoring").accessibilityValue(agentEnabled ? agent.status : "Désactivé")
                         batteryView
                         if !fullscreen { Button { fullscreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8) }.buttonStyle(.bordered) }
                     }.padding(10)
@@ -705,6 +708,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
+                    Text("SoundLive Camera 0.3.2").font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)

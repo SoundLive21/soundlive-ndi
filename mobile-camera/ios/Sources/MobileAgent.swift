@@ -3,6 +3,7 @@ import Combine
 import CryptoKit
 import Security
 import UIKit
+import Darwin
 
 private struct AgentFailure: LocalizedError {
     let code: Int
@@ -28,6 +29,9 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
     private var task: Task<Void, Never>?
     private var generation = 0
     private var latency: Double?
+    private var previousCPU: Double?
+    private var previousCPUAt: Double?
+    private var previousCores = 0
     private var profileKey = ""
     private var profile: [String: String]?
     private var profileUntil = Date.distantPast
@@ -202,6 +206,21 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
         var d: [String: Any] = ["os": UIDevice.current.systemName + " " + UIDevice.current.systemVersion + " · " + UIDevice.current.model, "architecture": "arm64", "ram_total": info.physicalMemory,
             "camera_source": source, "camera_width": width, "camera_height": height, "camera_fps": fps, "camera_tally": tally, "camera_receivers": receivers, "camera_audio": mic, "camera_format": format, "thermal": info.thermalState.rawValue,
             "charging": UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full]
+        // getrusage accounts for user and system CPU time of the whole app process,
+        // including native NDI threads. Normalize against available logical CPUs.
+        let cores = max(1,info.activeProcessorCount)
+        d["cpu_scope"] = "process"; d["cpu_cores"] = cores
+        var usage = rusage()
+        if getrusage(RUSAGE_SELF,&usage) == 0 {
+            let cpu = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec)/1_000_000 + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec)/1_000_000
+            let now = info.systemUptime
+            if let last = previousCPU, let at = previousCPUAt, cpu >= last, now > at, cores == previousCores {
+                let pct = min(100,max(0,100*(cpu-last)/(now-at)/Double(cores)))
+                d["cpu_pct"] = pct
+                event(String(format:"CPU application : %.1f %% (%d CPU logiques)",pct,cores))
+            }
+            previousCPU = cpu; previousCPUAt = now; previousCores = cores
+        }
         if UIDevice.current.batteryLevel >= 0 { d["battery_pct"] = Double(UIDevice.current.batteryLevel) * 100 }
         if let values = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()), let total = values[.systemSize] as? NSNumber, let free = values[.systemFreeSize] as? NSNumber {
             d["disk_total"] = total; d["disk_free"] = free; d["disk_used"] = max(0, total.int64Value - free.int64Value)
@@ -215,7 +234,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
                 try Task.checkCancellation()
                 guard epoch == generation else { return }
                 if test { state("Test OK : nom/jeton validés, profil HTTPS authentifié"); return }
-                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.1","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
+                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.2","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
                 if let latency = latency { payload["latency_ms"] = latency }
                 let body = try JSONSerialization.data(withJSONObject:payload)
                 let signature = Self.sign(body,key:key)

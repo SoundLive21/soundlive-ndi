@@ -376,7 +376,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.1 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera 0.3.2 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));

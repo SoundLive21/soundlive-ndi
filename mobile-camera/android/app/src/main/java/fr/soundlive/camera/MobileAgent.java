@@ -28,6 +28,8 @@ final class MobileAgent {
     private volatile String status="Agent inactif";
     private Double latency;
     private long previousTx=-1,previousRx=-1,previousAt=0;
+    private long previousCpu=-1,previousCpuAt=-1;
+    private int previousCores=0;
     private String profileKey="";
     private JSONObject profile;
     private long profileUntil=0;
@@ -186,6 +188,17 @@ final class MobileAgent {
     private JSONObject metrics(String source,int width,int height,double fps,int tally,int receivers,boolean mic,String format)throws Exception{
         JSONObject d=new JSONObject();
         d.put("os","Android "+Build.VERSION.RELEASE+" · "+Build.MODEL);d.put("architecture",Build.SUPPORTED_ABIS[0]);
+        // CPU time of this process (Java + native NDI threads), normalized to the
+        // total time available on the logical CPUs visible to the application.
+        // Android restricts access to device-wide /proc/stat for ordinary apps.
+        int cores=Math.max(1,Runtime.getRuntime().availableProcessors());
+        long cpu=android.os.Process.getElapsedCpuTime(),cpuAt=SystemClock.elapsedRealtime();
+        d.put("cpu_scope","process");d.put("cpu_cores",cores);
+        if(previousCpu>=0&&cpu>=previousCpu&&cpuAt>previousCpuAt&&cores==previousCores){
+            double pct=Math.min(100.0,Math.max(0.0,100.0*(cpu-previousCpu)/(cpuAt-previousCpuAt)/cores));
+            d.put("cpu_pct",pct);log(String.format(java.util.Locale.ROOT,"CPU application : %.1f %% (%d CPU logiques)",pct,cores));
+        }
+        previousCpu=cpu;previousCpuAt=cpuAt;previousCores=cores;
         ActivityManager am=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);
         d.put("ram_total",m.totalMem);d.put("ram_used",Math.max(0,m.totalMem-m.availMem));
         StatFs disk=new StatFs(context.getFilesDir().getAbsolutePath());d.put("disk_total",disk.getTotalBytes());d.put("disk_free",disk.getAvailableBytes());d.put("disk_used",disk.getTotalBytes()-disk.getAvailableBytes());
@@ -223,7 +236,7 @@ final class MobileAgent {
                 JSONObject endpoints=discover(server,token,ca,host,test);
                 if(epoch!=generation)return;
                 if(test){state(epoch,"Test OK : nom/jeton validés, profil HTTPS authentifié");return;}
-                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.1").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
+                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.2").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
                 if(latency!=null)data.put("latency_ms",latency);
                 byte[] body=data.toString().getBytes(StandardCharsets.UTF_8);
                 Exception last=null;
