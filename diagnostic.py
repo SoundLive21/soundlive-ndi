@@ -216,6 +216,90 @@ def memory_bytes():
     return total, max(0, total - memory["MemAvailable"])
 
 
+def windows_battery_info():
+    import ctypes
+    class PowerStatus(ctypes.Structure):
+        _fields_ = [("ac", ctypes.c_ubyte), ("flags", ctypes.c_ubyte),
+                    ("percent", ctypes.c_ubyte), ("saver", ctypes.c_ubyte),
+                    ("remaining", ctypes.c_uint32), ("full", ctypes.c_uint32)]
+    status = PowerStatus()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        return {}
+    if status.flags == 255 or status.flags & 128:
+        return {}
+    data = {"battery_present": True, "charging": bool(status.flags & 8)}
+    if status.percent <= 100:
+        data["battery_pct"] = status.percent
+    if status.ac in (0, 1):
+        data["plugged"] = status.ac == 1
+    return data
+
+
+def linux_battery_info(root=Path("/sys/class/power_supply")):
+    def read(device, name):
+        try:
+            return (device / name).read_text().strip()
+        except OSError:
+            return ""
+    def number(device, name):
+        try:
+            value = int(read(device, name))
+            return value if value >= 0 else None
+        except ValueError:
+            return None
+    batteries, power = [], []
+    try:
+        supplies = list(root.iterdir())
+    except OSError:
+        return {}
+    for device in supplies:
+        kind = read(device, "type")
+        scope = read(device, "scope")
+        if scope == "Device":
+            continue
+        if kind == "Battery" and read(device, "present") != "0":
+            batteries.append(device)
+        elif kind in ("Mains", "USB", "USB_C", "USB_PD", "USB_PD_DRP", "Wireless"):
+            online = read(device, "online")
+            if online in ("0", "1"):
+                power.append(online == "1")
+    if not batteries:
+        return {}
+    states = [read(b, "status") for b in batteries]
+    data = {"battery_present": True}
+    if any(s in ("Charging", "Discharging", "Full", "Not charging") for s in states):
+        data["charging"] = "Charging" in states
+    if power:
+        data["plugged"] = any(power) or "Charging" in states
+    elif "Charging" in states:
+        data["plugged"] = True
+    elif "Discharging" in states:
+        data["plugged"] = False
+    # Prefer energy-weighted capacity across multiple batteries. Do not mix
+    # energy (Wh) and electric charge (Ah) units, or assume missing values.
+    for prefix in ("energy", "charge"):
+        pairs = [(number(b, prefix+"_now"), number(b, prefix+"_full")) for b in batteries]
+        if all(now is not None and full is not None and full > 0 for now, full in pairs):
+            data["battery_pct"] = round(min(100, 100*sum(n for n, _ in pairs)/sum(f for _, f in pairs)), 1)
+            break
+    else:
+        values = [number(b, "capacity") for b in batteries]
+        if all(v is not None and v <= 100 for v in values):
+            data["battery_pct"] = round(sum(values)/len(values), 1)
+    return data
+
+
+def battery_info():
+    try:
+        if sys.platform == "win32":
+            return windows_battery_info()
+        if sys.platform.startswith("linux"):
+            return linux_battery_info()
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
 def hardware_info():
     hostname = socket.gethostname()
     if sys.platform == "win32":

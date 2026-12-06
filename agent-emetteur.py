@@ -15,10 +15,10 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
-from diagnostic import Diagnostic
+from diagnostic import Diagnostic, battery_info
 from commun import RegieTransport
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):
@@ -65,6 +65,7 @@ def run(config, status_path=None, cache_path=None):
             profile = opener.discover()
             data = diag.sample(profile.get("private") or server)
             data = {k:data.get(k) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free","interfaces","os","architecture")}
+            data.update(battery_info())
             payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
             request = Request(server+"/api/emetteur/poll",data=payload,headers={"Content-Type":"application/json","X-SoundLive-Agent":signature})
