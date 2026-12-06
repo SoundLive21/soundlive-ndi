@@ -84,6 +84,8 @@ public class MainActivity extends ComponentActivity {
  private TextView thermalBadge;
  private ThermalIcon thermalIcon;
  private long thermalCheckedAt=-1;
+ private long batteryCheckedAt=-1;
+ private BatteryState batteryState;
  private LinearLayout topStatus;
  private View agentDot;
  private BatteryManager batteryManager;
@@ -157,7 +159,7 @@ public class MainActivity extends ComponentActivity {
  }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.6");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.7");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
  machineName=identity.getString("ndiMachineName",null);
  if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
@@ -416,8 +418,7 @@ public class MainActivity extends ComponentActivity {
  private void updateThermal(){
     if(thermalBadge==null||thermalIcon==null)return;
     long now=SystemClock.elapsedRealtime();if(thermalCheckedAt>=0&&now-thermalCheckedAt<3000)return;thermalCheckedAt=now;
-    android.content.Intent state=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
-    int tenth=state==null?Integer.MIN_VALUE:state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
+    int tenth=batteryState!=null&&batteryState.temperatureTenths!=null?batteryState.temperatureTenths:Integer.MIN_VALUE;
     boolean measured=tenth>=-400&&tenth<=1000&&tenth!=0;
     int status=-1;
     if(Build.VERSION.SDK_INT>=29){PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)status=pm.getCurrentThermalStatus();}
@@ -430,11 +431,13 @@ public class MainActivity extends ComponentActivity {
  }
  private void updateBattery(){
  if(batteryBadge==null||batteryManager==null)return;
- int level=batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);boolean charging=batteryManager.isCharging();
- int color=level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE;
+ long now=SystemClock.elapsedRealtime();
+ if(batteryState==null||batteryCheckedAt<0||now-batteryCheckedAt>=1000){batteryState=BatteryState.read(this);batteryCheckedAt=now;}
+ int level=batteryState.percent;boolean powered=batteryState.plugged||batteryState.charging;
+ int color=level>=0&&level<=20&&!powered?0xffff5252:Color.WHITE;
  batteryBadge.setText(level>=0&&level<=100?level+" %":"—");
- batteryBadge.setTextColor(color);batteryBadge.setContentDescription(level>=0&&level<=100?"Batterie "+level+" pour cent"+(charging?", en charge":""):"Batterie inconnue");
- if(batteryIcon!=null)batteryIcon.update(level,charging,color);
+ batteryBadge.setTextColor(color);batteryBadge.setContentDescription((level>=0&&level<=100?"Batterie "+level+" pour cent":"Batterie inconnue")+(batteryState.charging?", en charge":powered?", branchée":batteryState.known?", sur batterie":""));
+ if(batteryIcon!=null)batteryIcon.update(level,powered,color);
  updateThermal();
  }
  private void showAgent(){
@@ -459,7 +462,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.6 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera 0.3.7 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));

@@ -202,14 +202,11 @@ final class MobileAgent {
         ActivityManager am=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);
         d.put("ram_total",m.totalMem);d.put("ram_used",Math.max(0,m.totalMem-m.availMem));
         StatFs disk=new StatFs(context.getFilesDir().getAbsolutePath());d.put("disk_total",disk.getTotalBytes());d.put("disk_free",disk.getAvailableBytes());d.put("disk_used",disk.getTotalBytes()-disk.getAvailableBytes());
-        BatteryManager bm=(BatteryManager)context.getSystemService(Context.BATTERY_SERVICE);
-        int battery=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);if(battery>=0&&battery<=100)d.put("battery_pct",battery);
-        d.put("charging",bm.isCharging());
-        android.content.Intent batteryState=context.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
-        if(batteryState!=null&&batteryState.hasExtra(BatteryManager.EXTRA_TEMPERATURE)){
-            int tenth=batteryState.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
-            if(tenth>=-400&&tenth<=1000&&tenth!=0){d.put("battery_temp_c",tenth/10.0);log(String.format(java.util.Locale.ROOT,"Température batterie : %.1f °C",tenth/10.0));}
-        }
+        BatteryState battery=BatteryState.read(context);
+        if(battery.percent>=0){d.put("battery_pct",battery.percent);d.put("battery_present",true);}
+        if(battery.known){d.put("charging",battery.charging);d.put("plugged",battery.plugged);}
+        if(battery.temperatureTenths!=null){double temp=battery.temperatureTenths/10.0;d.put("battery_temp_c",temp);log(String.format(java.util.Locale.ROOT,"Température batterie : %.1f °C",temp));}
+        log("Alimentation : "+(battery.charging?"en charge":battery.plugged?"branchée":battery.known?"sur batterie":"inconnue"));
         d.put("thermal_platform","android");
         if(Build.VERSION.SDK_INT>=29){PowerManager pm=(PowerManager)context.getSystemService(Context.POWER_SERVICE);d.put("thermal",pm.getCurrentThermalStatus());}
         d.put("camera_source",source);d.put("camera_width",width);d.put("camera_height",height);d.put("camera_fps",fps);d.put("camera_tally",tally);d.put("camera_receivers",receivers);d.put("camera_audio",mic);d.put("camera_format",format);
@@ -242,7 +239,7 @@ final class MobileAgent {
                 JSONObject endpoints=discover(server,token,ca,host,test);
                 if(epoch!=generation)return;
                 if(test){state(epoch,"Test OK : nom/jeton validés, profil HTTPS authentifié");return;}
-                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.6").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
+                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.7").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
                 if(latency!=null)data.put("latency_ms",latency);
                 byte[] body=data.toString().getBytes(StandardCharsets.UTF_8);
                 Exception last=null;
