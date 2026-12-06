@@ -67,6 +67,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var ready = false
     private var lastTime: CMTime = .invalid
     @Published var live = false
+    @Published private(set) var sourceName = ""
+    @Published private(set) var receivers = 0
+    @Published private(set) var audioActive = false
     @Published var status = "Hors diffusion"
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
     func configure(front: Bool, high: Bool, rate: Int, fastYuv: Bool) {
@@ -130,7 +133,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             } catch { self.report("Configuration NDI : " + error.localizedDescription); return }
             self.sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
             guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
-            DispatchQueue.main.async { self.live = true; self.tally = .available; self.status = "Source NDI active" }
+            let actual = self.sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
+            DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
             self.setMicrophone(audio)
         }
     }
@@ -139,7 +143,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             self.removeMic()
             if let s = self.sender { sl_close(s) }
             self.sender = nil
-            DispatchQueue.main.async { self.live = false; self.tally = .off; self.status = "Hors diffusion" }
+            DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.tally = .off; self.status = "Hors diffusion" }
         }
     }
     func suspend() {
@@ -165,6 +169,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     self.audioOutput.setSampleBufferDelegate(self, queue: self.queue)
                     self.session.addOutput(self.audioOutput)
                     self.microphone = true
+                    DispatchQueue.main.async { self.audioActive = true }
                     sl_mute(self.sender, 0)
                 } catch { self.report("Micro : " + error.localizedDescription) }
             }
@@ -172,6 +177,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     }
     private func removeMic() {
         microphone = false
+        DispatchQueue.main.async { self.audioActive = false }
         if let s = sender { sl_mute(s, 1) }
         session.beginConfiguration()
         if let i = micInput { session.removeInput(i); micInput = nil }
@@ -186,7 +192,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let next: CameraTally = (bits & 2) != 0 ? .program : (bits & 1) != 0 ? .preview : .available
             DispatchQueue.main.async {
                 guard self.live else { return }
-                self.tally = next
+                self.tally = next; self.receivers = Int(count)
                 self.status = "Source NDI active • \(count) récepteur(s)"
             }
         }
@@ -451,6 +457,13 @@ struct ProPanel: View {
 }
 struct CameraScreen: View {
     @StateObject private var engine = CameraEngine()
+    @StateObject private var agent = MobileAgent()
+    @AppStorage("agentEnabled") private var agentEnabled = false
+    @AppStorage("agentServer") private var agentServer = ""
+    @AppStorage("agentCA") private var agentCA = ""
+    @State private var agentToken = MobileAgent.token()
+    @State private var showAgent = false
+    @State private var lastAgent = Date.distantPast
     @Environment(\.scenePhase) private var phase
     @AppStorage("orientationMode") private var orientationRaw = 0
     @AppStorage("tallyEnabled") private var tallyEnabled = true
@@ -523,7 +536,10 @@ struct CameraScreen: View {
                 Button("PRO") { showPro = true }
                 Button("Image") { showImage = true }
             }.buttonStyle(.bordered).font(.caption.bold())
-            Text(engine.status).font(.caption)
+            HStack {
+                Text(engine.status).font(.caption)
+                Button(agentEnabled ? (agent.status == "Agent connecté" ? "Agent ✓" : "Agent …") : "Agent") { showAgent = true }.buttonStyle(.bordered).font(.caption)
+            }
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
             Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                 Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
@@ -569,10 +585,17 @@ struct CameraScreen: View {
         .onChange(of: mic) { engine.setMicrophone($0) }
         .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
+        .onChange(of: engine.live) { live in if !live { agent.stop() }; lastAgent = .distantPast }
         .onReceive(timer) { date in
             now = date; battery = UIDevice.current.batteryLevel
             charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
-            if engine.live { engine.poll() }
+            if engine.live {
+                engine.poll()
+                if agentEnabled && date.timeIntervalSince(lastAgent) >= 3 {
+                    lastAgent = date
+                    agent.poll(server: agentServer, token: agentToken, certificate: agentCA, source: engine.sourceName, width: engine.actualWidth, height: engine.actualHeight, fps: engine.actualFPS, tally: engine.tally.rawValue, receivers: engine.receivers, mic: engine.audioActive, format: engine.actualFormat)
+                }
+            }
         }
         .sheet(isPresented: $showIdentity) {
             NavigationStack {
@@ -588,6 +611,23 @@ struct CameraScreen: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") { machineName = machineDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(); showIdentity = false }.disabled(!validMachineName) }
                     }
             }
+        }
+        .sheet(isPresented: $showAgent) {
+            NavigationStack {
+                Form {
+                    Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
+                    Text(agent.status).font(.caption)
+                    Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
+                    TextField("https://régie:8766", text: $agentServer).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Jeton agent", text: $agentToken).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("CA privée PEM/base64 (facultatif)", text: $agentCA, axis: .vertical).lineLimit(2...4).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("HTTPS uniquement. Pour le réseau isolé, utilise l’adresse IP HTTPS et le certificat CA de la régie encodé en base64.").font(.caption)
+                }.navigationTitle("Monitoring NDI")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") {
+                    agentToken = agentToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    MobileAgent.saveToken(agentToken); agent.stop(); lastAgent = .distantPast; showAgent = false
+                }.disabled(agentEnabled && (!MobileAgent.validServer(agentServer) || agentToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().range(of: "^[0-9a-f]{64}$", options: .regularExpression) == nil)) } }
+            }.interactiveDismissDisabled()
         }
         .sheet(isPresented: $showImage) {
             NavigationStack {

@@ -16,6 +16,9 @@ extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_open
  if(!d){e->ReleaseStringUTFChars(name,n);return JNI_FALSE;}
  sender=sl_open(n,d); e->ReleaseStringUTFChars(configDir,d); e->ReleaseStringUTFChars(name,n); return sender!=nullptr;
 }
+extern "C" JNIEXPORT jstring JNICALL Java_fr_soundlive_camera_MainActivity_sourceName(JNIEnv* e,jclass){
+ std::lock_guard<std::mutex> g(lock);const char* n=sl_source_name(sender);return n?e->NewStringUTF(n):nullptr;
+}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_close(JNIEnv*,jclass){
  std::lock_guard<std::mutex> g(lock); sl_close(sender);sender=nullptr;
 }

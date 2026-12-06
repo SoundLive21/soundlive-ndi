@@ -36,6 +36,7 @@ public class MainActivity extends ComponentActivity {
  static {System.loadLibrary("soundlive_jni");}
  static native boolean open(String n,String configDir);
  static native void close();
+ static native String sourceName();
  static native void mute(boolean m);
  static native int connections();
  static native int tally();
@@ -82,7 +83,11 @@ public class MainActivity extends ComponentActivity {
  private float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
- private Button machineButton;
+ private Button machineButton,agentButton;
+ private MobileAgent agent;
+ private long agentTick=0;
+ private String agentServer="",agentToken="",agentCA="",activeSource="";
+ private boolean agentEnabled=false;
  private TextView cameraNameBadge;
  private String machineName;
  private Switch mic,front;
@@ -104,11 +109,14 @@ public class MainActivity extends ComponentActivity {
  private final Runnable monitor=new Runnable(){public void run(){
  if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
+ if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
+ if(agentButton!=null)agentButton.setText(agentEnabled?(agent.status().equals("Agent connecté")?"Agent ✓":"Agent …"):"Agent");
  if(immersive)updateBattery();
  ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
  super.onCreate(savedInstanceState);
+ agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);
  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
@@ -143,7 +151,9 @@ public class MainActivity extends ComponentActivity {
  orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(-2,-2));controls.addView(switches);
  fastYuv=getPreferences(MODE_PRIVATE).getBoolean("fastYuv",true);
  quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
- status=new TextView(this);status.setText("Hors diffusion");controls.addView(status);
+ status=new TextView(this);status.setText("Hors diffusion");
+ LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+ agentButton=new Button(this);agentButton.setText("Agent");agentButton.setTextSize(11);styleButton(agentButton,0xff344256);statusRow.addView(agentButton,new LinearLayout.LayoutParams(-2,-2));agentButton.setOnClickListener(v->showAgent());controls.addView(statusRow);
  start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
  TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
  full=new Button(this);full.setText("⛶  Plein écran");styleButton(full,0xdd263345);full.setTextSize(12);FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);fp.setMargins(dp(8),dp(8),dp(8),dp(8));root.addView(full,fp);
@@ -308,6 +318,21 @@ public class MainActivity extends ComponentActivity {
  batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"Batterie ")+level+" %":"Batterie —");
  batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
  }
+ private void showAgent(){
+ LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
+ Switch enabled=new Switch(this);enabled.setText("Agent pendant la diffusion");enabled.setChecked(agentEnabled);box.addView(enabled);
+ TextView hint=new TextView(this);hint.setText("Crée un agent dans Monitoring NDI avec le nom exact de l’émetteur : "+(activeSource.isEmpty()?machineName:activeSource.split(" \\(",2)[0])+"\n"+agent.status());box.addView(hint);
+ EditText server=new EditText(this);server.setSingleLine(true);server.setHint("https://régie:8766");server.setText(agentServer);box.addView(server);
+ EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("Jeton agent (64 caractères)");token.setText(agentToken);box.addView(token);
+ EditText ca=new EditText(this);ca.setHint("CA privée PEM/base64 (facultatif)");ca.setText(agentCA);ca.setMaxLines(3);box.addView(ca);
+ TextView tls=new TextView(this);tls.setText("HTTPS uniquement. Pour une régie privée hors Internet, colle le certificat CA de la régie encodé en base64.");box.addView(tls);
+ ScrollView scroll=new ScrollView(this);scroll.addView(box);
+ android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Monitoring NDI").setView(scroll).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+ dialog.setOnShowListener(v->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String address=server.getText().toString().trim(),key=token.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+ if(enabled.isChecked()&&!MobileAgent.validServer(address)){server.setError("Adresse HTTPS requise");return;}
+ if(enabled.isChecked()&&!key.matches("[0-9a-f]{64}")){token.setError("Jeton invalide");return;}
+ agent.stop();agentServer=address;agentToken=key;agentCA=ca.getText().toString().trim();agentEnabled=enabled.isChecked();getPreferences(MODE_PRIVATE).edit().putString("agentServer",agentServer).putString("agentToken",agentToken).putString("agentCA",agentCA).putBoolean("agentEnabled",agentEnabled).apply();agentTick=0;dialog.dismiss();}));dialog.show();
+ }
  private void showVideoSettings(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
  Switch yuv=new Switch(this);yuv.setText("Transmission YUV optimisée");yuv.setChecked(fastYuv);box.addView(yuv);
@@ -372,7 +397,7 @@ public class MainActivity extends ComponentActivity {
  String configDir;try{configDir=writeNdiConfig();}catch(Exception e){status.setText("Configuration NDI : "+e.getMessage());return;}
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
- live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
+ activeSource=sourceName();if(activeSource==null)activeSource="";agentTick=0;live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -390,7 +415,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){live=false;updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){live=false;agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStop(){stop();super.onStop();}
- @Override protected void onDestroy(){if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }

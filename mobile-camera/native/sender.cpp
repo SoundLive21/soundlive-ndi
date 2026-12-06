@@ -35,6 +35,11 @@ extern "C" sl_sender* sl_open(const char* name, const char* config_dir) {
     ++users;
     return s;
 }
+extern "C" const char* sl_source_name(sl_sender* s) {
+    if (!s) return nullptr;
+    const auto* source=NDIlib_send_get_source_name(s->instance);
+    return source ? source->p_ndi_name : nullptr;
+}
 extern "C" void sl_close(sl_sender* s) {
     if (!s) return;
     // Caller must stop and join capture callbacks before closing.
