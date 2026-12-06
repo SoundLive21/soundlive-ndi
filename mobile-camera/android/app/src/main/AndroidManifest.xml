@@ -6,7 +6,7 @@
 <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
 <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
 <uses-feature android:name="android.hardware.camera" android:required="true"/>
-<application android:label="SoundLive Camera" android:icon="@mipmap/ic_soundlive" android:roundIcon="@mipmap/ic_soundlive" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+<application android:label="SoundLive Camera" android:icon="@mipmap/ic_soundlive" android:roundIcon="@mipmap/ic_soundlive" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="true">
 <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>
