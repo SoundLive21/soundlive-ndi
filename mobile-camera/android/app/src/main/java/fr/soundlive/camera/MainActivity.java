@@ -81,6 +81,10 @@ public class MainActivity extends ComponentActivity {
  private TextView zoomBadge;
  private TextView batteryBadge,agentBadge;
  private BatteryIcon batteryIcon;
+ private TextView thermalBadge;
+ private ThermalIcon thermalIcon;
+ private long thermalCheckedAt=-1;
+ private LinearLayout topStatus;
  private View agentDot;
  private BatteryManager batteryManager;
  private View grid;
@@ -153,7 +157,7 @@ public class MainActivity extends ComponentActivity {
  }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.5");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.6");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
  machineName=identity.getString("ndiMachineName",null);
  if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
@@ -214,7 +218,7 @@ public class MainActivity extends ComponentActivity {
  focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
  batteryManager=(BatteryManager)getSystemService(BATTERY_SERVICE);
- LinearLayout topStatus=new LinearLayout(this);topStatus.setGravity(Gravity.CENTER_VERTICAL);topStatus.setOrientation(LinearLayout.HORIZONTAL);
+ topStatus=new LinearLayout(this);topStatus.setGravity(Gravity.CENTER_VERTICAL);topStatus.setOrientation(LinearLayout.HORIZONTAL);
  LinearLayout badge=new LinearLayout(this);badge.setGravity(Gravity.CENTER_VERTICAL);badge.setPadding(dp(8),dp(6),dp(8),dp(6));badge.setBackground(round(0xcc101820,12));
  agentDot=new View(this);badge.addView(agentDot,new LinearLayout.LayoutParams(dp(8),dp(8)));
  agentBadge=new TextView(this);agentBadge.setText("Agent");agentBadge.setTextColor(Color.WHITE);agentBadge.setTextSize(12);agentBadge.setTypeface(null,android.graphics.Typeface.BOLD);agentBadge.setPadding(dp(4),0,0,0);badge.addView(agentBadge);
@@ -223,8 +227,13 @@ public class MainActivity extends ComponentActivity {
  batteryIcon=new BatteryIcon();batteryPill.addView(batteryIcon,new LinearLayout.LayoutParams(dp(20),dp(14)));
  batteryBadge=new TextView(this);batteryBadge.setTextSize(12);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(4),0,0,0);batteryBadge.setSingleLine(true);batteryPill.addView(batteryBadge,new LinearLayout.LayoutParams(-2,-2));
  LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(dp(4),0,dp(4),0);topStatus.addView(batteryPill,bp);
+ LinearLayout thermalPill=new LinearLayout(this);thermalPill.setGravity(Gravity.CENTER_VERTICAL);thermalPill.setPadding(dp(6),dp(6),dp(6),dp(6));thermalPill.setBackground(round(0xcc101820,18));
+ thermalIcon=new ThermalIcon();thermalPill.addView(thermalIcon,new LinearLayout.LayoutParams(dp(12),dp(15)));
+ thermalBadge=new TextView(this);thermalBadge.setTextSize(12);thermalBadge.setTypeface(null,android.graphics.Typeface.BOLD);thermalBadge.setSingleLine(true);thermalBadge.setPadding(dp(3),0,0,0);thermalPill.addView(thermalBadge,new LinearLayout.LayoutParams(-2,-2));
+ LinearLayout.LayoutParams thermalLp=new LinearLayout.LayoutParams(-2,-2);thermalLp.rightMargin=dp(4);topStatus.addView(thermalPill,thermalLp);
  topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
  FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(6),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
+ root.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());topStatus.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());tallyBadge.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());
  cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
  histogramView=new View(this){
  final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -336,7 +345,7 @@ public class MainActivity extends ComponentActivity {
  int color=colors[tallyState];
  android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();border.setColor(Color.TRANSPARENT);border.setStroke(dp(tallyWidth),color);tallyBorder.setBackground(border);
  tallyBorder.setVisibility(tallyEnabled?View.VISIBLE:View.GONE);
- tallyBadge.setText(labels[tallyState]);tallyBadge.setBackground(round(tallyState==1?0xff606873:color,8));tallyBadge.setVisibility(tallyEnabled&&tallyText?View.VISIBLE:View.GONE);
+ tallyBadge.setText(labels[tallyState]);tallyBadge.setBackground(round(tallyState==1?0xff606873:color,8));tallyBadge.setVisibility(tallyEnabled&&tallyText?View.VISIBLE:View.GONE);fitStatusBadges();
  }
  private void saveTally(){getPreferences(MODE_PRIVATE).edit().putBoolean("tallyEnabled",tallyEnabled).putBoolean("tallyText",tallyText).putBoolean("tallyVibrate",tallyVibrate).putInt("tallyWidth",tallyWidth).apply();renderTally();}
  private void showTallySettings(){
@@ -385,6 +394,40 @@ public class MainActivity extends ComponentActivity {
         canvas.restore();
     }
  }
+ private final class ThermalIcon extends View {
+    private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private int tint=Color.WHITE;
+    ThermalIcon(){super(MainActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+    void update(int color){if(tint!=color){tint=color;invalidate();}}
+    @Override protected void onDraw(android.graphics.Canvas c){
+        super.onDraw(c);c.save();c.scale(getWidth()/16f,getHeight()/20f);
+        paint.setColor(tint);paint.setStrokeWidth(1.7f);paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);paint.setStyle(android.graphics.Paint.Style.STROKE);
+        android.graphics.Path shape=new android.graphics.Path();shape.moveTo(5,12);shape.lineTo(5,4);shape.cubicTo(5,0,11,0,11,4);shape.lineTo(11,12);shape.cubicTo(17,17,10,22,5,18);shape.cubicTo(2,16,2,14,5,12);shape.close();c.drawPath(shape,paint);c.drawLine(8,7,8,15,paint);paint.setStyle(android.graphics.Paint.Style.FILL);c.drawCircle(8,15,2.1f,paint);c.restore();
+    }
+ }
+ private void fitStatusBadges(){
+    if(topStatus==null||tallyBadge==null||cameraRoot==null)return;
+    if(cameraRoot.getWidth()==0||topStatus.getWidth()==0)return;
+    FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)tallyBadge.getLayoutParams();
+    int available=cameraRoot.getWidth()-topStatus.getWidth()-dp(20);
+    int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?topStatus.getBottom()+dp(4):dp(10);
+    if(lp.topMargin!=target){lp.topMargin=target;tallyBadge.setLayoutParams(lp);}
+ }
+ private void updateThermal(){
+    if(thermalBadge==null||thermalIcon==null)return;
+    long now=SystemClock.elapsedRealtime();if(thermalCheckedAt>=0&&now-thermalCheckedAt<3000)return;thermalCheckedAt=now;
+    android.content.Intent state=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+    int tenth=state==null?Integer.MIN_VALUE:state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
+    boolean measured=tenth>=-400&&tenth<=1000&&tenth!=0;
+    int status=-1;
+    if(Build.VERSION.SDK_INT>=29){PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)status=pm.getCurrentThermalStatus();}
+    String[] labels={"Normal","Léger","Modéré","Élevé","Critique","Urgence","Arrêt"};
+    String label=status>=0&&status<labels.length?labels[status]:"—";
+    int color=(measured&&tenth>=450)||status>=4?0xffff5252:(measured&&tenth>=400)||status>=2?0xffffb454:measured||status>=0?0xff8de0ad:Color.WHITE;
+    thermalBadge.setText(measured?String.format(java.util.Locale.FRANCE,"%.1f °C",tenth/10.0):label);
+    thermalBadge.setTextColor(color);thermalIcon.update(color);
+    thermalBadge.setContentDescription((measured?"Température batterie "+thermalBadge.getText():"Température batterie indisponible")+", état thermique "+label);
+ }
  private void updateBattery(){
  if(batteryBadge==null||batteryManager==null)return;
  int level=batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);boolean charging=batteryManager.isCharging();
@@ -392,6 +435,7 @@ public class MainActivity extends ComponentActivity {
  batteryBadge.setText(level>=0&&level<=100?level+" %":"—");
  batteryBadge.setTextColor(color);batteryBadge.setContentDescription(level>=0&&level<=100?"Batterie "+level+" pour cent"+(charging?", en charge":""):"Batterie inconnue");
  if(batteryIcon!=null)batteryIcon.update(level,charging,color);
+ updateThermal();
  }
  private void showAgent(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -415,7 +459,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.5 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera 0.3.6 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));

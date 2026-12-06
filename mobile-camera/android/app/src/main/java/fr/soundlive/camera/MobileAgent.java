@@ -242,7 +242,7 @@ final class MobileAgent {
                 JSONObject endpoints=discover(server,token,ca,host,test);
                 if(epoch!=generation)return;
                 if(test){state(epoch,"Test OK : nom/jeton validés, profil HTTPS authentifié");return;}
-                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.5").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
+                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.6").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
                 if(latency!=null)data.put("latency_ms",latency);
                 byte[] body=data.toString().getBytes(StandardCharsets.UTF_8);
                 Exception last=null;

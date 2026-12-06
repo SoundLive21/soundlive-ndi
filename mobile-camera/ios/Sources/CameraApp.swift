@@ -573,6 +573,7 @@ struct CameraScreen: View {
     @State private var now = Date()
     @State private var battery: Float = -1
     @State private var charging = false
+    @State private var thermalState = ProcessInfo.processInfo.thermalState
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
     private func refresh() { engine.configure(front: front, resolution: resolution, rate: rate, fastYuv: fastYuv, lens: lens) }
@@ -587,12 +588,59 @@ struct CameraScreen: View {
         }.font(.caption.bold()).foregroundStyle(battery >= 0 && battery <= 0.2 && !charging ? Color.red : Color.white)
          .padding(8).background(.black.opacity(0.75), in: Capsule())
     }
+    private var thermalLabel: String {
+        switch thermalState {
+        case .nominal: return "Normal"
+        case .fair: return "Modéré"
+        case .serious: return "Élevé"
+        case .critical: return "Critique"
+        @unknown default: return "—"
+        }
+    }
+    private var thermalColor: Color {
+        switch thermalState {
+        case .nominal: return Color(red:0.55,green:0.88,blue:0.68)
+        case .fair: return .yellow
+        case .serious: return .orange
+        case .critical: return .red
+        @unknown default: return .white
+        }
+    }
+    private var thermalView: some View {
+        HStack(spacing:3) {
+            Image(systemName:"thermometer")
+            Text(thermalLabel).fixedSize()
+        }.font(.caption.bold()).foregroundStyle(thermalColor)
+         .padding(6).background(.black.opacity(0.75),in:Capsule())
+         .accessibilityLabel("État thermique du système")
+         .accessibilityValue(thermalLabel)
+    }
+    @ViewBuilder private var tallyIndicator: some View {
+        if tallyEnabled && tallyText {
+            Text(engine.tally.text).font(.caption.bold()).padding(8)
+                .background(engine.tally.color.opacity(0.9),in:RoundedRectangle(cornerRadius:8)).fixedSize()
+        }
+    }
+    private var topStatus: some View {
+        HStack(spacing:4) {
+            HStack(spacing:4) {
+                Circle().fill(!agentEnabled ? Color.gray : !engine.live ? Color.orange : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
+                Text("Agent").font(.caption.bold()).fixedSize()
+            }.padding(6).background(.black.opacity(0.75),in:Capsule())
+            .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !engine.live ? "En attente de diffusion" : agent.status)
+            batteryView.fixedSize()
+            thermalView.fixedSize()
+            if !fullscreen {
+                Button { fullscreen = true } label: { Image(systemName:"arrow.up.left.and.arrow.down.right").padding(4) }.buttonStyle(.bordered)
+            }
+        }.fixedSize(horizontal:true,vertical:false)
+    }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.5 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.6 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
-            Text("SOUNDLIVE / CAMERA · 0.3.5").font(.caption.bold())
+            Text("SOUNDLIVE / CAMERA · 0.3.6").font(.caption.bold())
             HStack(spacing: 6) {
                 TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
                 Button { machineDraft = machineName; showIdentity = true } label: {
@@ -637,17 +685,13 @@ struct CameraScreen: View {
                 if grid { CameraGrid(aspect: engine.videoAspect) }
                 if tallyEnabled { Rectangle().strokeBorder(engine.tally.color, lineWidth: CGFloat(tallyWidth)).allowsHitTesting(false) }
                 VStack {
-                    HStack {
-                        if tallyEnabled && tallyText { Text(engine.tally.text).font(.caption.bold()).padding(8).background(engine.tally.color.opacity(0.9), in: RoundedRectangle(cornerRadius: 8)) }
-                        Spacer()
-                        HStack(spacing:4) {
-                            Circle().fill(!agentEnabled ? Color.gray : !engine.live ? Color.orange : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
-                            Text("Agent").font(.caption.bold()).fixedSize()
-                        }.padding(8).background(.black.opacity(0.75),in:Capsule())
-                        .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !engine.live ? "En attente de diffusion" : agent.status)
-                        batteryView
-                        if !fullscreen { Button { fullscreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8) }.buttonStyle(.bordered) }
-                    }.padding(10)
+                    ViewThatFits(in:.horizontal) {
+                        HStack(spacing:4) { tallyIndicator; Spacer(minLength:4); topStatus }
+                        VStack(spacing:4) {
+                            HStack { Spacer(minLength:0); topStatus }
+                            HStack { tallyIndicator; Spacer(minLength:0) }
+                        }
+                    }.padding(8)
                     if histogram && engine.live && !engine.histBins.isEmpty { HStack { ImageHistogramView(bins: engine.histBins); Spacer() }.padding(.horizontal,10) }
                     if now < zoomUntil { Text(String(format: "%.1f×", Double(engine.zoom))).font(.headline).padding(10).background(.black.opacity(0.7), in: Capsule()).allowsHitTesting(false) }
                     Spacer()
@@ -682,6 +726,7 @@ struct CameraScreen: View {
         .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }
         .onReceive(timer) { date in
             now = date; battery = UIDevice.current.batteryLevel
+            thermalState = ProcessInfo.processInfo.thermalState
             charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
             if engine.live {
                 engine.poll()
@@ -710,7 +755,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
-                    Text("SoundLive Camera 0.3.5").font(.caption)
+                    Text("SoundLive Camera 0.3.6").font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
