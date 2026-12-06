@@ -40,6 +40,12 @@ public class MainActivity extends ComponentActivity {
  static native void mute(boolean m);
  static native int connections();
  static native int tally();
+ static native void imageControls(float brightness,float contrast,float saturation,float gamma,boolean histogram);
+ static native int[] histogram();
+ private float colorBrightness=0,colorContrast=1,colorSaturation=1,colorGamma=1;
+ private boolean histogramEnabled=false;
+ private int[] histBins;
+ private View histogramView;
  static native void video(ByteBuffer b,int w,int h,int row,int pixel,int rotation,int fps);
  static native boolean videoYuv(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int ur,int vr,int yp,int up,int vp,int rotation,int fps);
  private volatile boolean fastYuv=true;
@@ -118,12 +124,12 @@ public class MainActivity extends ComponentActivity {
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
  if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(agentButton!=null)agentButton.setText(agentEnabled?(agent.status().equals("Agent connecté")?"Agent ✓":"Agent …"):"Agent");
- if(immersive)updateBattery();
+ if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}if(immersive)updateBattery();
  ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
  super.onCreate(savedInstanceState);
- agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);
+ agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);colorBrightness=ap.getFloat("imageBrightness",0);colorContrast=ap.getFloat("imageContrast",1);colorSaturation=ap.getFloat("imageSaturation",1);colorGamma=ap.getFloat("imageGamma",1);histogramEnabled=ap.getBoolean("imageHistogram",false);
  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
@@ -205,6 +211,11 @@ public class MainActivity extends ComponentActivity {
  batteryManager=(BatteryManager)getSystemService(BATTERY_SERVICE);
  batteryBadge=new TextView(this);batteryBadge.setTextSize(13);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(10),dp(6),dp(10),dp(6));batteryBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);bp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(batteryBadge,bp);batteryBadge.setVisibility(View.GONE);
  cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
+ histogramView=new View(this){
+ final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+ @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);if(histBins==null)return;int max=1;for(int n:histBins)max=Math.max(max,n);
+ p.setColor(0xbb000000);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(8),dp(8),p);p.setColor(0xeeffffff);float left=dp(5),top=dp(7),bottom=getHeight()-dp(6),bar=(getWidth()-2*left)/64f;for(int i=0;i<64;i++){float h=(bottom-top)*histBins[i]/max;c.drawRect(left+i*bar,bottom-h,left+(i+1)*bar,bottom,p);}
+ }};histogramView.setClickable(false);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(145),dp(72),Gravity.TOP|Gravity.LEFT);hp.setMargins(dp(10),dp(48),0,0);root.addView(histogramView,hp);histogramView.setVisibility(View.GONE);
  updateBattery();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
@@ -355,6 +366,10 @@ public class MainActivity extends ComponentActivity {
  if(enabled.isChecked()&&!key.matches("[0-9a-f]{64}")){token.setError("Jeton invalide");return;}
  agent.stop();agentServer=address;agentToken=key;agentCA=ca.getText().toString().trim();agentEnabled=enabled.isChecked();getPreferences(MODE_PRIVATE).edit().putString("agentServer",agentServer).putString("agentToken",agentToken).putString("agentCA",agentCA).putBoolean("agentEnabled",agentEnabled).apply();agentTick=0;dialog.dismiss();}));dialog.show();
  }
+ private void applyImageControls(){
+ if(live)imageControls(colorBrightness,colorContrast,colorSaturation,colorGamma,histogramEnabled);
+ if(histogramView!=null)histogramView.setVisibility(live&&histogramEnabled?View.VISIBLE:View.GONE);
+ }
  private void showVideoSettings(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
  Switch yuv=new Switch(this);yuv.setText("Transmission YUV optimisée");yuv.setChecked(fastYuv);box.addView(yuv);
@@ -364,8 +379,18 @@ public class MainActivity extends ComponentActivity {
  float[] focal=c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);String id=c2.getCameraId();ids.add(id);labels.add("Caméra "+id+(focal!=null&&focal.length>0?String.format(java.util.Locale.FRANCE," · %.1f mm",focal[0]):""));
  }
  Spinner lens=new Spinner(this);lens.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));lens.setSelection(Math.max(0,ids.indexOf(lensId)));box.addView(lens);
+ TextView profileLabel=new TextView(this);profileLabel.setText("Profil image NDI");box.addView(profileLabel);
+ Spinner profile=new Spinner(this);profile.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Réglages actuels","Standard","Concert","Mariage","Extérieur","Faible luminosité"}));box.addView(profile);
+ SeekBar brightness=proSlider(box,"Luminosité",50,Math.round((colorBrightness+0.25f)*100),true,v->String.format(java.util.Locale.FRANCE,"%+.0f %%",v-25.0));
+ SeekBar contrast=proSlider(box,"Contraste",100,Math.round((colorContrast-0.5f)*100),true,v->String.format(java.util.Locale.FRANCE,"%.2f×",0.5+v/100.0));
+ SeekBar saturation=proSlider(box,"Saturation",200,Math.round(colorSaturation*100),true,v->String.format(java.util.Locale.FRANCE,"%.2f×",v/100.0));
+ SeekBar gamma=proSlider(box,"Gamma",150,Math.round((colorGamma-0.5f)*100),true,v->String.format(java.util.Locale.FRANCE,"%.2f",0.5+v/100.0));
+ Switch histogram=proSwitch(box,"Histogramme du flux transmis",histogramEnabled,true);
+ int[][] presets={{0,0,0,0},{25,50,100,50},{23,57,90,55},{25,45,95,55},{22,52,105,50},{29,43,95,70}};
+ profile.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){if(i>0){brightness.setProgress(presets[i][0]);contrast.setProgress(presets[i][1]);saturation.setProgress(presets[i][2]);gamma.setProgress(presets[i][3]);}}public void onNothingSelected(AdapterView<?> p){}});
+ TextView processing=new TextView(this);processing.setText("Les corrections sont appliquées au flux NDI, pas à l’aperçu caméra natif. L’histogramme représente le flux corrigé. Les profils sont des points de départ et non des calibrations.");box.addView(processing);
  TextView hint=new TextView(this);hint.setText("UYVY 4:2:2 réduit les conversions. Désactive cette option si les couleurs ou les performances sont incorrectes.");box.addView(hint);
- new android.app.AlertDialog.Builder(this).setTitle("Qualité d’image").setView(box).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{String selected=ids.get(lens.getSelectedItemPosition());boolean changed=!selected.equals(lensId)||fastYuv!=yuv.isChecked();if(!selected.equals(lensId)){lensId=selected;requestedZoom=1;resetProValues();requestedMode=new VideoMode(1280,720,25);}fastYuv=yuv.isChecked();getPreferences(MODE_PRIVATE).edit().putBoolean("fastYuv",fastYuv).apply();if(changed)bind();}).show();
+ ScrollView imageScroll=new ScrollView(this);imageScroll.addView(box);new android.app.AlertDialog.Builder(this).setTitle("Qualité d’image").setView(imageScroll).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{String selected=ids.get(lens.getSelectedItemPosition());boolean changed=!selected.equals(lensId)||fastYuv!=yuv.isChecked();if(!selected.equals(lensId)){lensId=selected;requestedZoom=1;resetProValues();requestedMode=new VideoMode(1280,720,25);}fastYuv=yuv.isChecked();colorBrightness=(brightness.getProgress()-25)/100f;colorContrast=0.5f+contrast.getProgress()/100f;colorSaturation=saturation.getProgress()/100f;colorGamma=0.5f+gamma.getProgress()/100f;histogramEnabled=histogram.isChecked();getPreferences(MODE_PRIVATE).edit().putBoolean("fastYuv",fastYuv).putFloat("imageBrightness",colorBrightness).putFloat("imageContrast",colorContrast).putFloat("imageSaturation",colorSaturation).putFloat("imageGamma",colorGamma).putBoolean("imageHistogram",histogramEnabled).apply();applyImageControls();if(changed)bind();}).show();
  }
  private void updateCameraNameBadge(){
  if(cameraNameBadge!=null&&name!=null){String label=name.getText().toString().trim();cameraNameBadge.setText(label.isEmpty()?"Caméra sans nom":label);}
@@ -449,7 +474,7 @@ public class MainActivity extends ComponentActivity {
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
  sentFrames.set(0);sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();lastFrame=0;
- activeSource=sourceName();if(activeSource==null)activeSource="";agentTick=0;live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
+ activeSource=sourceName();if(activeSource==null)activeSource="";agentTick=0;live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -467,7 +492,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){live=false;agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStop(){stop();super.onStop();}
  @Override protected void onDestroy(){agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }

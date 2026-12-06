@@ -4,11 +4,21 @@
 #include <vector>
 #include <new>
 #include <cstdlib>
+#include <array>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 struct sl_sender {
     NDIlib_send_instance_t instance = nullptr;
     std::mutex lock;
     bool muted = true;
     std::vector<float> planar;
+    std::vector<uint8_t> corrected;
+    std::array<uint8_t,256> y_lut{},rgb_lut{},uv_lut{};
+    std::array<uint32_t,64> histogram{};
+    bool color_enabled=false,histogram_enabled=false,histogram_valid=false;
+    unsigned histogram_tick=0;
+    float saturation=1.0f;
 };
 static std::mutex runtime_lock;
 static unsigned users = 0;
@@ -53,9 +63,54 @@ extern "C" void sl_mute(sl_sender* s, int muted) {
     std::lock_guard<std::mutex> guard(s->lock);
     s->muted = muted != 0;
 }
+static uint8_t clamp_byte(float v,int lo=0,int hi=255){
+    return static_cast<uint8_t>(std::lround(std::clamp(v,static_cast<float>(lo),static_cast<float>(hi))));
+}
+extern "C" void sl_image_controls(sl_sender* s,float brightness,float contrast,float saturation,float gamma,int histogram){
+    if(!s||!std::isfinite(brightness)||!std::isfinite(contrast)||!std::isfinite(saturation)||!std::isfinite(gamma))return;
+    std::lock_guard<std::mutex> guard(s->lock);
+    brightness=std::clamp(brightness,-0.25f,0.25f);contrast=std::clamp(contrast,0.5f,1.5f);
+    gamma=std::clamp(gamma,0.5f,2.0f);saturation=std::clamp(saturation,0.0f,2.0f);
+    s->saturation=saturation;
+    s->color_enabled=std::abs(brightness)>0.0001f||std::abs(contrast-1)>0.0001f||std::abs(saturation-1)>0.0001f||std::abs(gamma-1)>0.0001f;
+    if(s->histogram_enabled!=(histogram!=0)){s->histogram_valid=false;s->histogram_tick=0;}
+    s->histogram_enabled=histogram!=0;
+    auto tone=[&](float x){return std::pow(std::clamp((x-0.5f)*contrast+0.5f+brightness,0.0f,1.0f),1.0f/gamma);};
+    for(int i=0;i<256;++i){s->y_lut[i]=clamp_byte(16+219*tone((i-16)/219.0f),16,235);s->rgb_lut[i]=clamp_byte(255*tone(i/255.0f));s->uv_lut[i]=clamp_byte(128+(i-128)*saturation,16,240);}
+}
+extern "C" int sl_histogram(sl_sender* s,uint32_t* bins,int count){
+    if(!s||!bins||count!=64)return 0;
+    std::lock_guard<std::mutex> guard(s->lock);
+    if(!s->histogram_valid)return 0;
+    std::copy(s->histogram.begin(),s->histogram.end(),bins);return 1;
+}
 static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps, bool uyvy) {
     if (!s || !data || w < 2 || h < 2 || w > 8192 || h > 8192 || (uyvy && (w & 1)) || stride < w*(uyvy ? 2 : 4) || fps < 1 || fps > 120) return 0;
     std::lock_guard<std::mutex> guard(s->lock);
+    const int bytes=uyvy?2:4;
+    if(s->color_enabled){
+        try{s->corrected.resize(static_cast<size_t>(w)*h*bytes);}catch(...){return 0;}
+        for(int row=0;row<h;++row){
+            const auto* src=data+static_cast<size_t>(row)*stride;
+            auto* dst=s->corrected.data()+static_cast<size_t>(row)*w*bytes;
+            if(uyvy){
+                for(int x=0;x<w;x+=2){dst[2*x]=s->uv_lut[src[2*x]];dst[2*x+1]=s->y_lut[src[2*x+1]];dst[2*x+2]=s->uv_lut[src[2*x+2]];dst[2*x+3]=s->y_lut[src[2*x+3]];}
+            }else{
+                for(int x=0;x<w;++x){const auto* p=src+x*4;auto* q=dst+x*4;float l=0.0722f*p[0]+0.7152f*p[1]+0.2126f*p[2];
+                    for(int c=0;c<3;++c)q[c]=s->rgb_lut[clamp_byte(l+(p[c]-l)*s->saturation)];q[3]=p[3];}
+            }
+        }
+        data=s->corrected.data();stride=w*bytes;
+    }
+    if(s->histogram_enabled&&(s->histogram_tick++%std::max(1,fps/5)==0)){
+        s->histogram.fill(0);
+        const int step=std::max(1,std::max(w,h)/320);
+        for(int y=0;y<h;y+=step){const auto* row=data+static_cast<size_t>(y)*stride;
+            for(int x=0;x<w;x+=step){int l=uyvy?std::clamp((static_cast<int>(row[2*x+1])-16)*255/219,0,255):(19*row[4*x]+183*row[4*x+1]+54*row[4*x+2])/256;
+                ++s->histogram[std::min(63,l/4)];}
+        }
+        s->histogram_valid=true;
+    }
     NDIlib_video_frame_v2_t f{};
     f.xres=w; f.yres=h; f.FourCC=uyvy ? NDIlib_FourCC_video_type_UYVY : NDIlib_FourCC_video_type_BGRA;
     f.frame_rate_N=fps; f.frame_rate_D=1;

@@ -29,6 +29,34 @@ enum CameraOrientation: Int, CaseIterable {
         }
     }
 }
+struct ImageCorrection: Equatable {
+    var brightness: Double = 0, contrast: Double = 1, saturation: Double = 1, gamma: Double = 1
+    var histogram = false
+    mutating func preset(_ name: String) {
+        switch name {
+        case "Concert": brightness = -0.02; contrast = 1.07; saturation = 0.90; gamma = 1.05
+        case "Mariage": brightness = 0; contrast = 0.95; saturation = 0.95; gamma = 1.05
+        case "Extérieur": brightness = -0.03; contrast = 1.02; saturation = 1.05; gamma = 1
+        case "Faible luminosité": brightness = 0.04; contrast = 0.93; saturation = 0.95; gamma = 1.2
+        default: brightness = 0; contrast = 1; saturation = 1; gamma = 1
+        }
+    }
+}
+struct ImageHistogramView: View {
+    let bins: [UInt32]
+    var body: some View {
+        GeometryReader { geo in
+            Path { p in
+                let maxBin = CGFloat(max(1, bins.max() ?? 1))
+                let bar = geo.size.width / CGFloat(max(1,bins.count))
+                for (i,n) in bins.enumerated() {
+                    let h = geo.size.height * CGFloat(n) / maxBin
+                    p.addRect(CGRect(x: CGFloat(i)*bar, y: geo.size.height-h, width: max(0,bar-0.3), height: h))
+                }
+            }.fill(.white.opacity(0.9))
+        }.padding(6).background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8)).frame(width: 145,height: 72).allowsHitTesting(false)
+    }
+}
 struct ProCapabilities {
     var focus = false, focusLock = false, exposure = false, exposureLock = false, wb = false, wbLock = false
     var minISO = 25.0, maxISO = 1600.0, minDuration = 0.0001, maxDuration = 0.04
@@ -66,6 +94,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var device: AVCaptureDevice?
     private var captureOrientation: AVCaptureVideoOrientation = .portrait
     private var activePro = ProSettings()
+    private var imageCorrection = ImageCorrection()
+    @Published private(set) var histBins: [UInt32] = []
     @Published private(set) var capabilities = ProCapabilities()
     @Published private(set) var zoom: CGFloat = 1
     @Published private(set) var tally: CameraTally = .off
@@ -154,6 +184,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             } catch { self.report("Configuration NDI : " + error.localizedDescription); return }
             self.sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
             guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
+            self.applyImageOnQueue()
             self.frameCount = 0; self.statsStart = ProcessInfo.processInfo.systemUptime; self.lastTime = .invalid
             let actual = self.sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
             DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
@@ -165,7 +196,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             self.removeMic()
             if let s = self.sender { sl_close(s) }
             self.sender = nil
-            DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.tally = .off; self.status = "Hors diffusion" }
+            DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
         }
     }
     func suspend() {
@@ -207,14 +238,22 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         session.commitConfiguration()
         try? AVAudioSession.sharedInstance().setActive(false)
     }
+    func applyImage(_ settings: ImageCorrection) { queue.async { self.imageCorrection = settings; self.applyImageOnQueue() } }
+    private func applyImageOnQueue() {
+        let p = imageCorrection
+        if let s = sender { sl_image_controls(s, Float(p.brightness), Float(p.contrast), Float(p.saturation), Float(p.gamma), p.histogram ? 1 : 0) }
+        if !p.histogram { DispatchQueue.main.async { self.histBins = [] } }
+    }
     func poll() {
         queue.async {
             guard let sender = self.sender else { return }
             let count = sl_connections(sender), bits = sl_tally(sender)
+            var bins = [UInt32](repeating: 0,count: 64)
+            let valid = self.imageCorrection.histogram && bins.withUnsafeMutableBufferPointer { sl_histogram(sender, $0.baseAddress, 64) != 0 }
             let next: CameraTally = (bits & 2) != 0 ? .program : (bits & 1) != 0 ? .preview : .available
             DispatchQueue.main.async {
                 guard self.live else { return }
-                self.tally = next; self.receivers = Int(count)
+                self.tally = next; self.receivers = Int(count); self.histBins = valid ? bins : []
                 self.status = "Source NDI active • \(count) récepteur(s)"
             }
         }
@@ -503,6 +542,12 @@ struct CameraScreen: View {
     @AppStorage("tallyWidth") private var tallyWidth = 4
     @AppStorage("gridEnabled") private var grid = false
     @AppStorage("fastYuv") private var fastYuv = true
+    @AppStorage("imageBrightness") private var brightness = 0.0
+    @AppStorage("imageContrast") private var contrast = 1.0
+    @AppStorage("imageSaturation") private var saturation = 1.0
+    @AppStorage("imageGamma") private var gamma = 1.0
+    @AppStorage("imageHistogram") private var histogram = false
+    private var correction: ImageCorrection { ImageCorrection(brightness: brightness,contrast: contrast,saturation: saturation,gamma: gamma,histogram: histogram) }
     @State private var showImage = false
     @AppStorage("ndiCameraName") private var name = "SoundLive " + UIDevice.current.model
     @AppStorage("ndiMachineName") private var machineName = ""
@@ -592,6 +637,7 @@ struct CameraScreen: View {
                         batteryView
                         if !fullscreen { Button { fullscreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8) }.buttonStyle(.bordered) }
                     }.padding(10)
+                    if histogram && engine.live && !engine.histBins.isEmpty { HStack { ImageHistogramView(bins: engine.histBins); Spacer() }.padding(.horizontal,10) }
                     if now < zoomUntil { Text(String(format: "%.1f×", Double(engine.zoom))).font(.headline).padding(10).background(.black.opacity(0.7), in: Capsule()).allowsHitTesting(false) }
                     Spacer()
                     if fullscreen {
@@ -607,7 +653,7 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); refresh() }
+        .onAppear { if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
         .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -616,6 +662,7 @@ struct CameraScreen: View {
         .onChange(of: engine.supportedRates) { values in if !values.contains(rate), let fallback = values.filter({ $0 <= rate }).max() ?? values.first { rate = fallback } }
         .onChange(of: engine.supports4K) { value in if !value && resolution == 2160 { resolution = 1080 } }
         .onChange(of: fastYuv) { _ in refresh() }
+        .onChange(of: correction) { value in engine.applyImage(value) }
         .onChange(of: rate) { _ in refresh() }
         .onChange(of: mic) { engine.setMicrophone($0) }
         .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
@@ -670,6 +717,20 @@ struct CameraScreen: View {
                     Toggle("Transmission YUV optimisée", isOn: $fastYuv)
                     Picker("Objectif", selection: $lens) { ForEach(engine.lenses, id: \.self) { Text($0 == "ultra" ? "Ultra grand-angle" : $0 == "tele" ? "Téléobjectif" : "Grand-angle").tag($0) } }
                     Text("UYVY 4:2:2 si disponible, sinon BGRA. Désactive pour comparer le rendu et la latence.").font(.caption)
+                    Section("Correction du flux NDI") {
+                        Menu("Profils image") {
+                            ForEach(["Standard","Concert","Mariage","Extérieur","Faible luminosité"], id: \.self) { name in
+                                Button(name) { var p = correction; p.preset(name); brightness = p.brightness; contrast = p.contrast; saturation = p.saturation; gamma = p.gamma }
+                            }
+                        }
+                        Text(String(format: "Luminosité : %+.0f %%", brightness*100))
+                        Slider(value: $brightness,in: -0.25...0.25,step: 0.01)
+                        Text(String(format: "Contraste : %.2f×", contrast)); Slider(value: $contrast,in: 0.5...1.5,step: 0.01)
+                        Text(String(format: "Saturation : %.2f×", saturation)); Slider(value: $saturation,in: 0...2,step: 0.01)
+                        Text(String(format: "Gamma : %.2f", gamma)); Slider(value: $gamma,in: 0.5...2,step: 0.01)
+                        Toggle("Histogramme du flux transmis",isOn: $histogram)
+                        Text("Les corrections modifient le flux NDI, pas l’aperçu caméra natif. L’histogramme mesure le flux corrigé pendant la diffusion.").font(.caption)
+                    }
                 }.navigationTitle("Qualité d’image")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showImage = false } } }
             }

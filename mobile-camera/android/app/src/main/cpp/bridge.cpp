@@ -116,6 +116,13 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_audio(JN
  sl_audio(sender,p,n,1,48000);e->ReleaseFloatArrayElements(samples,p,JNI_ABORT);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_imageControls(JNIEnv*,jclass,jfloat brightness,jfloat contrast,jfloat saturation,jfloat gamma,jboolean histogram){
+ std::lock_guard<std::mutex> g(lock);sl_image_controls(sender,brightness,contrast,saturation,gamma,histogram?1:0);
+}
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_MainActivity_histogram(JNIEnv* e,jclass){
+ std::lock_guard<std::mutex> g(lock);uint32_t bins[64]{};if(!sl_histogram(sender,bins,64))return nullptr;
+ jint data[64];for(int i=0;i<64;i++)data[i]=static_cast<jint>(bins[i]);jintArray out=e->NewIntArray(64);if(out)e->SetIntArrayRegion(out,0,64,data);return out;
+}
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_tally(JNIEnv*,jclass){
  std::lock_guard<std::mutex> g(lock);return sl_tally(sender);
 }
