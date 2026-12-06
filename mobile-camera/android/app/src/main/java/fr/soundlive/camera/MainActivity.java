@@ -55,6 +55,8 @@ public class MainActivity extends ComponentActivity {
  private int iso=100, wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO, flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;
  private long exposureNs=10000000L;
  private GestureDetector gestures;
+ private ScaleGestureDetector pinchZoom;
+ private boolean multiTouchGesture=false;
  private TextView focusMarker;
  private FrameLayout cameraRoot;
  private PreviewView view;
@@ -130,7 +132,32 @@ public class MainActivity extends ComponentActivity {
  @Override public boolean onDown(MotionEvent e){return true;}
  @Override public boolean onSingleTapConfirmed(MotionEvent e){focusAt(e.getX(),e.getY());return true;}
  @Override public boolean onDoubleTap(MotionEvent e){setCameraFullscreen(!immersive);return true;}
- });view.setOnTouchListener((v,e)->gestures.onTouchEvent(e));
+ });
+ pinchZoom=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+ @Override public boolean onScaleBegin(ScaleGestureDetector detector){return camera!=null;}
+ @Override public boolean onScale(ScaleGestureDetector detector){
+ float factor=detector.getScaleFactor();
+ if(Float.isNaN(factor)||Float.isInfinite(factor)||factor<=0f)return false;
+ // Inverse pinch for two-thumb operation: bring thumbs together to zoom in.
+ applyZoom(requestedZoom/factor,true);
+ return true;
+ }
+ });
+ pinchZoom.setQuickScaleEnabled(false);
+ pinchZoom.setStylusScaleEnabled(false);
+ view.setOnTouchListener((v,e)->{
+ int action=e.getActionMasked();
+ if(action==MotionEvent.ACTION_DOWN)multiTouchGesture=false;
+ if(e.getPointerCount()>1&&!multiTouchGesture){
+ multiTouchGesture=true;
+ MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);
+ gestures.onTouchEvent(cancel);cancel.recycle();
+ }
+ pinchZoom.onTouchEvent(e);
+ if(!multiTouchGesture)gestures.onTouchEvent(e);
+ if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)multiTouchGesture=false;
+ return true;
+ });
  tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
  tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
  Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
@@ -181,7 +208,7 @@ public class MainActivity extends ComponentActivity {
  private void showProSettings(){
  if(camera==null)return;
  ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
- TextView intro=new TextView(this);intro.setText("Appui sur l’image : autofocus • Double appui : plein écran");box.addView(intro);
+ TextView intro=new TextView(this);intro.setText("Appui : autofocus • Double appui : plein écran • Rapprocher deux doigts : zoom avant • Écarter : zoom arrière");box.addView(intro);
  Float focusMax=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);float mf=focusMax==null?0:focusMax;
  Switch focus=proSwitch(box,"Mise au point manuelle",manualFocus,mf>0);
  SeekBar distance=proSlider(box,"Distance focale",100,mf>0?Math.round(focusDistance/mf*100):0,focus.isChecked(),v->v==0?"∞":String.format(java.util.Locale.FRANCE,"%.2f m",1f/(mf*v/100f)));
