@@ -80,6 +80,7 @@ public class MainActivity extends ComponentActivity {
  private boolean immersive=false;
  private TextView zoomBadge;
  private TextView batteryBadge,agentBadge;
+ private BatteryIcon batteryIcon;
  private View agentDot;
  private BatteryManager batteryManager;
  private View grid;
@@ -152,7 +153,7 @@ public class MainActivity extends ComponentActivity {
  }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.4");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.5");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
  machineName=identity.getString("ndiMachineName",null);
  if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
@@ -218,7 +219,10 @@ public class MainActivity extends ComponentActivity {
  agentDot=new View(this);badge.addView(agentDot,new LinearLayout.LayoutParams(dp(8),dp(8)));
  agentBadge=new TextView(this);agentBadge.setText("Agent");agentBadge.setTextColor(Color.WHITE);agentBadge.setTextSize(12);agentBadge.setTypeface(null,android.graphics.Typeface.BOLD);agentBadge.setPadding(dp(4),0,0,0);badge.addView(agentBadge);
  topStatus.addView(badge);
- batteryBadge=new TextView(this);batteryBadge.setTextSize(12);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(8),dp(6),dp(8),dp(6));batteryBadge.setBackground(round(0xcc101820,12));LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(dp(4),0,dp(4),0);topStatus.addView(batteryBadge,bp);
+ LinearLayout batteryPill=new LinearLayout(this);batteryPill.setOrientation(LinearLayout.HORIZONTAL);batteryPill.setGravity(Gravity.CENTER_VERTICAL);batteryPill.setPadding(dp(8),dp(6),dp(8),dp(6));batteryPill.setBackground(round(0xcc101820,18));
+ batteryIcon=new BatteryIcon();batteryPill.addView(batteryIcon,new LinearLayout.LayoutParams(dp(20),dp(14)));
+ batteryBadge=new TextView(this);batteryBadge.setTextSize(12);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(4),0,0,0);batteryBadge.setSingleLine(true);batteryPill.addView(batteryBadge,new LinearLayout.LayoutParams(-2,-2));
+ LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);bp.setMargins(dp(4),0,dp(4),0);topStatus.addView(batteryPill,bp);
  topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
  FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(6),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
  cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
@@ -362,11 +366,32 @@ public class MainActivity extends ComponentActivity {
  int color=!agentEnabled?0xff9ca3af:!live?0xffffa43a:value.startsWith("Agent connecté")?0xff19bd68:value.startsWith("Agent hors ligne")?0xffec303d:0xffffa43a;
  agentDot.setBackground(round(color,8));agentBadge.setContentDescription(!agentEnabled?"Agent désactivé":!live?"Agent en attente de diffusion":value);
  }
+ private final class BatteryIcon extends View {
+    private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    private int level=-1,tint=Color.WHITE;private boolean charging=false;
+    BatteryIcon(){super(MainActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+    void update(int value,boolean charge,int color){if(level==value&&charging==charge&&tint==color)return;level=value;charging=charge;tint=color;invalidate();}
+    @Override protected void onDraw(android.graphics.Canvas canvas){
+        super.onDraw(canvas);canvas.save();canvas.scale(getWidth()/24f,getHeight()/16f);
+        paint.setColor(tint);paint.setStrokeWidth(1.6f);paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        if(charging){
+            android.graphics.Path bolt=new android.graphics.Path();bolt.moveTo(13.5f,.5f);bolt.lineTo(5.5f,9f);bolt.lineTo(11.5f,9f);bolt.lineTo(10.5f,15.5f);bolt.lineTo(18.5f,6.5f);bolt.lineTo(12.5f,6.5f);bolt.close();paint.setStyle(android.graphics.Paint.Style.FILL);canvas.drawPath(bolt,paint);
+        }else{
+            canvas.drawRoundRect(1.5f,3.2f,20.2f,12.8f,2.1f,2.1f,paint);
+            canvas.drawLine(23f,6.5f,23f,9.5f,paint);
+            if(level>=0&&level<=100){paint.setStyle(android.graphics.Paint.Style.FILL);float width=14.9f*level/100f;if(width>0)canvas.drawRoundRect(3.4f,5.1f,3.4f+width,10.9f,.8f,.8f,paint);}
+        }
+        canvas.restore();
+    }
+ }
  private void updateBattery(){
  if(batteryBadge==null||batteryManager==null)return;
  int level=batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);boolean charging=batteryManager.isCharging();
- batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"")+level+" %":"Batterie —");
- batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
+ int color=level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE;
+ batteryBadge.setText(level>=0&&level<=100?level+" %":"—");
+ batteryBadge.setTextColor(color);batteryBadge.setContentDescription(level>=0&&level<=100?"Batterie "+level+" pour cent"+(charging?", en charge":""):"Batterie inconnue");
+ if(batteryIcon!=null)batteryIcon.update(level,charging,color);
  }
  private void showAgent(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -390,7 +415,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.4 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera 0.3.5 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));

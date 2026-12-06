@@ -42,7 +42,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
     func event(_ message: String) {
         guard debug else { return }
         let safe = message.replacingOccurrences(of: "(?i)[0-9a-f]{64,}", with: "[masqué]", options: .regularExpression)
-        let formatter = DateFormatter(); formatter.dateFormat = "HH:mm:ss.SSS"
+        let formatter = DateFormatter(); formatter.dateFormat = "HH'h'mm's'ss.SSS"
         journal.append(formatter.string(from: Date()) + "  " + safe)
         if journal.count > 160 { journal.removeFirst(journal.count - 160) }
     }
@@ -300,7 +300,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
                 try Task.checkCancellation()
                 guard epoch == generation else { return }
                 if test { state("Test OK : nom/jeton validés, profil HTTPS authentifié"); return }
-                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.4","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
+                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.5","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
                 if let latency = latency { payload["latency_ms"] = latency }
                 let body = try JSONSerialization.data(withJSONObject:payload)
                 let signature = Self.sign(body,key:key)

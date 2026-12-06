@@ -44,7 +44,7 @@ final class MobileAgent {
         if(!debug)return;
         // Never log tokens, signatures, nonces, certificate bodies or raw HTTP bodies.
         String safe=message.replaceAll("(?i)[0-9a-f]{64,}","[masqué]");
-        String time=new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.FRANCE).format(new java.util.Date());
+        String time=new java.text.SimpleDateFormat("HH'h'mm's'ss.SSS",java.util.Locale.FRANCE).format(new java.util.Date());
         String line=time+"  "+safe;
         logs.addLast(line);while(logs.size()>160)logs.removeFirst();
         android.util.Log.d("SoundLiveAgent",line);
@@ -242,7 +242,7 @@ final class MobileAgent {
                 JSONObject endpoints=discover(server,token,ca,host,test);
                 if(epoch!=generation)return;
                 if(test){state(epoch,"Test OK : nom/jeton validés, profil HTTPS authentifié");return;}
-                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.4").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
+                JSONObject data=new JSONObject().put("host",host).put("version","mobile-0.3.5").put("timestamp",System.currentTimeMillis()/1000).put("diagnostic",metrics(source,width,height,fps,tally,receivers,mic,format));
                 if(latency!=null)data.put("latency_ms",latency);
                 byte[] body=data.toString().getBytes(StandardCharsets.UTF_8);
                 Exception last=null;
