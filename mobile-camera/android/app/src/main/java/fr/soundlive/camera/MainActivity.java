@@ -64,6 +64,8 @@ public class MainActivity extends ComponentActivity {
  private Button full;
  private boolean immersive=false;
  private TextView zoomBadge;
+ private TextView batteryBadge;
+ private BatteryManager batteryManager;
  private View grid;
  private View tallyBorder;
  private TextView tallyBadge;
@@ -92,6 +94,7 @@ public class MainActivity extends ComponentActivity {
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
  if(live){int count=connections(), bits=tally();status.setText("Source NDI active • "+count+" récepteur(s) connecté(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
+ if(immersive)updateBattery();
  ui.postDelayed(this,250);
  }};
  @Override public void onCreate(Bundle savedInstanceState){
@@ -116,11 +119,11 @@ public class MainActivity extends ComponentActivity {
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
  TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  name=new EditText(this);name.setSingleLine(true);name.setText("SoundLive "+Build.MODEL);controls.addView(name);
- LinearLayout switches=new LinearLayout(this);switches.setOrientation(LinearLayout.HORIZONTAL);
+ LinearLayout switches=new LinearLayout(this);switches.setOrientation(LinearLayout.HORIZONTAL);switches.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);
  mic=new Switch(this);mic.setText("Micro");front=new Switch(this);front.setText("Avant");
- for(Switch s:new Switch[]{mic,front}){switches.addView(s,new LinearLayout.LayoutParams(0,-2,1));}
+ for(Switch s:new Switch[]{mic,front}){s.setSwitchPadding(dp(6));LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);sp.setMargins(dp(4),0,dp(8),0);switches.addView(s,sp);}
  orientationMode=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("orientationMode",0)));
- orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(0,-2,1.3f));controls.addView(switches);
+ orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(-2,-2));controls.addView(switches);
  quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");controls.addView(status);
  start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
@@ -164,6 +167,9 @@ public class MainActivity extends ComponentActivity {
  android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
  focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
+ batteryManager=(BatteryManager)getSystemService(BATTERY_SERVICE);
+ batteryBadge=new TextView(this);batteryBadge.setTextSize(13);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(10),dp(6),dp(10),dp(6));batteryBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);bp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(batteryBadge,bp);batteryBadge.setVisibility(View.GONE);
+ updateBattery();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;resetProValues();bind();});
@@ -277,8 +283,14 @@ public class MainActivity extends ComponentActivity {
  }
  @Override public boolean onKeyDown(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN){changeZoom(key==KeyEvent.KEYCODE_VOLUME_UP?1:-1);return true;}return super.onKeyDown(key,event);}
  @Override public boolean onKeyUp(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)return true;return super.onKeyUp(key,event);}
+ private void updateBattery(){
+ if(batteryBadge==null||batteryManager==null)return;
+ int level=batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);boolean charging=batteryManager.isCharging();
+ batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"Batterie ")+level+" %":"Batterie —");
+ batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
+ }
  private void setCameraFullscreen(boolean enabled){
- immersive=enabled;controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
+ immersive=enabled;if(batteryBadge!=null){batteryBadge.setVisibility(enabled?View.VISIBLE:View.GONE);if(enabled)updateBattery();}controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
  }
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
