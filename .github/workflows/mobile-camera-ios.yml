@@ -3,6 +3,11 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/mobile-camera]
+    paths:
+      - 'mobile-camera/ios/**'
+      - 'mobile-camera/native/**'
+      - 'logo-soundlive.txt'
+      - '.github/workflows/mobile-camera-ios.yml'
 permissions:
   contents: read
 jobs:
@@ -46,6 +51,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          assets="Sources/Assets.xcassets"
+          mkdir -p "$assets/AppIcon.appiconset"
+          printf '%s\n' '{"info":{"author":"xcode","version":1}}' > "$assets/Contents.json"
+          python3 -c 'import base64,pathlib; pathlib.Path("icon-original.png").write_bytes(base64.b64decode(pathlib.Path("../../logo-soundlive.txt").read_text().strip(), validate=True))'
+          sips -z 1024 1024 icon-original.png --out "$assets/AppIcon.appiconset/AppIcon.png"
+          rm icon-original.png
+          printf '%s\n' '{"images":[{"filename":"AppIcon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$assets/AppIcon.appiconset/Contents.json"
           xcodegen generate
           xcodebuild -project SoundLiveCamera.xcodeproj -scheme SoundLiveCamera -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios-build" NDI_SDK_DIR="$NDI_SDK_DIR" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
