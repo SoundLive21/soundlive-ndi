@@ -20,3 +20,19 @@ dependencies {
  implementation 'androidx.camera:camera-lifecycle:1.4.1'
  implementation 'androidx.camera:camera-view:1.4.1'
 }
+
+
+ // Reuse the exact PNG used by SoundLive NDI; no external tools required.
+ def soundliveLogo = rootProject.file('../../logo-soundlive.txt')
+ def generatedIcons = layout.buildDirectory.dir('generated/soundliveIcons')
+ tasks.register('generateSoundLiveIcons') {
+  inputs.file(soundliveLogo)
+  outputs.dir(generatedIcons)
+  doLast {
+   def target = new File(generatedIcons.get().asFile, 'mipmap-mdpi/ic_soundlive.png')
+   target.parentFile.mkdirs()
+   target.bytes = java.util.Base64.getDecoder().decode(soundliveLogo.getText('UTF-8').trim())
+  }
+ }
+ android.sourceSets.main.res.srcDir(generatedIcons)
+ tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
