@@ -110,12 +110,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             }
         }
     }
-    func start(name: String, audio: Bool) {
+    func start(name: String, machineName: String, audio: Bool) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { report("Nom requis"); return }
         queue.async {
             guard self.sender == nil, self.ready else { self.report("Caméra non prête"); return }
-            self.sender = clean.withCString { sl_open($0) }
+            let configDir: URL
+            do {
+                configDir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NDI", isDirectory: true)
+                try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+                let config = try JSONSerialization.data(withJSONObject: ["ndi": ["machinename": machineName]])
+                try config.write(to: configDir.appendingPathComponent("ndi-config.v1.json"), options: .atomic)
+            } catch { self.report("Configuration NDI : " + error.localizedDescription); return }
+            self.sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
             guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
             DispatchQueue.main.async { self.live = true; self.tally = .available; self.status = "Source NDI active" }
             self.setMicrophone(audio)
@@ -433,7 +440,14 @@ struct CameraScreen: View {
     @AppStorage("tallyVibrate") private var tallyVibrate = false
     @AppStorage("tallyWidth") private var tallyWidth = 4
     @AppStorage("gridEnabled") private var grid = false
-    @State private var name = "SoundLive " + UIDevice.current.model
+    @AppStorage("ndiCameraName") private var name = "SoundLive " + UIDevice.current.model
+    @AppStorage("ndiMachineName") private var machineName = ""
+    @State private var showIdentity = false
+    @State private var machineDraft = ""
+    private var validMachineName: Bool {
+        let v = machineDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return v != "LOCALHOST" && v.range(of: "^[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?$", options: .regularExpression) != nil
+    }
     @State private var front = false
     @State private var mic = false
     @State private var high = false
@@ -463,7 +477,12 @@ struct CameraScreen: View {
     private var controls: some View {
         VStack(spacing: 6) {
             Text("SOUNDLIVE / CAMERA").font(.caption.bold())
-            TextField("Nom de la source", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
+            HStack(spacing: 6) {
+                TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
+                Button { machineDraft = machineName; showIdentity = true } label: {
+                    Text("NDI : " + machineName).font(.caption2.bold()).lineLimit(1).frame(maxWidth: 140)
+                }.buttonStyle(.bordered).disabled(engine.live)
+            }
             HStack(spacing: 12) {
                 compactToggle("Micro", $mic)
                 compactToggle("Avant", $front)
@@ -484,7 +503,7 @@ struct CameraScreen: View {
                 Button("PRO") { showPro = true }
             }.buttonStyle(.bordered).font(.caption.bold())
             Text(engine.status).font(.caption)
-            Button { if engine.live { engine.stop() } else { engine.start(name: name, audio: mic) } } label: {
+            Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                 Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
             }.buttonStyle(.borderedProminent).tint(engine.live ? .red : .green)
             Link("NDI® is a registered trademark of Vizrt NDI AB.", destination: URL(string: "https://ndi.video/")!).font(.caption2)
@@ -505,13 +524,20 @@ struct CameraScreen: View {
                     }.padding(10)
                     if now < zoomUntil { Text(String(format: "%.1f×", Double(engine.zoom))).font(.headline).padding(10).background(.black.opacity(0.7), in: Capsule()).allowsHitTesting(false) }
                     Spacer()
+                    if fullscreen {
+                        Text(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Caméra sans nom" : name)
+                            .font(.subheadline.bold()).lineLimit(1).truncationMode(.tail)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.black.opacity(0.75), in: Capsule())
+                            .padding(.horizontal, 12).padding(.bottom, 16).allowsHitTesting(false)
+                    }
                     if !fullscreen {
                         ScrollView { controls }.fixedSize(horizontal: false, vertical: false).frame(maxWidth: 600, maxHeight: min(290, geo.size.height * 0.68)).padding(8)
                     }
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); refresh() }
+        .onAppear { if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); refresh() }
         .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -524,6 +550,21 @@ struct CameraScreen: View {
             now = date; battery = UIDevice.current.batteryLevel
             charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
             if engine.live { engine.poll() }
+        }
+        .sheet(isPresented: $showIdentity) {
+            NavigationStack {
+                Form {
+                    Section("Nom de l’appareil NDI") {
+                        TextField("CAM-01", text: $machineDraft).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        Text("Utilise un nom unique par appareil : lettres, chiffres et tirets. Si nécessaire, ferme puis relance l’application après modification.").font(.caption)
+                        Text(machineDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() + " (" + name + ")").font(.caption.monospaced())
+                    }
+                }.navigationTitle("Identité NDI")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Annuler") { showIdentity = false } }
+                        ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") { machineName = machineDraft.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(); showIdentity = false }.disabled(!validMachineName) }
+                    }
+            }
         }
         .sheet(isPresented: $showPro) { ProPanel(settings: pro, cap: engine.capabilities) { settings in pro = settings; engine.applyPro(settings) } }
         .sheet(isPresented: $showTally) {

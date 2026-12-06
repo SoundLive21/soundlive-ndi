@@ -34,7 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 @ExperimentalCamera2Interop
 public class MainActivity extends ComponentActivity {
  static {System.loadLibrary("soundlive_jni");}
- static native boolean open(String n);
+ static native boolean open(String n,String configDir);
  static native void close();
  static native void mute(boolean m);
  static native int connections();
@@ -76,6 +76,9 @@ public class MainActivity extends ComponentActivity {
  private float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
+ private Button machineButton;
+ private TextView cameraNameBadge;
+ private String machineName;
  private Switch mic,front;
  private Spinner orientation;
  private int orientationMode;
@@ -118,7 +121,14 @@ public class MainActivity extends ComponentActivity {
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
  TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
- name=new EditText(this);name.setSingleLine(true);name.setText("SoundLive "+Build.MODEL);controls.addView(name);
+ android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
+ machineName=identity.getString("ndiMachineName",null);
+ if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
+ LinearLayout identityRow=new LinearLayout(this);identityRow.setGravity(Gravity.CENTER_VERTICAL);
+ name=new EditText(this);name.setSingleLine(true);name.setHint("Nom de la caméra");name.setText(identity.getString("ndiCameraName","SoundLive "+Build.MODEL));identityRow.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+ machineButton=new Button(this);machineButton.setText("NDI : "+machineName);machineButton.setTextSize(11);machineButton.setMaxLines(1);machineButton.setMaxWidth(dp(160));styleButton(machineButton,0xff344256);identityRow.addView(machineButton,new LinearLayout.LayoutParams(-2,-2));controls.addView(identityRow);
+ machineButton.setOnClickListener(v->showMachineName());
+ name.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){identity.edit().putString("ndiCameraName",s.toString()).apply();updateCameraNameBadge();}public void afterTextChanged(android.text.Editable e){}});
  LinearLayout switches=new LinearLayout(this);switches.setOrientation(LinearLayout.HORIZONTAL);switches.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);
  mic=new Switch(this);mic.setText("Micro");front=new Switch(this);front.setText("Avant");
  for(Switch s:new Switch[]{mic,front}){s.setSwitchPadding(dp(6));LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);sp.setMargins(dp(4),0,dp(8),0);switches.addView(s,sp);}
@@ -169,6 +179,7 @@ public class MainActivity extends ComponentActivity {
  renderTally();
  batteryManager=(BatteryManager)getSystemService(BATTERY_SERVICE);
  batteryBadge=new TextView(this);batteryBadge.setTextSize(13);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(10),dp(6),dp(10),dp(6));batteryBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);bp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(batteryBadge,bp);batteryBadge.setVisibility(View.GONE);
+ cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
  updateBattery();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
@@ -289,8 +300,23 @@ public class MainActivity extends ComponentActivity {
  batteryBadge.setText(level>=0&&level<=100?(charging?"⚡ ":"Batterie ")+level+" %":"Batterie —");
  batteryBadge.setTextColor(level>=0&&level<=20&&!charging?0xffff5252:Color.WHITE);
  }
+ private void updateCameraNameBadge(){
+ if(cameraNameBadge!=null&&name!=null){String label=name.getText().toString().trim();cameraNameBadge.setText(label.isEmpty()?"Caméra sans nom":label);}
+ }
+ private void showMachineName(){
+ if(live)return;
+ EditText field=new EditText(this);field.setSingleLine(true);field.setText(machineName);field.setSelectAllOnFocus(true);field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(63)});
+ android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Nom de l’appareil NDI").setMessage("Remplace LOCALHOST. Utilise un nom unique par appareil (lettres, chiffres et tirets). Si nécessaire, ferme puis relance l’application après modification.").setView(field).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+ dialog.setOnShowListener(v->dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String value=field.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);if(!value.matches("[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?")||value.equals("LOCALHOST")){field.setError("Nom unique valide requis");return;}machineName=value;getPreferences(MODE_PRIVATE).edit().putString("ndiMachineName",value).apply();machineButton.setText("NDI : "+value);dialog.dismiss();}));dialog.show();
+ }
+ private String writeNdiConfig() throws Exception{
+ java.io.File dir=new java.io.File(getFilesDir(),"ndi");if(!dir.isDirectory()&&!dir.mkdirs())throw new java.io.IOException("Dossier NDI indisponible");
+ org.json.JSONObject root=new org.json.JSONObject();root.put("ndi",new org.json.JSONObject().put("machinename",machineName));
+ android.util.AtomicFile file=new android.util.AtomicFile(new java.io.File(dir,"ndi-config.v1.json"));java.io.FileOutputStream out=file.startWrite();
+ try{out.write(root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));file.finishWrite(out);}catch(Exception e){file.failWrite(out);throw e;}return dir.getAbsolutePath();
+ }
  private void setCameraFullscreen(boolean enabled){
- immersive=enabled;if(batteryBadge!=null){batteryBadge.setVisibility(enabled?View.VISIBLE:View.GONE);if(enabled)updateBattery();}controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
+ immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null){batteryBadge.setVisibility(enabled?View.VISIBLE:View.GONE);if(enabled)updateBattery();}controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
  }
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
@@ -326,9 +352,10 @@ public class MainActivity extends ComponentActivity {
  private void begin(){
  if(camera==null){status.setText("Caméra indisponible");return;}
  if(name.getText().toString().trim().isEmpty()){name.setError("Nom requis");return;}
+ String configDir;try{configDir=writeNdiConfig();}catch(Exception e){status.setText("Configuration NDI : "+e.getMessage());return;}
  if(multicast!=null)multicast.acquire();
- if(!open(name.getText().toString().trim())){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
- live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);
+ if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
+ live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -346,7 +373,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){live=false;updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){live=false;updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStop(){stop();super.onStop();}
  @Override protected void onDestroy(){if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }

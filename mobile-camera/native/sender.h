@@ -4,7 +4,7 @@
 extern "C" {
 #endif
 typedef struct sl_sender sl_sender;
-sl_sender* sl_open(const char* name);
+sl_sender* sl_open(const char* name, const char* config_dir);
 void sl_close(sl_sender* sender);
 void sl_mute(sl_sender* sender, int muted);
 int sl_video(sl_sender* sender, const uint8_t* bgra, int width, int height, int stride, int fps);

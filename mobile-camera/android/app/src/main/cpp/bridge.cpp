@@ -8,11 +8,13 @@
 #endif
 static std::mutex lock;
 static sl_sender* sender=nullptr;
-extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_open(JNIEnv* e,jclass,jstring name){
+extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_open(JNIEnv* e,jclass,jstring name,jstring configDir){
  std::lock_guard<std::mutex> g(lock);
  if(sender) return JNI_FALSE;
  const char* n=e->GetStringUTFChars(name,nullptr); if(!n)return JNI_FALSE;
- sender=sl_open(n); e->ReleaseStringUTFChars(name,n); return sender!=nullptr;
+ const char* d=e->GetStringUTFChars(configDir,nullptr);
+ if(!d){e->ReleaseStringUTFChars(name,n);return JNI_FALSE;}
+ sender=sl_open(n,d); e->ReleaseStringUTFChars(configDir,d); e->ReleaseStringUTFChars(name,n); return sender!=nullptr;
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_close(JNIEnv*,jclass){
  std::lock_guard<std::mutex> g(lock); sl_close(sender);sender=nullptr;

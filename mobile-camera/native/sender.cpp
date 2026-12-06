@@ -3,6 +3,7 @@
 #include <mutex>
 #include <vector>
 #include <new>
+#include <cstdlib>
 struct sl_sender {
     NDIlib_send_instance_t instance = nullptr;
     std::mutex lock;
@@ -11,12 +12,17 @@ struct sl_sender {
 };
 static std::mutex runtime_lock;
 static unsigned users = 0;
-extern "C" sl_sender* sl_open(const char* name) {
+extern "C" sl_sender* sl_open(const char* name, const char* config_dir) {
     if (!name || !*name) return nullptr;
     auto* s = new (std::nothrow) sl_sender;
     if (!s) return nullptr;
     std::lock_guard<std::mutex> guard(runtime_lock);
-    if (!users && !NDIlib_initialize()) { delete s; return nullptr; }
+    // The standard SDK loads ndi-config.v1.json from NDI_CONFIG_DIR.
+    // Configure the process before any NDI initialization.
+    if (!users) {
+        if (config_dir && *config_dir && setenv("NDI_CONFIG_DIR", config_dir, 1) != 0) { delete s; return nullptr; }
+        if (!NDIlib_initialize()) { delete s; return nullptr; }
+    }
     NDIlib_send_create_t config{};
     config.p_ndi_name = name;
     config.clock_video = false;
