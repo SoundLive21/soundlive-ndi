@@ -29,4 +29,10 @@ assert(sample({cpu_temp_c:96,cpu_temp_kind:"cpu"}).problems.has("cpu-thermal-cri
 assert(sample({cpu_temp_c:82,cpu_temp_kind:"cpu"}).problems.has("cpu-thermal-critical"));
 assert(sample({cpu_temp_c:79,cpu_temp_kind:"cpu"}).confirmed.has("cpu-thermal-critical"));
 assert(!sample({cpu_temp_c:96}).problems.has("cpu-thermal-critical"));
-console.log("OK : alimentation, suspension, batterie pleine, seuils thermiques batterie et CPU, retour à la normale.");
+state={};old=new Map();
+assert(!sample({cpu_temp_c:96,cpu_temp_kind:"zone"}).problems.has("cpu-thermal-critical"));
+assert(!sample({cpu_temp_c:96,cpu_temp_kind:"zone"}).problems.has("zone-thermal-critical"));
+assert(sample({cpu_temp_c:96,cpu_temp_kind:"zone",zone_critical_c:100}).problems.has("zone-thermal"));
+assert(sample({cpu_temp_c:101,cpu_temp_kind:"zone",zone_critical_c:100}).problems.has("zone-thermal-critical"));
+assert(sample({cpu_temp_c:90,cpu_temp_kind:"zone",zone_critical_c:100}).confirmed.has("zone-thermal-critical"));
+console.log("OK : alertes batterie, CPU, zones firmware et retour à la normale.");

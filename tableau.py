@@ -51,7 +51,7 @@ from versions_regie import PublicationStatus, download, verify_release, DEFAULT_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.216"
+SOFTWARE_VERSION = "1.4.217"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -579,7 +579,7 @@ async function api(path,data){const controller=new AbortController(),timer=setTi
 const full=q("source-full"),exit=q("source-exit");function sync(){full.hidden=!!document.fullscreenElement;exit.hidden=!document.fullscreenElement}full.disabled=!document.fullscreenEnabled;full.onclick=()=>document.documentElement.requestFullscreen().catch(e=>error(e.message));exit.onclick=()=>document.exitFullscreen().catch(e=>error(e.message));document.addEventListener("fullscreenchange",sync);sync();
 const seenAgents=new Set(),previousProblems=new Map(),pendingAlerts=new Map(),recoveries=new Map(),powerStates=new Map();let eventSequence=0;const connectionStates=new Map();const ignored=new Set(),popupButtons=new Map();let muted=false,seenRegie=false;
 const alertDialog=q("source-alert-dialog"),alertToggle=q("source-alert-toggle");
-const powerPopupKeys=new Set(["thermal","thermal-critical","cpu-thermal","cpu-thermal-critical","power-loss","charge-paused","battery-low"]);
+const powerPopupKeys=new Set(["thermal","thermal-critical","cpu-thermal","cpu-thermal-critical","zone-thermal","zone-thermal-critical","power-loss","charge-paused","battery-low"]);
 function popupAllowed(id,key){return (key==="offline"||powerPopupKeys.has(key))&&!muted&&!ignored.has(id)}
 function queuePowerEvent(id,key,message,ok){
  if(!powerPopupKeys.has(key)||!popupAllowed(id,key))return;
@@ -636,6 +636,14 @@ function evaluatePowerAlerts(host,a,state,old,problems,confirmed){
   else if(old.has("cpu-thermal-critical")&&cpu>=80)problems.set("cpu-thermal-critical",old.get("cpu-thermal-critical"));
   if(cpu<80){confirmed.set("cpu-thermal",host+" — Température revenue à la normale : "+detail);confirmed.set("cpu-thermal-critical",host+" — Température revenue à la normale : "+detail)}
  }
+ // Firmware zones are not CPU-die measurements. Use a valid firmware trip
+ // point if available; otherwise display the value without CPU thresholds.
+ if(m.cpu_temp_kind==="zone"&&Number.isFinite(cpu)&&Number.isFinite(m.zone_critical_c)){
+  const trip=m.zone_critical_c,detail="zone thermique "+cpu.toFixed(1)+" °C (seuil firmware "+trip.toFixed(1)+" °C)";
+  if(cpu>=trip-5&&(cpu<trip||old.has("zone-thermal")))problems.set("zone-thermal",host+" — Température système élevée : "+detail);
+  if(cpu>=trip)problems.set("zone-thermal-critical",host+" — Température système critique : "+detail);
+  if(cpu<trip-8){confirmed.set("zone-thermal",host+" — Température système revenue à la normale : "+detail);confirmed.set("zone-thermal-critical",host+" — Température système revenue à la normale : "+detail)}
+ }
  const plugged=typeof m.plugged==="boolean"?m.plugged:typeof m.charging==="boolean"?m.charging:null;
  const powered=plugged===true||m.charging===true;
  const level=Number.isFinite(pct)?" · Batterie "+Math.round(pct)+" %":"";
@@ -685,7 +693,8 @@ function agentFacts(a){const m=a.metrics||{},t=thermalInfo(a),mobile=cameraAgent
 if(mobile)rows.push(["Source NDI",m.camera_source],["Résolution",m.camera_width&&m.camera_height?m.camera_width+" × "+m.camera_height+" px":null],["Cadence",Number.isFinite(m.camera_fps)?m.camera_fps.toFixed(1)+" FPS":null],["Format vidéo",m.camera_format],["Tally",["Arrêt","Disponible","Preview","À l’antenne"][m.camera_tally]],["Récepteurs NDI",m.camera_receivers],["Microphone",typeof m.camera_audio==="boolean"?(m.camera_audio?"Actif":"Coupé"):null]);
 if(hasBattery(a))rows.push(["Batterie",Number.isFinite(m.battery_pct)?Math.round(m.battery_pct)+" %":null],["Alimentation",batteryState(m)]);
 if(mobile){if(Number.isFinite(m.battery_temp_c))rows.push(["Température batterie",m.battery_temp_c.toFixed(1)+" °C"]);rows.push(["État thermique",t.label])}
-else if(Number.isFinite(m.cpu_temp_c)){rows.push([m.cpu_temp_kind==="soc"?"Température SoC":m.cpu_temp_kind==="control"?"Température CPU (Tctl)":"Température CPU",m.cpu_temp_c.toFixed(1)+" °C"],["Capteur thermique",m.cpu_temp_source])}
+else if(Number.isFinite(m.cpu_temp_c)){rows.push([m.cpu_temp_kind==="zone"?"Température système (zone firmware)":m.cpu_temp_kind==="soc"?"Température SoC":m.cpu_temp_kind==="control"?"Température CPU (Tctl)":"Température CPU",m.cpu_temp_c.toFixed(1)+" °C"],["Capteur thermique",m.cpu_temp_source]);if(m.cpu_temp_kind==="zone")rows.push(["Seuil thermique firmware",Number.isFinite(m.zone_critical_c)?m.zone_critical_c.toFixed(1)+" °C":"Non fourni — seuil CPU non applicable"])}
+else if(m.temperature_status==="unavailable")rows.push(["Capteur thermique","Aucun capteur accessible avec les droits de l’agent"])
 return [...rows,["État de l’agent",a.online?"En ligne":"Hors ligne · dernières mesures"],["Adresse IP",a.ip],["Version agent",a.version],["Transport",a.transport?.protocol],...systemRows(a,m).filter(([k,v])=>k!=="Nom d’hôte"&&k!=="Modèle"&&k!=="Processeur")]}
 function drawPowerTiles(node,a){const m=a.metrics||{},online=a.online,mobile=cameraAgent(a),t=thermalInfo(a),pct=m.battery_pct,temp=m.battery_temp_c,external=m.charging===true||m.plugged===true;
 const row=el("div","mobile-resource-row");let warn=false;
@@ -700,7 +709,14 @@ if(mobile){
  heat.title=Number.isFinite(temp)?"Température de la batterie Android ; état thermique : "+t.label:"État thermique du système (pas une mesure en degrés)";
  row.append(heat);warn=warn||heat.dataset.level==="bad"||heat.dataset.level==="warn";
 }
-if(!mobile&&Number.isFinite(m.cpu_temp_c)){const cpu=m.cpu_temp_c;const label=m.cpu_temp_kind==="soc"?"Temp SoC":m.cpu_temp_kind==="control"?"Temp Tctl":"Temp CPU";const heat=tile("Temp",online?cpu.toFixed(1)+" °C":"—",online?(cpu>=95?"bad":cpu>=85?"warn":"good"):"","thermal");heat.querySelector("span").textContent=label;heat.title=(m.cpu_temp_source||label)+" — avertissement 85 °C, critique 95 °C";row.append(heat);warn=warn||heat.dataset.level==="bad"||heat.dataset.level==="warn"}
+if(!mobile&&(Number.isFinite(m.cpu_temp_c)||m.temperature_status==="unavailable")){
+ const cpu=m.cpu_temp_c,zone=m.cpu_temp_kind==="zone",valid=Number.isFinite(cpu),trip=m.zone_critical_c;
+ const label=zone?"Temp système":m.cpu_temp_kind==="soc"?"Temp SoC":m.cpu_temp_kind==="control"?"Temp Tctl":valid?"Temp CPU":"Temp";
+ const level=!online||!valid?"":zone?(Number.isFinite(trip)?cpu>=trip?"bad":cpu>=trip-5?"warn":"good":""):cpu>=95?"bad":cpu>=85?"warn":"good";
+ const heat=tile("Temp",online&&valid?cpu.toFixed(1)+" °C":"—",level,"thermal");
+ heat.querySelector("span").textContent=label;heat.title=valid?(m.cpu_temp_source||label)+(zone?(Number.isFinite(trip)?" — seuil firmware "+trip+" °C":" — zone thermique, seuil non fourni"):" — avertissement 85 °C, critique 95 °C"):"Capteur thermique indisponible";
+ row.append(heat);warn=warn||level==="bad"||level==="warn";
+}
 if(row.children.length){const traffic=node.querySelector(".traffic-readings");if(traffic)traffic.after(row);else node.append(row)}return warn;
 }
 function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");const statusRow=el("div","agent-status-row");statusRow.append(status);box.append(statusRow);if(!a){if(!q("source-agent").hidden&&accessible){const add=el("button","button-red agent-add","Ajouter un agent");add.type="button";add.onclick=()=>openAgent(g.host);statusRow.append(add)}return}const actions=el("div","monitor-action-row agent-actions");const mobile=cameraAgent(a);g.lastAgent=a;const info=infoButton("Informations",()=>showFacts(g.key,mobile?"Informations caméra":"Informations agent",g.host,agentFacts(g.lastAgent)));actions.append(info,g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(actions);if(!mobile&&a.update_available&&accessible&&!q("source-agent").hidden){const busyUpdate=a.update&&!["success","failed"].includes(a.update.state);const button=el("button","monitor-info-button",a.update_capable?"Mettre à jour · v"+a.update_target:"Migration locale requise · v"+a.update_target);button.type="button";button.disabled=!a.online||!a.update_capable||!!busyUpdate;button.onclick=async()=>{if(!confirm("Mettre à jour l’agent "+g.host+" vers "+a.update_target+" ?"))return;button.disabled=true;try{await api("/api/emetteur/update",{host:g.key});await refresh()}catch(e){error(e.message);button.disabled=false}};actions.append(button)}if(!mobile&&a.update){const states={queued:"Mise à jour demandée",downloading:"Téléchargement de la publication signée",awaiting_approval:"Validation administrateur requise sur le PC",installing:"Installation en cours",success:"Agent mis à jour",failed:"Échec de mise à jour"};const update=el("p","small",states[a.update.state]||a.update.state);if(a.update.detail)update.textContent+=" · "+a.update.detail;box.append(update)}if(!q("source-agent").hidden&&accessible){const remove=el("button","button-red agent-remove","Supprimer l’agent");remove.type="button";remove.onclick=async()=>{if(!confirm("Supprimer l’agent "+g.host+" et révoquer son jeton ? "+(online?"L’agent est actuellement en ligne et ne pourra plus transmettre ses diagnostics. ":"")+"Une nouvelle association sera nécessaire."))return;remove.disabled=true;try{await api("/api/emetteur/config",{host:g.key,revoke:true});await refresh()}catch(e){error(e.message)}finally{remove.disabled=false}};g.removeButton=remove}else{g.removeButton=null}box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online);if(m.ram_scope==="system_estimate"){const ram=node.querySelector(".metric.ram");if(ram){ram.title="Estimation RAM système : pages actives, câblées et compressées (hors cache inactif).";const label=ram.querySelector("span");if(label)label.textContent="RAM (estim.)"}}if(m.cpu_scope==="process"){const cpu=node.querySelector(".metric.cpu");if(cpu){const label=cpu.querySelector("span");if(label)label.textContent="CPU app";cpu.title="Charge CPU de SoundLive Camera, rapportée à la capacité des processeurs logiques accessibles"+(m.cpu_cores?" ("+m.cpu_cores+")":"")}}if(drawPowerTiles(node,a)&&online)box.dataset.state="orange";const power=powerStates.get(g.key);if(online&&(power?.powerLost||power?.chargePaused)){box.dataset.state="orange";const warning=el("p","small","⚡ "+(power.powerLost?"Alimentation interrompue":"Charge suspendue"));warning.style.color="#ffc078";box.append(warning)}if(factsDialog.open&&factsKey===g.key)updateFacts(mobile?"Informations caméra":"Informations agent",g.host,agentFacts(a));if(g.removeButton)box.append(g.removeButton)}
@@ -910,10 +926,15 @@ def emitter_poll(value,payload,signature,ip):
     if type(temp) in (int,float) and -40<=temp<=100:
         d["battery_temp_c"]=temp
     cpu_temp=raw.get("cpu_temp_c")
-    if type(cpu_temp) in (int,float) and 0<cpu_temp<=130 and raw.get("cpu_temp_kind") in ("cpu","control","soc"):
+    if type(cpu_temp) in (int,float) and 0<cpu_temp<=130 and raw.get("cpu_temp_kind") in ("cpu","control","soc","zone"):
         d["cpu_temp_c"]=cpu_temp
         d["cpu_temp_kind"]=raw["cpu_temp_kind"]
         d["cpu_temp_source"]=label(raw.get("cpu_temp_source"))
+        trip=raw.get("zone_critical_c")
+        if d["cpu_temp_kind"]=="zone" and type(trip) in (int,float) and 60<=trip<=125:
+            d["zone_critical_c"]=trip
+    if raw.get("temperature_status")=="unavailable":
+        d["temperature_status"]="unavailable"
     if raw.get("thermal_platform") in ("android","ios"):
         d["thermal_platform"]=raw["thermal_platform"]
     if raw.get("traffic_scope") in ("process","interface"):

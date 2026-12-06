@@ -33,5 +33,7 @@ for value in (None,"nan","inf",-1,131,"unknown"): assert temperature_reading(val
 with patch("diagnostic.subprocess.run",return_value=SimpleNamespace(stdout=json.dumps({"cpu_temp_c":76.2,"cpu_temp_kind":"cpu","cpu_temp_source":"LibreHardwareMonitor / CPU Package"}))):
     assert windows_cpu_temperature()["cpu_temp_c"]==76.2
 with patch("diagnostic.subprocess.run",return_value=SimpleNamespace(stdout="{}")):
-    assert windows_cpu_temperature()=={}
-print("OK : capteurs CPU Linux, Tdie/Tctl, exclusion NVMe et ACPI générique, données Windows simulées.")
+    assert windows_cpu_temperature()=={"temperature_status":"unavailable"}
+with patch("diagnostic.subprocess.run",return_value=SimpleNamespace(stdout=json.dumps({"cpu_temp_c":48.5,"cpu_temp_kind":"zone","cpu_temp_source":"ACPI / TZ00","zone_critical_c":100}))):
+    assert windows_cpu_temperature()=={"cpu_temp_c":48.5,"cpu_temp_kind":"zone","cpu_temp_source":"ACPI / TZ00","zone_critical_c":100.0}
+print("OK : capteurs Linux, CPU Windows, zones thermiques Windows distinctes et capteurs indisponibles.")

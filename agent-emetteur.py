@@ -20,7 +20,7 @@ from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 LOGGER = logging.getLogger("emetteur")
 
 class NoRedirect(HTTPRedirectHandler):

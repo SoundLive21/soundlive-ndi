@@ -366,24 +366,59 @@ foreach ($provider in @('LibreHardwareMonitor','OpenHardwareMonitor')) {
         }
     } catch {}
 }
-# ACPI measures a firmware thermal zone, NOT necessarily the CPU.
-# Do not invent a CPU reading from a generic motherboard temperature.
+# Windows native thermal-zone readings (not necessarily CPU die temperature).
+# Prefer the performance counter provider, which can work without elevation.
+try {
+    $zones = @(Get-CimInstance -Namespace root/cimv2 -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -OperationTimeoutSec 3 -ErrorAction Stop | ForEach-Object {
+        if ($_.Name -ne '_Total') {
+            $c = if ($_.HighPrecisionTemperature -gt 0) { [double]$_.HighPrecisionTemperature/10 - 273.15 } else { [double]$_.Temperature - 273.15 }
+            if ($c -gt 0 -and $c -le 130) { @{temperature=$c;name=$_.Name} }
+        }
+    })
+    if ($zones.Count) {
+        $hot = $zones | Sort-Object -Property { $_.temperature } -Descending | Select-Object -First 1
+        @{cpu_temp_c=$hot.temperature;cpu_temp_kind='zone';cpu_temp_source=('Windows Thermal Zone / '+$hot.name)} | ConvertTo-Json -Compress
+        exit 0
+    }
+} catch {}
+try {
+    $zones = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -OperationTimeoutSec 3 -ErrorAction Stop | ForEach-Object {
+        if ($_.Active -ne $false) {
+            $c = [double]$_.CurrentTemperature/10 - 273.15
+            $critical = [double]$_.CriticalTripPoint/10 - 273.15
+            if ($c -gt 0 -and $c -le 130) {
+                @{temperature=$c;name=$_.InstanceName;critical=$critical}
+            }
+        }
+    })
+    if ($zones.Count) {
+        $hot = $zones | Sort-Object -Property { $_.temperature } -Descending | Select-Object -First 1
+        $data = @{cpu_temp_c=$hot.temperature;cpu_temp_kind='zone';cpu_temp_source=('ACPI / '+$hot.name)}
+        if ($hot.critical -ge 60 -and $hot.critical -le 125) { $data.zone_critical_c=$hot.critical }
+        $data | ConvertTo-Json -Compress
+        exit 0
+    }
+} catch {}
 '{}'
 """
 
 
 def windows_cpu_temperature():
     result=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",WINDOWS_TEMPERATURE_QUERY],
-                          capture_output=True,text=True,timeout=12,
+                          capture_output=True,text=True,timeout=20,
                           creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),check=True)
     data=json.loads(result.stdout)
     if not isinstance(data,dict):
         return {}
     temp=temperature_reading(data.get("cpu_temp_c"))
-    if temp is None or data.get("cpu_temp_kind") not in ("cpu","control"):
-        return {}
-    return {"cpu_temp_c":temp,"cpu_temp_kind":data["cpu_temp_kind"],
+    if temp is None or data.get("cpu_temp_kind") not in ("cpu","control","zone"):
+        return {"temperature_status":"unavailable"}
+    result={"cpu_temp_c":temp,"cpu_temp_kind":data["cpu_temp_kind"],
             "cpu_temp_source":str(data.get("cpu_temp_source",""))[:128]}
+    critical=temperature_reading(data.get("zone_critical_c"))
+    if data["cpu_temp_kind"]=="zone" and critical is not None and 60<=critical<=125:
+        result["zone_critical_c"]=critical
+    return result
 
 
 class CpuTemperature:
@@ -399,7 +434,7 @@ class CpuTemperature:
         try:
             data=windows_cpu_temperature() if sys.platform=="win32" else linux_cpu_temperature()
         except (OSError,ValueError,TypeError,subprocess.SubprocessError):
-            data={}
+            data={"temperature_status":"unavailable"}
         finally:
             with self._lock:
                 self._value=data if "data" in locals() else {}
