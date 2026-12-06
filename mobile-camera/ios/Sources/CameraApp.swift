@@ -529,6 +529,9 @@ struct CameraScreen: View {
     @StateObject private var engine = CameraEngine()
     @StateObject private var agent = MobileAgent()
     @AppStorage("agentEnabled") private var agentEnabled = false
+    @AppStorage("agentDebug") private var debugEnabled = false
+    @State private var showDebug = false
+    @State private var lastDebug = Date.distantPast
     @AppStorage("agentServer") private var agentServer = ""
     @AppStorage("agentCA") private var agentCA = ""
     @State private var agentToken = MobileAgent.token()
@@ -584,6 +587,9 @@ struct CameraScreen: View {
         }.font(.caption.bold()).foregroundStyle(battery >= 0 && battery <= 0.2 && !charging ? Color.red : Color.white)
          .padding(8).background(.black.opacity(0.75), in: Capsule())
     }
+    private var debugSnapshot: String {
+        "SoundLive Camera 0.3.1 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+    }
     private var controls: some View {
         VStack(spacing: 6) {
             Text("SOUNDLIVE / CAMERA").font(.caption.bold())
@@ -615,7 +621,7 @@ struct CameraScreen: View {
             }.buttonStyle(.bordered).font(.caption.bold())
             HStack {
                 Text(engine.status).font(.caption)
-                Button(agentEnabled ? (agent.status == "Agent connecté" ? "Agent ✓" : "Agent …") : "Agent") { showAgent = true }.buttonStyle(.bordered).font(.caption)
+                Button(agentEnabled ? (agent.status.hasPrefix("Agent connecté") ? "Agent ✓" : agent.status.hasPrefix("Agent hors ligne") ? "Agent !" : "Agent …") : "Agent") { showAgent = true }.buttonStyle(.bordered).font(.caption)
             }
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
             Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
@@ -653,7 +659,7 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onAppear { agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
         .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -667,15 +673,17 @@ struct CameraScreen: View {
         .onChange(of: mic) { engine.setMicrophone($0) }
         .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
-        .onChange(of: engine.live) { live in if !live { agent.stop() }; lastAgent = .distantPast }
+        .onChange(of: debugEnabled) { value in agent.setDebug(value) }
+        .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }
         .onReceive(timer) { date in
             now = date; battery = UIDevice.current.batteryLevel
             charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
             if engine.live {
                 engine.poll()
+                if debugEnabled && date.timeIntervalSince(lastDebug) >= 3 { lastDebug = date; agent.event("NDI · "+engine.sourceName+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+" · Tally \(engine.tally.rawValue)") }
                 if agentEnabled && date.timeIntervalSince(lastAgent) >= 3 {
                     lastAgent = date
-                    agent.poll(server: agentServer, token: agentToken, certificate: agentCA, source: engine.sourceName, width: engine.actualWidth, height: engine.actualHeight, fps: engine.actualFPS, tally: engine.tally.rawValue, receivers: engine.receivers, mic: engine.audioActive, format: engine.actualFormat)
+                    agent.poll(server: agentServer, token: agentToken, certificate: agentCA, source: engine.sourceName, fallback: machineName, width: engine.actualWidth, height: engine.actualHeight, fps: engine.actualFPS, tally: engine.tally.rawValue, receivers: engine.receivers, mic: engine.audioActive, format: engine.actualFormat)
                 }
             }
         }
@@ -700,15 +708,33 @@ struct CameraScreen: View {
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
-                    TextField("https://régie:8766", text: $agentServer).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("http://IP-régie:8765 ou HTTPS", text: $agentServer).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Jeton agent", text: $agentToken).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("CA privée PEM/base64 (facultatif)", text: $agentCA, axis: .vertical).lineLimit(2...4).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("HTTPS uniquement. Pour le réseau isolé, utilise l’adresse IP HTTPS et le certificat CA de la régie encodé en base64.").font(.caption)
+                    Text("Découverte HTTPS automatique par l’IP locale de la régie (port 8765). Les diagnostics sont toujours envoyés en HTTPS. Certificat CA manuel facultatif.").font(.caption)
+                    Section("Diagnostic") {
+                        Toggle("Mode débogage",isOn:$debugEnabled)
+                        Button("Tester la connexion") { agent.test(server:agentServer.trimmingCharacters(in:.whitespacesAndNewlines),token:agentToken.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),certificate:agentCA,host:MobileAgent.hostOf(engine.sourceName,fallback:machineName)) }
+                        Button("Journal de débogage") { showDebug = true }
+                    }
                 }.navigationTitle("Monitoring NDI")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Enregistrer") {
+                    agentServer = agentServer.trimmingCharacters(in: .whitespacesAndNewlines)
                     agentToken = agentToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     MobileAgent.saveToken(agentToken); agent.stop(); lastAgent = .distantPast; showAgent = false
                 }.disabled(agentEnabled && (!MobileAgent.validServer(agentServer) || agentToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().range(of: "^[0-9a-f]{64}$", options: .regularExpression) == nil)) } }
+                .sheet(isPresented:$showDebug) {
+                    NavigationStack {
+                        ScrollView {
+                            Text(debugSnapshot).font(.system(.caption,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding()
+                        }.navigationTitle("Débogage SoundLive")
+                        .toolbar {
+                            ToolbarItem(placement:.cancellationAction) { Button("Fermer") { showDebug = false } }
+                            ToolbarItem(placement:.primaryAction) { Button("Copier") { UIPasteboard.general.string = debugSnapshot } }
+                            ToolbarItem(placement:.bottomBar) { Button("Effacer") { agent.clearJournal() } }
+                        }
+                    }
+                }
             }.interactiveDismissDisabled()
         }
         .sheet(isPresented: $showImage) {
