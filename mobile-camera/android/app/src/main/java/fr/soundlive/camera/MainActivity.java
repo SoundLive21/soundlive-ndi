@@ -102,6 +102,11 @@ public class MainActivity extends ComponentActivity {
  public void onDisplayChanged(int id){if(view!=null&&view.getDisplay()!=null&&view.getDisplay().getDisplayId()==id)syncCameraRotation();}
  };
  private Spinner quality;
+ private static final class VideoMode {final int w,h,fps;VideoMode(int w,int h,int f){this.w=w;this.h=h;fps=f;}public String toString(){return (h==2160?"4K":h+"p")+" / "+fps+" FPS";}}
+ private final java.util.ArrayList<VideoMode> videoModes=new java.util.ArrayList<>();
+ private VideoMode requestedMode=new VideoMode(1280,720,25);
+ private String lensId="";
+ private boolean updatingModes=false;
  private Button start;
  private TextView status;
  private NsdManager nsd;
@@ -152,7 +157,7 @@ public class MainActivity extends ComponentActivity {
  orientationMode=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("orientationMode",0)));
  orientation=new Spinner(this);orientation.setContentDescription("Orientation de l’écran");orientation.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Auto","Portrait","Paysage"}));orientation.setSelection(orientationMode);switches.addView(orientation,new LinearLayout.LayoutParams(-2,-2));controls.addView(switches);
  fastYuv=getPreferences(MODE_PRIVATE).getBoolean("fastYuv",true);
- quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"720p / 25 FPS","1080p / 25 FPS","720p / 30 FPS","1080p / 30 FPS"}));controls.addView(quality);
+ quality=new Spinner(this);for(int h:new int[]{720,1080})for(int f:new int[]{25,30})videoModes.add(new VideoMode(h==720?1280:1920,h,f));quality.setAdapter(new ArrayAdapter<VideoMode>(this,android.R.layout.simple_spinner_dropdown_item,videoModes));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");
  LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
  agentButton=new Button(this);agentButton.setText("Agent");agentButton.setTextSize(11);styleButton(agentButton,0xff344256);statusRow.addView(agentButton,new LinearLayout.LayoutParams(-2,-2));agentButton.setOnClickListener(v->showAgent());controls.addView(statusRow);
@@ -203,10 +208,10 @@ public class MainActivity extends ComponentActivity {
  updateBattery();
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
- front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;resetProValues();bind();});
+ front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;lensId="";resetProValues();requestedMode=new VideoMode(1280,720,25);bind();});
  orientation.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View item,int position,long id){if(position==orientationMode)return;orientationMode=position;getPreferences(MODE_PRIVATE).edit().putInt("orientationMode",position).apply();applyScreenOrientation();}public void onNothingSelected(AdapterView<?> parent){}});
  mic.setOnCheckedChangeListener((v,c)->{if(!live)return;if(c){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}else startMic();}else stopMic();});
- quality.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){fps=i>=2?30:25;bind();}public void onNothingSelected(AdapterView<?> p){}});
+ quality.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){if(updatingModes||i<0||i>=videoModes.size())return;VideoMode next=videoModes.get(i);if(next.w==requestedMode.w&&next.h==requestedMode.h&&next.fps==requestedMode.fps)return;requestedMode=next;bind();}public void onNothingSelected(AdapterView<?> p){}});
  displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);if(displayManager!=null)displayManager.registerDisplayListener(rotationListener,ui);
  applyScreenOrientation();
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
@@ -353,8 +358,14 @@ public class MainActivity extends ComponentActivity {
  private void showVideoSettings(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
  Switch yuv=new Switch(this);yuv.setText("Transmission YUV optimisée");yuv.setChecked(fastYuv);box.addView(yuv);
+ java.util.ArrayList<String> ids=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();ids.add("");labels.add("Objectif automatique");
+ if(provider!=null)for(CameraInfo ci:provider.getAvailableCameraInfos()){
+ Camera2CameraInfo c2=Camera2CameraInfo.from(ci);Integer facing=c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING);if(facing==null||facing!=(front.isChecked()?CameraCharacteristics.LENS_FACING_FRONT:CameraCharacteristics.LENS_FACING_BACK))continue;
+ float[] focal=c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);String id=c2.getCameraId();ids.add(id);labels.add("Caméra "+id+(focal!=null&&focal.length>0?String.format(java.util.Locale.FRANCE," · %.1f mm",focal[0]):""));
+ }
+ Spinner lens=new Spinner(this);lens.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));lens.setSelection(Math.max(0,ids.indexOf(lensId)));box.addView(lens);
  TextView hint=new TextView(this);hint.setText("UYVY 4:2:2 réduit les conversions. Désactive cette option si les couleurs ou les performances sont incorrectes.");box.addView(hint);
- new android.app.AlertDialog.Builder(this).setTitle("Qualité d’image").setView(box).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{if(fastYuv!=yuv.isChecked()){fastYuv=yuv.isChecked();getPreferences(MODE_PRIVATE).edit().putBoolean("fastYuv",fastYuv).apply();bind();}}).show();
+ new android.app.AlertDialog.Builder(this).setTitle("Qualité d’image").setView(box).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{String selected=ids.get(lens.getSelectedItemPosition());boolean changed=!selected.equals(lensId)||fastYuv!=yuv.isChecked();if(!selected.equals(lensId)){lensId=selected;requestedZoom=1;resetProValues();requestedMode=new VideoMode(1280,720,25);}fastYuv=yuv.isChecked();getPreferences(MODE_PRIVATE).edit().putBoolean("fastYuv",fastYuv).apply();if(changed)bind();}).show();
  }
  private void updateCameraNameBadge(){
  if(cameraNameBadge!=null&&name!=null){String label=name.getText().toString().trim();cameraNameBadge.setText(label.isEmpty()?"Caméra sans nom":label);}
@@ -378,22 +389,45 @@ public class MainActivity extends ComponentActivity {
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)initCamera();if(r==2){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED&&live&&mic.isChecked())startMic();else mic.setChecked(false);}}
  private void initCamera(){ListenableFuture<ProcessCameraProvider> f=ProcessCameraProvider.getInstance(this);f.addListener(()->{try{provider=f.get();bind();}catch(Exception e){status.setText(e.toString());}},ContextCompat.getMainExecutor(this));}
+ private CameraSelector selectorForLens(){
+ CameraSelector.Builder b=new CameraSelector.Builder().requireLensFacing(front.isChecked()?CameraSelector.LENS_FACING_FRONT:CameraSelector.LENS_FACING_BACK);
+ if(!lensId.isEmpty())b.addCameraFilter(infos->{java.util.ArrayList<CameraInfo> out=new java.util.ArrayList<>();for(CameraInfo i:infos)if(lensId.equals(Camera2CameraInfo.from(i).getCameraId()))out.add(i);return out;});return b.build();
+ }
+ private void refreshVideoModes(){
+ if(camera==null)return;
+ android.hardware.camera2.params.StreamConfigurationMap map=characteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+ Range<Integer>[] ranges=characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+ java.util.ArrayList<VideoMode> modes=new java.util.ArrayList<>();
+ if(map!=null){
+ Size[] sizes=map.getOutputSizes(android.graphics.ImageFormat.YUV_420_888);
+ for(int[] size:new int[][]{{1280,720},{1920,1080},{2560,1440},{3840,2160}}){
+ Size s=new Size(size[0],size[1]);if(sizes==null||!java.util.Arrays.asList(sizes).contains(s))continue;
+ long min=map.getOutputMinFrameDuration(android.graphics.ImageFormat.YUV_420_888,s);
+ for(int rate:new int[]{25,30,50,60}){boolean supported=rate<=30;boolean exact=false;if(ranges!=null)for(Range<Integer> range:ranges){if(range.contains(rate))exact=true;}if(rate>30)supported=exact&&min>0;
+ if(supported&&(min==0||min<=1000000000.0/rate*1.03))modes.add(new VideoMode(size[0],size[1],rate));}
+ }
+ }
+ if(modes.isEmpty())modes.add(new VideoMode(1280,720,25));
+ int selected=-1;for(int i=0;i<modes.size();i++){VideoMode m=modes.get(i);if(m.w==requestedMode.w&&m.h==requestedMode.h&&m.fps==requestedMode.fps){selected=i;break;}}
+ if(selected<0){modes.add(0,requestedMode);selected=0;}
+ updatingModes=true;videoModes.clear();videoModes.addAll(modes);quality.setAdapter(new ArrayAdapter<VideoMode>(this,android.R.layout.simple_spinner_dropdown_item,videoModes));quality.setSelection(selected,false);updatingModes=false;
+ }
  private void bind(){
  if(provider==null||view.getDisplay()==null)return;
  try{
  provider.unbindAll();
  int rotation=view.getDisplay().getRotation();
- int q=quality.getSelectedItemPosition();
- Size size=q%2==1?new Size(1920,1080):new Size(1280,720);
+ fps=requestedMode.fps;lastFrame=0;
+ Size size=new Size(requestedMode.w,requestedMode.h);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
- preview=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
+ preview=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(fastYuv?ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888:ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
  analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
  if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];sent=videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
  else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);sent=true;}
  if(sent){sentWidth=rot%180==0?w:h;sentHeight=rot%180==0?h:w;sentFrames.incrementAndGet();}}}finally{img.close();}});
- camera=provider.bindToLifecycle(this,front.isChecked()?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,preview,analysis);applyZoom(requestedZoom,false);applyPro();grid.postInvalidate();
- }catch(Exception e){status.setText("Caméra : "+e.getMessage());}
+ camera=provider.bindToLifecycle(this,selectorForLens(),preview,analysis);applyZoom(requestedZoom,false);applyPro();refreshVideoModes();grid.postInvalidate();
+ }catch(Exception e){camera=null;status.setText("Mode caméra indisponible : "+e.getMessage());if(requestedMode.w!=1280||requestedMode.fps!=25||!lensId.isEmpty()){requestedMode=new VideoMode(1280,720,25);lensId="";ui.post(this::bind);}}
  }
  private void applyScreenOrientation(){
  int target=orientationMode==1?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:orientationMode==2?ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:ActivityInfo.SCREEN_ORIENTATION_USER;

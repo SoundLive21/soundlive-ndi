@@ -14,3 +14,9 @@ CMake : fournir NDI_INCLUDE_DIR (Processing.NDI.Lib.h) et NDI_LIBRARY (biblioth�
 ## Validation avant publication
 Confirmer les conditions commerciales et le droit d'utiliser la marque dans le nom ; tester sur appareils physiques, OBS et régie, rotation, absence de micro, réseau sans Internet, déconnexion/reconnexion et température. Signature Apple nécessaire.
 NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/
+
+## Mobile agent and image quality (0.3)
+
+- In Image, enable the optional UYVY path, or revert to BGRA for comparison. Requested resolution/FPS and real frames sent may differ. Test portrait, landscape, audio, color and latency before using 4K or 50/60 fps.
+- To associate a camera, start NDI and open Agent. Register the **actual NDI host** shown there under Monitoring NDI → Ajouter un agent; paste the generated 64-character token in the app. Use the HTTPS URL of the régie, normally port 8766. For an isolated LAN, use the HTTPS IP and the trusted régie CA certificate (`base64 -w0 autorite-soundlive.cer` on Linux). The app does not bypass hostname or certificate validation. No HTTP fallback. Agent reports are sent only during active diffusion. Existing régie versions can receive basic statistics; deploy the updated tableau.py to display mobile camera metadata.
+- iOS stores the token in Keychain; Android stores it in app-private preferences (backup disabled). Neither token is transmitted in clear text. CPU usage and unavailable counters are not estimated. The Android network rates refer to the application's UID, not all device traffic.
