@@ -1,9 +1,45 @@
 import SwiftUI
 import AVFoundation
 import UIKit
+import AVKit
 
+final class CameraAppDelegate: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .all
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { Self.mask }
+}
 @main struct CameraApp: App {
+    @UIApplicationDelegateAdaptor(CameraAppDelegate.self) private var appDelegate
     var body: some Scene { WindowGroup { CameraScreen() } }
+}
+enum CameraOrientation: Int, CaseIterable {
+    case auto, portrait, landscape
+    var title: String { switch self { case .auto: return "Auto"; case .portrait: return "Portrait"; case .landscape: return "Paysage" } }
+    func capture(_ orientation: UIInterfaceOrientation) -> AVCaptureVideoOrientation {
+        if self == .portrait { return .portrait }
+        if self == .landscape { return orientation == .landscapeLeft ? .landscapeLeft : .landscapeRight }
+        switch orientation { case .landscapeLeft: return .landscapeLeft; case .landscapeRight: return .landscapeRight; case .portraitUpsideDown: return .portraitUpsideDown; default: return .portrait }
+    }
+    func request() {
+        let mask: UIInterfaceOrientationMask = self == .auto ? .all : self == .portrait ? .portrait : .landscape
+        CameraAppDelegate.mask = mask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) where scene.activationState == .foregroundActive {
+            scene.windows.first(where: { $0.isKeyWindow })?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            if self != .auto { scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in print(error) } }
+        }
+    }
+}
+struct ProCapabilities {
+    var focus = false, focusLock = false, exposure = false, exposureLock = false, wb = false, wbLock = false
+    var minISO = 25.0, maxISO = 1600.0, minDuration = 0.0001, maxDuration = 0.04
+}
+struct ProSettings {
+    var manualFocus = false, afLock = false, manualExposure = false, aeLock = false, manualWB = false, awbLock = false
+    var focus = 0.5, iso = 100.0, shutter = 0.02, kelvin = 5600.0
+}
+enum CameraTally: Int {
+    case off, available, preview, program
+    var text: String { switch self { case .off: return "ARRÊT"; case .available: return "DISPONIBLE"; case .preview: return "PREVIEW"; case .program: return "À L’ANTENNE" } }
+    var color: Color { switch self { case .off: return Color(white: 0.30); case .available: return Color(white: 0.65); case .preview: return .green; case .program: return .red } }
 }
 
 final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
@@ -15,12 +51,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var micInput: AVCaptureDeviceInput?
     private var microphone = false
     private var fps = 25
+    private var device: AVCaptureDevice?
+    private var captureOrientation: AVCaptureVideoOrientation = .portrait
+    private var activePro = ProSettings()
+    @Published private(set) var capabilities = ProCapabilities()
+    @Published private(set) var zoom: CGFloat = 1
+    @Published private(set) var tally: CameraTally = .off
+    @Published private(set) var videoAspect: CGFloat = 9.0 / 16.0
     private var ready = false
     private var lastTime: CMTime = .invalid
     @Published var live = false
     @Published var status = "Hors diffusion"
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
-    func configure(front: Bool, portrait: Bool, high: Bool, rate: Int) {
+    func configure(front: Bool, high: Bool, rate: Int) {
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else { self.report("Autorisation caméra refusée"); return }
             self.queue.async {
@@ -44,9 +87,10 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 }
                 self.session.addOutput(self.videoOutput)
                 if let c = self.videoOutput.connection(with: .video), c.isVideoOrientationSupported {
-                    c.videoOrientation = portrait ? .portrait : .landscapeRight
+                    c.videoOrientation = self.captureOrientation
                     if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
                 }
+                self.device = device
                 self.fps = rate
                 self.lastTime = .invalid
                 self.session.commitConfiguration()
@@ -60,6 +104,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 } catch { self.report("Cadence caméra non garantie") }
                 if !self.session.isRunning { self.session.startRunning() }
                 self.ready = true
+                self.publishCapabilities(device)
+                self.applyProOnQueue(self.activePro)
+                self.publishAspect()
             }
         }
     }
@@ -70,7 +117,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             guard self.sender == nil, self.ready else { self.report("Caméra non prête"); return }
             self.sender = clean.withCString { sl_open($0) }
             guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
-            DispatchQueue.main.async { self.live = true; self.status = "EN DIRECT" }
+            DispatchQueue.main.async { self.live = true; self.tally = .available; self.status = "Source NDI active" }
             self.setMicrophone(audio)
         }
     }
@@ -79,7 +126,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             self.removeMic()
             if let s = self.sender { sl_close(s) }
             self.sender = nil
-            DispatchQueue.main.async { self.live = false; self.status = "Hors diffusion" }
+            DispatchQueue.main.async { self.live = false; self.tally = .off; self.status = "Hors diffusion" }
         }
     }
     func suspend() {
@@ -120,7 +167,97 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         try? AVAudioSession.sharedInstance().setActive(false)
     }
     func poll() {
-        queue.async { if let s = self.sender { self.report("EN DIRECT • \(sl_connections(s)) récepteur(s)") } }
+        queue.async {
+            guard let sender = self.sender else { return }
+            let count = sl_connections(sender), bits = sl_tally(sender)
+            let next: CameraTally = (bits & 2) != 0 ? .program : (bits & 1) != 0 ? .preview : .available
+            DispatchQueue.main.async {
+                guard self.live else { return }
+                self.tally = next
+                self.status = "Source NDI active • \(count) récepteur(s)"
+            }
+        }
+    }
+    private func publishAspect() {
+        let landscape = captureOrientation == .landscapeLeft || captureOrientation == .landscapeRight
+        DispatchQueue.main.async { self.videoAspect = landscape ? 16.0 / 9.0 : 9.0 / 16.0 }
+    }
+    func orient(_ orientation: AVCaptureVideoOrientation) {
+        queue.async {
+            guard self.captureOrientation != orientation else { return }
+            self.captureOrientation = orientation
+            if let c = self.videoOutput.connection(with: .video), c.isVideoOrientationSupported { c.videoOrientation = orientation }
+            self.publishAspect()
+        }
+    }
+    private func publishCapabilities(_ d: AVCaptureDevice) {
+        var c = ProCapabilities()
+        c.focus = d.isLockingFocusWithCustomLensPositionSupported && d.isFocusModeSupported(.locked)
+        c.focusLock = d.isFocusModeSupported(.locked)
+        c.exposure = d.isExposureModeSupported(.custom)
+        c.exposureLock = d.isExposureModeSupported(.locked)
+        c.wb = d.isLockingWhiteBalanceWithCustomDeviceGainsSupported && d.isWhiteBalanceModeSupported(.locked)
+        c.wbLock = d.isWhiteBalanceModeSupported(.locked)
+        c.minISO = Double(d.activeFormat.minISO); c.maxISO = Double(d.activeFormat.maxISO)
+        c.minDuration = max(0.000001, CMTimeGetSeconds(d.activeFormat.minExposureDuration))
+        c.maxDuration = max(c.minDuration, min(1.0 / Double(fps), CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
+        let current = d.videoZoomFactor
+        DispatchQueue.main.async { self.capabilities = c; self.zoom = current }
+    }
+    func setZoom(_ ratio: CGFloat) {
+        guard ratio.isFinite else { return }
+        queue.async {
+            guard let d = self.device else { return }
+            do {
+                try d.lockForConfiguration()
+                let value = min(d.maxAvailableVideoZoomFactor, max(d.minAvailableVideoZoomFactor, ratio))
+                d.videoZoomFactor = value
+                d.unlockForConfiguration()
+                DispatchQueue.main.async { self.zoom = value }
+            } catch { self.report("Zoom indisponible") }
+        }
+    }
+    func focusAt(_ point: CGPoint) {
+        queue.async {
+            guard let d = self.device, !self.activePro.manualFocus, !self.activePro.afLock else { return }
+            do {
+                try d.lockForConfiguration()
+                defer { d.unlockForConfiguration() }
+                if d.isFocusPointOfInterestSupported && d.isFocusModeSupported(.autoFocus) {
+                    d.focusPointOfInterest = point; d.focusMode = .autoFocus
+                }
+                if !self.activePro.manualExposure && !self.activePro.aeLock && d.isExposurePointOfInterestSupported && d.isExposureModeSupported(.continuousAutoExposure) {
+                    d.exposurePointOfInterest = point; d.exposureMode = .continuousAutoExposure
+                }
+            } catch { self.report("Autofocus indisponible") }
+        }
+    }
+    func applyPro(_ settings: ProSettings) { queue.async { self.activePro = settings; self.applyProOnQueue(settings) } }
+    private func applyProOnQueue(_ p: ProSettings) {
+        guard let d = device else { return }
+        do {
+            try d.lockForConfiguration()
+            defer { d.unlockForConfiguration() }
+            if p.manualFocus && d.isLockingFocusWithCustomLensPositionSupported && d.isFocusModeSupported(.locked) {
+                d.setFocusModeLocked(lensPosition: Float(min(1, max(0, p.focus))), completionHandler: nil)
+            } else if p.afLock && d.isFocusModeSupported(.locked) { d.focusMode = .locked }
+            else if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+            if p.manualExposure && d.isExposureModeSupported(.custom) {
+                let lo = CMTimeGetSeconds(d.activeFormat.minExposureDuration)
+                let hi = max(lo, min(CMTimeGetSeconds(d.activeFormat.maxExposureDuration), 1.0 / Double(fps)))
+                let duration = CMTime(seconds: min(hi, max(lo, p.shutter)), preferredTimescale: 1000000000)
+                let iso = min(d.activeFormat.maxISO, max(d.activeFormat.minISO, Float(p.iso)))
+                d.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
+            } else if p.aeLock && d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
+            else if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+            if p.manualWB && d.isLockingWhiteBalanceWithCustomDeviceGainsSupported && d.isWhiteBalanceModeSupported(.locked) {
+                let raw = d.deviceWhiteBalanceGains(for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: Float(p.kelvin), tint: 0))
+                let limit = d.maxWhiteBalanceGain
+                let gains = AVCaptureDevice.WhiteBalanceGains(redGain: min(limit, max(1, raw.redGain)), greenGain: min(limit, max(1, raw.greenGain)), blueGain: min(limit, max(1, raw.blueGain)))
+                d.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
+            } else if p.awbLock && d.isWhiteBalanceModeSupported(.locked) { d.whiteBalanceMode = .locked }
+            else if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance }
+        } catch { report("Réglage PRO indisponible") }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let s = sender else { return }
@@ -156,54 +293,248 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
 }
 
 struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession
-    let portrait: Bool
+    let engine: CameraEngine
+    let orientation: CameraOrientation
+    let toggleFullscreen: () -> Void
+    let showZoom: () -> Void
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        var mode: CameraOrientation = .auto
+        var changed: ((AVCaptureVideoOrientation) -> Void)?
+        private var last: AVCaptureVideoOrientation?
+        override func layoutSubviews() { super.layoutSubviews(); synchronize() }
+        override func didMoveToWindow() { super.didMoveToWindow(); synchronize() }
+        func synchronize() {
+            guard let scene = window?.windowScene else { return }
+            let o = mode.capture(scene.interfaceOrientation)
+            if let c = preview.connection, c.isVideoOrientationSupported {
+                c.videoOrientation = o
+                if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
+            }
+            if last != o { last = o; changed?(o) }
+        }
     }
+    final class Coordinator: NSObject {
+        var parent: CameraPreview
+        private var startZoom: CGFloat = 1
+        private var lastUpdate = 0.0
+        init(_ p: CameraPreview) { parent = p }
+        @objc func tap(_ g: UITapGestureRecognizer) {
+            guard let v = g.view as? Surface else { return }
+            let location = g.location(in: v)
+            let point = v.preview.captureDevicePointConverted(fromLayerPoint: location)
+            guard (0...1).contains(point.x), (0...1).contains(point.y) else { return }
+            parent.engine.focusAt(point)
+            let marker = UIView(frame: CGRect(x: location.x - 26, y: location.y - 26, width: 52, height: 52))
+            marker.layer.borderColor = UIColor.systemYellow.cgColor; marker.layer.borderWidth = 2; marker.layer.cornerRadius = 7; marker.isUserInteractionEnabled = false
+            v.addSubview(marker)
+            UIView.animate(withDuration: 0.3, delay: 0.8, options: [], animations: { marker.alpha = 0 }, completion: { _ in marker.removeFromSuperview() })
+        }
+        @objc func doubleTap(_ g: UITapGestureRecognizer) { parent.toggleFullscreen() }
+        @objc func pinch(_ g: UIPinchGestureRecognizer) {
+            if g.state == .began { startZoom = parent.engine.zoom; lastUpdate = 0 }
+            if g.state == .changed || g.state == .ended {
+                let now = ProcessInfo.processInfo.systemUptime
+                if g.state == .changed && now - lastUpdate < 0.04 { return }
+                lastUpdate = now
+                parent.engine.setZoom(startZoom / max(g.scale, 0.01)); parent.showZoom()
+            }
+        }
+        func step(_ multiplier: CGFloat) { parent.engine.setZoom(parent.engine.zoom * multiplier); parent.showZoom() }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Surface {
-        let v = Surface(); v.preview.session = session; v.preview.videoGravity = .resizeAspect; return v
+        let v = Surface(); v.preview.session = engine.session; v.preview.videoGravity = .resizeAspect; v.backgroundColor = .black
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
+        let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:))); double.numberOfTapsRequired = 2
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinch(_:)))
+        single.require(toFail: double); single.require(toFail: pinch); double.require(toFail: pinch)
+        [single, double, pinch].forEach { v.addGestureRecognizer($0) }
+        if #available(iOS 17.2, *) {
+            let coordinator = context.coordinator
+            let interaction = AVCaptureEventInteraction(primary: { event in if event.phase == .ended { coordinator.step(1 / 1.12) } }, secondary: { event in if event.phase == .ended { coordinator.step(1.12) } })
+            v.addInteraction(interaction)
+        }
+        return v
     }
     func updateUIView(_ v: Surface, context: Context) {
-        if let c = v.preview.connection, c.isVideoOrientationSupported { c.videoOrientation = portrait ? .portrait : .landscapeRight }
+        context.coordinator.parent = self; v.mode = orientation; v.changed = { engine.orient($0) }; v.synchronize()
+    }
+}
+struct CameraGrid: View {
+    let aspect: CGFloat
+    var body: some View {
+        GeometryReader { geo in
+            let width = min(geo.size.width, geo.size.height * aspect)
+            let height = width / aspect
+            Path { p in
+                let x = (geo.size.width - width) / 2, y = (geo.size.height - height) / 2
+                for i in 1...2 {
+                    let dx = width * CGFloat(i) / 3, dy = height * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x + dx, y: y)); p.addLine(to: CGPoint(x: x + dx, y: y + height))
+                    p.move(to: CGPoint(x: x, y: y + dy)); p.addLine(to: CGPoint(x: x + width, y: y + dy))
+                }
+            }.stroke(.white.opacity(0.65), lineWidth: 1)
+        }.allowsHitTesting(false)
+    }
+}
+struct ProPanel: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var settings: ProSettings
+    let cap: ProCapabilities
+    let apply: (ProSettings) -> Void
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Mise au point") {
+                    Toggle("Mise au point manuelle", isOn: $settings.manualFocus).disabled(!cap.focus)
+                    if settings.manualFocus { Slider(value: $settings.focus, in: 0...1); Text(String(format: "Position de lentille : %.0f %%", settings.focus * 100)) }
+                    Toggle("Verrouillage AF-L", isOn: $settings.afLock).disabled(!cap.focusLock || settings.manualFocus)
+                }
+                Section("Exposition") {
+                    Toggle("Exposition manuelle", isOn: $settings.manualExposure).disabled(!cap.exposure)
+                    if settings.manualExposure {
+                        Text("ISO : \(Int(settings.iso))")
+                        Slider(value: $settings.iso, in: cap.minISO...max(cap.minISO + 1, cap.maxISO))
+                        Text(String(format: "Obturation : 1/%.0f s", 1 / max(settings.shutter, 0.000001)))
+                        Slider(value: Binding(get: { log(max(cap.minDuration, settings.shutter)) }, set: { settings.shutter = exp($0) }), in: log(cap.minDuration)...log(max(cap.minDuration * 1.01, cap.maxDuration)))
+                        HStack {
+                            Button("50 Hz · 1/50 s") { settings.shutter = min(cap.maxDuration, max(cap.minDuration, 1.0 / 50)) }.buttonStyle(.bordered)
+                            Button("60 Hz · 1/60 s") { settings.shutter = min(cap.maxDuration, max(cap.minDuration, 1.0 / 60)) }.buttonStyle(.bordered)
+                        }
+                    }
+                    Toggle("Verrouillage AE-L", isOn: $settings.aeLock).disabled(!cap.exposureLock || settings.manualExposure)
+                }
+                Section("Balance des blancs") {
+                    Toggle("Température manuelle", isOn: $settings.manualWB).disabled(!cap.wb)
+                    if settings.manualWB {
+                        Text("\(Int(settings.kelvin)) K")
+                        Slider(value: $settings.kelvin, in: 2500...9000, step: 100)
+                        HStack { Button("3200 K") { settings.kelvin = 3200 }.buttonStyle(.bordered); Button("5600 K") { settings.kelvin = 5600 }.buttonStyle(.bordered) }
+                    }
+                    Toggle("Verrouillage AWB-L", isOn: $settings.awbLock).disabled(!cap.wbLock || settings.manualWB)
+                }
+                Button("Tout en auto") { settings = ProSettings(); apply(settings); dismiss() }
+            }.navigationTitle("Réglages PRO")
+             .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Appliquer") { apply(settings); dismiss() } }
+             }
+        }
     }
 }
 struct CameraScreen: View {
     @StateObject private var engine = CameraEngine()
     @Environment(\.scenePhase) private var phase
-    @State private var name = "SoundLive iPhone"
-    @State private var portrait = true
+    @AppStorage("orientationMode") private var orientationRaw = 0
+    @AppStorage("tallyEnabled") private var tallyEnabled = true
+    @AppStorage("tallyText") private var tallyText = true
+    @AppStorage("tallyVibrate") private var tallyVibrate = false
+    @AppStorage("tallyWidth") private var tallyWidth = 4
+    @AppStorage("gridEnabled") private var grid = false
+    @State private var name = "SoundLive " + UIDevice.current.model
     @State private var front = false
     @State private var mic = false
     @State private var high = false
     @State private var rate = 25
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private func refresh() { engine.configure(front: front, portrait: portrait, high: high, rate: rate) }
-    var body: some View {
-        VStack(spacing: 10) {
-            Text("SOUNDLIVE / CAMERA").font(.title2.bold())
+    @State private var fullscreen = false
+    @State private var showPro = false
+    @State private var showTally = false
+    @State private var pro = ProSettings()
+    @State private var zoomUntil = Date.distantPast
+    @State private var now = Date()
+    @State private var battery: Float = -1
+    @State private var charging = false
+    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+    private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
+    private func refresh() { engine.configure(front: front, high: high, rate: rate) }
+    private func revealZoom() { zoomUntil = Date().addingTimeInterval(1.5); now = Date() }
+    private func compactToggle(_ title: String, _ value: Binding<Bool>) -> some View {
+        HStack(spacing: 5) { Text(title); Toggle(title, isOn: value).labelsHidden().fixedSize() }.font(.caption)
+    }
+    private var batteryView: some View {
+        HStack(spacing: 4) {
+            Image(systemName: charging ? "bolt.fill" : battery >= 0 && battery <= 0.2 ? "battery.25" : "battery.100")
+            Text(battery < 0 ? "—" : "\(Int((battery * 100).rounded())) %").monospacedDigit()
+        }.font(.caption.bold()).foregroundStyle(battery >= 0 && battery <= 0.2 && !charging ? Color.red : Color.white)
+         .padding(8).background(.black.opacity(0.75), in: Capsule())
+    }
+    private var controls: some View {
+        VStack(spacing: 6) {
+            Text("SOUNDLIVE / CAMERA").font(.caption.bold())
             TextField("Nom de la source", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
-            CameraPreview(session: engine.session, portrait: portrait).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
-            HStack { Toggle("Portrait", isOn: $portrait); Toggle("Avant", isOn: $front); Toggle("Micro", isOn: $mic) }.font(.caption)
+            HStack(spacing: 12) {
+                compactToggle("Micro", $mic)
+                compactToggle("Avant", $front)
+                Menu {
+                    ForEach(CameraOrientation.allCases, id: \.rawValue) { item in Button(item.title) { orientationRaw = item.rawValue } }
+                } label: { Label(orientation.title, systemImage: "chevron.down").font(.caption) }
+            }
             HStack {
                 Picker("Résolution", selection: $high) { Text("720p").tag(false); Text("1080p").tag(true) }.pickerStyle(.segmented)
                 Picker("FPS", selection: $rate) { Text("25").tag(25); Text("30").tag(30) }.pickerStyle(.segmented)
             }
-            Text(engine.status).foregroundStyle(engine.live ? .green : .secondary)
-            Button(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion") {
-                if engine.live { engine.stop() } else { engine.start(name: name, audio: mic) }
-            }.buttonStyle(.borderedProminent).tint(.red)
+            HStack {
+                Button("−") { engine.setZoom(engine.zoom / 1.12); revealZoom() }
+                Button("1×") { engine.setZoom(1); revealZoom() }
+                Button("+") { engine.setZoom(engine.zoom * 1.12); revealZoom() }
+                Button("Grille") { grid.toggle() }.tint(grid ? .green : .white)
+                Button("Tally") { showTally = true }
+                Button("PRO") { showPro = true }
+            }.buttonStyle(.bordered).font(.caption.bold())
+            Text(engine.status).font(.caption)
+            Button { if engine.live { engine.stop() } else { engine.start(name: name, audio: mic) } } label: {
+                Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent).tint(engine.live ? .red : .green)
             Link("NDI® is a registered trademark of Vizrt NDI AB.", destination: URL(string: "https://ndi.video/")!).font(.caption2)
-        }.padding().preferredColorScheme(.dark)
-            .onAppear { refresh(); UIApplication.shared.isIdleTimerDisabled = true }
-            .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false }
-            .onChange(of: portrait) { _ in refresh() }
-            .onChange(of: front) { _ in refresh() }
-            .onChange(of: high) { _ in refresh() }
-            .onChange(of: rate) { _ in refresh() }
-            .onChange(of: mic) { engine.setMicrophone($0) }
-            .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { refresh() } }
-            .onReceive(timer) { _ in engine.poll() }
+        }.padding(9).background(Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))
+    }
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                CameraPreview(engine: engine, orientation: orientation, toggleFullscreen: { fullscreen.toggle() }, showZoom: revealZoom)
+                if grid { CameraGrid(aspect: engine.videoAspect) }
+                if tallyEnabled { Rectangle().strokeBorder(engine.tally.color, lineWidth: CGFloat(tallyWidth)).allowsHitTesting(false) }
+                VStack {
+                    HStack {
+                        if tallyEnabled && tallyText { Text(engine.tally.text).font(.caption.bold()).padding(8).background(engine.tally.color.opacity(0.9), in: RoundedRectangle(cornerRadius: 8)) }
+                        Spacer()
+                        batteryView
+                        if !fullscreen { Button { fullscreen = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right").padding(8) }.buttonStyle(.bordered) }
+                    }.padding(10)
+                    if now < zoomUntil { Text(String(format: "%.1f×", Double(engine.zoom))).font(.headline).padding(10).background(.black.opacity(0.7), in: Capsule()).allowsHitTesting(false) }
+                    Spacer()
+                    if !fullscreen {
+                        ScrollView { controls }.fixedSize(horizontal: false, vertical: false).frame(maxWidth: 600, maxHeight: min(290, geo.size.height * 0.68)).padding(8)
+                    }
+                }
+            }.background(.black)
+        }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
+        .onAppear { UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); refresh() }
+        .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onChange(of: orientationRaw) { _ in orientation.request() }
+        .onChange(of: front) { _ in pro = ProSettings(); engine.applyPro(pro); refresh() }
+        .onChange(of: high) { _ in refresh() }
+        .onChange(of: rate) { _ in refresh() }
+        .onChange(of: mic) { engine.setMicrophone($0) }
+        .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
+        .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
+        .onReceive(timer) { date in
+            now = date; battery = UIDevice.current.batteryLevel
+            charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
+            if engine.live { engine.poll() }
+        }
+        .sheet(isPresented: $showPro) { ProPanel(settings: pro, cap: engine.capabilities) { settings in pro = settings; engine.applyPro(settings) } }
+        .sheet(isPresented: $showTally) {
+            NavigationStack {
+                Form {
+                    Toggle("Afficher le Tally", isOn: $tallyEnabled)
+                    Toggle("Afficher le statut", isOn: $tallyText)
+                    Toggle("Vibration à l’antenne", isOn: $tallyVibrate)
+                    Picker("Épaisseur", selection: $tallyWidth) { ForEach([2,4,6,10], id: \.self) { Text("\($0) pt").tag($0) } }
+                }.navigationTitle("Tally NDI").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showTally = false } } }
+            }
+        }
     }
 }
