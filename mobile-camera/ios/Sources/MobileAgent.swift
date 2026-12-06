@@ -268,7 +268,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
         while i < token.endIndex { let j = token.index(i, offsetBy: 2); guard let b = UInt8(token[i..<j], radix: 16) else { return }; key.append(b); i = j }
         let info = ProcessInfo.processInfo
         var d: [String: Any] = ["os": UIDevice.current.systemName + " " + UIDevice.current.systemVersion + " · " + UIDevice.current.model, "architecture": "arm64", "ram_total": info.physicalMemory,
-            "camera_source": source, "camera_width": width, "camera_height": height, "camera_fps": fps, "camera_tally": tally, "camera_receivers": receivers, "camera_audio": mic, "camera_format": format, "thermal": info.thermalState.rawValue,
+            "camera_source": source, "camera_width": width, "camera_height": height, "camera_fps": fps, "camera_tally": tally, "camera_receivers": receivers, "camera_audio": mic, "camera_format": format, "thermal": info.thermalState.rawValue, "thermal_platform": "ios",
             "charging": UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full]
         // getrusage accounts for user and system CPU time of the whole app process,
         // including native NDI threads. Normalize against available logical CPUs.
@@ -300,7 +300,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
                 try Task.checkCancellation()
                 guard epoch == generation else { return }
                 if test { state("Test OK : nom/jeton validés, profil HTTPS authentifié"); return }
-                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.3","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
+                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.4","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
                 if let latency = latency { payload["latency_ms"] = latency }
                 let body = try JSONSerialization.data(withJSONObject:payload)
                 let signature = Self.sign(body,key:key)
