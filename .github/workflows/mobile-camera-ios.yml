@@ -1,0 +1,66 @@
+name: SoundLive Camera iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/mobile-camera]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      SDK_URL: ${{ secrets.NDI_APPLE_SDK_URL }}
+      SDK_SHA256: ${{ vars.NDI_APPLE_SDK_SHA256 }}
+      IPA_PASSWORD: ${{ secrets.IOS_IPA_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SDK_URL" || -z "$SDK_SHA256" || -z "$IPA_PASSWORD" ]]; then
+            echo "::error::Configure NDI_APPLE_SDK_URL, NDI_APPLE_SDK_SHA256 and IOS_IPA_PASSWORD."
+            exit 1
+          fi
+      - name: Install build tools
+        run: brew install xcodegen
+      - name: Prepare licensed NDI SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' "$SDK_URL" -o "$RUNNER_TEMP/ndi.pkg"
+          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ndi.pkg" | shasum -a 256 -c -
+          sudo installer -pkg "$RUNNER_TEMP/ndi.pkg" -target /
+          sdk="/Library/NDI SDK for Apple"
+          header=$(find "$sdk" -type f -name Processing.NDI.Lib.h -print -quit)
+          lib=$(find "$sdk" -type f -name libndi_ios.a -print -quit)
+          test -n "$header" && test -n "$lib"
+          mkdir -p "$RUNNER_TEMP/ndi"
+          ln -s "$(dirname "$header")" "$RUNNER_TEMP/ndi/include"
+          ln -s "$(dirname "$lib")" "$RUNNER_TEMP/ndi/lib"
+          lipo -info "$lib"
+          echo "NDI_SDK_DIR=$RUNNER_TEMP/ndi" >> "$GITHUB_ENV"
+      - name: Build unsigned iPhone and iPad application
+        working-directory: mobile-camera/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project SoundLiveCamera.xcodeproj -scheme SoundLiveCamera -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios-build" NDI_SDK_DIR="$NDI_SDK_DIR" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ARCHS=arm64 build
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/ios-build/Build/Products/Release-iphoneos/SoundLiveCamera.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$RUNNER_TEMP/SoundLiveCamera.ipa" Payload
+      - name: Encrypt test IPA before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 -in "$RUNNER_TEMP/SoundLiveCamera.ipa" -out "$RUNNER_TEMP/SoundLiveCamera.ipa.enc" -pass env:IPA_PASSWORD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-Camera-iOS-encrypted
+          path: ${{ runner.temp }}/SoundLiveCamera.ipa.enc
+          retention-days: 3
+          if-no-files-found: error
