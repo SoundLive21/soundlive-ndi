@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import UIKit
 import AVKit
+import CoreHaptics
 
 final class CameraAppDelegate: NSObject, UIApplicationDelegate {
     static var mask: UIInterfaceOrientationMask = .all
@@ -31,10 +32,12 @@ enum CameraOrientation: Int, CaseIterable {
 struct ProCapabilities {
     var focus = false, focusLock = false, exposure = false, exposureLock = false, wb = false, wbLock = false
     var minISO = 25.0, maxISO = 1600.0, minDuration = 0.0001, maxDuration = 0.04
+    var minEV = 0.0, maxEV = 0.0, stabilization = false
 }
 struct ProSettings {
     var manualFocus = false, afLock = false, manualExposure = false, aeLock = false, manualWB = false, awbLock = false
-    var focus = 0.5, iso = 100.0, shutter = 0.02, kelvin = 5600.0
+    var focus = 0.5, iso = 100.0, shutter = 0.02, kelvin = 5600.0, ev = 0.0
+    var stabilize = false
 }
 enum CameraTally: Int {
     case off, available, preview, program
@@ -57,6 +60,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var actualHeight = 0
     @Published private(set) var actualFPS = 0.0
     @Published private(set) var actualFormat = "—"
+    @Published private(set) var supportedRates: [Int] = [25,30]
+    @Published private(set) var lenses: [String] = ["wide"]
+    @Published private(set) var supports4K = false
     private var device: AVCaptureDevice?
     private var captureOrientation: AVCaptureVideoOrientation = .portrait
     private var activePro = ProSettings()
@@ -72,7 +78,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var audioActive = false
     @Published var status = "Hors diffusion"
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
-    func configure(front: Bool, high: Bool, rate: Int, fastYuv: Bool) {
+    func configure(front: Bool, resolution: Int, rate: Int, fastYuv: Bool, lens: String) {
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else { self.report("Autorisation caméra refusée"); return }
             self.queue.async {
@@ -80,21 +86,32 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.session.beginConfiguration()
                 for input in self.session.inputs where input !== self.micInput { self.session.removeInput(input) }
                 if self.session.outputs.contains(self.videoOutput) { self.session.removeOutput(self.videoOutput) }
-                let preset: AVCaptureSession.Preset = high ? .hd1920x1080 : .hd1280x720
-                if self.session.canSetSessionPreset(preset) { self.session.sessionPreset = preset }
-                guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back),
+                let position: AVCaptureDevice.Position = front ? .front : .back
+                let available = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera], mediaType: .video, position: position).devices
+                let kind: AVCaptureDevice.DeviceType = lens == "ultra" ? .builtInUltraWideCamera : lens == "tele" ? .builtInTelephotoCamera : .builtInWideAngleCamera
+                guard let device = available.first(where: { $0.deviceType == kind }) ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
                       let input = try? AVCaptureDeviceInput(device: device),
                       self.session.canAddInput(input) else {
                     self.session.commitConfiguration(); self.report("Caméra indisponible"); return
                 }
                 self.session.addInput(input)
-                self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: fastYuv && self.videoOutput.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_422YpCbCr8) ? kCVPixelFormatType_422YpCbCr8 : kCVPixelFormatType_32BGRA]
+                let preset: AVCaptureSession.Preset = resolution == 2160 ? .hd4K3840x2160 : resolution == 1080 ? .hd1920x1080 : .hd1280x720
+                let can4K = self.session.canSetSessionPreset(.hd4K3840x2160)
+                if self.session.canSetSessionPreset(preset) { self.session.sessionPreset = preset }
+                else if self.session.canSetSessionPreset(.hd1920x1080) { self.session.sessionPreset = .hd1920x1080 }
+                else if self.session.canSetSessionPreset(.hd1280x720) { self.session.sessionPreset = .hd1280x720 }
+                DispatchQueue.main.async {
+                    self.supports4K = can4K
+                    self.lenses = available.map { $0.deviceType == .builtInUltraWideCamera ? "ultra" : $0.deviceType == .builtInTelephotoCamera ? "tele" : "wide" }
+                }
+                self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
                 self.videoOutput.alwaysDiscardsLateVideoFrames = true
                 self.videoOutput.setSampleBufferDelegate(self, queue: self.queue)
                 guard self.session.canAddOutput(self.videoOutput) else {
                     self.session.commitConfiguration(); self.report("Sortie vidéo indisponible"); return
                 }
                 self.session.addOutput(self.videoOutput)
+                if fastYuv && self.videoOutput.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_422YpCbCr8) { self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_422YpCbCr8] }
                 if let c = self.videoOutput.connection(with: .video), c.isVideoOrientationSupported {
                     c.videoOrientation = self.captureOrientation
                     if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
@@ -105,10 +122,14 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.session.commitConfiguration()
                 do {
                     try device.lockForConfiguration()
-                    if device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(rate) && $0.maxFrameRate >= Double(rate) }) {
-                        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: Int32(rate))
-                        device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: Int32(rate))
+                    let rates = [25,30,50,60].filter { r in device.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(r) && $0.maxFrameRate >= Double(r) } }
+                    let actual = rates.contains(rate) ? rate : (rates.filter { $0 <= rate }.max() ?? rates.first ?? rate)
+                    if !rates.isEmpty {
+                        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: Int32(actual))
+                        device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: Int32(actual))
                     }
+                    self.fps = actual
+                    DispatchQueue.main.async { self.supportedRates = rates.isEmpty ? [actual] : rates }
                     device.unlockForConfiguration()
                 } catch { self.report("Cadence caméra non garantie") }
                 if !self.session.isRunning { self.session.startRunning() }
@@ -133,6 +154,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             } catch { self.report("Configuration NDI : " + error.localizedDescription); return }
             self.sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
             guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
+            self.frameCount = 0; self.statsStart = ProcessInfo.processInfo.systemUptime; self.lastTime = .invalid
             let actual = self.sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
             DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
             self.setMicrophone(audio)
@@ -220,6 +242,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         c.minISO = Double(d.activeFormat.minISO); c.maxISO = Double(d.activeFormat.maxISO)
         c.minDuration = max(0.000001, CMTimeGetSeconds(d.activeFormat.minExposureDuration))
         c.maxDuration = max(c.minDuration, min(1.0 / Double(fps), CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
+        c.minEV = Double(d.minExposureTargetBias); c.maxEV = Double(d.maxExposureTargetBias)
+        c.stabilization = self.videoOutput.connection(with: .video)?.isVideoStabilizationSupported == true
         let current = d.videoZoomFactor
         DispatchQueue.main.async { self.capabilities = c; self.zoom = current }
     }
@@ -269,6 +293,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 d.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
             } else if p.aeLock && d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
             else if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+            if !p.manualExposure && !p.aeLock { d.setExposureTargetBias(Float(min(Double(d.maxExposureTargetBias), max(Double(d.minExposureTargetBias), p.ev))), completionHandler: nil) }
+            if let c = self.videoOutput.connection(with: .video), c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = p.stabilize ? .standard : .off }
             if p.manualWB && d.isLockingWhiteBalanceWithCustomDeviceGainsSupported && d.isWhiteBalanceModeSupported(.locked) {
                 let raw = d.deviceWhiteBalanceGains(for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: Float(p.kelvin), tint: 0))
                 let limit = d.maxWhiteBalanceGain
@@ -436,6 +462,10 @@ struct ProPanel: View {
                         }
                     }
                     Toggle("Verrouillage AE-L", isOn: $settings.aeLock).disabled(!cap.exposureLock || settings.manualExposure)
+                    if cap.maxEV > cap.minEV && !settings.manualExposure && !settings.aeLock {
+                        Text(String(format: "Compensation : %+.1f EV", settings.ev))
+                        Slider(value: $settings.ev, in: cap.minEV...cap.maxEV, step: 0.1)
+                    }
                 }
                 Section("Balance des blancs") {
                     Toggle("Température manuelle", isOn: $settings.manualWB).disabled(!cap.wb)
@@ -446,6 +476,7 @@ struct ProPanel: View {
                     }
                     Toggle("Verrouillage AWB-L", isOn: $settings.awbLock).disabled(!cap.wbLock || settings.manualWB)
                 }
+                Section("Stabilisation") { Toggle("Stabilisation vidéo", isOn: $settings.stabilize).disabled(!cap.stabilization) }
                 Button("Tout en auto") { settings = ProSettings(); apply(settings); dismiss() }
             }.navigationTitle("Réglages PRO")
              .toolbar {
@@ -483,7 +514,8 @@ struct CameraScreen: View {
     }
     @State private var front = false
     @State private var mic = false
-    @State private var high = false
+    @State private var resolution = 720
+    @State private var lens = "wide"
     @State private var rate = 25
     @State private var fullscreen = false
     @State private var showPro = false
@@ -495,7 +527,7 @@ struct CameraScreen: View {
     @State private var charging = false
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
-    private func refresh() { engine.configure(front: front, high: high, rate: rate, fastYuv: fastYuv) }
+    private func refresh() { engine.configure(front: front, resolution: resolution, rate: rate, fastYuv: fastYuv, lens: lens) }
     private func revealZoom() { zoomUntil = Date().addingTimeInterval(1.5); now = Date() }
     private func compactToggle(_ title: String, _ value: Binding<Bool>) -> some View {
         HStack(spacing: 5) { Text(title); Toggle(title, isOn: value).labelsHidden().fixedSize() }.font(.caption)
@@ -524,8 +556,8 @@ struct CameraScreen: View {
                 } label: { Label(orientation.title, systemImage: "chevron.down").font(.caption) }
             }
             HStack {
-                Picker("Résolution", selection: $high) { Text("720p").tag(false); Text("1080p").tag(true) }.pickerStyle(.segmented)
-                Picker("FPS", selection: $rate) { Text("25").tag(25); Text("30").tag(30) }.pickerStyle(.segmented)
+                Picker("Résolution", selection: $resolution) { Text("720p").tag(720); Text("1080p").tag(1080); if engine.supports4K || resolution == 2160 { Text("4K").tag(2160) } }.pickerStyle(.segmented)
+                Picker("FPS", selection: $rate) { ForEach(Array(Set(engine.supportedRates + [rate])).sorted(), id: \.self) { Text(String($0)).tag($0) } }.pickerStyle(.segmented)
             }
             HStack {
                 Button("−") { engine.setZoom(engine.zoom / 1.12); revealZoom() }
@@ -578,8 +610,11 @@ struct CameraScreen: View {
         .onAppear { if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); refresh() }
         .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
-        .onChange(of: front) { _ in pro = ProSettings(); engine.applyPro(pro); refresh() }
-        .onChange(of: high) { _ in refresh() }
+        .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
+        .onChange(of: resolution) { _ in refresh() }
+        .onChange(of: lens) { _ in pro = ProSettings(); engine.applyPro(pro); refresh() }
+        .onChange(of: engine.supportedRates) { values in if !values.contains(rate), let fallback = values.filter({ $0 <= rate }).max() ?? values.first { rate = fallback } }
+        .onChange(of: engine.supports4K) { value in if !value && resolution == 2160 { resolution = 1080 } }
         .onChange(of: fastYuv) { _ in refresh() }
         .onChange(of: rate) { _ in refresh() }
         .onChange(of: mic) { engine.setMicrophone($0) }
@@ -633,6 +668,7 @@ struct CameraScreen: View {
             NavigationStack {
                 Form {
                     Toggle("Transmission YUV optimisée", isOn: $fastYuv)
+                    Picker("Objectif", selection: $lens) { ForEach(engine.lenses, id: \.self) { Text($0 == "ultra" ? "Ultra grand-angle" : $0 == "tele" ? "Téléobjectif" : "Grand-angle").tag($0) } }
                     Text("UYVY 4:2:2 si disponible, sinon BGRA. Désactive pour comparer le rendu et la latence.").font(.caption)
                 }.navigationTitle("Qualité d’image")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showImage = false } } }
@@ -644,7 +680,7 @@ struct CameraScreen: View {
                 Form {
                     Toggle("Afficher le Tally", isOn: $tallyEnabled)
                     Toggle("Afficher le statut", isOn: $tallyText)
-                    Toggle("Vibration à l’antenne", isOn: $tallyVibrate)
+                    Toggle(CHHapticEngine.capabilitiesForHardware().supportsHaptics ? "Vibration à l’antenne" : "Vibration indisponible", isOn: $tallyVibrate).disabled(!CHHapticEngine.capabilitiesForHardware().supportsHaptics)
                     Picker("Épaisseur", selection: $tallyWidth) { ForEach([2,4,6,10], id: \.self) { Text("\($0) pt").tag($0) } }
                 }.navigationTitle("Tally NDI").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showTally = false } } }
             }

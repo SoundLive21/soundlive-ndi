@@ -61,6 +61,8 @@ public class MainActivity extends ComponentActivity {
  private float focusDistance;
  private int iso=100, wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO, flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;
  private long exposureNs=10000000L;
+ private int exposureComp=0,noiseMode=-1,edgeMode=-1;
+ private boolean stabilization=false;
  private GestureDetector gestures;
  private ScaleGestureDetector pinchZoom;
  private boolean multiTouchGesture=false;
@@ -210,7 +212,7 @@ public class MainActivity extends ComponentActivity {
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
  }
- private void resetProValues(){manualFocus=false;manualExposure=false;aeLock=false;awbLock=false;afLock=false;focusDistance=0;iso=100;exposureNs=10000000L;wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO;flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;}
+ private void resetProValues(){exposureComp=0;noiseMode=-1;edgeMode=-1;stabilization=false;manualFocus=false;manualExposure=false;aeLock=false;awbLock=false;afLock=false;focusDistance=0;iso=100;exposureNs=10000000L;wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO;flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;}
  private <T> T characteristic(CameraCharacteristics.Key<T> key){return camera==null?null:Camera2CameraInfo.from(camera.getCameraInfo()).getCameraCharacteristic(key);}
  private boolean hasMode(int[] modes,int value){if(modes!=null)for(int mode:modes)if(mode==value)return true;return false;}
  private boolean manualSensor(){return hasMode(characteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES),CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);}
@@ -225,6 +227,11 @@ public class MainActivity extends ComponentActivity {
  if(hasMode(characteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),wbMode))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE,wbMode);
  if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK,awbLock);
  if(hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),flicker))b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,flicker);
+ if(!manualExposure){Range<Integer> ev=characteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);if(ev!=null)b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,ev.clamp(exposureComp));}
+ if(hasMode(characteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES),noiseMode))b.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE,noiseMode);
+ if(hasMode(characteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES),edgeMode))b.setCaptureRequestOption(CaptureRequest.EDGE_MODE,edgeMode);
+ int stab=stabilization?CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON:CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
+ if(hasMode(characteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES),stab))b.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,stab);
  ListenableFuture<Void> f=Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(b.build());
  f.addListener(()->{try{f.get();}catch(java.util.concurrent.CancellationException ignored){}catch(Exception e){if(!(e.getCause() instanceof CameraControl.OperationCanceledException))Toast.makeText(this,"Réglage PRO non appliqué",Toast.LENGTH_SHORT).show();}},ContextCompat.getMainExecutor(this));
  }
@@ -270,7 +277,17 @@ public class MainActivity extends ComponentActivity {
  for(int i=0;i<4;i++)if(hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),i)){flickerValues.add(i);flickerNames.add(fn[i]);}
  if(flickerValues.isEmpty()){flickerValues.add(3);flickerNames.add("Auto");}
  Spinner anti=new Spinner(this);anti.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,flickerNames));anti.setSelection(Math.max(0,flickerValues.indexOf(flicker)));box.addView(anti);
+ Range<Integer> ev=characteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);int evLo=ev==null?0:ev.getLower(),evHi=ev==null?0:ev.getUpper();
+ android.util.Rational evStep=characteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);float step=evStep==null?0:evStep.floatValue();
+ SeekBar evSlider=proSlider(box,"Compensation d’exposition",evHi-evLo,Math.max(0,Math.min(evHi-evLo,exposureComp-evLo)),evHi>evLo,v->String.format(java.util.Locale.FRANCE,"%+.1f EV",(evLo+v)*step));
+ java.util.ArrayList<Integer> nr=new java.util.ArrayList<>(),ed=new java.util.ArrayList<>();java.util.ArrayList<String> nrLabels=new java.util.ArrayList<>(),edLabels=new java.util.ArrayList<>();
+ nr.add(-1);nrLabels.add("Auto");ed.add(-1);edLabels.add("Auto");
+ for(int v:new int[]{0,1,2}){if(hasMode(characteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES),v)){nr.add(v);nrLabels.add(new String[]{"Désactivée","Rapide","Haute qualité"}[v]);}if(hasMode(characteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES),v)){ed.add(v);edLabels.add(new String[]{"Désactivée","Rapide","Haute qualité"}[v]);}}
+ TextView nl=new TextView(this);nl.setText("Réduction du bruit");box.addView(nl);Spinner noise=new Spinner(this);noise.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,nrLabels));noise.setSelection(Math.max(0,nr.indexOf(noiseMode)));noise.setEnabled(nr.size()>1);box.addView(noise);
+ TextView el=new TextView(this);el.setText("Netteté (traitement du capteur)");box.addView(el);Spinner edge=new Spinner(this);edge.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,edLabels));edge.setSelection(Math.max(0,ed.indexOf(edgeMode)));edge.setEnabled(ed.size()>1);box.addView(edge);
+ Switch stab=proSwitch(box,"Stabilisation vidéo",stabilization,hasMode(characteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES),CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON));
  new android.app.AlertDialog.Builder(this).setTitle("Réglages PRO").setView(scroll).setNeutralButton("Tout en auto",(d,w)->{resetProValues();camera.getCameraControl().cancelFocusAndMetering();applyPro();}).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{
+ exposureComp=evLo+evSlider.getProgress();noiseMode=nr.get(noise.getSelectedItemPosition());edgeMode=ed.get(edge.getSelectedItemPosition());stabilization=stab.isChecked();
  manualFocus=focus.isChecked();focusDistance=mf*distance.getProgress()/100f;manualExposure=exposure.isChecked();iso=lo+sensitivity.getProgress();exposureNs=Math.round(minNs*Math.pow(maxNs/(double)minNs,shutter.getProgress()/100.0));aeLock=!manualExposure&&lockAE.isChecked();awbLock=lockWB.isChecked();wbMode=wbValues.get(wb.getSelectedItemPosition());flicker=flickerValues.get(anti.getSelectedItemPosition());afLock=!manualFocus&&lockAF.isChecked();
  camera.getCameraControl().cancelFocusAndMetering();applyPro();
  if(afLock){MeteringPoint p=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);FocusMeteringAction a=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF).disableAutoCancel().build();if(camera.getCameraInfo().isFocusMeteringSupported(a))camera.getCameraControl().startFocusAndMetering(a);}
@@ -293,7 +310,7 @@ public class MainActivity extends ComponentActivity {
  private void saveTally(){getPreferences(MODE_PRIVATE).edit().putBoolean("tallyEnabled",tallyEnabled).putBoolean("tallyText",tallyText).putBoolean("tallyVibrate",tallyVibrate).putInt("tallyWidth",tallyWidth).apply();renderTally();}
  private void showTallySettings(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
- Switch enabled=new Switch(this),label=new Switch(this),vibrate=new Switch(this);enabled.setText("Afficher le Tally");label.setText("Afficher le statut");vibrate.setText("Vibration à l’antenne");enabled.setChecked(tallyEnabled);label.setChecked(tallyText);vibrate.setChecked(tallyVibrate);
+ Switch enabled=new Switch(this),label=new Switch(this),vibrate=new Switch(this);enabled.setText("Afficher le Tally");label.setText("Afficher le statut");vibrate.setText("Vibration à l’antenne");enabled.setChecked(tallyEnabled);label.setChecked(tallyText);android.os.Vibrator hardware=(android.os.Vibrator)getSystemService(VIBRATOR_SERVICE);boolean hasHaptic=hardware!=null&&hardware.hasVibrator();vibrate.setChecked(tallyVibrate&&hasHaptic);vibrate.setEnabled(hasHaptic);if(!hasHaptic)vibrate.setText("Vibration indisponible sur cet appareil");
  for(Switch item:new Switch[]{enabled,label,vibrate})box.addView(item);
  TextView caption=new TextView(this);caption.setText("Épaisseur de la bordure");box.addView(caption);
  Spinner widths=new Spinner(this);widths.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"2 dp","4 dp","6 dp","10 dp"}));int[] values={2,4,6,10};for(int i=0;i<values.length;i++)if(values[i]==tallyWidth)widths.setSelection(i);box.addView(widths);
@@ -397,6 +414,7 @@ public class MainActivity extends ComponentActivity {
  String configDir;try{configDir=writeNdiConfig();}catch(Exception e){status.setText("Configuration NDI : "+e.getMessage());return;}
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
+ sentFrames.set(0);sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();lastFrame=0;
  activeSource=sourceName();if(activeSource==null)activeSource="";agentTick=0;live=true;updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
