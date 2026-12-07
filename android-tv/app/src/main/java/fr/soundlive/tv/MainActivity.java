@@ -290,7 +290,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void regieDialog(){
         if(regie.paired()){
             android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Régie SoundLive")
-                .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")).setPositiveButton("Fermer",null)
+                .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")+"\nRelance après MAJ : "+(TvInstallReceiver.restartAllowed(this)?"autorisée":"autorisation requise")+"\n"+prefs.getString("tv_restart_status","")).setPositiveButton("Fermer",null)
                 .setNegativeButton("Relance après MAJ",(dialog,which)->restartPermission());
             if(!regie.locked())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
                 .setTitle("Dissocier cette télévision ?").setMessage("La lecture locale continue. Supprime ensuite l’ancienne fiche depuis la régie.")
@@ -483,7 +483,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if(multicast!=null){try{if(multicast.isHeld())multicast.release();}catch(RuntimeException ignored){}multicast=null;}
         super.onStop();
     }
-    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resumed();}
+    @Override protected void onResume(){super.onResume();TvInstallReceiver.confirmResumed(this);if(updater!=null)updater.resumed();}
     @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.activityResult(request,result);}
     @Override protected void onDestroy(){generation++;regie.close();updater.close();media.close();worker.shutdown();super.onDestroy();}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();}

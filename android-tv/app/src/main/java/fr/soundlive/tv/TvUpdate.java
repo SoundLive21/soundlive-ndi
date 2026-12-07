@@ -87,7 +87,9 @@ final class TvUpdate {
     void report(JSONObject r)throws JSONException{
         r.put("tv_update_abi",abi()).put("tv_update_supported",true)
             .put("tv_silent_install",deviceOwner(app)||Build.VERSION.SDK_INT>=31)
-            .put("tv_device_owner",deviceOwner(app));
+            .put("tv_device_owner",deviceOwner(app))
+            .put("tv_restart_allowed",TvInstallReceiver.restartAllowed(app))
+            .put("tv_restart_status",prefs.getString("tv_restart_status",""));
         if(!job.isEmpty()&&!state.isEmpty())r.put("update_result",new JSONObject().put("id",job).put("state",state).put("message",message));
     }
     private void setState(String s,String m){state=s;message=m;}
@@ -202,7 +204,8 @@ final class TvUpdate {
                 setState("installing","Autorisation Android requise");
                 app.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.getPackageName())),ALLOW);return;
             }
-            if(!prefs.edit().putInt("tv_restart_code",targetCode).putLong("tv_restart_until",System.currentTimeMillis()+1800000L).commit())
+            if(!prefs.edit().putInt("tv_restart_code",targetCode).putLong("tv_restart_until",System.currentTimeMillis()+1800000L)
+                    .putString("tv_restart_status","Installation en attente").commit())
                 throw new IOException("Impossible de mémoriser la relance");
             if(owner||Build.VERSION.SDK_INT>=31){
                 setState("installing","Installation automatique demandée");

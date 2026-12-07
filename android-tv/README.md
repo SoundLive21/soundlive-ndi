@@ -89,3 +89,6 @@ Sur une TV non administrée, le menu Régie → Relance après MAJ permet d’au
 
 ## Icônes du lanceur (0.2.9)
 Icône adaptative (fond noir et logo officiel dans la zone sûre), PNG classique 80–320 px, bannière opaque 16:9 à cinq densités et filtres de lancement séparés. `check-apk.sh` contrôle la présence des ressources et des deux catégories de lancement dans l’APK. Si un lanceur OEM conserve l’ancienne image après mise à jour, redémarrer la TV puis vérifier le menu Applications, sans désinstaller SoundLive TV.
+
+## Relance après mise à jour (0.2.10)
+Le marqueur de remplacement est conservé jusqu’à la reprise effective de MainActivity. Lorsque l’autorisation Android existe, deux tentatives différées et bornées sont faites après le remplacement du paquet ; si elles ne sont pas confirmées, une notification est proposée (selon les permissions). Le menu Régie affiche l’autorisation et le dernier état. Sans autorisation de lancement en arrière-plan, Android 11 peut empêcher la réouverture. Aucun démarrage au boot et aucune relance périodique. Une installation manuelle par clé USB ne déclenche pas ce mécanisme.
