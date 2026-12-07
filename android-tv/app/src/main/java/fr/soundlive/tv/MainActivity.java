@@ -81,6 +81,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        try{android.app.NotificationManager n=(android.app.NotificationManager)getSystemService(NOTIFICATION_SERVICE);if(n!=null)n.cancel(414);}catch(RuntimeException ignored){}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs=getSharedPreferences("soundlive_tv",MODE_PRIVATE);
         source=prefs.getString("source","");
@@ -275,10 +276,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     void standaloneUpdate(){updater.start();}
     boolean updateVisible(){return previewActive&&!isFinishing()&&!isDestroyed();}
     void regieNotice(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
+    private void restartPermission(){
+        if(TvUpdate.deviceOwner(this)||android.provider.Settings.canDrawOverlays(this)){
+            regieNotice("Relance après mise à jour autorisée");return;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Relance après mise à jour")
+            .setMessage("Pour permettre à SoundLive TV de rouvrir son lecteur après le remplacement de l’APK, Android peut demander l’autorisation d’affichage par-dessus les autres applications. Aucun affichage flottant n’est utilisé. Cette autorisation est facultative et ne supprime pas la confirmation d’installation sur Android 11.")
+            .setNegativeButton("Annuler",null).setPositiveButton("Autoriser",(d,w)->{
+                try{startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName())));}
+                catch(RuntimeException e){regieNotice("Cette autorisation n’est pas disponible sur ce téléviseur");}
+            }).show();
+    }
     private void regieDialog(){
         if(regie.paired()){
             android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Régie SoundLive")
-                .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")).setPositiveButton("Fermer",null);
+                .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")).setPositiveButton("Fermer",null)
+                .setNegativeButton("Relance après MAJ",(d,w)->restartPermission());
             if(!regie.locked())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
                 .setTitle("Dissocier cette télévision ?").setMessage("La lecture locale continue. Supprime ensuite l’ancienne fiche depuis la régie.")
                 .setNegativeButton("Annuler",null).setPositiveButton("Dissocier",(x,y)->regie.detach()).show());
@@ -292,6 +305,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         TextView explanation=new TextView(this);explanation.setText("Découverte : port HTTP 8765. Association et commandes sécurisées automatiquement en HTTPS. Régie 1.4.218 minimum.");form.addView(explanation);form.addView(address);form.addView(code);
         new android.app.AlertDialog.Builder(this).setTitle("Associer à la régie").setView(form)
+            .setNeutralButton("Relance après MAJ",(d,w)->restartPermission())
             .setNegativeButton("Annuler",null).setPositiveButton("Associer",(d,w)->regie.pair(address.getText().toString(),code.getText().toString().trim())).show();
     }
     private void volumeDialog(){

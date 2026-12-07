@@ -45,7 +45,7 @@ public final class TvInstallReceiver extends BroadcastReceiver {
         p.edit().remove("tv_restart_code").remove("tv_restart_until").remove("tv_install_session").commit();
         if(System.currentTimeMillis()>until)return;
         // A managed device may launch directly; other firmware may block background starts.
-        if(!TvUpdate.deviceOwner(c))notify(c,"SoundLive TV mis à jour","Ouvrir le lecteur si Android ne le relance pas automatiquement.",launchIntent(c));
+        if(!TvUpdate.deviceOwner(c)&&!android.provider.Settings.canDrawOverlays(c))notify(c,"SoundLive TV mis à jour","Ouvrir le lecteur si Android ne le relance pas automatiquement.",launchIntent(c));
         try{c.startActivity(launch(c));}catch(RuntimeException ignored){}
     }
     private static void notify(Context c,String title,String message,PendingIntent pi){
