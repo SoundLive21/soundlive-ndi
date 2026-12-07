@@ -222,9 +222,9 @@ final class TvRegie {
                 if(lp==null||nc==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
                 for(RouteInfo route:lp.getRoutes())if(route.getDestination().getPrefixLength()>prefix&&route.matches(ip)){prefix=route.getDestination().getPrefixLength();selected=n;}
             }
-            if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,Proxy.NO_PROXY);
+            if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
         }
-        if(conn==null)conn=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);
+        if(conn==null)conn=(HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
         try{
             if(https&&!ca.isEmpty())((HttpsURLConnection)conn).setSSLSocketFactory(tls(ca));
             conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(3500);conn.setReadTimeout(3500);
