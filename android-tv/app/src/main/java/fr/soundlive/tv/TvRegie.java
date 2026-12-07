@@ -112,7 +112,7 @@ final class TvRegie {
                 long begin=SystemClock.elapsedRealtime();
                 JSONObject result=post(host,"reader",reader,secret,"/api/poll",report);
                 latency=SystemClock.elapsedRealtime()-begin;
-                latencyJob=result.optString("latency_test","");latencyJobMs=latency;
+                latencyJob=result.isNull("latency_test")?"":result.optString("latency_test","");latencyJobMs=latency;
                 ui.post(()->{
                     if(epoch!=requestEpoch)return;
                     busy=false;online=true;

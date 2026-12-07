@@ -48,7 +48,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile long generation=0, surfaceEpoch=0;
     private volatile Surface surface;
     private volatile String source="", extraIps="";
-    private volatile boolean low=true, muted=false;
+    private volatile boolean low=true, muted=false, enabled=false;
+    private volatile int volume=100;
+    private TvRegie regie;
+    private boolean playingNow=false, identified=false;
+    private String activeSource="", waitingName="", lastRegieState="Autonome";
+    private TextView regieInfo, identification;
+    private Button regieButton, volumeButton;
     private SharedPreferences prefs;
     private FrameLayout root;
     private SurfaceView video;
@@ -77,6 +83,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         extraIps=prefs.getString("ips","");
         low=prefs.getBoolean("low",true);
         muted=prefs.getBoolean("muted",false);
+        enabled=prefs.getBoolean("enabled",!source.isEmpty());
+        volume=prefs.getInt("volume",100);
+        regie=new TvRegie(this,prefs);
         nsd=(NsdManager)getSystemService(Context.NSD_SERVICE);
         try {
             System.loadLibrary("ndi");
@@ -121,18 +130,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status=label("Recherche de sources…",16);menu.addView(status);
         info=label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"  ·  "+String.join(" / ",Build.SUPPORTED_ABIS),12);
         menu.addView(info);
+        regieInfo=label("Autonome",13);menu.addView(regieInfo);
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         quality=button(low?"Qualité : Low":"Qualité : High",()->{
-            low=!low;quality.setText(low?"Qualité : Low":"Qualité : High");prefs.edit().putBoolean("low",low).apply();
+            if(regie.locked())return;
+            low=!low;localChanged();
         });
         sound=button(muted?"Son coupé":"Son actif",()->{
-            muted=!muted;sound.setText(muted?"Son coupé":"Son actif");prefs.edit().putBoolean("muted",muted).apply();
+            if(regie.locked())return;
+            muted=!muted;localChanged();
         });
         row.addView(quality,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(sound,new LinearLayout.LayoutParams(0,-2,1));
-        stop=button("Arrêter",()->{source="";prefs.edit().remove("source").apply();waiting.setText("SoundLive TV\nEn attente");waiting.setVisibility(View.VISIBLE);});
+        stop=button(enabled?"Arrêter":"Reprendre",()->{if(regie.locked()||source.isEmpty())return;enabled=!enabled;localChanged();});
         fullscreen=button("Plein écran",()->showMenu(false));
-        quit=button("Quitter",this::finish);
+        quit=button("Quitter",()->{if(!regie.locked())finish();});
         row.addView(stop,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(fullscreen,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(quit,new LinearLayout.LayoutParams(0,-2,1));
@@ -145,6 +157,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ips.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         ipRow.addView(ips,new LinearLayout.LayoutParams(0,-2,1));
         applyIp=button("Appliquer",()->{
+            if(regie.locked())return;
             String v=ips.getText().toString().trim();
             if(!v.isEmpty()&&!v.matches("[0-9., ]{1,160}")){ips.setError("Adresse(s) IPv4 séparées par une virgule");return;}
             extraIps=v;prefs.edit().putString("ips",v).apply();
@@ -152,6 +165,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             applyIp.requestFocus();
         });
         ipRow.addView(applyIp);
+        volumeButton=button("Volume : "+volume+" %",this::volumeDialog);
+        regieButton=button("Régie",this::regieDialog);
+        ipRow.addView(volumeButton);ipRow.addView(regieButton);
         menu.addView(ipRow);
         menu.addView(label("Sources NDI — choisir avec les flèches et OK",14));
         adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,new ArrayList<>());
@@ -161,8 +177,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sourceList.setDrawSelectorOnTop(false);
         sourceList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         sourceList.setOnItemClickListener((parent,v,pos,id)->{
-            source=adapter.getItem(pos);
-            prefs.edit().putString("source",source).apply();
+            if(regie.locked())return;
+            source=adapter.getItem(pos);enabled=true;localChanged();
             waiting.setText("Connexion à\n"+source);waiting.setVisibility(View.VISIBLE);
             showMenu(false);
         });
@@ -172,19 +188,117 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             options[i].setNextFocusLeftId(options[Math.max(0,i-1)].getId());
             options[i].setNextFocusRightId(options[Math.min(options.length-1,i+1)].getId());
             options[i].setNextFocusUpId(options[i].getId());
-            options[i].setNextFocusDownId(i<3?ips.getId():applyIp.getId());
+            options[i].setNextFocusDownId(i<2?ips.getId():i==2?applyIp.getId():i==3?volumeButton.getId():regieButton.getId());
         }
         ips.setNextFocusUpId(quality.getId());
         ips.setNextFocusDownId(sourceList.getId());
         applyIp.setNextFocusUpId(quality.getId());
         applyIp.setNextFocusLeftId(ips.getId());
         applyIp.setNextFocusDownId(sourceList.getId());
+        ips.setNextFocusRightId(applyIp.getId());applyIp.setNextFocusRightId(volumeButton.getId());
+        volumeButton.setNextFocusLeftId(applyIp.getId());volumeButton.setNextFocusRightId(regieButton.getId());
+        regieButton.setNextFocusLeftId(volumeButton.getId());volumeButton.setNextFocusUpId(fullscreen.getId());regieButton.setNextFocusUpId(fullscreen.getId());
+        volumeButton.setNextFocusDownId(sourceList.getId());regieButton.setNextFocusDownId(sourceList.getId());
         sourceList.setNextFocusUpId(quality.getId());
         menu.addView(label("↑ depuis la première source : options · OK / Retour / Menu : réglages en plein écran.",12));
+        identification=label("",40);identification.setGravity(Gravity.CENTER);identification.setBackgroundColor(0xe0176c9e);
+        identification.setVisibility(View.GONE);identification.setClickable(false);
+        root.addView(identification,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         setContentView(root);
+        updateControls();
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fitVideo());
         showMenu(source.isEmpty());
-        if(source.isEmpty())quality.requestFocus();
+        if(source.isEmpty())(regie.locked()?regieButton:quality).requestFocus();
+    }
+    private void localChanged(){saveSettings();updateControls();regie.changed();}
+    private void saveSettings(){
+        prefs.edit().putString("source",source).putBoolean("enabled",enabled).putBoolean("low",low)
+            .putBoolean("muted",muted).putInt("volume",volume).apply();
+    }
+    private void updateControls(){
+        boolean allowed=!regie.locked();
+        quality.setText(low?"Qualité : Low":"Qualité : High");
+        sound.setText(muted?"Son coupé":"Son actif");
+        stop.setText(enabled?"Arrêter":"Reprendre");
+        volumeButton.setText("Volume : "+volume+" %");
+        for(View v:new View[]{quality,sound,stop,volumeButton,quit,ips,applyIp,sourceList})v.setEnabled(allowed);
+        if(!allowed&&menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())regieButton.requestFocus();
+    }
+    private String waitingText(){return "SoundLive TV\n"+(waitingName.isEmpty()?"":waitingName+"\n")+(enabled?"En attente":"Diffusion arrêtée");}
+    void regieState(String text,boolean locked){
+        lastRegieState=text;regieInfo.setText(text);updateControls();
+    }
+    void regieNotice(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
+    private void regieDialog(){
+        if(regie.paired()){
+            android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Régie SoundLive")
+                .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()).setPositiveButton("Fermer",null);
+            if(!regie.locked())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
+                .setTitle("Dissocier cette télévision ?").setMessage("La lecture locale continue. Supprime ensuite l’ancienne fiche depuis la régie.")
+                .setNegativeButton("Annuler",null).setPositiveButton("Dissocier",(x,y)->regie.detach()).show());
+            d.show();return;
+        }
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(10),dp(20),dp(10));
+        EditText address=new EditText(this);address.setSingleLine(true);address.setHint("IP de la régie : 192.168.10.10:8765");
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(regie.address().replace("http://",""));
+        EditText code=new EditText(this);code.setSingleLine(true);code.setHint("Code d’association");
+        code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(address);form.addView(code);
+        new android.app.AlertDialog.Builder(this).setTitle("Associer à la régie").setView(form)
+            .setNegativeButton("Annuler",null).setPositiveButton("Associer",(d,w)->regie.pair(address.getText().toString(),code.getText().toString().trim())).show();
+    }
+    private void volumeDialog(){
+        if(regie.locked())return;
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
+        TextView value=label(volume+" %",18);
+        android.widget.SeekBar bar=new android.widget.SeekBar(this);bar.setMax(100);bar.setProgress(volume);bar.setKeyProgressIncrement(5);bar.setFocusable(true);
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(android.widget.SeekBar s,int progress,boolean user){value.setText(progress+" %");}
+            public void onStartTrackingTouch(android.widget.SeekBar s){}
+            public void onStopTrackingTouch(android.widget.SeekBar s){}
+        });
+        box.addView(value);box.addView(bar);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Volume NDI").setView(box)
+            .setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{if(!regie.locked()){volume=bar.getProgress();localChanged();}}).create();
+        dialog.show();bar.requestFocus();
+    }
+    org.json.JSONObject controlOptions(){
+        try{return new org.json.JSONObject().put("source",source.isEmpty()?"Aucune source":source)
+            .put("bandwidth",low?"1":"0").put("volume",volume).put("enabled",enabled&&!source.isEmpty()).put("muted",muted);}
+        catch(org.json.JSONException e){throw new IllegalStateException(e);}
+    }
+    void applyRegieOptions(org.json.JSONObject o){
+        String next=o.optString("source","");
+        if("Aucune source".equals(next))next="";
+        boolean nextEnabled=o.optBoolean("enabled",false)&&!next.isEmpty(),nextLow="1".equals(o.optString("bandwidth","1"));
+        if(!source.equals(next)||enabled!=nextEnabled||low!=nextLow){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
+        source=next;enabled=nextEnabled;low=nextLow;muted=o.optBoolean("muted",false);
+        volume=Math.max(0,Math.min(100,o.optInt("volume",100)));
+        saveSettings();updateControls();
+        int index=adapter.getPosition(source);if(index>=0)sourceList.setItemChecked(index,true);else sourceList.clearChoices();
+    }
+    void identify(boolean show,String name){
+        waitingName=name;identified=show;
+        identification.setText(name.isEmpty()?"SoundLive TV":name);
+        identification.setVisibility(show?View.VISIBLE:View.GONE);
+    }
+    org.json.JSONObject readerReport(){
+        try{
+            org.json.JSONArray sources=new org.json.JSONArray();
+            for(int i=0;i<Math.min(adapter.getCount(),32);i++)sources.put(adapter.getItem(i));
+            android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+            org.json.JSONObject display=new org.json.JSONObject().put("width",Math.max(1,metrics.widthPixels)).put("height",Math.max(1,metrics.heightPixels))
+                .put("model",Build.MODEL).put("connector","Écran intégré").put("estimated",true);
+            org.json.JSONObject output=new org.json.JSONObject(display.toString()).put("id","0").put("playing",playingNow&&enabled);
+            org.json.JSONObject result=new org.json.JSONObject().put("sources",sources).put("display",display)
+                .put("outputs",new org.json.JSONArray().put(output)).put("state",!enabled?"Arrêté":playingNow?"Lecture":"En attente")
+                .put("active_source",playingNow&&enabled?activeSource:org.json.JSONObject.NULL)
+                .put("identification",new org.json.JSONObject().put("visible",identified))
+                .put("display_capture",false).put("display_preview_error","Aperçu Android TV pas encore disponible");
+            return result;
+        }catch(org.json.JSONException e){throw new IllegalStateException(e);}
     }
     private void fitVideo(){
         int w=root.getWidth(),h=root.getHeight();
@@ -203,7 +317,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void showMenu(boolean show){
         menu.setVisibility(show?View.VISIBLE:View.GONE);
-        if(show){quality.requestFocus();menu.post(()->{if(menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())quality.requestFocus();});}
+        if(show){(regie.locked()?regieButton:quality).requestFocus();menu.post(()->{if(menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())(regie.locked()?regieButton:quality).requestFocus();});}
         else root.requestFocus();
         immersive();
     }
@@ -224,7 +338,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if(showing&&key==KeyEvent.KEYCODE_DPAD_UP&&sourceList.hasFocus()&&sourceList.getSelectedItemPosition()<=0){
                 consumedKey=key;quality.requestFocus();return true;
             }
-            if(showing&&key==KeyEvent.KEYCODE_DPAD_DOWN&&(ips.hasFocus()||applyIp.hasFocus())&&adapter.getCount()>0){
+            if(showing&&key==KeyEvent.KEYCODE_DPAD_DOWN&&!regie.locked()&&(ips.hasFocus()||applyIp.hasFocus()||volumeButton.hasFocus()||regieButton.hasFocus())&&adapter.getCount()>0){
                 consumedKey=key;
                 sourceList.requestFocus();
                 int selected=adapter.getPosition(source);
@@ -239,6 +353,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder h){surface=null;surfaceEpoch++;}
     @Override protected void onStart(){
         super.onStart();
+        regie.start();
         if(!nativeReady)return;
         try{
             WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -248,11 +363,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         worker.execute(()->receive(gen));
     }
     @Override protected void onStop(){
-        generation++;
+        regie.stop();generation++;playingNow=false;
         if(multicast!=null){try{if(multicast.isHeld())multicast.release();}catch(RuntimeException ignored){}multicast=null;}
         super.onStop();
     }
-    @Override protected void onDestroy(){generation++;worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;regie.close();worker.shutdown();super.onDestroy();}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();}
     private void ui(long gen,Runnable action){runOnUiThread(()->{if(generation==gen)action.run();});}
     private void list(long gen,String[] names){
@@ -285,7 +400,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         try{
             while(generation==gen){
                 long now=SystemClock.elapsedRealtime();
-                String requestedIps=extraIps,requested=source;
+                String requestedIps=extraIps,requested=enabled?source:"";
                 Surface target=surface;
                 if(finder==0||!requestedIps.equals(finderIps)){
                     if(recv!=0){nativeClose(recv);recv=0;}
@@ -326,9 +441,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     final long lostAudio=audioDropped;
                     final String soundError=audioProblem;
                     ui(gen,()->{
-                        if(!source.equals(name))return;
+                        if(!(enabled?source:"").equals(name))return;
+                        playingNow=playing;activeSource=playing?name:"";
                         waiting.setVisibility(playing?View.GONE:View.VISIBLE);
-                        if(!playing)waiting.setText(name.isEmpty()?"SoundLive TV\nEn attente":"En attente du signal NDI\n"+name);
+                        if(!playing)waiting.setText(name.isEmpty()?waitingText():"En attente du signal NDI\n"+name);
                         if(s!=null&&s[0]>0&&s[1]>0){
                             frameWidth=s[0];frameHeight=s[1];fitVideo();
                             status.setText(String.format(Locale.FRANCE,"%s · %s · %d × %d · %.1f FPS affichés · %d images non affichées · %d échantillons audio ignorés%s",
@@ -363,7 +479,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if(audio.getState()!=AudioTrack.STATE_INITIALIZED){releaseAudio();audioProblem="Audio indisponible";return;}
                 audioRate=rate;audioChannels=channels;audio.play();audioProblem="";
             }else if(audioWasMuted||audio.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING)audio.play();
-            audioWasMuted=false;
+            audioWasMuted=false;audio.setVolume(volume/100f);
             int n=audio.write(samples,0,samples.length,AudioTrack.WRITE_NON_BLOCKING);
             if(n<0){releaseAudio();audioProblem="Sortie audio interrompue";}
             else audioDropped+=samples.length-n;

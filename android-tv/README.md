@@ -1,6 +1,6 @@
 # SoundLive TV — prototype 0.1.0
 
-Lecteur NDI autonome pour Android TV (API 26+), et téléphones/tablettes Android pour essai. Application distincte de SoundLive Camera. **Pas encore de liaison avec la régie** : le choix du flux se fait avec la télécommande. Le but est de valider la capacité de décodage du matériel avant d'étendre le protocole de gestion des lecteurs.
+Lecteur NDI autonome pour Android TV (API 26+), et téléphones/tablettes Android pour essai. Application distincte de SoundLive Camera. La version 0.2.0 ajoute l'association HTTPS et le contrôle bidirectionnel avec la régie v1.4.218 minimum.
 
 ## Compilation Ubuntu
 
@@ -63,3 +63,9 @@ La compilation échoue explicitement si la bibliothèque NDI ARM32 est absente. 
 ## Diagnostic d'installation sans ADB
 
 `bash check-apk.sh` vérifie le ZIP, les ABI, le manifeste et la signature sur API 30. Le sous-projet indépendant `install-test` génère un APK Java sans NDI, sans bibliothèque native et sans permission, avec le même minSdk/targetSdk et un identifiant distinct. Compiler par `gradle --no-daemon -p install-test assembleDebug`. Le résultat est `install-test/build/outputs/apk/debug/install-test-debug.apk` (le nom dépend du projet Gradle ; lister le dossier pour confirmer). Si ce test s'installe mais pas le lecteur, investiguer le paquet lecteur, les bibliothèques et la place disponible. Si les deux échouent, examiner l'installation depuis la source inconnue, le stockage, le gestionnaire de paquets et le firmware. Aucun résultat n'établit à lui seul la cause exacte.
+
+## Pilotage par la régie (0.2.0)
+
+Ajouter un écran de type Android TV sur la régie, choisir son nom et l'IPv4 de régie, puis saisir l'adresse et le code dans le bouton Régie de la TV. La découverte HMAC se fait localement ; le code, le jeton et les commandes passent uniquement en HTTPS avec vérification du certificat. Le mode hybride laisse les commandes locales actives ; la régie est prioritaire en cas de modification concurrente. Le mode verrouillé désactive les commandes locales de l'application, même hors ligne, sans verrouiller les fonctions système Android. En mode hybride, la dissociation locale réactive le mode autonome ; supprimer ensuite l'ancienne fiche dans la régie.
+
+Fonctions prises en charge : source, start/stop, Low/High, volume NDI, sourdine, groupes, identification, état de lecture, RAM, stockage, CPU et trafic de l'application. L'application doit rester ouverte. Pas de redémarrage/extinction système, mises à jour distantes, médias locaux, aperçu ou démarrage automatique dans cette version. Les mesures CPU et trafic sont spécifiques au processus ; l'adresse de l'interface active peut différer de celle utilisée pour la régie sur un réseau isolé.
