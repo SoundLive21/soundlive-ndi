@@ -73,7 +73,7 @@ button{padding:9px 13px;cursor:pointer;background:#2b222f;font-weight:600;white-
 .ssh-prepare-button:focus-visible{outline:2px solid #ff91a5;outline-offset:3px}
 .full-action{width:100%;margin-top:12px}
 .button-red{background:#a62541;border-color:#bc3d55;color:#fff}
-.tv-lock{margin-top:10px;width:100%}
+.tv-lock{white-space:normal}
 #media-manager{width:min(920px,94vw)}
 #media-timing{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px}
 #media-timing label{margin:0}
@@ -3129,7 +3129,7 @@ function cardFor(id) {
   limit.replaceChildren(new Option("À valider après essai", ""), ...resolutions.map(value => new Option(value, value)));
   const card = {el, ui, form, list, resolution, limit, dirty:false};
   const tvMode=document.createElement("button");
-  tvMode.type="button";tvMode.hidden=true;tvMode.className="full-action tv-lock";tvMode.setAttribute("aria-pressed","false");
+  tvMode.type="button";tvMode.hidden=true;tvMode.className="tv-lock";tvMode.setAttribute("aria-pressed","false");
   tvMode.onclick=action(()=>showAction({
     title:card.data.tv_mode==="locked"?"Autoriser la télécommande":"Verrouiller les commandes locales",
     detail:"Le lecteur conserve la diffusion en cours. Les réglages de la régie restent prioritaires en cas de conflit.",
@@ -3137,7 +3137,7 @@ function cardFor(id) {
     async perform(){await call("/api/tv-mode",{id:card.data.id,mode:card.data.tv_mode==="locked"?"hybrid":"locked"});await refresh(true);return "Mode Android TV mis à jour.";}
   }));
   card.tvMode=tvMode;
-  select(el,".screen-controls").after(tvMode);
+  ui.remove.before(tvMode);
   card.outputs = document.createElement("div");
   card.outputs.hidden = true;
   form.after(card.outputs);
