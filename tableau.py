@@ -51,7 +51,7 @@ from versions_regie import PublicationStatus, download, verify_release, DEFAULT_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.218"
+SOFTWARE_VERSION = "1.4.219"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -1089,8 +1089,15 @@ def request_preview(data, now):
         if not automatic and not consent and existing["id"] != data.get("previous"):
             return 200, preview_status(existing)
     minimum = release_number("1.4.118") if screen and output != "0" else DISPLAY_PREVIEW_CLIENT if screen else PREVIEW_CLIENT
+    # Android TV has its own release series and can capture its application,
+    # not arbitrary NDI sources or additional physical outputs.
     supported = [(key, report) for key, report in online
-                 if release_number(report.get("client_release")) >= minimum]
+                 if (screen and output == "0" and report.get("display_capture") is True
+                     and release_number(report.get("client_release")) >= (0, 2, 3))
+                 if SCREENS[key].get("kind") == "android-tv"] + [
+                     (key, report) for key, report in online
+                     if SCREENS[key].get("kind") != "android-tv"
+                     and release_number(report.get("client_release")) >= minimum]
     if not supported:
         return 409, {"error": "Mets à jour un lecteur qui détecte ce flux pour afficher son aperçu."}
     busy = {job["reader"] for job in PREVIEWS.values() if job["state"] == "pending"}
