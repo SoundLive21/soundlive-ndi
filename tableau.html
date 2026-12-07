@@ -477,7 +477,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   <form id="pair-form" class="dialog-body">
     <h2 id="pair-title">Ajouter un écran</h2>
     <div class="pair-grid">
-      <label>Type de récepteur<select name="kind"><option value="pi">Raspberry Pi</option><option value="ubuntu">PC Ubuntu</option><option value="windows">PC Windows</option></select></label>
+      <label>Type de récepteur<select name="kind"><option value="pi">Raspberry Pi</option><option value="ubuntu">PC Ubuntu</option><option value="windows">PC Windows</option><option value="android-tv">Android TV</option></select></label>
       <label>Nom de l’écran<input name="name" maxlength="80" placeholder="Écran salle 1" required></label>
       <label id="pair-mode">Installation<select name="installation"><option value="static">Préparer une IPv4 fixe et associer</option><option value="basic">Associer uniquement</option></select></label>
       <label>IPv4 de la régie<input name="regie" list="pair-addresses" inputmode="decimal" placeholder="10.10.2.99" maxlength="15" required aria-describedby="pair-address-help"></label>
@@ -1056,7 +1056,7 @@ try {
   const stored = JSON.parse(localStorage.getItem(trafficPreferenceKey));
   if (stored && typeof stored === "object" && !Array.isArray(stored)) receiverTrafficPreferences = stored;
 } catch {}
-const deviceLabels = { pi:"Raspberry Pi", ubuntu:"PC Ubuntu", windows:"PC Windows" };
+const deviceLabels = { pi:"Raspberry Pi", ubuntu:"PC Ubuntu", windows:"PC Windows", "android-tv":"Android TV" };
 const latencyLimits = [30, 100];
 const loadLimits = [65, 85];
 const mediaDiskPercent = Number("__MEDIA_DISK_PERCENT__");
@@ -1100,6 +1100,13 @@ function renderPairing(card) {
   panel.append(text);
   if (!row.pairing) {
     text.textContent = "Code expiré. Retire cette fiche puis ajoute un nouvel écran.";
+    return;
+  }
+  if(row.kind==="android-tv"){
+    text.textContent="Dans SoundLive TV, ouvre Régie puis saisis ces informations (code valable 15 minutes).";
+    const code=document.createElement("code");
+    code.textContent="Régie : "+(row.installation_network?.regie||"IPv4 de la régie")+":"+ (receiverPort||8765)+" — Code : "+row.pairing;
+    panel.append(code);
     return;
   }
   const windows = row.kind === "windows";
@@ -3120,6 +3127,16 @@ function cardFor(id) {
   select(el, ".resolution-controls").hidden = !resolutionControlsEnabled;
   limit.replaceChildren(new Option("À valider après essai", ""), ...resolutions.map(value => new Option(value, value)));
   const card = {el, ui, form, list, resolution, limit, dirty:false};
+  const tvMode=document.createElement("button");
+  tvMode.type="button";tvMode.hidden=true;
+  tvMode.onclick=action(()=>showAction({
+    title:card.data.tv_mode==="locked"?"Autoriser la télécommande":"Verrouiller les commandes locales",
+    detail:"Le lecteur conserve la diffusion en cours. Les réglages de la régie restent prioritaires en cas de conflit.",
+    label:"Appliquer",
+    async perform(){await call("/api/tv-mode",{id:card.data.id,mode:card.data.tv_mode==="locked"?"hybrid":"locked"});await refresh(true);return "Mode Android TV mis à jour.";}
+  }));
+  card.tvMode=tvMode;
+  select(el,".device-kind").after(tvMode);
   card.outputs = document.createElement("div");
   card.outputs.hidden = true;
   form.after(card.outputs);
@@ -3626,6 +3643,9 @@ function render(row) {
     }
   }
   select(el, ".device-kind").textContent = deviceLabels[row.kind] || "";
+  card.tvMode.hidden=row.kind!=="android-tv"||!row.paired;
+  card.tvMode.textContent=row.tv_mode==="locked"?"Régie verrouillée":"Régie + manuel";
+  card.tvMode.title="Modifier les droits de la télécommande";
   ui.address.textContent = row.report.ip || "";
   const currentVersion = row.update_availability === "current" && row.report.client_release;
   select(el, ".client-release").textContent = row.paired && !currentVersion ?
@@ -3751,6 +3771,7 @@ function render(row) {
   ui.toggle.textContent = row.options.enabled ? "Stop" : "Reprendre";
   ui.toggle.setAttribute("aria-label", row.options.enabled ? "Stopper la diffusion" : "Reprendre la diffusion");
   ui.reboot.disabled = !row.online || row.os_busy || row.report.can_reboot === false;
+  if(row.kind==="android-tv"){ui.orientation.disabled=true;select(el,".manage-media").hidden=true;ui["return-ndi"].hidden=true;}
   ui.poweroff.disabled = !row.online || row.os_busy || !row.report.can_poweroff;
   ui.poweroff.title = row.online && !row.report.can_poweroff ? "Extinction distante indisponible sur ce lecteur." : "";
 }
@@ -4282,8 +4303,10 @@ function fillPairAddresses() {
 }
 function pairFields() {
   const mode = pairForm.elements.namedItem("installation");
-  pairMode.hidden = mode.disabled = false;
-  pairNetwork.hidden = pairNetwork.disabled = mode.value !== "static";
+  const tv=pairForm.elements.namedItem("kind").value==="android-tv";
+  if(tv)mode.value="basic";
+  pairMode.hidden = mode.disabled = tv;
+  pairNetwork.hidden = pairNetwork.disabled = tv || mode.value !== "static";
   const hasWifi = !!pairForm.elements.namedItem("ssid").value.trim();
   pairForm.elements.namedItem("wifi").disabled = !hasWifi;
   const secret = pairForm.elements.namedItem("wifi_secret");
@@ -4305,7 +4328,7 @@ function pairError(field, message) {
 function validatePairSettings(values) {
   if (!values.name) return pairError("name", "Saisis un nom pour cet écran.");
   if (!isIPv4(values.regie)) return pairError("regie", "Saisis l’IPv4 de la régie.");
-  if (values.installation !== "static") return true;
+  if (values.kind==="android-tv" || values.installation !== "static") return true;
   const hostnameValid = values.kind === "windows"
     ? /^(?![0-9]+$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,13}[A-Za-z0-9])?$/.test(values.hostname)
     : /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(values.hostname);
@@ -4369,6 +4392,7 @@ function powershellArg(value) {
 }
 function installationCommand(values, port, code, fingerprint) {
   const address = "http://" + values.regie + ":" + port;
+  if(values.kind==="android-tv") return "Régie : "+values.regie+":"+port+" — Code : "+code;
   const keys = fingerprint ? ["--empreinte-regie", fingerprint] : [];
   if (values.kind === "windows") {
     if (values.installation !== "static") return [".\\installer-client.cmd", ...keys, address, code, "--redemarrer"].join(" ");
@@ -4405,7 +4429,7 @@ pairForm.addEventListener("change", event => {
   if (event.target?.name === "kind") {
     // Sur Windows, ne pas changer l'IPv4 d'un lecteur sans choix explicite.
     pairForm.elements.namedItem("installation").value =
-      event.target.value === "windows" ? "basic" : "static";
+      ["windows","android-tv"].includes(event.target.value) ? "basic" : "static";
   }
   pairFields();
 });
@@ -4441,7 +4465,7 @@ pairForm.onsubmit = action(() => {
     label:"Créer le code",
     async perform() {
       const {code, installation_fingerprint: fingerprint} = await call("/api/pair",
-        {name, kind, prepare_installation:true, exchange_ssh:kind !== "windows",
+        {name, kind, prepare_installation:kind!=="android-tv", exchange_ssh:!["windows","android-tv"].includes(kind),
          installation_network:Object.fromEntries(["installation","regie","hostname","address","ssid","ethernet","wifi_interface","gateway","dns","dns2","wifi"].filter(k=>typeof values[k]==="string").map(k=>[k,k==="wifi" && values[k]==="inline"?"prompt":values[k]]))});
       if (values.wifi === "inline" && values.wifi_secret) {
         pendingWifiSecrets.set(code,{value:values.wifi_secret,until:Date.now()+900000});
@@ -4452,7 +4476,7 @@ pairForm.onsubmit = action(() => {
       await refresh(true);
       return {
         title:"Code créé pour « " + name + " »",
-        detail:kind === "windows"
+        detail:kind==="android-tv" ? "Sur la TV, ouvre Régie et saisis l’adresse et le code ci-dessous. Le code est valable 15 minutes." : kind === "windows"
           ? "Copie la commande complète dans PowerShell en administrateur, depuis le kit et sous le compte du lecteur. Elle applique les paramètres réseau choisis et raccorde le lecteur. Le code est valable 15 minutes."
           : "Copie la commande complète ci-dessous dans le terminal du lecteur, depuis le kit. Elle applique les paramètres réseau choisis et raccorde le lecteur. Le code est valable 15 minutes.",
         command:installationCommand(values, port, code, fingerprint)

@@ -51,7 +51,7 @@ from versions_regie import PublicationStatus, download, verify_release, DEFAULT_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.217"
+SOFTWARE_VERSION = "1.4.218"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -337,7 +337,7 @@ function renderReaderHealth(r,s){
  const set=(selector,value,level)=>{const n=el.querySelector(selector);n.dataset.level=level;n.querySelector("strong").textContent=value};
  const finite=Number.isFinite, severity=(v,a,b)=>!finite(v)?"unknown":v<a?"good":v<b?"warn":"bad", pct=v=>finite(v)?Math.round(v)+" %":"—";
  const load=(used,total)=>finite(used)&&total>0?100*used/total:null;
- el.querySelector(".device-kind").textContent=({pi:"Raspberry Pi",ubuntu:"PC Ubuntu",windows:"PC Windows"})[h.kind]||"";
+ el.querySelector(".device-kind").textContent=({pi:"Raspberry Pi",ubuntu:"PC Ubuntu",windows:"PC Windows","android-tv":"Android TV"})[h.kind]||"";
  el.querySelector(".address").textContent=h.ip||"";
  el.querySelector(".client-release").textContent=h.version?"Lecteur v"+h.version:"";
  el.querySelector(".metrics").hidden=false;
@@ -795,7 +795,7 @@ RESOLUTIONS = ("360p", "720p", "1080p", "4K")
 RESOLUTION_SUFFIX = re.compile(
     r"(?:^|\s)(?:\[(360p|720p|1080p|4K)\]|(360p|720p|1080p|4K))$", re.IGNORECASE)
 LATENCY_TEST_AGE = 15
-DEVICE_KINDS = ("pi", "ubuntu", "windows")
+DEVICE_KINDS = ("pi", "ubuntu", "windows", "android-tv")
 SCREENS = {}
 EMITTER_REPORTS = {}
 EMITTER_UPDATES = {}
@@ -1526,6 +1526,34 @@ def batch(path, data, now):
             results.append(dict(id=key, name=row["name"], state=state,
                                 job=job["id"] if state == "queued" else None))
     return 200, {"results": results}
+
+def apply_tv_local(row, data, now):
+    """Compare-and-set: a local edit never overwrites a newer control-room command."""
+    if row.get("kind") != "android-tv" or row.get("tv_mode", "hybrid") != "hybrid":
+        return False
+    if type(data.get("local_version")) is not int or data["local_version"] != row["version"]:
+        return False
+    incoming = data.get("local_options")
+    keys = ("source", "bandwidth", "volume", "enabled", "muted")
+    if not isinstance(incoming, dict) or set(incoming) != set(keys):
+        return False
+    try:
+        settings = options({**row["options"], **incoming})
+        if resolution_rejection(row, settings, now, None):
+            return False
+    except (ValueError, KeyError, TypeError):
+        return False
+    if settings == row["options"]:
+        return True
+    previous = row["options"], row["version"]
+    row.update(options=settings, version=row["version"] + 1)
+    try:
+        save()
+    except OSError:
+        row["options"], row["version"] = previous
+        raise
+    return True
+
 
 def enroll_reader(data, now):
     code = data.get("code")
@@ -2360,6 +2388,7 @@ class Request(BaseHTTPRequestHandler):
                         audio_routes=row.get("audio_routes", {}),
                         installation_network=row.get("installation_network", {}),
                         paired="token" in row, version=row.get("version", 0), kind=row.get("kind"),
+                        tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                         support=support_methods(row.get("kind"),
                                                 (report.get("diagnostic") or {}).get("desktop_protocol"),
                                                 (report.get("diagnostic") or {}).get("desktop_services")),
@@ -3681,7 +3710,7 @@ class Request(BaseHTTPRequestHandler):
                 code = secrets.token_urlsafe(9)
             kind = data.get("kind")
             if kind is not None and kind not in DEVICE_KINDS:
-                raise ValueError("Choisis Raspberry Pi, Ubuntu ou Windows.")
+                raise ValueError("Choisis Raspberry Pi, Ubuntu, Windows ou Android TV.")
             fingerprint = data.get("installation_fingerprint")
             exchange_ssh = bool(fingerprint and kind in ("pi", "ubuntu") and data.get("exchange_ssh") is True)
             if exchange_ssh:
@@ -3749,6 +3778,9 @@ class Request(BaseHTTPRequestHandler):
                 test_result = dict(id=test["id"], ms=bounded_number(answered.get("ms"), 10000))
                 LATENCY_TESTS.pop(key)
                 test = None
+            local_accepted = None
+            if row.get("kind") == "android-tv" and data.get("local_options") is not None:
+                local_accepted = apply_tv_local(row, data, now)
             previous = row.get("report", {})
             if test_result is None and not test and previous.get("boot") == boot:
                 test_result = previous.get("latency_test")
@@ -3811,11 +3843,11 @@ class Request(BaseHTTPRequestHandler):
             else:
                 identification = None
             os_capability = data.get("os_capability")
-            if os_capability not in ("ready", "setup_required", "key_required") or row["kind"] == "windows":
+            if os_capability not in ("ready", "setup_required", "key_required") or row["kind"] in ("windows", "android-tv"):
                 os_capability = "unsupported"
             outputs = []
-            if row.get("kind") in ("windows", "ubuntu", "pi") and isinstance(data.get("outputs"), list):
-                for output in data["outputs"][:8]:
+            if row.get("kind") in DEVICE_KINDS and isinstance(data.get("outputs"), list):
+                for output in data["outputs"][:1 if row.get("kind") == "android-tv" else 8]:
                     if (isinstance(output, dict) and output.get("id") in tuple(map(str, range(8)))
                             and all(type(output.get(k)) is int and 0 < output[k] <= 16384 for k in ("width", "height"))
                             and not any(o["id"] == output["id"] for o in outputs)):
@@ -3872,7 +3904,9 @@ class Request(BaseHTTPRequestHandler):
             preview = next((dict(id=item["id"], source=item["source"], screen=item["screen"],
                                  automatic=item["automatic"], output=item.get("output", "0")) for item in PREVIEWS.values()
                             if item["reader"] == key and item["state"] == "pending"), None)
-            return 200, dict(options=row["options"], audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
+            return 200, dict(options=row["options"], version=row["version"],
+                             tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
+                             local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
                              media=screen_media(row), extra_media=extra_media_configs(row),
                              media_catalog=catalog_items(row),
                              preview_request=preview,
@@ -4006,6 +4040,20 @@ class Request(BaseHTTPRequestHandler):
                 row["resolution_limit"] = previous
                 raise
             return 200, {"ok": True}
+        elif path == "/api/tv-mode" and row.get("kind") == "android-tv" and "options" in row:
+            if getattr(self,"grants",None) is not None:
+                return 403, {"error":"Administration uniquement."}
+            mode = data.get("mode")
+            if mode not in ("hybrid","locked"):
+                raise ValueError("Mode Android TV invalide.")
+            previous = row.get("tv_mode","hybrid"), row["version"]
+            row.update(tv_mode=mode, version=row["version"]+1)
+            try:
+                save()
+            except OSError:
+                row["tv_mode"],row["version"]=previous
+                raise
+            return 200, {"ok":True}
         elif path == "/api/update" and "options" in row:
             if data.get("version") != row["version"]:
                 return 409, {"error": "Réglages modifiés entre-temps. Recharge la page."}
