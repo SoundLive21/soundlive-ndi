@@ -52,7 +52,7 @@ final class TvRegie {
     String name(){return name;}
     private String state(){return !paired()?"Autonome":(online?"Régie connectée":"Régie hors ligne")+" · "+(locked()?"verrouillée":"manuel autorisé");}
     private void updateUi(){app.regieState(state(),locked());}
-    void start(){running=true;updateUi();ui.removeCallbacks(tick);ui.post(tick);}
+    void start(){running=true;online=false;if(paired())app.regieState("Vérification du rattachement…",locked());else updateUi();ui.removeCallbacks(tick);ui.post(tick);}
     void stop(){running=false;ui.removeCallbacks(tick);}
     void close(){stop();epoch++;io.shutdownNow();}
     void changed(){
@@ -61,7 +61,7 @@ final class TvRegie {
     void detach(){
         if(locked()||busy)return;
         epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
-        persist();app.identify(false,"");updateUi();
+        persist();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();
     }
     private void persist(){
         prefs.edit().putString("regie_address",address).putString("regie_id",id).putString("regie_token",token)
@@ -84,7 +84,7 @@ final class TvRegie {
                 JSONObject data=new JSONObject().put("serial",serial).put("kind","android-tv").put("options",settings).put("code",code);
                 JSONObject result=post(origin,"pair","",code,"/api/enroll",data);
                 String newId=result.getString("id"),newToken=result.getString("token"),newName=result.getString("name");
-                ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;persist();updateUi();app.regieNotice("TV associée : "+name);});
+                ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;persist();app.setWaitingDetails(null,name);updateUi();app.regieNotice("TV associée : "+name);});
             }catch(Exception e){ui.post(()->{if(epoch==requestEpoch){busy=false;String message="Association impossible : "+safeError(e);app.regieState(message,false);app.regieNotice(message);}});}
         });
     }
@@ -132,7 +132,7 @@ final class TvRegie {
                         pending=false;
                     }else pending=true;
                     JSONObject waiting=result.optJSONObject("waiting");
-                    if(waiting!=null)name=waiting.optString("name",name);
+                    if(waiting!=null){name=waiting.optString("name",name);app.setWaitingDetails(waiting,name);}
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
                     if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");

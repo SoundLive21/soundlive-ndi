@@ -59,7 +59,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private FrameLayout root;
     private SurfaceView video;
     private LinearLayout menu;
-    private TextView waiting, status, info;
+    private WaitingScreen waiting;
+    private TextView status, info, lockBanner;
     private ListView sourceList;
     private ArrayAdapter<String> adapter;
     private Button quality, sound, stop, fullscreen, quit, applyIp;
@@ -116,8 +117,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         video=new SurfaceView(this);
         video.getHolder().addCallback(this);
         root.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
-        waiting=label("SoundLive TV\nRecherche de sources NDI…",22);
-        waiting.setGravity(Gravity.CENTER);waiting.setBackgroundColor(Color.BLACK);
+        waiting=new WaitingScreen(this);
+        waiting.setText(waitingText());
+        if(regie.paired()){
+            waiting.setConnection("Vérification du rattachement…",0xffdfcbd1);
+            try{waiting.setDetails(new org.json.JSONObject(prefs.getString("regie_waiting","{}")),regie.name());}
+            catch(org.json.JSONException e){waiting.setDetails(null,regie.name());}
+        }
         root.addView(waiting,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
 
         menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);
@@ -131,6 +137,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         info=label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"  ·  "+String.join(" / ",Build.SUPPORTED_ABIS),12);
         menu.addView(info);
         regieInfo=label("Autonome",13);menu.addView(regieInfo);
+        lockBanner=label("Verrouillé par la régie — commandes locales désactivées",16);
+        lockBanner.setTypeface(null,android.graphics.Typeface.BOLD);
+        lockBanner.setGravity(Gravity.CENTER);lockBanner.setBackgroundColor(0xff9f2438);
+        lockBanner.setPadding(dp(8),dp(8),dp(8),dp(8));
+        lockBanner.setVisibility(View.GONE);menu.addView(lockBanner);
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         quality=button(low?"Qualité : Low":"Qualité : High",()->{
             if(regie.locked())return;
@@ -179,7 +190,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sourceList.setOnItemClickListener((parent,v,pos,id)->{
             if(regie.locked())return;
             source=adapter.getItem(pos);enabled=true;localChanged();
-            waiting.setText("Connexion à\n"+source);waiting.setVisibility(View.VISIBLE);
+            waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);
             showMenu(false);
         });
         menu.addView(sourceList,new LinearLayout.LayoutParams(-1,0,1));
@@ -207,16 +218,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         setContentView(root);
         updateControls();
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fitVideo());
-        showMenu(source.isEmpty());
-        if(source.isEmpty())(regie.locked()?regieButton:quality).requestFocus();
+        showMenu(!regie.paired()&&source.isEmpty());
     }
-    private void localChanged(){saveSettings();updateControls();regie.changed();}
+    private void localChanged(){saveSettings();updateControls();regie.changed();
+        if(!enabled){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
+    }
     private void saveSettings(){
         prefs.edit().putString("source",source).putBoolean("enabled",enabled).putBoolean("low",low)
             .putBoolean("muted",muted).putInt("volume",volume).apply();
     }
     private void updateControls(){
         boolean allowed=!regie.locked();
+        lockBanner.setVisibility(allowed?View.GONE:View.VISIBLE);
         quality.setText(low?"Qualité : Low":"Qualité : High");
         sound.setText(muted?"Son coupé":"Son actif");
         stop.setText(enabled?"Arrêter":"Reprendre");
@@ -224,9 +237,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         for(View v:new View[]{quality,sound,stop,volumeButton,quit,ips,applyIp,sourceList})v.setEnabled(allowed);
         if(!allowed&&menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())regieButton.requestFocus();
     }
-    private String waitingText(){return "SoundLive TV\n"+(waitingName.isEmpty()?"":waitingName+"\n")+(enabled?"En attente":"Diffusion arrêtée");}
+    private String waitingText(){return enabled?"En attente du flux vidéo":"Diffusion arrêtée";}
+    void setWaitingDetails(org.json.JSONObject details,String fallback){
+        if(details==null){prefs.edit().remove("regie_waiting").apply();}
+        else if(!details.toString().equals(prefs.getString("regie_waiting",""))){prefs.edit().putString("regie_waiting",details.toString()).apply();}
+        waiting.setDetails(details,fallback);
+    }
     void regieState(String text,boolean locked){
         lastRegieState=text;regieInfo.setText(text);updateControls();
+        if(text.startsWith("Régie connectée"))waiting.setConnection("Lecteur rattaché à la régie",0xff95e6b3);
+        else if(text.startsWith("Vérification")||text.startsWith("Association en cours"))waiting.setConnection("Vérification du rattachement…",0xffdfcbd1);
+        else if(regie.paired())waiting.setConnection("Régie indisponible · association enregistrée",0xffffc78a);
+        else waiting.setConnection("Lecteur non associé à la régie",0xffffacb8);
     }
     void regieNotice(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
     private void regieDialog(){
@@ -272,8 +294,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         String next=o.optString("source","");
         if("Aucune source".equals(next))next="";
         boolean nextEnabled=o.optBoolean("enabled",false)&&!next.isEmpty(),nextLow="1".equals(o.optString("bandwidth","1"));
-        if(!source.equals(next)||enabled!=nextEnabled||low!=nextLow){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
+        boolean changed=!source.equals(next)||enabled!=nextEnabled||low!=nextLow;
         source=next;enabled=nextEnabled;low=nextLow;muted=o.optBoolean("muted",false);
+        if(changed){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
         volume=Math.max(0,Math.min(100,o.optInt("volume",100)));
         saveSettings();updateControls();
         int index=adapter.getPosition(source);if(index>=0)sourceList.setItemChecked(index,true);else sourceList.clearChoices();
@@ -422,7 +445,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     selected=requested;selectedLow=low;selectedSurface=target;epoch=currentEpoch;
                     lastTry=0;lastFrame=0;lastStats=0;previousRendered=0;
                     final String name=selected;
-                    ui(gen,()->{waiting.setText(name.isEmpty()?"SoundLive TV\nEn attente":"Connexion à\n"+name);waiting.setVisibility(View.VISIBLE);});
+                    ui(gen,()->{if(!(enabled?source:"").equals(name))return;playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);});
                 }
                 if(recv==0&&!requested.isEmpty()&&target!=null&&target.isValid()&&(lastTry==0||now-lastTry>=1000)){
                     lastTry=now;recv=nativeOpen(finder,requested,selectedLow,target);previousRendered=0;lastStats=0;
@@ -444,7 +467,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         if(!(enabled?source:"").equals(name))return;
                         playingNow=playing;activeSource=playing?name:"";
                         waiting.setVisibility(playing?View.GONE:View.VISIBLE);
-                        if(!playing)waiting.setText(name.isEmpty()?waitingText():"En attente du signal NDI\n"+name);
+                        if(!playing)waiting.setText(waitingText());
                         if(s!=null&&s[0]>0&&s[1]>0){
                             frameWidth=s[0];frameHeight=s[1];fitVideo();
                             status.setText(String.format(Locale.FRANCE,"%s · %s · %d × %d · %.1f FPS affichés · %d images non affichées · %d échantillons audio ignorés%s",
