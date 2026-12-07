@@ -3262,7 +3262,11 @@ function cardFor(id) {
     "Un nouveau code sera nécessaire pour associer cet écran à nouveau.", "Écran retiré");
   select(el, ".client-upgrade").onclick = action(() => showAction({
     title:"Mettre à jour " + card.data.name,
-    detail:"Le lecteur va redémarrer avec la version " + clientRelease + ". La diffusion sera brièvement interrompue.",
+    detail:card.data.kind==="android-tv" ?
+      "Mise à jour de SoundLive TV vers "+(card.data.update_version||"la version compatible")+". "+
+      (card.data.report.tv_device_owner?"Installation silencieuse sur appareil administré.":card.data.report.tv_silent_install?"Installation silencieuse demandée ; Android peut encore exiger une confirmation.":"Confirmation d’installation requise sur la TV.")+
+      " La diffusion sera interrompue pendant l’installation." :
+      "Le lecteur va redémarrer avec la version " + clientRelease + ". La diffusion sera brièvement interrompue.",
     label:"Lancer la mise à jour",
     async perform() {
       const {results} = await call("/api/client-updates", {ids:[id]});
@@ -4588,7 +4592,7 @@ const updateStates = {
   client_key_required:"Clé publique de mise à jour absente sur le lecteur",
   client_openssh_required:"Client OpenSSH requis sur le lecteur",
   key_required:"Clé de signature absente sur la régie",
-  package_missing:"Moteur de cette plateforme absent sur la régie",
+  package_missing:"Paquet compatible absent de la régie",
   newer:"Version du lecteur plus récente que la régie",
 };
 function groupSelection() { return selectedScreenIds(groupScreens); }
