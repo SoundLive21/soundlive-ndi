@@ -239,12 +239,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             d.show();return;
         }
         LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(10),dp(20),dp(10));
-        EditText address=new EditText(this);address.setSingleLine(true);address.setHint("IP de la régie : 192.168.10.10:8765");
+        EditText address=new EditText(this);address.setSingleLine(true);address.setHint("IPv4 de la régie (ex. 10.10.2.161)");
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
         address.setText(regie.address().replace("http://",""));
         EditText code=new EditText(this);code.setSingleLine(true);code.setHint("Code d’association");
         code.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(address);form.addView(code);
+        TextView explanation=new TextView(this);explanation.setText("Découverte : port HTTP 8765. Association et commandes sécurisées automatiquement en HTTPS. Régie 1.4.218 minimum.");form.addView(explanation);form.addView(address);form.addView(code);
         new android.app.AlertDialog.Builder(this).setTitle("Associer à la régie").setView(form)
             .setNegativeButton("Annuler",null).setPositiveButton("Associer",(d,w)->regie.pair(address.getText().toString(),code.getText().toString().trim())).show();
     }

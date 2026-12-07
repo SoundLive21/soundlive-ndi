@@ -71,8 +71,10 @@ final class TvRegie {
     void pair(String input,String code){
         if(busy||paired())return;
         final String origin;
-        try{origin=origin(input);if(!code.matches("[A-Za-z0-9_-]{8,100}"))throw new IOException("Code invalide");}
-        catch(Exception e){app.regieNotice("Adresse IPv4 ou code invalide");return;}
+        try{origin=origin(input);}
+        catch(Exception e){app.regieState("Adresse invalide · IPv4 locale et port de découverte requis",false);app.regieNotice("Saisir l’IPv4 locale de la régie, par exemple 10.10.2.161:8765");return;}
+        if(!code.matches("[A-Za-z0-9_-]{8,100}")){app.regieState("Code d’association invalide",false);app.regieNotice("Vérifier le code d’association de la régie");return;}
+        address=origin;prefs.edit().putString("regie_address",address).apply();
         busy=true;long requestEpoch=++epoch;
         final JSONObject settings=app.controlOptions();
         try{settings.put("orientation","landscape");}catch(JSONException impossible){}
@@ -83,7 +85,7 @@ final class TvRegie {
                 JSONObject result=post(origin,"pair","",code,"/api/enroll",data);
                 String newId=result.getString("id"),newToken=result.getString("token"),newName=result.getString("name");
                 ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;persist();updateUi();app.regieNotice("TV associée : "+name);});
-            }catch(Exception e){ui.post(()->{if(epoch==requestEpoch){busy=false;updateUi();app.regieNotice("Association impossible : "+safeError(e));}});}
+            }catch(Exception e){ui.post(()->{if(epoch==requestEpoch){busy=false;String message="Association impossible : "+safeError(e);app.regieState(message,false);app.regieNotice(message);}});}
         });
     }
     private final Runnable tick=new Runnable(){public void run(){
@@ -180,9 +182,14 @@ final class TvRegie {
     private static String origin(String input)throws Exception{
         String raw=input.trim();if(!raw.contains("://"))raw="http://"+raw;
         URI u=new URI(raw);
-        if(!"http".equals(u.getScheme())||!privateIP(u.getHost())||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||
-            !(u.getPath().isEmpty()||"/".equals(u.getPath())))throw new IOException("IPv4 locale requise");
-        int port=u.getPort()<0?8765:u.getPort();if(port<1||port>65535)throw new IOException("Port invalide");
+        boolean https="https".equalsIgnoreCase(u.getScheme());
+        if(!("http".equalsIgnoreCase(u.getScheme())||https)||!privateIP(u.getHost())||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||
+            !("".equals(u.getPath())||"/".equals(u.getPath())))throw new IOException("IPv4 locale requise");
+        int port=u.getPort()<0?8765:u.getPort();
+        // L'adresse de découverte n'est jamais utilisée pour transmettre le code ou le jeton.
+        // Une URL HTTPS standard copiée de la régie est ramenée au port de découverte.
+        if(https){if(port!=8765&&port!=8766)throw new IOException("Indiquer le port HTTP de découverte");port=8765;}
+        if(port<1||port>65535)throw new IOException("Port invalide");
         return "http://"+u.getHost()+":"+port;
     }
     private static String quote(String s){
@@ -206,7 +213,7 @@ final class TvRegie {
         TrustManagerFactory tm=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());tm.init(ks);
         SSLContext ssl=SSLContext.getInstance("TLS");ssl.init(null,tm.getTrustManagers(),null);return ssl.getSocketFactory();
     }
-    private static final class HttpFailure extends IOException{HttpFailure(int code){super("HTTP "+code);}}
+    private static final class HttpFailure extends IOException{HttpFailure(int code,String path){super("HTTP "+code+" · "+("/api/transport".equals(path)?"découverte":"/api/enroll".equals(path)?"association":"communication"));}}
     private JSONObject request(String endpoint,String ca,String bearer,JSONObject payload,boolean discovery)throws Exception{
         URL url=new URL(endpoint);
         boolean https="https".equals(url.getProtocol());
@@ -231,7 +238,7 @@ final class TvRegie {
             conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");
             if(bearer!=null)conn.setRequestProperty("Authorization","Bearer "+bearer);
             try(OutputStream out=conn.getOutputStream()){out.write(payload.toString().getBytes(StandardCharsets.UTF_8));}
-            int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status);
+            int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status,url.getPath());
             try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>2097152)throw new IOException("Réponse trop longue");out.write(buffer,0,n);}
                 return new JSONObject(out.toString("UTF-8"));
