@@ -52,7 +52,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.223"
+SOFTWARE_VERSION = "1.4.224"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3966,6 +3966,8 @@ class Request(BaseHTTPRequestHandler):
                                  tv_abi=tv_abi, tv_update_supported=tv_supported,
                                  tv_silent_install=tv_supported and data.get("tv_silent_install") is True,
                                  tv_device_owner=tv_supported and data.get("tv_device_owner") is True,
+                                 tv_restart_allowed=data.get("tv_restart_allowed") is True if tv_supported else None,
+                                 tv_restart_status=str(data.get("tv_restart_status") or "")[:160] if tv_supported else "",
                                  tv_media_supported=row.get("kind") == "android-tv" and data.get("tv_media_supported") is True,
                                  update_issue=update_issue,
                                  update_target=update_target, update_has_engine=data.get("update_has_engine") is True,

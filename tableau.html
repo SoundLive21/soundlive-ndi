@@ -3265,7 +3265,7 @@ function cardFor(id) {
     detail:card.data.kind==="android-tv" ?
       "Mise à jour de SoundLive TV vers "+(card.data.update_version||"la version compatible")+". "+
       (card.data.report.tv_device_owner?"Installation silencieuse sur appareil administré.":card.data.report.tv_silent_install?"Installation silencieuse demandée ; Android peut encore exiger une confirmation.":"Confirmation d’installation requise sur la TV.")+
-      " La diffusion sera interrompue pendant l’installation." :
+      (card.data.report.tv_restart_allowed===false?" Relance automatique non autorisée : active Relance après MAJ sur la TV.":"")+" La diffusion sera interrompue pendant l’installation." :
       "Le lecteur va redémarrer avec la version " + clientRelease + ". La diffusion sera brièvement interrompue.",
     label:"Lancer la mise à jour",
     async perform() {
