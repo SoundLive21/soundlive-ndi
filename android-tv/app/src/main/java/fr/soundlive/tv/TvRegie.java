@@ -1,0 +1,271 @@
+package fr.soundlive.tv;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.*;
+import android.os.*;
+import org.json.*;
+import java.net.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.CertificateFactory;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import javax.net.ssl.*;
+
+final class TvRegie {
+    private final MainActivity app;
+    private final SharedPreferences prefs;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final String boot=UUID.randomUUID().toString();
+    private final String serial;
+    private String address,id,token,name,mode;
+    private int version;
+    private long epoch=0,editSeq=0;
+    private boolean running,busy,pending,online;
+    private long previousCpu=-1,previousAt=-1,previousRx=-1,previousTx=-1;
+    private JSONObject cachedProfile;
+    private String cachedKey="";
+    private long profileAt;
+    private double latency=-1;
+    private String latencyJob="";
+    private double latencyJobMs=-1;
+
+    TvRegie(MainActivity app,SharedPreferences prefs){
+        this.app=app;this.prefs=prefs;
+        serial=prefs.getString("tv_serial","tv-"+UUID.randomUUID().toString());
+        prefs.edit().putString("tv_serial",serial).apply();
+        address=prefs.getString("regie_address","");id=prefs.getString("regie_id","");
+        token=prefs.getString("regie_token","");name=prefs.getString("regie_name","");
+        mode=prefs.getString("regie_mode","hybrid");
+        version=prefs.getInt("regie_version",-1);
+        pending=prefs.getBoolean("regie_pending",false);
+    }
+    boolean paired(){return !id.isEmpty()&&!token.isEmpty();}
+    boolean locked(){return paired()&&"locked".equals(mode);}
+    String address(){return address;}
+    String name(){return name;}
+    private String state(){return !paired()?"Autonome":(online?"Régie connectée":"Régie hors ligne")+" · "+(locked()?"verrouillée":"manuel autorisé");}
+    private void updateUi(){app.regieState(state(),locked());}
+    void start(){running=true;updateUi();ui.removeCallbacks(tick);ui.post(tick);}
+    void stop(){running=false;ui.removeCallbacks(tick);}
+    void close(){stop();epoch++;io.shutdownNow();}
+    void changed(){
+        if(paired()&&!locked()){editSeq++;pending=true;prefs.edit().putBoolean("regie_pending",true).apply();}
+    }
+    void detach(){
+        if(locked()||busy)return;
+        epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
+        persist();app.identify(false,"");updateUi();
+    }
+    private void persist(){
+        prefs.edit().putString("regie_address",address).putString("regie_id",id).putString("regie_token",token)
+            .putString("regie_name",name).putString("regie_mode",mode).putInt("regie_version",version)
+            .putBoolean("regie_pending",pending).apply();
+    }
+    void pair(String input,String code){
+        if(busy||paired())return;
+        final String origin;
+        try{origin=origin(input);if(!code.matches("[A-Za-z0-9_-]{8,100}"))throw new IOException("Code invalide");}
+        catch(Exception e){app.regieNotice("Adresse IPv4 ou code invalide");return;}
+        busy=true;long requestEpoch=++epoch;
+        final JSONObject settings=app.controlOptions();
+        try{settings.put("orientation","landscape");}catch(JSONException impossible){}
+        app.regieState("Association en cours…",false);
+        io.execute(()->{
+            try{
+                JSONObject data=new JSONObject().put("serial",serial).put("kind","android-tv").put("options",settings).put("code",code);
+                JSONObject result=post(origin,"pair","",code,"/api/enroll",data);
+                String newId=result.getString("id"),newToken=result.getString("token"),newName=result.getString("name");
+                ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;persist();updateUi();app.regieNotice("TV associée : "+name);});
+            }catch(Exception e){ui.post(()->{if(epoch==requestEpoch){busy=false;updateUi();app.regieNotice("Association impossible : "+safeError(e));}});}
+        });
+    }
+    private final Runnable tick=new Runnable(){public void run(){
+        if(!running)return;
+        if(paired()&&!busy)poll();
+        ui.postDelayed(this,2000);
+    }};
+    private void poll(){
+        busy=true;
+        final long requestEpoch=epoch,seq=editSeq;
+        final String host=address,reader=id,secret=token;
+        final int base=version;
+        final boolean send=pending&&base>=0&&!locked();
+        final JSONObject report=app.readerReport();
+        try{
+            report.put("id",reader).put("boot",boot).put("kind","android-tv")
+                .put("client_release",BuildConfig.VERSION_NAME).put("can_update",false)
+                .put("can_reboot",false).put("can_poweroff",false).put("os_capability","unsupported");
+            if(send)report.put("local_options",app.controlOptions()).put("local_version",base);
+        }catch(JSONException e){busy=false;return;}
+        io.execute(()->{
+            try{
+                report.put("diagnostic",diagnostic());
+                if(latency>=0)report.put("latency_ms",latency);
+                if(!latencyJob.isEmpty())report.put("latency_test",new JSONObject().put("id",latencyJob).put("ms",latencyJobMs));
+                long begin=SystemClock.elapsedRealtime();
+                JSONObject result=post(host,"reader",reader,secret,"/api/poll",report);
+                latency=SystemClock.elapsedRealtime()-begin;
+                latencyJob=result.optString("latency_test","");latencyJobMs=latency;
+                ui.post(()->{
+                    if(epoch!=requestEpoch)return;
+                    busy=false;online=true;
+                    int newVersion=result.optInt("version",-1);
+                    JSONObject options=result.optJSONObject("options");
+                    if(newVersion<0||options==null){online=false;app.regieState("Régie incompatible : version 1.4.218 minimum",locked());return;}
+                    mode=result.optString("tv_mode","hybrid");
+                    boolean accepted=result.optBoolean("local_accepted",false);
+                    boolean newerLocal=editSeq!=seq;
+                    boolean conflict=send&&!accepted;
+                    boolean remoteChanged=newVersion!=base&&!accepted;
+                    version=newVersion;
+                    if(locked()||conflict||remoteChanged||!newerLocal){
+                        app.applyRegieOptions(options);
+                        pending=false;
+                    }else pending=true;
+                    JSONObject waiting=result.optJSONObject("waiting");
+                    if(waiting!=null)name=waiting.optString("name",name);
+                    app.identify(result.optBoolean("identify"),name);
+                    persist();updateUi();
+                    if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
+                });
+            }catch(Exception e){
+                ui.post(()->{if(epoch==requestEpoch){busy=false;online=false;app.regieState("Régie hors ligne · "+safeError(e),locked());}});
+            }
+        });
+    }
+    private JSONObject diagnostic()throws Exception{
+        JSONObject d=new JSONObject();
+        int cores=Math.max(1,Runtime.getRuntime().availableProcessors());
+        d.put("hostname",Build.MODEL).put("model",Build.MODEL).put("os","Android TV "+Build.VERSION.RELEASE+" (CPU : application)")
+          .put("architecture",android.os.Process.is64Bit()?"ARM64":"ARM32").put("cores",cores);
+        long now=SystemClock.elapsedRealtime(),cpu=android.os.Process.getElapsedCpuTime();
+        long rx=TrafficStats.getUidRxBytes(android.os.Process.myUid()),tx=TrafficStats.getUidTxBytes(android.os.Process.myUid());
+        if(previousAt>=0&&now>previousAt&&cpu>=previousCpu)d.put("cpu_pct",Math.min(100.0,100.0*(cpu-previousCpu)/(now-previousAt)/cores));
+        ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+        ((ActivityManager)app.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        d.put("ram_total",mem.totalMem).put("ram_used",Math.max(0,mem.totalMem-mem.availMem));
+        StatFs disk=new StatFs(app.getFilesDir().getAbsolutePath());
+        d.put("disk_total",disk.getTotalBytes()).put("disk_free",disk.getAvailableBytes()).put("disk_used",disk.getTotalBytes()-disk.getAvailableBytes());
+        ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkCapabilities nc=cm.getNetworkCapabilities(cm.getActiveNetwork());
+        String type=nc!=null&&nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)?"ethernet":nc!=null&&nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"wifi":"other";
+        JSONObject link=new JSONObject().put("id","app").put("name","Trafic de SoundLive TV").put("kind",type).put("connected",nc!=null).put("to_regie",true);
+        if(previousAt>=0&&now>previousAt&&previousRx>=0&&rx>=previousRx&&previousTx>=0&&tx>=previousTx){
+            link.put("rx_mbps",(rx-previousRx)*0.008/(now-previousAt)).put("tx_mbps",(tx-previousTx)*0.008/(now-previousAt));
+        }
+        previousAt=now;previousCpu=cpu;previousRx=rx;previousTx=tx;
+        d.put("interfaces",new JSONArray().put(link));return d;
+    }
+    private static String safeError(Exception e){
+        if(e instanceof SSLHandshakeException)return "certificat HTTPS invalide";
+        if(e instanceof SocketTimeoutException)return "délai dépassé";
+        if(e instanceof ConnectException)return "connexion refusée";
+        if(e instanceof SecurityException)return "profil HTTPS non authentifié";
+        if(e instanceof HttpFailure)return e.getMessage();
+        return e.getClass().getSimpleName();
+    }
+    private static boolean privateIP(String host){
+        if(host==null||!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))return false;
+        String[] parts=host.split("\\.");int[] n=new int[4];
+        for(int i=0;i<4;i++){n[i]=Integer.parseInt(parts[i]);if(n[i]>255)return false;}
+        return n[0]==10||n[0]==172&&n[1]>=16&&n[1]<=31||n[0]==192&&n[1]==168||n[0]==169&&n[1]==254;
+    }
+    private static String origin(String input)throws Exception{
+        String raw=input.trim();if(!raw.contains("://"))raw="http://"+raw;
+        URI u=new URI(raw);
+        if(!"http".equals(u.getScheme())||!privateIP(u.getHost())||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||
+            !(u.getPath().isEmpty()||"/".equals(u.getPath())))throw new IOException("IPv4 locale requise");
+        int port=u.getPort()<0?8765:u.getPort();if(port<1||port>65535)throw new IOException("Port invalide");
+        return "http://"+u.getHost()+":"+port;
+    }
+    private static String quote(String s){
+        StringBuilder b=new StringBuilder("\"");
+        for(char c:s.toCharArray()){
+            switch(c){case '"':b.append("\\\"");break;case '\\':b.append("\\\\");break;case '\b':b.append("\\b");break;case '\f':b.append("\\f");break;case '\n':b.append("\\n");break;case '\r':b.append("\\r");break;case '\t':b.append("\\t");break;
+                default:if(c<32||c>=127)b.append(String.format(Locale.ROOT,"\\u%04x",(int)c));else b.append(c);}
+        }return b.append('"').toString();
+    }
+    private static String proof(String secret,String purpose,JSONObject obj)throws Exception{
+        TreeSet<String> keys=new TreeSet<>();obj.keys().forEachRemaining(keys::add);
+        StringBuilder body=new StringBuilder("[").append(quote(purpose)).append(",{");boolean first=true;
+        for(String key:keys){Object v=obj.get(key);if(!(v instanceof String))throw new SecurityException("Profil non textuel");if(!first)body.append(',');first=false;body.append(quote(key)).append(':').append(quote((String)v));}
+        body.append("}]");Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
+        return hex(mac.doFinal(body.toString().getBytes(StandardCharsets.US_ASCII)));
+    }
+    private static String hex(byte[] bytes){StringBuilder b=new StringBuilder();for(byte x:bytes)b.append(String.format(Locale.ROOT,"%02x",x&255));return b.toString();}
+    private static SSLSocketFactory tls(String ca)throws Exception{
+        java.security.cert.Certificate cert=CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(ca.getBytes(StandardCharsets.US_ASCII)));
+        KeyStore ks=KeyStore.getInstance(KeyStore.getDefaultType());ks.load(null);ks.setCertificateEntry("soundlive",cert);
+        TrustManagerFactory tm=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());tm.init(ks);
+        SSLContext ssl=SSLContext.getInstance("TLS");ssl.init(null,tm.getTrustManagers(),null);return ssl.getSocketFactory();
+    }
+    private static final class HttpFailure extends IOException{HttpFailure(int code){super("HTTP "+code);}}
+    private JSONObject request(String endpoint,String ca,String bearer,JSONObject payload,boolean discovery)throws Exception{
+        URL url=new URL(endpoint);
+        boolean https="https".equals(url.getProtocol());
+        if(!https&&!(discovery&&"http".equals(url.getProtocol())&&privateIP(url.getHost())&&"/api/transport".equals(url.getPath())&&bearer==null))throw new SecurityException("HTTPS obligatoire");
+        if(url.getUserInfo()!=null)throw new SecurityException("URL invalide");
+        HttpURLConnection conn=null;
+        if(privateIP(url.getHost())){
+            ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            InetAddress ip=InetAddress.getByName(url.getHost());
+            Network selected=null;int prefix=0;
+            for(Network n:cm.getAllNetworks()){
+                LinkProperties lp=cm.getLinkProperties(n);NetworkCapabilities nc=cm.getNetworkCapabilities(n);
+                if(lp==null||nc==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
+                for(RouteInfo route:lp.getRoutes())if(route.getDestination().getPrefixLength()>prefix&&route.matches(ip)){prefix=route.getDestination().getPrefixLength();selected=n;}
+            }
+            if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,Proxy.NO_PROXY);
+        }
+        if(conn==null)conn=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);
+        try{
+            if(https&&!ca.isEmpty())((HttpsURLConnection)conn).setSSLSocketFactory(tls(ca));
+            conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(3500);conn.setReadTimeout(3500);
+            conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");
+            if(bearer!=null)conn.setRequestProperty("Authorization","Bearer "+bearer);
+            try(OutputStream out=conn.getOutputStream()){out.write(payload.toString().getBytes(StandardCharsets.UTF_8));}
+            int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status);
+            try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>2097152)throw new IOException("Réponse trop longue");out.write(buffer,0,n);}
+                return new JSONObject(out.toString("UTF-8"));
+            }
+        }finally{conn.disconnect();}
+    }
+    private JSONObject discover(String origin,String kind,String identity,String secret)throws Exception{
+        String key=origin+"\n"+kind+"\n"+identity+"\n"+secret;
+        if(!key.equals(cachedKey)){cachedKey=key;cachedProfile=null;}
+        long now=SystemClock.elapsedRealtime();
+        if(cachedProfile!=null&&now-profileAt<60000)return cachedProfile;
+        byte[] rnd=new byte[32];new SecureRandom().nextBytes(rnd);String nonce=hex(rnd);
+        JSONObject challenge=new JSONObject().put("kind",kind).put("identity",identity).put("nonce",nonce);
+        challenge.put("proof",proof(secret,"transport-request",challenge));
+        JSONObject p;
+        try{p=request(origin+"/api/transport","",null,challenge,true);}
+        catch(IOException e){if(cachedProfile!=null&&!(e instanceof HttpFailure))return cachedProfile;throw e;}
+        String signature=p.getString("proof");p.remove("proof");
+        if(!nonce.equals(p.optString("nonce"))||!MessageDigest.isEqual(signature.getBytes(StandardCharsets.US_ASCII),proof(secret,"transport-response",p).getBytes(StandardCharsets.US_ASCII)))throw new SecurityException("Profil non authentifié");
+        String local=p.optString("private"),publicUrl=p.optString("public");
+        if(!local.isEmpty()&&(!local.startsWith("https://")||p.optString("ca").isEmpty()))throw new SecurityException("Profil privé invalide");
+        if(!publicUrl.isEmpty()&&!publicUrl.startsWith("https://"))throw new SecurityException("Profil public invalide");
+        if(local.isEmpty()&&publicUrl.isEmpty())throw new IOException("HTTPS indisponible");
+        cachedProfile=p;profileAt=now;return p;
+    }
+    private JSONObject post(String origin,String kind,String identity,String secret,String path,JSONObject payload)throws Exception{
+        JSONObject p=discover(origin,kind,identity,secret);Exception last=null;
+        String bearer="reader".equals(kind)?secret:null;
+        for(String k:new String[]{"private","public"}){
+            String endpoint=p.optString(k);if(endpoint.isEmpty())continue;
+            try{return request(endpoint.replaceAll("/+$","")+path,"private".equals(k)?p.getString("ca"):"",bearer,payload,false);}
+            catch(HttpFailure e){throw e;}catch(Exception e){last=e;}
+        }
+        cachedProfile=null;
+        if(last!=null)throw last;throw new IOException("HTTPS indisponible");
+    }
+}
