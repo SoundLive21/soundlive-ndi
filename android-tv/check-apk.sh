@@ -13,6 +13,19 @@ echo "=== Intégrité ZIP ==="
 unzip -tq "$apk"
 echo "=== Manifeste ==="
 "$tools/aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:|application-debuggable)"
+echo "=== Icônes Android TV ==="
+# The install-test APK has its own identity and intentionally has no TV branding.
+badging="$("$tools/aapt" dump badging "$apk")"
+if grep -q "^package: name='fr.soundlive.tv' " <<<"$badging"; then
+    resources="$("$tools/aapt" dump resources "$apk")"
+    for resource in mipmap/ic_tv_launcher drawable/ic_tv_foreground drawable/tv_launcher_banner; do
+        grep -Fq ":$resource" <<<"$resources" || { echo "Ressource TV absente : $resource"; exit 1; }
+    done
+    manifest="$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
+    grep -Fq 'android.intent.category.LEANBACK_LAUNCHER' <<<"$manifest" || { echo "Entrée du lanceur Android TV absente"; exit 1; }
+    grep -Fq 'android.intent.category.LAUNCHER' <<<"$manifest" || { echo "Entrée du lanceur classique absente"; exit 1; }
+    echo "Icône et bannière SoundLive présentes."
+fi
 echo "=== Bibliothèques ==="
 unzip -Z1 "$apk" | grep '^lib/.*\.so$' || true
 echo "=== Signature Android 11 ==="
