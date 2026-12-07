@@ -75,3 +75,6 @@ Avec la régie 1.4.219 ou supérieure, utiliser la capture de l’écran ou le m
 
 ## Icône Android TV (0.2.4)
 Le logo SoundLive du dépôt est utilisé pour les icônes de toutes les densités et la bannière du lanceur Android TV (320 × 180), générées lors de la compilation. Le logo source est un PNG de 48 × 48 pixels ; les versions plus grandes sont interpolées.
+
+## Mise à jour Android TV (0.2.6)
+TV associée : la régie 1.4.220+ stocke automatiquement les APK de la version compatible depuis les releases GitHub et peut demander une mise à jour via HTTPS local, y compris sans Internet sur la TV. TV autonome : vérification non bloquante au lancement sur GitHub, proposition si une version plus récente est disponible. L’APK doit être signé avec la même clé que l’application installée ; Android demande l’autorisation des sources inconnues et la confirmation locale. Après installation, relancer SoundLive TV manuellement. La première installation de 0.2.6 reste manuelle. Publier les APK uniquement si la licence NDI autorise leur redistribution. Les releases TV utilisent le tag `tv-vX.Y.Z`, les fichiers `SoundLive-TV-armeabi-v7a.apk` et `SoundLive-TV-arm64-v8a.apk`, et ne doivent pas être marquées Latest (`--latest=false`).

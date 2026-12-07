@@ -51,6 +51,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile boolean low=true, muted=false, enabled=false;
     private volatile int volume=100;
     private TvRegie regie;
+    private TvUpdate updater;
     private boolean playingNow=false, identified=false, previewActive=false;
     private String activeSource="", waitingName="", lastRegieState="Autonome";
     private TextView regieInfo, identification;
@@ -87,6 +88,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         enabled=prefs.getBoolean("enabled",!source.isEmpty());
         volume=prefs.getInt("volume",100);
         regie=new TvRegie(this,prefs);
+        updater=new TvUpdate(this,prefs,regie);
         nsd=(NsdManager)getSystemService(Context.NSD_SERVICE);
         try {
             System.loadLibrary("ndi");
@@ -250,6 +252,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         else if(regie.paired())waiting.setConnection("Régie indisponible · association enregistrée",0xffffc78a);
         else waiting.setConnection("Lecteur non associé à la régie",0xffffacb8);
     }
+    void updateReport(org.json.JSONObject report)throws org.json.JSONException{updater.report(report);}
+    void remoteUpdate(org.json.JSONObject request,TvUpdate.Download source){updater.remote(request,source);}
+    void standaloneUpdate(){updater.start();}
+    boolean updateVisible(){return previewActive&&!isFinishing()&&!isDestroyed();}
     void regieNotice(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
     private void regieDialog(){
         if(regie.paired()){
@@ -427,6 +433,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         previewActive=true;
         regie.start();
+        updater.start();
         if(!nativeReady)return;
         try{
             WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -441,7 +448,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if(multicast!=null){try{if(multicast.isHeld())multicast.release();}catch(RuntimeException ignored){}multicast=null;}
         super.onStop();
     }
-    @Override protected void onDestroy(){generation++;regie.close();worker.shutdown();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resumed();}
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.activityResult(request,result);}
+    @Override protected void onDestroy(){generation++;regie.close();updater.close();worker.shutdown();super.onDestroy();}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();}
     private void ui(long gen,Runnable action){runOnUiThread(()->{if(generation==gen)action.run();});}
     private void list(long gen,String[] names){

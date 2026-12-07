@@ -64,7 +64,7 @@ final class TvRegie {
     void detach(){
         if(locked()||busy)return;
         epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
-        persist();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();
+        persist();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();app.standaloneUpdate();
     }
     private void persist(){
         prefs.edit().putString("regie_address",address).putString("regie_id",id).putString("regie_token",token)
@@ -107,6 +107,7 @@ final class TvRegie {
             report.put("id",reader).put("boot",boot).put("kind","android-tv")
                 .put("client_release",BuildConfig.VERSION_NAME).put("can_update",false)
                 .put("can_reboot",false).put("can_poweroff",false).put("os_capability","unsupported");
+            app.updateReport(report);
             if(send)report.put("local_options",app.controlOptions()).put("local_version",base);
         }catch(JSONException e){busy=false;return;}
         io.execute(()->{
@@ -118,6 +119,8 @@ final class TvRegie {
                 JSONObject result=post(host,"reader",reader,secret,"/api/poll",report);
                 latency=SystemClock.elapsedRealtime()-begin;
                 latencyJob=result.isNull("latency_test")?"":result.optString("latency_test","");latencyJobMs=latency;
+                final JSONObject update=result.optJSONObject("tv_update");
+                final JSONObject profile=cachedProfile;
                 ui.post(()->{
                     if(epoch!=requestEpoch)return;
                     busy=false;online=true;
@@ -138,6 +141,7 @@ final class TvRegie {
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
                     if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
+                    if(running&&update!=null&&profile!=null)app.remoteUpdate(update,file->downloadApk(profile,reader,secret,update.getString("id"),file,update.getLong("size")));
                     JSONObject preview=result.optJSONObject("preview_request");
                     if(running&&preview!=null){
                         String job=preview.optString("id","");
@@ -247,19 +251,7 @@ final class TvRegie {
         boolean https="https".equals(url.getProtocol());
         if(!https&&!(discovery&&"http".equals(url.getProtocol())&&privateIP(url.getHost())&&"/api/transport".equals(url.getPath())&&bearer==null))throw new SecurityException("HTTPS obligatoire");
         if(url.getUserInfo()!=null)throw new SecurityException("URL invalide");
-        HttpURLConnection conn=null;
-        if(privateIP(url.getHost())){
-            ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
-            InetAddress ip=InetAddress.getByName(url.getHost());
-            Network selected=null;int prefix=0;
-            for(Network n:cm.getAllNetworks()){
-                LinkProperties lp=cm.getLinkProperties(n);NetworkCapabilities nc=cm.getNetworkCapabilities(n);
-                if(lp==null||nc==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
-                for(RouteInfo route:lp.getRoutes())if(route.getDestination().getPrefixLength()>prefix&&route.matches(ip)){prefix=route.getDestination().getPrefixLength();selected=n;}
-            }
-            if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
-        }
-        if(conn==null)conn=(HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
+        HttpURLConnection conn=connect(url);
         try{
             if(https&&!ca.isEmpty())((HttpsURLConnection)conn).setSSLSocketFactory(tls(ca));
             conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(3500);conn.setReadTimeout(3500);
@@ -272,6 +264,41 @@ final class TvRegie {
                 return new JSONObject(out.toString("UTF-8"));
             }
         }finally{conn.disconnect();}
+    }
+    private HttpURLConnection connect(URL url)throws Exception{
+        HttpURLConnection conn=null;
+        if(privateIP(url.getHost())){
+            ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            InetAddress ip=InetAddress.getByName(url.getHost());
+            Network selected=null;int prefix=0;
+            for(Network n:cm.getAllNetworks()){
+                LinkProperties lp=cm.getLinkProperties(n);NetworkCapabilities nc=cm.getNetworkCapabilities(n);
+                if(lp==null||nc==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
+                for(RouteInfo route:lp.getRoutes())if(route.getDestination().getPrefixLength()>prefix&&route.matches(ip)){prefix=route.getDestination().getPrefixLength();selected=n;}
+            }
+            if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
+        }
+        return conn==null?(HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY):conn;
+    }
+    private void downloadApk(JSONObject profile,String reader,String secret,String job,File file,long size)throws Exception{
+        Exception last=null;
+        for(String k:new String[]{"private","public"}){
+            String endpoint=profile.optString(k);if(endpoint.isEmpty())continue;
+            URL url=new URL(endpoint.replaceAll("/+$","")+"/api/tv-apk?id="+Uri.encode(reader)+"&job="+Uri.encode(job));
+            if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new SecurityException("HTTPS obligatoire");
+            HttpURLConnection conn=null;
+            try{
+                conn=connect(url);
+                if("private".equals(k))((HttpsURLConnection)conn).setSSLSocketFactory(tls(profile.getString("ca")));
+                conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(6000);conn.setReadTimeout(15000);
+                conn.setRequestProperty("Authorization","Bearer "+secret);
+                int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status,url.getPath());
+                try(InputStream in=conn.getInputStream()){TvUpdate.copy(in,file,size);}
+                return;
+            }catch(HttpFailure e){throw e;}catch(Exception e){last=e;}
+            finally{if(conn!=null)conn.disconnect();}
+        }
+        if(last!=null)throw last;throw new IOException("HTTPS indisponible");
     }
     private JSONObject discover(String origin,String kind,String identity,String secret)throws Exception{
         String key=origin+"\n"+kind+"\n"+identity+"\n"+secret;
