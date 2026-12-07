@@ -34,7 +34,7 @@ ARCHIVES = (ARCHIVE, LEGACY_ARCHIVE)
 LEGACY_LAUNCHER_NAMES = {"SoundLive-NDI.c": "SoundLive-Regie.c",
                          "SoundLive-NDI.exe": "SoundLive-Regie.exe"}
 MAX_ARCHIVE = 64 * 1024 * 1024
-TV_RELEASE = "0.2.6"
+TV_RELEASE = "0.2.7"
 TV_ABIS = ("armeabi-v7a", "arm64-v8a")
 TV_APK_LIMIT = 150 * 1024 * 1024
 FILES = frozenset((

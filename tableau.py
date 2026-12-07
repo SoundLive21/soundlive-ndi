@@ -52,7 +52,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.220"
+SOFTWARE_VERSION = "1.4.221"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3964,6 +3964,7 @@ class Request(BaseHTTPRequestHandler):
                                  display_preview_error=str(data.get("display_preview_error") or "")[:240],
                                  can_update=can_update, client_version=version, client_release=release,
                                  tv_abi=tv_abi, tv_update_supported=tv_supported,
+                                 tv_media_supported=row.get("kind") == "android-tv" and data.get("tv_media_supported") is True,
                                  update_issue=update_issue,
                                  update_target=update_target, update_has_engine=data.get("update_has_engine") is True,
                                  update_result=result,
@@ -3988,7 +3989,7 @@ class Request(BaseHTTPRequestHandler):
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                              local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
                              media=screen_media(row), extra_media=extra_media_configs(row),
-                             media_catalog=catalog_items(row),
+                             media_catalog=catalog_items(row), media_revision=media_revision(screen_media(row)),
                              preview_request=preview,
                              output_groups=row.get("output_groups", {}),
                              waiting=dict(name=row["name"], group=row.get("group"), output_names=row.get("output_names", {}),

@@ -73,7 +73,7 @@ button{padding:9px 13px;cursor:pointer;background:#2b222f;font-weight:600;white-
 .ssh-prepare-button:focus-visible{outline:2px solid #ff91a5;outline-offset:3px}
 .full-action{width:100%;margin-top:12px}
 .button-red{background:#a62541;border-color:#bc3d55;color:#fff}
-.tv-lock{white-space:normal}
+.tv-lock{white-space:normal;width:100%;margin-bottom:6px}
 #media-manager{width:min(920px,94vw)}
 #media-timing{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-top:10px}
 #media-timing label{margin:0}
@@ -3129,7 +3129,7 @@ function cardFor(id) {
   limit.replaceChildren(new Option("À valider après essai", ""), ...resolutions.map(value => new Option(value, value)));
   const card = {el, ui, form, list, resolution, limit, dirty:false};
   const tvMode=document.createElement("button");
-  tvMode.type="button";tvMode.hidden=true;tvMode.className="tv-lock";tvMode.setAttribute("aria-pressed","false");
+  tvMode.type="button";tvMode.hidden=true;tvMode.className="full-action tv-lock";tvMode.setAttribute("aria-pressed","false");
   tvMode.onclick=action(()=>showAction({
     title:card.data.tv_mode==="locked"?"Autoriser la télécommande":"Verrouiller les commandes locales",
     detail:"Le lecteur conserve la diffusion en cours. Les réglages de la régie restent prioritaires en cas de conflit.",
@@ -3137,7 +3137,7 @@ function cardFor(id) {
     async perform(){await call("/api/tv-mode",{id:card.data.id,mode:card.data.tv_mode==="locked"?"hybrid":"locked"});await refresh(true);return "Mode Android TV mis à jour.";}
   }));
   card.tvMode=tvMode;
-  ui.remove.before(tvMode);
+  select(el,".manage-media").before(tvMode);
   card.outputs = document.createElement("div");
   card.outputs.hidden = true;
   form.after(card.outputs);
@@ -3777,7 +3777,12 @@ function render(row) {
   ui.toggle.textContent = row.options.enabled ? "Stop" : "Reprendre";
   ui.toggle.setAttribute("aria-label", row.options.enabled ? "Stopper la diffusion" : "Reprendre la diffusion");
   ui.reboot.disabled = !row.online || row.os_busy || row.report.can_reboot === false;
-  if(row.kind==="android-tv"){ui.orientation.disabled=true;select(el,".manage-media").hidden=true;ui["return-ndi"].hidden=true;}
+  if(row.kind==="android-tv"){
+    ui.orientation.disabled=true;
+    const mediaSupported=row.report.tv_media_supported===true;
+    select(el,".manage-media").hidden=!mediaSupported;
+    ui["return-ndi"].hidden=!mediaSupported;
+  }
   ui.poweroff.disabled = !row.online || row.os_busy || !row.report.can_poweroff;
   ui.poweroff.title = row.online && !row.report.can_poweroff ? "Extinction distante indisponible sur ce lecteur." : "";
 }
