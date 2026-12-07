@@ -51,7 +51,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile boolean low=true, muted=false, enabled=false;
     private volatile int volume=100;
     private TvRegie regie;
-    private boolean playingNow=false, identified=false;
+    private boolean playingNow=false, identified=false, previewActive=false;
     private String activeSource="", waitingName="", lastRegieState="Autonome";
     private TextView regieInfo, identification;
     private Button regieButton, volumeButton;
@@ -319,9 +319,58 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 .put("outputs",new org.json.JSONArray().put(output)).put("state",!enabled?"Arrêté":playingNow?"Lecture":"En attente")
                 .put("active_source",playingNow&&enabled?activeSource:org.json.JSONObject.NULL)
                 .put("identification",new org.json.JSONObject().put("visible",identified))
-                .put("display_capture",false).put("display_preview_error","Aperçu Android TV pas encore disponible");
+                .put("display_capture",previewActive&&root.getWidth()>0&&root.getHeight()>0)
+                .put("display_preview_kind","player").put("capture_needs_consent",false);
             return result;
         }catch(org.json.JSONException e){throw new IllegalStateException(e);}
+    }
+    // On-demand capture of this Activity only; never Android's home screen or other apps.
+    java.util.concurrent.CompletableFuture<android.graphics.Bitmap> capturePreview(){
+        java.util.concurrent.CompletableFuture<android.graphics.Bitmap> result=new java.util.concurrent.CompletableFuture<>();
+        runOnUiThread(()->{
+            if(!previewActive||root.getWidth()<1||root.getHeight()<1){result.completeExceptionally(new IllegalStateException("Application TV non affichée"));return;}
+            int rw=root.getWidth(),rh=root.getHeight();
+            double factor=Math.min(240.0/rw,135.0/rh);
+            int w=Math.max(1,(int)Math.round(rw*factor)),h=Math.max(1,(int)Math.round(rh*factor));
+            android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+            image.eraseColor(Color.BLACK);
+            if(waiting.getVisibility()==View.VISIBLE||!playingNow){
+                finishPreview(result,image,null,rw,rh,0,0);return;
+            }
+            if(!video.getHolder().getSurface().isValid()||video.getWidth()<1||video.getHeight()<1){
+                image.recycle();result.completeExceptionally(new IllegalStateException("Signal vidéo non disponible"));return;
+            }
+            int vx=Math.round(video.getLeft()*w/(float)rw),vy=Math.round(video.getTop()*h/(float)rh);
+            int vw=Math.max(1,Math.round(video.getWidth()*w/(float)rw)),vh=Math.max(1,Math.round(video.getHeight()*h/(float)rh));
+            android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(vw,vh,android.graphics.Bitmap.Config.ARGB_8888);
+            try{
+                android.view.PixelCopy.request(video,frame,code->{
+                    if(code!=android.view.PixelCopy.SUCCESS||!previewActive||root.getWidth()!=rw||root.getHeight()!=rh){
+                        frame.recycle();image.recycle();result.completeExceptionally(new IllegalStateException("Capture vidéo indisponible ("+code+")"));return;
+                    }
+                    finishPreview(result,image,frame,rw,rh,vx,vy);
+                },new android.os.Handler(android.os.Looper.getMainLooper()));
+            }catch(RuntimeException e){frame.recycle();image.recycle();result.completeExceptionally(e);}
+        });
+        return result;
+    }
+    private void finishPreview(java.util.concurrent.CompletableFuture<android.graphics.Bitmap> result,android.graphics.Bitmap image,android.graphics.Bitmap frame,int rw,int rh,int vx,int vy){
+        try{
+            if(!previewActive||result.isCancelled())throw new IllegalStateException("Application TV non affichée");
+            android.graphics.Canvas c=new android.graphics.Canvas(image);
+            if(frame!=null)c.drawBitmap(frame,vx,vy,null);
+            c.scale(image.getWidth()/(float)rw,image.getHeight()/(float)rh);
+            // SurfaceView uses a separate surface; compose actual rendered overlays above it.
+            if(waiting.getVisibility()==View.VISIBLE||!playingNow)drawPreviewLayer(c,waiting);
+            else if(frame==null)throw new IllegalStateException("Signal vidéo en cours de reprise");
+            drawPreviewLayer(c,menu);drawPreviewLayer(c,identification);
+            if(!result.complete(image))image.recycle();
+        }catch(RuntimeException e){image.recycle();result.completeExceptionally(e);}
+        finally{if(frame!=null)frame.recycle();}
+    }
+    private static void drawPreviewLayer(android.graphics.Canvas c,View layer){
+        if(layer.getVisibility()!=View.VISIBLE)return;
+        c.save();c.translate(layer.getLeft(),layer.getTop());layer.draw(c);c.restore();
     }
     private void fitVideo(){
         int w=root.getWidth(),h=root.getHeight();
@@ -376,6 +425,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override public void surfaceDestroyed(SurfaceHolder h){surface=null;surfaceEpoch++;}
     @Override protected void onStart(){
         super.onStart();
+        previewActive=true;
         regie.start();
         if(!nativeReady)return;
         try{
@@ -386,6 +436,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         worker.execute(()->receive(gen));
     }
     @Override protected void onStop(){
+        previewActive=false;
         regie.stop();generation++;playingNow=false;
         if(multicast!=null){try{if(multicast.isHeld())multicast.release();}catch(RuntimeException ignored){}multicast=null;}
         super.onStop();

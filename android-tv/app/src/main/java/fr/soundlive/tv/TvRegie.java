@@ -26,8 +26,11 @@ final class TvRegie {
     private final String serial;
     private String address,id,token,name,mode;
     private int version;
-    private long epoch=0,editSeq=0;
-    private boolean running,busy,pending,online;
+    private volatile long epoch=0;
+    private long editSeq=0;
+    private volatile boolean running;
+    private boolean busy,pending,online;
+    private String previewJob="";
     private long previousCpu=-1,previousAt=-1,previousRx=-1,previousTx=-1;
     private JSONObject cachedProfile;
     private String cachedKey="";
@@ -136,10 +139,36 @@ final class TvRegie {
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
                     if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
+                    JSONObject preview=result.optJSONObject("preview_request");
+                    if(running&&preview!=null){
+                        String job=preview.optString("id","");
+                        if(preview.optBoolean("screen")&&"0".equals(preview.optString("output","0"))&&job.matches("[a-f0-9]{24}")&&!job.equals(previewJob)){
+                            previewJob=job;sendPreview(host,reader,secret,job,requestEpoch);
+                        }
+                    }
                 });
             }catch(Exception e){
                 ui.post(()->{if(epoch==requestEpoch){busy=false;online=false;app.regieState("Régie hors ligne · "+safeError(e),locked());}});
             }
+        });
+    }
+    private void sendPreview(String host,String reader,String secret,String job,long requestEpoch){
+        busy=true;
+        final CompletableFuture<android.graphics.Bitmap> capture=app.capturePreview();
+        io.execute(()->{
+            try{
+                JSONObject payload=new JSONObject().put("id",reader).put("job",job);
+                android.graphics.Bitmap bitmap=null;
+                try{
+                    bitmap=capture.get(4,TimeUnit.SECONDS);
+                    payload.put("image",android.util.Base64.encodeToString(PreviewPng.encode(bitmap),android.util.Base64.NO_WRAP));
+                }catch(Exception e){
+                    capture.cancel(false);
+                    payload.put("error","Capture de l’application SoundLive TV indisponible. Réessayer.");
+                }finally{if(bitmap!=null)bitmap.recycle();}
+                if(running&&epoch==requestEpoch)post(host,"reader",reader,secret,"/api/preview-result",payload);
+            }catch(Exception ignored){}
+            finally{ui.post(()->{if(epoch==requestEpoch)busy=false;});}
         });
     }
     private JSONObject diagnostic()throws Exception{
