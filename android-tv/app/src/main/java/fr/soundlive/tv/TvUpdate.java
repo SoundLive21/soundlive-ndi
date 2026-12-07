@@ -1,6 +1,11 @@
 package fr.soundlive.tv;
 
 import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.app.admin.DevicePolicyManager;
+import android.content.Context;
+import android.content.pm.PackageInstaller;
+import android.os.Build;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -25,7 +30,10 @@ final class TvUpdate {
     private final TvRegie regie;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private Release latest;
-    private boolean checked,busy,closed,ready;
+    private boolean checked,busy,ready;
+    private volatile boolean closed;
+    private int targetCode;
+    private static java.lang.ref.WeakReference<TvUpdate> current=new java.lang.ref.WeakReference<>(null);
     private String job="",jobVersion="",state="",message="",offered="";
     interface Download{void get(File file)throws Exception;}
     private static final class Release{
@@ -33,7 +41,7 @@ final class TvUpdate {
         Release(String v,String u,String d,long n){version=v;url=u;digest=d;size=n;}
     }
     TvUpdate(MainActivity a,SharedPreferences p,TvRegie r){
-        app=a;prefs=p;regie=r;job=p.getString("tv_update_job","");jobVersion=p.getString("tv_update_version","");
+        app=a;prefs=p;regie=r;current=new java.lang.ref.WeakReference<>(this);job=p.getString("tv_update_job","");jobVersion=p.getString("tv_update_version","");
         if(!job.isEmpty()){
             if(compare(BuildConfig.VERSION_NAME,jobVersion)>=0)setState("updated","Nouvelle version installée");
             else setState("failed","Installation non confirmée");
@@ -55,9 +63,31 @@ final class TvUpdate {
         });
     }
     void resumed(){offer();}
-    void close(){closed=true;io.shutdownNow();}
+    void close(){closed=true;if(current.get()==this)current.clear();io.shutdownNow();}
+    static boolean deviceOwner(Context context){
+        DevicePolicyManager d=(DevicePolicyManager)context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        return d!=null&&d.isDeviceOwnerApp(context.getPackageName());
+    }
+    static boolean deliverInstallStatus(int status,String detail,Intent confirmation){
+        TvUpdate u=current.get();
+        if(u==null||u.closed)return false;
+        if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
+            u.setState("installing","Confirmation Android requise");
+            if(confirmation==null){u.fail("Confirmation Android indisponible");return true;}
+            if(!u.app.updateVisible())return false;
+            try{u.app.startActivity(confirmation);return true;}
+            catch(RuntimeException e){return false;}
+        }
+        if(status==PackageInstaller.STATUS_SUCCESS){
+            u.setState("installing","Installation terminée · relance du lecteur");
+            return true;
+        }
+        u.fail(detail==null||detail.isEmpty()?"Installation refusée (Android "+status+")":detail);return true;
+    }
     void report(JSONObject r)throws JSONException{
-        r.put("tv_update_abi",abi()).put("tv_update_supported",true);
+        r.put("tv_update_abi",abi()).put("tv_update_supported",true)
+            .put("tv_silent_install",deviceOwner(app)||Build.VERSION.SDK_INT>=31)
+            .put("tv_device_owner",deviceOwner(app));
         if(!job.isEmpty()&&!state.isEmpty())r.put("update_result",new JSONObject().put("id",job).put("state",state).put("message",message));
     }
     private void setState(String s,String m){state=s;message=m;}
@@ -145,15 +175,15 @@ final class TvUpdate {
                 try(InputStream in=new FileInputStream(temp)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)hash.update(b,0,n);}
                 StringBuilder hex=new StringBuilder();for(byte b:hash.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
                 if(temp.length()!=r.size||!r.digest.equals(hex.toString()))throw new IOException("Empreinte APK invalide");
-                verify(temp,r.version);
+                int code=verify(temp,r.version);
                 if(dest.exists()&&!dest.delete())throw new IOException("Cache inaccessible");
                 if(!temp.renameTo(dest))throw new IOException("Cache inaccessible");
-                app.runOnUiThread(()->{if(!closed){ready=true;install();}});
+                app.runOnUiThread(()->{if(!closed){targetCode=code;ready=true;install();}});
             }catch(Exception e){app.runOnUiThread(()->{if(!closed)fail(e.getMessage()==null?"Téléchargement impossible":e.getMessage());});}
             finally{temp.delete();}
         });
     }
-    @SuppressWarnings("deprecation") private void verify(File apk,String version)throws Exception{
+    @SuppressWarnings("deprecation") private int verify(File apk,String version)throws Exception{
         PackageManager pm=app.getPackageManager();
         PackageInfo archive=pm.getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNATURES);
         PackageInfo installed=pm.getPackageInfo(app.getPackageName(),PackageManager.GET_SIGNATURES);
@@ -161,20 +191,56 @@ final class TvUpdate {
             ||archive.versionCode<=installed.versionCode||archive.signatures==null||installed.signatures==null
             ||archive.signatures.length==0||!new HashSet<Signature>(Arrays.asList(archive.signatures)).equals(new HashSet<Signature>(Arrays.asList(installed.signatures))))
             throw new IOException("APK incompatible ou signature différente");
+        return archive.versionCode;
     }
     @SuppressWarnings("deprecation") private void install(){
         if(closed||!ready)return;
         if(!app.updateVisible()){fail("Application TV non affichée");return;}
         try{
-            if(!app.getPackageManager().canRequestPackageInstalls()){
+            boolean owner=deviceOwner(app);
+            if(!owner&&!app.getPackageManager().canRequestPackageInstalls()){
                 setState("installing","Autorisation Android requise");
                 app.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.getPackageName())),ALLOW);return;
+            }
+            if(!prefs.edit().putInt("tv_restart_code",targetCode).putLong("tv_restart_until",System.currentTimeMillis()+1800000L).commit())
+                throw new IOException("Impossible de mémoriser la relance");
+            if(owner||Build.VERSION.SDK_INT>=31){
+                setState("installing","Installation automatique demandée");
+                ready=false;
+                io.execute(this::installSession);
+                return;
             }
             setState("installing","Confirmation sur la TV requise");
             Intent intent=new Intent(Intent.ACTION_INSTALL_PACKAGE).setData(TvUpdateProvider.URI)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_RETURN_RESULT,true);
             app.startActivityForResult(intent,INSTALL);
         }catch(Exception e){fail("Installateur Android indisponible");}
+    }
+    private void installSession(){
+        PackageInstaller installer=app.getPackageManager().getPackageInstaller();
+        int id=-1;
+        try{
+            PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(app.getPackageName());
+            File apk=new File(app.getCacheDir(),"tv-update.apk");
+            params.setSize(apk.length());
+            if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            id=installer.createSession(params);
+            if(!prefs.edit().putInt("tv_install_session",id).commit())throw new IOException("Session non mémorisée");
+            try(PackageInstaller.Session session=installer.openSession(id)){
+                try(InputStream in=new FileInputStream(apk);OutputStream out=session.openWrite("base.apk",0,apk.length())){
+                    byte[] data=new byte[65536];int n;while((n=in.read(data))!=-1)out.write(data,0,n);session.fsync(out);
+                }
+                if(closed)throw new IOException("Lecteur fermé");
+                Intent callback=new Intent(app,TvInstallReceiver.class).setAction(TvInstallReceiver.STATUS).putExtra("soundlive_session",id);
+                int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=31?PendingIntent.FLAG_MUTABLE:0);
+                PendingIntent pending=PendingIntent.getBroadcast(app,id,callback,flags);
+                session.commit(pending.getIntentSender());
+            }
+        }catch(Exception error){
+            if(id>=0){try{installer.abandonSession(id);}catch(RuntimeException ignored){}}
+            app.runOnUiThread(()->{if(!closed)fail("Installation automatique impossible : "+error.getMessage());});
+        }
     }
     void activityResult(int request,int result){
         if(request==ALLOW){if(app.getPackageManager().canRequestPackageInstalls())install();else fail("Autorisation d’installation refusée");}
@@ -183,5 +249,5 @@ final class TvUpdate {
             else fail("Installation annulée ou refusée");
         }
     }
-    private void fail(String error){busy=false;ready=false;setState("failed",error);app.regieNotice(error);}
+    private void fail(String error){busy=false;ready=false;prefs.edit().remove("tv_restart_code").remove("tv_restart_until").remove("tv_install_session").apply();setState("failed",error);app.regieNotice(error);}
 }
