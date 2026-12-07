@@ -291,7 +291,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if(regie.paired()){
             android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Régie SoundLive")
                 .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")).setPositiveButton("Fermer",null)
-                .setNegativeButton("Relance après MAJ",(d,w)->restartPermission());
+                .setNegativeButton("Relance après MAJ",(dialog,which)->restartPermission());
             if(!regie.locked())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
                 .setTitle("Dissocier cette télévision ?").setMessage("La lecture locale continue. Supprime ensuite l’ancienne fiche depuis la régie.")
                 .setNegativeButton("Annuler",null).setPositiveButton("Dissocier",(x,y)->regie.detach()).show());
