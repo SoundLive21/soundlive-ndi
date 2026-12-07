@@ -59,3 +59,7 @@ unzip -l app/build/outputs/apk/debug/app-debug.apk | grep '\.so$'
 ```
 
 La compilation échoue explicitement si la bibliothèque NDI ARM32 est absente. La présence d'ARM64 dans un APK universel n'empêche pas normalement son installation sur Android ARM32 si toutes les bibliothèques nécessaires sont aussi disponibles en armeabi-v7a. Ce test ne permet pas à lui seul d'établir la cause du refus d'installation.
+
+## Diagnostic d'installation sans ADB
+
+`bash check-apk.sh` vérifie le ZIP, les ABI, le manifeste et la signature sur API 30. Le sous-projet indépendant `install-test` génère un APK Java sans NDI, sans bibliothèque native et sans permission, avec le même minSdk/targetSdk et un identifiant distinct. Compiler par `gradle --no-daemon -p install-test assembleDebug`. Le résultat est `install-test/build/outputs/apk/debug/install-test-debug.apk` (le nom dépend du projet Gradle ; lister le dossier pour confirmer). Si ce test s'installe mais pas le lecteur, investiguer le paquet lecteur, les bibliothèques et la place disponible. Si les deux échouent, examiner l'installation depuis la source inconnue, le stockage, le gestionnaire de paquets et le firmware. Aucun résultat n'établit à lui seul la cause exacte.
