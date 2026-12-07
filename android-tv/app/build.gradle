@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+def sdkPath = System.getenv('NDI_SDK_DIR') ?: ''
+if (!sdkPath || !file(sdkPath + '/include/Processing.NDI.Lib.h').isFile()) {
+    throw new GradleException('NDI_SDK_DIR doit désigner le SDK NDI Android officiel.')
+}
+def supported = ['armeabi-v7a','arm64-v8a'].findAll { file(sdkPath + '/lib/' + it + '/libndi.so').isFile() }
+if (supported.isEmpty()) throw new GradleException('Aucune bibliothèque NDI Android ARM dans le SDK.')
+android {
+    namespace 'fr.soundlive.tv'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'fr.soundlive.tv'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters.addAll(supported) }
+        externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + sdkPath } }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { jniLibs.srcDir(sdkPath + '/lib') } }
+    packaging { jniLibs { pickFirsts += ['**/libndi.so']; useLegacyPackaging = true } }
+}
+def logo = rootProject.file('../logo-soundlive.txt')
+def generated = layout.buildDirectory.dir('generated/soundliveIcons')
+tasks.register('generateSoundLiveIcons') {
+    inputs.file(logo)
+    outputs.dir(generated)
+    doLast {
+        def target = new File(generated.get().asFile,'mipmap-mdpi/ic_soundlive.png')
+        target.parentFile.mkdirs()
+        target.bytes = java.util.Base64.getDecoder().decode(logo.getText('UTF-8').trim())
+    }
+}
+android.sourceSets.main.res.srcDir(generated)
+tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
