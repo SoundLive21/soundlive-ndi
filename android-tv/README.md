@@ -72,3 +72,6 @@ Fonctions prises en charge : source, start/stop, Low/High, volume NDI, sourdine,
 
 ## Aperçu de l’écran (0.2.3)
 Avec la régie 1.4.219 ou supérieure, utiliser la capture de l’écran ou le monitoring existant. Capture à la demande du rendu SoundLive TV (flux, attente, menu et identification), en PNG RGB de 240 × 135 pixels maximum, transmise par HTTPS authentifié. Aucun accès aux autres applications ou au bureau Android, aucune permission MediaProjection. Les dialogues système ne sont pas inclus. Les aperçus des autres sources NDI ne sont pas fournis par la TV. L’application doit rester ouverte.
+
+## Icône Android TV (0.2.4)
+Le logo SoundLive du dépôt est utilisé pour les icônes de toutes les densités et la bannière du lanceur Android TV (320 × 180), générées lors de la compilation. Le logo source est un PNG de 48 × 48 pixels ; les versions plus grandes sont interpolées.

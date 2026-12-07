@@ -21,8 +21,8 @@ android {
         applicationId 'fr.soundlive.tv'
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName '0.2.3'
+        versionCode 7
+        versionName '0.2.4'
         ndk { abiFilters.addAll(supported) }
         externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + sdkPath } }
     }
@@ -37,9 +37,41 @@ tasks.register('generateSoundLiveIcons') {
     inputs.file(logo)
     outputs.dir(generated)
     doLast {
-        def target = new File(generated.get().asFile,'mipmap-mdpi/ic_soundlive.png')
-        target.parentFile.mkdirs()
-        target.bytes = java.util.Base64.getDecoder().decode(logo.getText('UTF-8').trim())
+        def source = javax.imageio.ImageIO.read(new ByteArrayInputStream(java.util.Base64.getDecoder().decode(logo.getText('UTF-8').trim())))
+        if (source == null) throw new GradleException('Logo SoundLive illisible.')
+        def output = generated.get().asFile
+        def renderLogo = { java.awt.Graphics2D g, int x, int y, int w, int h ->
+            double scale = Math.min(w / (double)source.width, h / (double)source.height)
+            int sw = Math.max(1, (int)Math.round(source.width * scale))
+            int sh = Math.max(1, (int)Math.round(source.height * scale))
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+            g.drawImage(source, x + (int)((w-sw)/2), y + (int)((h-sh)/2), sw, sh, null)
+        }
+        def savePng = { java.awt.image.BufferedImage image, String path ->
+            def target = new File(output, path)
+            target.parentFile.mkdirs()
+            if (!javax.imageio.ImageIO.write(image, 'png', target)) throw new GradleException('Impossible de créer ' + path)
+        }
+        ['mdpi':48, 'hdpi':72, 'xhdpi':96, 'xxhdpi':144, 'xxxhdpi':192].each { density, size ->
+            def icon = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            def g = icon.createGraphics()
+            try { renderLogo(g, 0, 0, size, size) } finally { g.dispose() }
+            savePng(icon, "mipmap-${density}/ic_soundlive.png")
+        }
+        // Android TV launchers commonly display the Leanback banner rather than the app icon.
+        def banner = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        def g = banner.createGraphics()
+        try {
+            g.setPaint(new java.awt.GradientPaint(0f,0f,new java.awt.Color(0x230c11),320f,180f,new java.awt.Color(0x08080a)))
+            g.fillRect(0,0,320,180)
+            renderLogo(g, 112, 14, 96, 96)
+            g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.setColor(java.awt.Color.WHITE)
+            g.setFont(new java.awt.Font('SansSerif',java.awt.Font.BOLD,24))
+            def title = 'SoundLive TV'
+            g.drawString(title, (int)((320-g.getFontMetrics().stringWidth(title))/2), 145)
+        } finally { g.dispose() }
+        savePng(banner, 'drawable-xhdpi/tv_soundlive_banner.png')
     }
 }
 android.sourceSets.main.res.srcDir(generated)
