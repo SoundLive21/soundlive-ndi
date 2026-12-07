@@ -95,3 +95,6 @@ Le marqueur de remplacement est conservé jusqu’à la reprise effective de Mai
 
 ## Compatibilité des icônes avec les lanceurs constructeur (0.2.11)
 Le manifeste référence directement deux ressources bitmap PNG (icône et bannière mipmap), sans sélection adaptative. Une activité-alias Leanback dédiée ouvre MainActivity, sans changer l’identifiant du paquet ni les données. Le composant classique reste MainActivity. Les lanceurs peuvent demander de réajouter un ancien raccourci ou de vider uniquement leur cache. Ne pas effacer les données de SoundLive TV.
+
+## Orientation des photos (0.2.12)
+Le décodage JPEG/PNG applique les huit orientations EXIF avant l'affichage, y compris les rotations 90°, 180°, 270° et les symétries. Le cadrage conserve le rapport d'aspect et ne force pas les photos portrait en paysage. Les fichiers d'origine et leur empreinte restent inchangés ; aucune réimportation nécessaire. Le décodage réduit la résolution si nécessaire pour limiter la mémoire.

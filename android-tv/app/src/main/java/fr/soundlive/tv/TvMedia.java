@@ -170,11 +170,7 @@ final class TvMedia {
         current=item.name;error="";
         if(item.image()){
             try{
-                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeFile(path(item).getAbsolutePath(),bounds);
-                BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=1;
-                while(bounds.outWidth/opt.inSampleSize>3840||bounds.outHeight/opt.inSampleSize>2160)opt.inSampleSize*=2;
-                bitmap=BitmapFactory.decodeFile(path(item).getAbsolutePath(),opt);
-                if(bitmap==null)throw new IOException("Image non prise en charge");
+                bitmap=TvImage.decode(path(item));
                 image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);video.setVisibility(View.INVISIBLE);message.setVisibility(View.GONE);
                 playing=true;ui.postDelayed(advance,imageSeconds*1000L);
             }catch(Exception e){playFailed("Image illisible : "+item.name);}
