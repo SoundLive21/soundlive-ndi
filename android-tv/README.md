@@ -1,0 +1,50 @@
+# SoundLive TV — prototype 0.1.0
+
+Lecteur NDI autonome pour Android TV (API 26+), et téléphones/tablettes Android pour essai. Application distincte de SoundLive Camera. **Pas encore de liaison avec la régie** : le choix du flux se fait avec la télécommande. Le but est de valider la capacité de décodage du matériel avant d'étendre le protocole de gestion des lecteurs.
+
+## Compilation Ubuntu
+
+Le SDK NDI Android officiel doit avoir été obtenu et extrait conformément à sa licence. Aucune bibliothèque propriétaire ni APK ne sont publiés dans Git.
+
+```bash
+export NDI_SDK_DIR="$HOME/Téléchargements/NDI SDK for Android"
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+cd android-tv
+gradle --no-daemon :app:assembleDebug
+```
+
+Compile API 35, AGP 8.7.3, Java 17+, CMake 3.22.1, NDK Android disponible. Les ABI armeabi-v7a et arm64-v8a sont sélectionnées selon les bibliothèques présentes dans le SDK. Vérifier la présence de libndi.so dans le ZIP APK.
+
+```bash
+unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'lib/(armeabi-v7a|arm64-v8a)/(libndi|libsoundlive_tv)\.so'
+```
+
+## Essai sur TV
+
+Activer les options développeur (À propos > appuyer plusieurs fois sur le numéro de build), puis le débogage USB ou réseau **si disponible sur le firmware**. Sur un LAN de confiance uniquement :
+
+```bash
+adb connect IP_DE_LA_TV:5555
+adb devices -l
+adb shell getprop ro.product.cpu.abilist
+adb shell getprop ro.build.version.sdk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n fr.soundlive.tv/.MainActivity
+```
+
+Si le fabricant ne propose pas ADB réseau, transférer l'APK sur clé USB et utiliser un gestionnaire de fichiers autorisé à installer des applications inconnues. Désactiver le débogage après les essais.
+
+## Fonctions
+
+- Découverte NDI locale (NsdManager et verrou multicast Wi-Fi) ; option adresse IPv4 de source pour les cas où le multicast est filtré.
+- Réception via SDK NDI et rendu natif SurfaceView, conversion BGRX/BGRA vers RGBA, SIMD NEON quand disponible.
+- Audio PCM stéréo (deux premiers canaux) ou mono sur les haut-parleurs TV.
+- Modes Low (proxy choisi par le SDK, résolution non imposée) / High (flux principal).
+- Affichage plein écran, maintien du rétroéclairage pendant l'activité, retour au menu par OK ou Retour.
+- Source et qualité mémorisées, reconnexion du récepteur NDI, résolution reçue et cadence affichée, compteurs de rendu et pertes d'échantillons audio.
+- Aucun démarrage forcé de l'application au boot, aucune modification système.
+
+Tester d'abord OBS 720p25 en Ethernet, Low puis High. Low ne garantit pas 720p, le SDK et l'émetteur choisissent le proxy. L'audio du prototype utilise un tampon non bloquant pour ne pas bloquer le rendu vidéo ; la synchronisation A/V à long terme et la latence ne sont pas encore validées. Les capacités CPU, ABI et le firmware exact de la STRONG SRT32HC4432 restent à confirmer sur l'appareil.
+
+La connexion à la régie, les pages d'attente personnalisées, les médias et les commandes distantes feront partie d'une étape distincte après la validation du lecteur.
