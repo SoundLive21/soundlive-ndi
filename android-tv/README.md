@@ -48,3 +48,14 @@ Si le fabricant ne propose pas ADB réseau, transférer l'APK sur clé USB et ut
 Tester d'abord OBS 720p25 en Ethernet, Low puis High. Low ne garantit pas 720p, le SDK et l'émetteur choisissent le proxy. L'audio du prototype utilise un tampon non bloquant pour ne pas bloquer le rendu vidéo ; la synchronisation A/V à long terme et la latence ne sont pas encore validées. Les capacités CPU, ABI et le firmware exact de la STRONG SRT32HC4432 restent à confirmer sur l'appareil.
 
 La connexion à la régie, les pages d'attente personnalisées, les médias et les commandes distantes feront partie d'une étape distincte après la validation du lecteur.
+
+## Android TV en mode 32 bits
+
+Un processeur ARMv8-A 64 bits peut exécuter un Android 32 bits. Pour construire un APK exclusivement ARM32, avec la bibliothèque NDI officielle correspondante :
+
+```bash
+gradle --no-daemon clean :app:assembleDebug -PtvAbi=armeabi-v7a
+unzip -l app/build/outputs/apk/debug/app-debug.apk | grep '\.so$'
+```
+
+La compilation échoue explicitement si la bibliothèque NDI ARM32 est absente. La présence d'ARM64 dans un APK universel n'empêche pas normalement son installation sur Android ARM32 si toutes les bibliothèques nécessaires sont aussi disponibles en armeabi-v7a. Ce test ne permet pas à lui seul d'établir la cause du refus d'installation.

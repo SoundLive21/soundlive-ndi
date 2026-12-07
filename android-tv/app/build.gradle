@@ -4,8 +4,15 @@ def sdkPath = System.getenv('NDI_SDK_DIR') ?: ''
 if (!sdkPath || !file(sdkPath + '/include/Processing.NDI.Lib.h').isFile()) {
     throw new GradleException('NDI_SDK_DIR doit désigner le SDK NDI Android officiel.')
 }
-def supported = ['armeabi-v7a','arm64-v8a'].findAll { file(sdkPath + '/lib/' + it + '/libndi.so').isFile() }
-if (supported.isEmpty()) throw new GradleException('Aucune bibliothèque NDI Android ARM dans le SDK.')
+def requestedAbi = providers.gradleProperty('tvAbi').orElse('all').get()
+def allowedAbis = ['armeabi-v7a','arm64-v8a']
+if (requestedAbi != 'all' && !allowedAbis.contains(requestedAbi)) {
+    throw new GradleException('tvAbi doit être all, armeabi-v7a ou arm64-v8a.')
+}
+def candidates = requestedAbi == 'all' ? allowedAbis : [requestedAbi]
+def supported = candidates.findAll { file(sdkPath + '/lib/' + it + '/libndi.so').isFile() }
+if (supported.isEmpty()) throw new GradleException('Bibliothèque NDI Android introuvable pour : ' + candidates.join(', '))
+logger.lifecycle('SoundLive TV : ABI compilées = ' + supported.join(', '))
 android {
     namespace 'fr.soundlive.tv'
     compileSdk 35
