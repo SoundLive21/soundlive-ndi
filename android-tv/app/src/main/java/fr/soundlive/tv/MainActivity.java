@@ -159,7 +159,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
         row.addView(quality,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(sound,new LinearLayout.LayoutParams(0,-2,1));
-        stop=button(enabled?"Arrêter":"Reprendre",()->{if(regie.locked()||source.isEmpty())return;enabled=!enabled;localChanged();});
+        stop=button(enabled?"Arrêter":"Reprendre",()->{if(regie.locked()||(source.isEmpty()&&!mediaMode))return;enabled=!enabled;localChanged();});
         fullscreen=button("Plein écran",()->showMenu(false));
         quit=button("Quitter",()->{if(!regie.locked())finish();});
         row.addView(stop,new LinearLayout.LayoutParams(0,-2,1));
@@ -311,13 +311,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     org.json.JSONObject controlOptions(){
         try{return new org.json.JSONObject().put("source",source.isEmpty()?"Aucune source":source)
-            .put("bandwidth",low?"1":"0").put("volume",volume).put("enabled",enabled&&!source.isEmpty()).put("muted",muted);}
+            .put("bandwidth",low?"1":"0").put("volume",volume).put("enabled",enabled&&(mediaMode||!source.isEmpty())).put("muted",muted);}
         catch(org.json.JSONException e){throw new IllegalStateException(e);}
     }
     void applyRegieOptions(org.json.JSONObject o){
         String next=o.optString("source","");
         if("Aucune source".equals(next))next="";
-        boolean nextEnabled=o.optBoolean("enabled",false)&&!next.isEmpty(),nextLow="1".equals(o.optString("bandwidth","1"));
+        boolean nextEnabled=o.optBoolean("enabled",false),nextLow="1".equals(o.optString("bandwidth","1"));
         boolean changed=!source.equals(next)||enabled!=nextEnabled||low!=nextLow;
         source=next;enabled=nextEnabled;low=nextLow;muted=o.optBoolean("muted",false);
         if(changed&&!mediaMode){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
