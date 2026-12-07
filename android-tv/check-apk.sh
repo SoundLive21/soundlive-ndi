@@ -18,13 +18,15 @@ echo "=== Icônes Android TV ==="
 badging="$("$tools/aapt" dump badging "$apk")"
 if grep -q "^package: name='fr.soundlive.tv' " <<<"$badging"; then
     resources="$("$tools/aapt" dump resources "$apk")"
-    for resource in mipmap/ic_tv_launcher drawable/ic_tv_foreground drawable/tv_launcher_banner; do
+    for resource in mipmap/soundlive_tv_icon mipmap/soundlive_tv_banner; do
         grep -Fq ":$resource" <<<"$resources" || { echo "Ressource TV absente : $resource"; exit 1; }
     done
     manifest="$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)"
     grep -Fq 'android.intent.category.LEANBACK_LAUNCHER' <<<"$manifest" || { echo "Entrée du lanceur Android TV absente"; exit 1; }
     grep -Fq 'android.intent.category.LAUNCHER' <<<"$manifest" || { echo "Entrée du lanceur classique absente"; exit 1; }
-    echo "Icône et bannière SoundLive présentes."
+    grep -Fq 'SoundLiveTvLauncher' <<<"$manifest" || { echo "Composant TV dédié absent"; exit 1; }
+    echo "Icône PNG et bannière SoundLive présentes ; composant TV dédié." 
+    echo "$badging" | grep -E '^(application-icon-|application:|launchable-activity:|leanback-launchable-activity:)' || true
 fi
 echo "=== Bibliothèques ==="
 unzip -Z1 "$apk" | grep '^lib/.*\.so$' || true

@@ -92,3 +92,6 @@ Icône adaptative (fond noir et logo officiel dans la zone sûre), PNG classique
 
 ## Relance après mise à jour (0.2.10)
 Le marqueur de remplacement est conservé jusqu’à la reprise effective de MainActivity. Lorsque l’autorisation Android existe, deux tentatives différées et bornées sont faites après le remplacement du paquet ; si elles ne sont pas confirmées, une notification est proposée (selon les permissions). Le menu Régie affiche l’autorisation et le dernier état. Sans autorisation de lancement en arrière-plan, Android 11 peut empêcher la réouverture. Aucun démarrage au boot et aucune relance périodique. Une installation manuelle par clé USB ne déclenche pas ce mécanisme.
+
+## Compatibilité des icônes avec les lanceurs constructeur (0.2.11)
+Le manifeste référence directement deux ressources bitmap PNG (icône et bannière mipmap), sans sélection adaptative. Une activité-alias Leanback dédiée ouvre MainActivity, sans changer l’identifiant du paquet ni les données. Le composant classique reste MainActivity. Les lanceurs peuvent demander de réajouter un ancien raccourci ou de vider uniquement leur cache. Ne pas effacer les données de SoundLive TV.

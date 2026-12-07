@@ -9,8 +9,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-    <application android:label="SoundLive TV" android:icon="@mipmap/ic_tv_launcher"
-        android:roundIcon="@mipmap/ic_tv_launcher" android:banner="@drawable/tv_launcher_banner" android:theme="@android:style/Theme.Material.NoActionBar"
+    <application android:label="SoundLive TV" android:icon="@mipmap/soundlive_tv_icon"
+        android:roundIcon="@mipmap/soundlive_tv_icon" android:banner="@mipmap/soundlive_tv_banner" android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false" android:usesCleartextTraffic="true">
         <receiver android:name=".TvInstallReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
@@ -21,16 +21,22 @@
         </receiver>
         <provider android:name=".TvUpdateProvider" android:authorities="fr.soundlive.tv.updates" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape"
-            android:icon="@mipmap/ic_tv_launcher" android:banner="@drawable/tv_launcher_banner" android:label="SoundLive TV"
+            android:icon="@mipmap/soundlive_tv_icon" android:banner="@mipmap/soundlive_tv_banner" android:label="SoundLive TV"
             android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- A dedicated component for TV launchers; it opens the same reader and
+             preserves the package, settings and manually launched lifecycle. -->
+        <activity-alias android:name=".SoundLiveTvLauncher"
+            android:targetActivity=".MainActivity" android:exported="true"
+            android:label="SoundLive TV" android:icon="@mipmap/soundlive_tv_icon">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

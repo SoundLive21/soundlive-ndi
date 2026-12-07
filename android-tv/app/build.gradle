@@ -21,8 +21,8 @@ android {
         applicationId 'fr.soundlive.tv'
         minSdk 26
         targetSdk 34
-        versionCode 13
-        versionName '0.2.10'
+        versionCode 14
+        versionName '0.2.11'
         ndk { abiFilters.addAll(supported) }
         externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + sdkPath } }
     }
@@ -63,6 +63,8 @@ tasks.register('generateSoundLiveIcons') {
                 renderLogo(g, 0, 0, size, size)
             } finally { g.dispose() }
             savePng(icon, "mipmap-${density}/ic_tv_launcher.png")
+            // Separate bitmap resource: never resolved as an adaptive-icon XML.
+            savePng(icon, "mipmap-${density}/soundlive_tv_icon.png")
             int fgSize = (int)Math.round(size * 108.0 / 80.0)
             int safe = (int)Math.round(fgSize * 66.0 / 108.0)
             def fg = new java.awt.image.BufferedImage(fgSize, fgSize, java.awt.image.BufferedImage.TYPE_INT_ARGB)
@@ -89,6 +91,7 @@ tasks.register('generateSoundLiveIcons') {
                 g.drawString('TV',148,115)
             } finally { g.dispose() }
             savePng(banner, "drawable-${density}/tv_launcher_banner.png")
+            savePng(banner, "mipmap-${density}/soundlive_tv_banner.png")
         }
     }
 }
