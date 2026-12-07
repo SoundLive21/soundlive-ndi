@@ -64,7 +64,7 @@ final class TvRegie {
     void detach(){
         if(locked()||busy)return;
         epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
-        persist();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();app.standaloneUpdate();
+        persist();app.clearMedia();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();app.standaloneUpdate();
     }
     private void persist(){
         prefs.edit().putString("regie_address",address).putString("regie_id",id).putString("regie_token",token)
@@ -142,6 +142,7 @@ final class TvRegie {
                     persist();updateUi();
                     if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
                     if(running&&update!=null&&profile!=null)app.remoteUpdate(update,file->downloadApk(profile,reader,secret,update.getString("id"),file,update.getLong("size")));
+                    if(running&&profile!=null)app.updateMedia(result.optJSONObject("media"),result.optJSONArray("media_catalog"),result.optString("media_revision",""),(item,file,progress)->downloadMedia(profile,reader,secret,item,file,progress));
                     JSONObject preview=result.optJSONObject("preview_request");
                     if(running&&preview!=null){
                         String job=preview.optString("id","");
@@ -279,6 +280,26 @@ final class TvRegie {
             if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
         }
         return conn==null?(HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY):conn;
+    }
+    private void downloadMedia(JSONObject profile,String reader,String secret,TvMedia.Item item,File file,TvMedia.Progress progress)throws Exception{
+        Exception last=null;
+        for(String k:new String[]{"private","public"}){
+            String endpoint=profile.optString(k);if(endpoint.isEmpty())continue;
+            URL url=new URL(endpoint.replaceAll("/+$","")+"/api/client-media?id="+Uri.encode(reader)+"&file="+Uri.encode(item.id));
+            if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new SecurityException("HTTPS obligatoire");
+            HttpURLConnection conn=null;
+            try{
+                conn=connect(url);
+                if("private".equals(k))((HttpsURLConnection)conn).setSSLSocketFactory(tls(profile.getString("ca")));
+                conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(6000);conn.setReadTimeout(15000);
+                conn.setRequestProperty("Authorization","Bearer "+secret);
+                int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status,url.getPath());
+                try(InputStream in=conn.getInputStream()){TvMedia.copy(in,item,file,progress);}
+                return;
+            }catch(HttpFailure e){throw e;}catch(Exception e){last=e;if(Thread.currentThread().isInterrupted())throw e;}
+            finally{if(conn!=null)conn.disconnect();}
+        }
+        if(last!=null)throw last;throw new IOException("HTTPS indisponible");
     }
     private void downloadApk(JSONObject profile,String reader,String secret,String job,File file,long size)throws Exception{
         Exception last=null;

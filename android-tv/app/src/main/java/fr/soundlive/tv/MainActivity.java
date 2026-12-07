@@ -52,6 +52,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile int volume=100;
     private TvRegie regie;
     private TvUpdate updater;
+    private TvMedia media;
+    private volatile boolean mediaMode;
     private boolean playingNow=false, identified=false, previewActive=false;
     private String activeSource="", waitingName="", lastRegieState="Autonome";
     private TextView regieInfo, identification;
@@ -127,6 +129,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             catch(org.json.JSONException e){waiting.setDetails(null,regie.name());}
         }
         root.addView(waiting,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        media=new TvMedia(this);
+        root.addView(media.view(),new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
 
         menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);
         menu.setPadding(dp(20),dp(12),dp(20),dp(12));menu.setBackgroundColor(0xf0101820);
@@ -223,7 +227,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         showMenu(!regie.paired()&&source.isEmpty());
     }
     private void localChanged(){saveSettings();updateControls();regie.changed();
-        if(!enabled){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
+        media.settings();
+        if(!enabled&&!mediaMode){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
     }
     private void saveSettings(){
         prefs.edit().putString("source",source).putBoolean("enabled",enabled).putBoolean("low",low)
@@ -252,7 +257,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         else if(regie.paired())waiting.setConnection("Régie indisponible · association enregistrée",0xffffc78a);
         else waiting.setConnection("Lecteur non associé à la régie",0xffffacb8);
     }
-    void updateReport(org.json.JSONObject report)throws org.json.JSONException{updater.report(report);}
+    void updateReport(org.json.JSONObject report)throws org.json.JSONException{updater.report(report);media.report(report);}
+    void updateMedia(org.json.JSONObject config,org.json.JSONArray catalog,String revision,TvMedia.Download source){
+        media.configure(config,catalog,revision,source);
+    }
+    void clearMedia(){media.detach();}
+    void mediaMode(boolean active){
+        if(mediaMode==active)return;
+        mediaMode=active;playingNow=false;activeSource="";
+        video.setVisibility(active?View.INVISIBLE:View.VISIBLE);
+        waiting.setVisibility(active?View.GONE:View.VISIBLE);
+        waiting.setText(waitingText());
+    }
+    boolean mediaEnabled(){return enabled;}
+    float mediaVolume(){return muted?0:volume/100f;}
     void remoteUpdate(org.json.JSONObject request,TvUpdate.Download source){updater.remote(request,source);}
     void standaloneUpdate(){updater.start();}
     boolean updateVisible(){return previewActive&&!isFinishing()&&!isDestroyed();}
@@ -302,9 +320,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         boolean nextEnabled=o.optBoolean("enabled",false)&&!next.isEmpty(),nextLow="1".equals(o.optString("bandwidth","1"));
         boolean changed=!source.equals(next)||enabled!=nextEnabled||low!=nextLow;
         source=next;enabled=nextEnabled;low=nextLow;muted=o.optBoolean("muted",false);
-        if(changed){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
+        if(changed&&!mediaMode){playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);}
         volume=Math.max(0,Math.min(100,o.optInt("volume",100)));
-        saveSettings();updateControls();
+        saveSettings();updateControls();media.settings();
         int index=adapter.getPosition(source);if(index>=0)sourceList.setItemChecked(index,true);else sourceList.clearChoices();
     }
     void identify(boolean show,String name){
@@ -340,7 +358,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             int w=Math.max(1,(int)Math.round(rw*factor)),h=Math.max(1,(int)Math.round(rh*factor));
             android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
             image.eraseColor(Color.BLACK);
-            if(waiting.getVisibility()==View.VISIBLE||!playingNow){
+            if(mediaMode||waiting.getVisibility()==View.VISIBLE||!playingNow){
                 finishPreview(result,image,null,rw,rh,0,0);return;
             }
             if(!video.getHolder().getSurface().isValid()||video.getWidth()<1||video.getHeight()<1){
@@ -367,7 +385,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if(frame!=null)c.drawBitmap(frame,vx,vy,null);
             c.scale(image.getWidth()/(float)rw,image.getHeight()/(float)rh);
             // SurfaceView uses a separate surface; compose actual rendered overlays above it.
-            if(waiting.getVisibility()==View.VISIBLE||!playingNow)drawPreviewLayer(c,waiting);
+            if(mediaMode)media.drawPreview(c);
+            else if(waiting.getVisibility()==View.VISIBLE||!playingNow)drawPreviewLayer(c,waiting);
             else if(frame==null)throw new IllegalStateException("Signal vidéo en cours de reprise");
             drawPreviewLayer(c,menu);drawPreviewLayer(c,identification);
             if(!result.complete(image))image.recycle();
@@ -433,6 +452,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onStart();
         previewActive=true;
         regie.start();
+        media.start();
         updater.start();
         if(!nativeReady)return;
         try{
@@ -444,13 +464,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     @Override protected void onStop(){
         previewActive=false;
+        media.stop();
         regie.stop();generation++;playingNow=false;
         if(multicast!=null){try{if(multicast.isHeld())multicast.release();}catch(RuntimeException ignored){}multicast=null;}
         super.onStop();
     }
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.resumed();}
     @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(updater!=null)updater.activityResult(request,result);}
-    @Override protected void onDestroy(){generation++;regie.close();updater.close();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;regie.close();updater.close();media.close();worker.shutdown();super.onDestroy();}
     @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus)immersive();}
     private void ui(long gen,Runnable action){runOnUiThread(()->{if(generation==gen)action.run();});}
     private void list(long gen,String[] names){
@@ -483,7 +504,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         try{
             while(generation==gen){
                 long now=SystemClock.elapsedRealtime();
-                String requestedIps=extraIps,requested=enabled?source:"";
+                String requestedIps=extraIps,requested=enabled&&!mediaMode?source:"";
                 Surface target=surface;
                 if(finder==0||!requestedIps.equals(finderIps)){
                     if(recv!=0){nativeClose(recv);recv=0;}
@@ -505,7 +526,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     selected=requested;selectedLow=low;selectedSurface=target;epoch=currentEpoch;
                     lastTry=0;lastFrame=0;lastStats=0;previousRendered=0;
                     final String name=selected;
-                    ui(gen,()->{if(!(enabled?source:"").equals(name))return;playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);});
+                    ui(gen,()->{if(mediaMode||!(enabled?source:"").equals(name))return;playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);});
                 }
                 if(recv==0&&!requested.isEmpty()&&target!=null&&target.isValid()&&(lastTry==0||now-lastTry>=1000)){
                     lastTry=now;recv=nativeOpen(finder,requested,selectedLow,target);previousRendered=0;lastStats=0;
@@ -524,7 +545,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     final long lostAudio=audioDropped;
                     final String soundError=audioProblem;
                     ui(gen,()->{
-                        if(!(enabled?source:"").equals(name))return;
+                        if(mediaMode||!(enabled?source:"").equals(name))return;
                         playingNow=playing;activeSource=playing?name:"";
                         waiting.setVisibility(playing?View.GONE:View.VISIBLE);
                         if(!playing)waiting.setText(waitingText());
@@ -537,7 +558,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 }
             }
         }catch(RuntimeException|LinkageError error){
-            ui(gen,()->{status.setText("Erreur NDI : "+error.getMessage());waiting.setText("Lecture interrompue");waiting.setVisibility(View.VISIBLE);showMenu(true);});
+            ui(gen,()->{if(mediaMode)return;status.setText("Erreur NDI : "+error.getMessage());waiting.setText("Lecture interrompue");waiting.setVisibility(View.VISIBLE);showMenu(true);});
         }finally{
             releaseAudio();
             if(recv!=0)nativeClose(recv);
@@ -546,7 +567,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     // Called by nativePump on the worker thread, never the main UI thread.
     private void onPcm(short[] samples,int rate,int channels){
-        if(muted){
+        if(muted||mediaMode){
             if(!audioWasMuted&&audio!=null){try{audio.pause();audio.flush();}catch(IllegalStateException ignored){}}
             audioWasMuted=true;return;
         }
