@@ -128,12 +128,11 @@ final class TvRegie {
                     boolean accepted=result.optBoolean("local_accepted",false);
                     boolean newerLocal=editSeq!=seq;
                     boolean conflict=send&&!accepted;
-                    boolean remoteChanged=newVersion!=base&&!accepted;
+                    boolean remoteChanged=base>=0&&newVersion!=base&&!accepted;
+                    boolean preserveLocal=!locked()&&!conflict&&!remoteChanged&&(newerLocal||(!send&&pending));
                     version=newVersion;
-                    if(locked()||conflict||remoteChanged||!newerLocal){
-                        app.applyRegieOptions(options);
-                        pending=false;
-                    }else pending=true;
+                    if(preserveLocal){pending=true;}
+                    else{app.applyRegieOptions(options);pending=false;}
                     JSONObject waiting=result.optJSONObject("waiting");
                     if(waiting!=null){name=waiting.optString("name",name);app.setWaitingDetails(waiting,name);}
                     app.identify(result.optBoolean("identify"),name);
