@@ -12,7 +12,7 @@ sha256sum "$apk"
 echo "=== Intégrité ZIP ==="
 unzip -tq "$apk"
 echo "=== Manifeste ==="
-"$tools/aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-debuggable)"
+"$tools/aapt" dump badging "$apk" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:|application-label:|application-debuggable)"
 echo "=== Bibliothèques ==="
 unzip -Z1 "$apk" | grep '^lib/.*\.so$' || true
 echo "=== Signature Android 11 ==="
