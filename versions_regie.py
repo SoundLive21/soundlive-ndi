@@ -34,6 +34,9 @@ ARCHIVES = (ARCHIVE, LEGACY_ARCHIVE)
 LEGACY_LAUNCHER_NAMES = {"SoundLive-NDI.c": "SoundLive-Regie.c",
                          "SoundLive-NDI.exe": "SoundLive-Regie.exe"}
 MAX_ARCHIVE = 64 * 1024 * 1024
+TV_RELEASE = "0.2.6"
+TV_ABIS = ("armeabi-v7a", "arm64-v8a")
+TV_APK_LIMIT = 150 * 1024 * 1024
 FILES = frozenset((
     "agent-emetteur.py", "agent_update.py", "agent-tray.ps1", "agent-update-windows.ps1", "installer-emetteur-linux.sh", "installer-emetteur-windows.ps1",
     "desinstaller_soundlive.py", "logo-soundlive.txt", "logo_soundlive.py", "sauvegarde_regie.py", "tableau.py", "tableau.html", "acces_regie.py", "certificats_acme.py", "acme_powerdns.py", "gestion_acme_powerdns.py", "acces-refuse.html", "commun.py", "qrencoder.py", "regie-windows.py",
@@ -170,6 +173,73 @@ def download(url, limit):
     if len(data) > limit:
         raise ValueError("Publication trop volumineuse.")
     return data
+
+
+def tv_cache_path(root, version, abi):
+    if not release_number(version) or abi not in TV_ABIS:
+        raise ValueError("Version ou architecture TV invalide.")
+    return Path(root) / ".soundlive-tv" / version / ("SoundLive-TV-" + abi + ".apk")
+
+
+def tv_cached(root, version=TV_RELEASE):
+    """Read and verify the persistent cache, without any network access."""
+    result = {}
+    for abi in TV_ABIS:
+        path = tv_cache_path(root, version, abi)
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            size = path.stat().st_size
+            if (not isinstance(meta, dict) or not 0 < size <= TV_APK_LIMIT or meta.get("size") != size
+                    or meta.get("version") != version or meta.get("abi") != abi
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(meta.get("sha256", "")))):
+                continue
+            digest = sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() == meta["sha256"]:
+                result[abi] = meta
+        except (OSError, ValueError, TypeError):
+            continue
+    return result
+
+
+def cache_tv_release(root, version=TV_RELEASE):
+    """Fetch only the exact TV version compatible with this regie, atomically."""
+    result = tv_cached(root, version)
+    if len(result) == len(TV_ABIS):
+        return result
+    tag = "tv-v" + version
+    metadata = json.loads(download(f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/releases/tags/{tag}", 2 * 1024 * 1024))
+    if metadata.get("tag_name") != tag or metadata.get("draft") or metadata.get("prerelease"):
+        raise ValueError("Publication TV non stable.")
+    for abi in TV_ABIS:
+        if abi in result:
+            continue
+        path = tv_cache_path(root, version, abi)
+        url = f"https://github.com/{DEFAULT_REPOSITORY}/releases/download/{tag}/{path.name}"
+        asset = next((a for a in metadata.get("assets", []) if a.get("name") == path.name and a.get("browser_download_url") == url), None)
+        if not asset:
+            continue
+        digest = asset.get("digest", "")
+        size = asset.get("size")
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or type(size) is not int or not 0 < size <= TV_APK_LIMIT:
+            continue
+        payload = download(url, TV_APK_LIMIT)
+        if len(payload) != size or sha256(payload).hexdigest() != digest[7:]:
+            raise ValueError("Empreinte de l’APK TV invalide.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        meta = dict(version=version, abi=abi, size=size, sha256=digest[7:])
+        with TemporaryDirectory(dir=path.parent) as tmp:
+            stage = Path(tmp)
+            (stage / "app.apk").write_bytes(payload)
+            (stage / "app.json").write_text(json.dumps(meta), encoding="utf-8")
+            os.replace(stage / "app.apk", path)
+            os.replace(stage / "app.json", path.with_suffix(".json"))
+        result[abi] = meta
+    return result
 
 
 def latest(repo, installed):

@@ -3741,11 +3741,13 @@ function render(row) {
   const availability = row.update_availability;
   const canInstall = availability === "available" && !["queued","installing"].includes(update?.state);
   select(el, ".client-upgrade").hidden = !canInstall;
+  select(el, ".client-upgrade").textContent = row.kind === "android-tv" ? "Mettre à jour la TV" : "Mettre à jour le lecteur";
   updateStatus.dataset.state = currentVersion ? "current" : update?.state || availability || "";
   updateStatus.textContent = currentVersion ? "v" + currentVersion + " · Dernière version" :
     update ?
     [updateStates[update.state], update.message].filter(Boolean).join(" · ") :
-    availability === "available" ? "Version " + clientRelease + " disponible" :
+    availability === "available" ? "Version " + (row.update_version || clientRelease) + " disponible" :
+    row.kind === "android-tv" && availability === "package_missing" ? "APK TV compatible en attente de téléchargement par la régie" :
     availability === "offline" ? "" : (updateStates[availability] || "");
   updateStatus.hidden = !updateStatus.textContent || availability === "maintenance";
   form.hidden = !row.options;

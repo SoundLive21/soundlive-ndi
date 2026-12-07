@@ -48,10 +48,11 @@ from mise_a_jour import (CLIENT_UPDATE_ISSUES, ENGINE_ASSETS, OS_NAMESPACE, SAFE
 from qrencoder import QRCode, QRErrorCorrectLevel
 from terminal_ssh import GROUP_LIMIT, USER as SSH_USER, HostKeyCheck, Terminals
 from versions_regie import PublicationStatus, download, verify_release, DEFAULT_PUBLICATION_KEY, DEFAULT_REPOSITORY, MAX_ARCHIVE, ARCHIVE
+from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_tv_release
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.219"
+SOFTWARE_VERSION = "1.4.220"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -966,6 +967,8 @@ SCREEN_ORDER = {"groups": [], "screens": {}}
 MEDIA_EXPORTS = {}
 LATENCY_TESTS = {}
 CLIENT_UPDATES = {}
+TV_APKS = {}
+TV_UPDATE_AGE = 1800
 UPDATE_AGE = 120
 OS_STATES = ("queued", "waiting", "starting", "running", "rebooting", "updated", "failed")
 UPDATE_KEY = ROOT / ".soundlive-update" / "regie"
@@ -1159,6 +1162,16 @@ def update_payload(report):
 def update_availability(report, now, key_exists):
     if now - report.get("seen", 0) >= ONLINE_AGE:
         return "offline"
+    if report.get("tv_abi") is not None:
+        release = release_number(report.get("client_release"))
+        target = release_number(TV_RELEASE)
+        if not release or not report.get("tv_update_supported"):
+            return "unsupported"
+        if release > target:
+            return "newer"
+        if release == target:
+            return "current"
+        return "available" if report["tv_abi"] in TV_APKS else "package_missing"
     if release_number(report.get("client_release")) > release_number(CLIENT_VERSION):
         return "newer"
     payload = update_payload(report)
@@ -1181,7 +1194,8 @@ def update_view(key, report, now):
         if result["state"] == "failed":
             return result
         if result["state"] == "updated":
-            if report.get("client_version") == job["version"]:
+            if ((job.get("tv") and release_number(report.get("client_release")) >= release_number(job["version"]))
+                    or (not job.get("tv") and report.get("client_version") == job["version"])):
                 return result
             return dict(id=job["id"], state="failed",
                         message="Le lecteur a répondu, mais son empreinte diffère du paquet envoyé.")
@@ -1517,18 +1531,21 @@ def batch(path, data, now):
                 SCREENS[key].update(options=settings, version=version)
             raise
     else:
-        if not UPDATE_KEY.is_file():
-            return 409, {"error": "Crée la clé de régie avec python tableau.py --preparer-mises-a-jour."}
         for key, row in targets.items():
             report = row.get("report", {})
-            state = "maintenance" if os_busy(row, now) else update_availability(report, now, key_exists=True)
+            state = "maintenance" if os_busy(row, now) else update_availability(report, now, key_exists=UPDATE_KEY.is_file())
             if state == "available":
                 state = "queued"
                 existing = update_view(key, report, now)
                 if not existing or existing["state"] not in ("queued", "installing"):
-                    files, version = update_payload(report)
-                    CLIENT_UPDATES[key] = dict(id=secrets.token_hex(16), until=now + UPDATE_AGE,
-                                               version=version, files=files)
+                    if row.get("kind") == "android-tv":
+                        meta = TV_APKS[report["tv_abi"]]
+                        CLIENT_UPDATES[key] = dict(id=secrets.token_hex(16), until=now + TV_UPDATE_AGE,
+                                                   version=TV_RELEASE, tv=True, apk=dict(meta))
+                    else:
+                        files, version = update_payload(report)
+                        CLIENT_UPDATES[key] = dict(id=secrets.token_hex(16), until=now + UPDATE_AGE,
+                                                   version=version, files=files)
             job = CLIENT_UPDATES.get(key)
             results.append(dict(id=key, name=row["name"], state=state,
                                 job=job["id"] if state == "queued" else None))
@@ -2226,6 +2243,9 @@ class Request(BaseHTTPRequestHandler):
         if path == "/api/client-media":
             self.send_media(url.query, preview=False)
             return
+        if path == "/api/tv-apk":
+            self.send_tv_apk(url.query)
+            return
         if not self.dashboard(path):
             return
         if path == "/api/console":
@@ -2408,6 +2428,7 @@ class Request(BaseHTTPRequestHandler):
                         source_resolutions={source: resolution for source in report.get("sources", [])
                                             if (resolution := source_resolution(source))},
                         client_update=update_view(key, report, now),
+                        update_version=TV_RELEASE if row.get("kind") == "android-tv" else CLIENT_VERSION,
                         update_availability="maintenance" if os_busy(row, now) else update_availability(report, now, key_exists),
                         os_update=os_status(row, now), os_busy=os_busy(row, now),
                         media=screen_media(row), media_revision=media_revision(screen_media(row)),
@@ -3414,6 +3435,50 @@ class Request(BaseHTTPRequestHandler):
                 staged.unlink(missing_ok=True)
         self.reply(201, item)
 
+    def send_tv_apk(self, raw_query):
+        if not getattr(self.server, "remote_dashboard", False):
+            self.reply(426, {"error": "HTTPS obligatoire."})
+            return
+        if self.server.remote_connections.is_blocked(self.client_address[0]):
+            self.reply(403, {"error": "Adresse bloquée."})
+            return
+        try:
+            query = parse_qs(raw_query, max_num_fields=2)
+            key, identifier = query["id"][0], query["job"][0]
+        except (KeyError, ValueError, IndexError):
+            self.reply(400, {"error": "Demande APK invalide."})
+            return
+        with LOCK:
+            row = SCREENS.get(key, {})
+            token = row.get("token")
+            job = CLIENT_UPDATES.get(key, {})
+            if (row.get("kind") != "android-tv" or not token
+                    or not token_matches(self.headers.get("Authorization"), "Bearer " + token)
+                    or not job.get("tv") or job.get("id") != identifier
+                    or time.time() >= job.get("until", 0)):
+                self.reply(403, {"error": "Mise à jour non autorisée ou expirée."})
+                return
+            meta = job["apk"]
+            try:
+                stream = tv_cache_path(ROOT, meta["version"], meta["abi"]).open("rb")
+                if os.fstat(stream.fileno()).st_size != meta["size"]:
+                    stream.close()
+                    raise OSError("APK modifié")
+            except OSError:
+                self.reply(404, {"error": "APK indisponible."})
+                return
+        with stream:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(meta["size"]))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            try:
+                shutil.copyfileobj(stream, self.wfile, length=MEDIA_CHUNK)
+            except OSError:
+                pass
+
     def send_media(self, raw_query, *, preview):
         if not preview and getattr(self.server, "remote_dashboard", False) and self.server.remote_connections.is_blocked(self.client_address[0]):
             self.reply(403, {"error": "Adresse bloquée."})
@@ -3756,7 +3821,7 @@ class Request(BaseHTTPRequestHandler):
                 nonce = data.get("nonce")
                 if not isinstance(nonce, str) or not SAFE_ID.fullmatch(nonce):
                     raise ValueError("Identifiant de vérification invalide.")
-                if not job or data.get("job") != job["id"] or now >= job["until"]:
+                if not job or job.get("tv") or data.get("job") != job["id"] or now >= job["until"]:
                     return 409, {"error": "Cette mise à jour n’est plus disponible."}
                 return 200, dict(device=key, job=job["id"], nonce=nonce,
                                  files=job["files"], version=job["version"])
@@ -3802,7 +3867,11 @@ class Request(BaseHTTPRequestHandler):
             version = version if isinstance(version, str) and SAFE_ID.fullmatch(version) else None
             release = data.get("client_release")
             release = release if release_number(release) else None
-            can_update = data.get("can_update") is True and version is not None
+            tv_abi = data.get("tv_update_abi") if row.get("kind") == "android-tv" else None
+            if tv_abi not in TV_ABIS:
+                tv_abi = "unknown" if row.get("kind") == "android-tv" else None
+            tv_supported = tv_abi in TV_ABIS and data.get("tv_update_supported") is True
+            can_update = data.get("can_update") is True and version is not None and row.get("kind") != "android-tv"
             update_issue = data.get("update_issue")
             update_issue = update_issue if not can_update and update_issue in CLIENT_UPDATE_ISSUES else None
             update_target = data.get("update_target")
@@ -3894,6 +3963,7 @@ class Request(BaseHTTPRequestHandler):
                                  display_preview_kind="player" if data.get("display_preview_kind") == "player" else "monitor",
                                  display_preview_error=str(data.get("display_preview_error") or "")[:240],
                                  can_update=can_update, client_version=version, client_release=release,
+                                 tv_abi=tv_abi, tv_update_supported=tv_supported,
                                  update_issue=update_issue,
                                  update_target=update_target, update_has_engine=data.get("update_has_engine") is True,
                                  update_result=result,
@@ -3906,7 +3976,10 @@ class Request(BaseHTTPRequestHandler):
             pending = not maintaining and power.get("boot") == boot and now - power.get("time", 0) < POWER_REQUEST_AGE
             operation = power.get("operation") if pending else None
             availability = update_availability(row["report"], now, UPDATE_KEY.is_file())
-            recommendation = dict(version=CLIENT_VERSION, state=availability)
+            recommendation = dict(version=TV_RELEASE if row.get("kind") == "android-tv" else CLIENT_VERSION, state=availability)
+            tv_update = None
+            if tv_supported and job and job.get("tv") and not result and now < job["until"]:
+                tv_update = dict(id=job["id"], **job["apk"])
             preview_prune(now)
             preview = next((dict(id=item["id"], source=item["source"], screen=item["screen"],
                                  automatic=item["automatic"], output=item.get("output", "0")) for item in PREVIEWS.values()
@@ -3920,7 +3993,7 @@ class Request(BaseHTTPRequestHandler):
                              output_groups=row.get("output_groups", {}),
                              waiting=dict(name=row["name"], group=row.get("group"), output_names=row.get("output_names", {}),
                                           **self.waiting_qr_payload(row)),
-                             reader_update=recommendation, os_job=os_job,
+                             reader_update=recommendation, os_job=os_job, tv_update=tv_update,
                              reboot=power["id"] if operation == "reboot" else None,
                              poweroff=power["id"] if operation == "poweroff" else None,
                              latency_test=test["id"] if test else None,
@@ -4111,6 +4184,26 @@ class Regie:
         self.local_url = f"http://127.0.0.1:{self.server.server_port}"
         self.remote = None
         self.acme_renewal = None
+        self.tv_cache_stop = threading.Event()
+
+    def sync_tv_cache(self):
+        # Never discard a verified cached APK when Internet is absent.
+        while not self.tv_cache_stop.is_set():
+            try:
+                cached = tv_cached(ROOT)
+                with LOCK:
+                    TV_APKS.clear()
+                    TV_APKS.update(cached)
+                if len(cached) < len(TV_ABIS):
+                    cached = cache_tv_release(ROOT)
+                    with LOCK:
+                        TV_APKS.update(cached)
+                if len(cached) == len(TV_ABIS):
+                    return
+            except (OSError, ValueError, TypeError) as error:
+                LOGGER.info("APK TV non récupéré : %s", error)
+            if self.tv_cache_stop.wait(300):
+                return
 
     def start(self, remote_enabled=False, transport_address=None):
         setup_regie_log()
@@ -4171,9 +4264,11 @@ class Regie:
                 self.acme_renewal = RenewalService(REMOTE_ACCESS)
                 self.acme_renewal.start()
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+        threading.Thread(target=self.sync_tv_cache, daemon=True, name="soundlive-tv-cache").start()
         LOGGER.info("Régie démarrée — accès distant %s", "activé" if self.remote_url else "désactivé")
 
     def close(self):
+        self.tv_cache_stop.set()
         LOGGER.info("Arrêt de la régie en cours")
         if self.acme_renewal is not None:
             self.acme_renewal.stop()
