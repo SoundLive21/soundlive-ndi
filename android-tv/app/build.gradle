@@ -16,12 +16,13 @@ logger.lifecycle('SoundLive TV : ABI compilées = ' + supported.join(', '))
 android {
     namespace 'fr.soundlive.tv'
     compileSdk 35
+    buildFeatures { buildConfig true }
     defaultConfig {
         applicationId 'fr.soundlive.tv'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
         ndk { abiFilters.addAll(supported) }
         externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + sdkPath } }
     }

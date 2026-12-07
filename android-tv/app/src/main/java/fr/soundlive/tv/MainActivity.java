@@ -56,7 +56,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView waiting, status, info;
     private ListView sourceList;
     private ArrayAdapter<String> adapter;
-    private Button quality, sound;
+    private Button quality, sound, stop, fullscreen, quit, applyIp;
+    private int consumedKey=KeyEvent.KEYCODE_UNKNOWN;
     private EditText ips;
     private boolean nativeReady=false;
     private String loadFailure="";
@@ -92,7 +93,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         t.setPadding(dp(6),dp(4),dp(6),dp(4));return t;
     }
     private Button button(String text,Runnable action){
-        Button b=new Button(this);b.setText(text);b.setAllCaps(false);
+        Button b=new Button(this);b.setId(View.generateViewId());b.setText(text);b.setAllCaps(false);
+        b.setFocusable(true);
+        b.setTextColor(Color.WHITE);
+        android.content.res.ColorStateList tint=new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_focused},new int[]{}},new int[]{0xff176c9e,0xff293a48});
+        b.setBackgroundTintList(tint);
         b.setOnClickListener(v->action.run());return b;
     }
     private void createUi(){
@@ -110,7 +116,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-1,-1);
         mp.setMargins(dp(24),dp(16),dp(24),dp(16));
         root.addView(menu,mp);
-        TextView heading=label("SoundLive TV  ·  0.1.0",23);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView heading=label("SoundLive TV  ·  "+BuildConfig.VERSION_NAME,23);heading.setTypeface(null,android.graphics.Typeface.BOLD);
         menu.addView(heading);
         status=label("Recherche de sources…",16);menu.addView(status);
         info=label(Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE+"  ·  "+String.join(" / ",Build.SUPPORTED_ABIS),12);
@@ -124,28 +130,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
         row.addView(quality,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(sound,new LinearLayout.LayoutParams(0,-2,1));
-        row.addView(button("Arrêter",()->{source="";prefs.edit().remove("source").apply();waiting.setText("SoundLive TV\nEn attente");waiting.setVisibility(View.VISIBLE);}),new LinearLayout.LayoutParams(0,-2,1));
-        row.addView(button("Plein écran",()->showMenu(false)),new LinearLayout.LayoutParams(0,-2,1));
-        row.addView(button("Quitter",this::finish),new LinearLayout.LayoutParams(0,-2,1));
+        stop=button("Arrêter",()->{source="";prefs.edit().remove("source").apply();waiting.setText("SoundLive TV\nEn attente");waiting.setVisibility(View.VISIBLE);});
+        fullscreen=button("Plein écran",()->showMenu(false));
+        quit=button("Quitter",this::finish);
+        row.addView(stop,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(fullscreen,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(quit,new LinearLayout.LayoutParams(0,-2,1));
         menu.addView(row);
 
         LinearLayout ipRow=new LinearLayout(this);
-        ips=new EditText(this);ips.setSingleLine(true);ips.setText(extraIps);
+        ips=new EditText(this);ips.setId(View.generateViewId());ips.setSingleLine(true);ips.setText(extraIps);
         ips.setTextColor(Color.WHITE);ips.setHintTextColor(0xff9aaab7);
         ips.setHint("IP source NDI facultative (ex. 192.168.56.10)");
         ips.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
         ipRow.addView(ips,new LinearLayout.LayoutParams(0,-2,1));
-        ipRow.addView(button("Appliquer",()->{
+        applyIp=button("Appliquer",()->{
             String v=ips.getText().toString().trim();
             if(!v.isEmpty()&&!v.matches("[0-9., ]{1,160}")){ips.setError("Adresse(s) IPv4 séparées par une virgule");return;}
             extraIps=v;prefs.edit().putString("ips",v).apply();
             ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(ips.getWindowToken(),0);
-            root.requestFocus();
-        }));
+            applyIp.requestFocus();
+        });
+        ipRow.addView(applyIp);
         menu.addView(ipRow);
         menu.addView(label("Sources NDI — choisir avec les flèches et OK",14));
         adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,new ArrayList<>());
-        sourceList=new ListView(this);sourceList.setAdapter(adapter);
+        sourceList=new ListView(this);sourceList.setId(View.generateViewId());sourceList.setAdapter(adapter);
+        sourceList.setFocusable(true);
+        sourceList.setSelector(new android.graphics.drawable.ColorDrawable(0xff176c9e));
+        sourceList.setDrawSelectorOnTop(false);
         sourceList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         sourceList.setOnItemClickListener((parent,v,pos,id)->{
             source=adapter.getItem(pos);
@@ -154,7 +167,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             showMenu(false);
         });
         menu.addView(sourceList,new LinearLayout.LayoutParams(-1,0,1));
-        menu.addView(label("OK / Retour en plein écran : afficher les réglages.  Low = flux proxy NDI.",12));
+        Button[] options={quality,sound,stop,fullscreen,quit};
+        for(int i=0;i<options.length;i++){
+            options[i].setNextFocusLeftId(options[Math.max(0,i-1)].getId());
+            options[i].setNextFocusRightId(options[Math.min(options.length-1,i+1)].getId());
+            options[i].setNextFocusUpId(options[i].getId());
+            options[i].setNextFocusDownId(i<3?ips.getId():applyIp.getId());
+        }
+        ips.setNextFocusUpId(quality.getId());
+        ips.setNextFocusDownId(sourceList.getId());
+        applyIp.setNextFocusUpId(quality.getId());
+        applyIp.setNextFocusLeftId(ips.getId());
+        applyIp.setNextFocusDownId(sourceList.getId());
+        sourceList.setNextFocusUpId(quality.getId());
+        menu.addView(label("↑ depuis la première source : options · OK / Retour / Menu : réglages en plein écran.",12));
         setContentView(root);
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fitVideo());
         showMenu(source.isEmpty());
@@ -177,16 +203,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void showMenu(boolean show){
         menu.setVisibility(show?View.VISIBLE:View.GONE);
-        if(show){if(adapter.getCount()>0)sourceList.requestFocus();else quality.requestFocus();}
+        if(show){quality.requestFocus();menu.post(()->{if(menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())quality.requestFocus();});}
         else root.requestFocus();
         immersive();
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
-        if(e.getAction()==KeyEvent.ACTION_UP&&(e.getKeyCode()==KeyEvent.KEYCODE_BACK||
-            (menu.getVisibility()!=View.VISIBLE&&(e.getKeyCode()==KeyEvent.KEYCODE_DPAD_CENTER||e.getKeyCode()==KeyEvent.KEYCODE_ENTER||e.getKeyCode()==KeyEvent.KEYCODE_MENU)))){
-            showMenu(menu.getVisibility()!=View.VISIBLE);return true;
+        int key=e.getKeyCode();
+        if(e.getAction()==KeyEvent.ACTION_UP&&key==consumedKey){
+            consumedKey=KeyEvent.KEYCODE_UNKNOWN;
+            return true;
         }
-        if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getKeyCode()==KeyEvent.KEYCODE_BACK)return true;
+        if(e.getAction()==KeyEvent.ACTION_DOWN){
+            if(key==consumedKey)return true;
+            boolean showing=menu.getVisibility()==View.VISIBLE;
+            if(key==KeyEvent.KEYCODE_BACK||key==KeyEvent.KEYCODE_MENU||
+                (!showing&&(key==KeyEvent.KEYCODE_DPAD_CENTER||key==KeyEvent.KEYCODE_ENTER))){
+                if(e.getRepeatCount()==0){consumedKey=key;showMenu(!showing);}
+                return true;
+            }
+            if(showing&&key==KeyEvent.KEYCODE_DPAD_UP&&sourceList.hasFocus()&&sourceList.getSelectedItemPosition()<=0){
+                consumedKey=key;quality.requestFocus();return true;
+            }
+            if(showing&&key==KeyEvent.KEYCODE_DPAD_DOWN&&(ips.hasFocus()||applyIp.hasFocus())&&adapter.getCount()>0){
+                consumedKey=key;
+                sourceList.requestFocus();
+                int selected=adapter.getPosition(source);
+                sourceList.setSelection(selected>=0?selected:0);
+                return true;
+            }
+        }
         return super.dispatchKeyEvent(e);
     }
     @Override public void surfaceCreated(SurfaceHolder h){surface=h.getSurface();surfaceEpoch++;}
@@ -221,7 +266,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 String focused=sourceList.getSelectedItem() instanceof String?(String)sourceList.getSelectedItem():source;
                 adapter.clear();adapter.addAll(sorted);adapter.notifyDataSetChanged();
                 int pos=sorted.indexOf(focused);
-                if(pos>=0)sourceList.setSelection(pos);
+                if(sourceList.hasFocus()){
+                    if(sorted.isEmpty())quality.requestFocus();
+                    else sourceList.setSelection(pos>=0?pos:0);
+                }
             }
             int selected=sorted.indexOf(source);
             if(selected>=0)sourceList.setItemChecked(selected,true);
