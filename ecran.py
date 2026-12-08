@@ -33,7 +33,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from commun import (RegieTransport, APP_NAME, COPYRIGHT, DEFAULT_SOURCE, MEDIA_CHUNK, MEDIA_DISK_PERCENT, MEDIA_EXTENSIONS, MEDIA_LIBRARY_LIMIT,
-                    ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION, SSH_PAIRING_PREFIX, client_lock,
+                    ORIENTATIONS, PREVIEW_LIMIT, PREVIEW_HD_LIMIT, PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT, SOFTWARE_VERSION, SSH_PAIRING_PREFIX, client_lock,
                     media_available, media_config, media_disk, media_items, media_revision, options, release_number,
                     ssh_fingerprints, ssh_pairing_proof)
 from diagnostic import Diagnostic, OsUpdateCheck
@@ -243,7 +243,7 @@ def waiting_bitmap(matrix):
     return side, empty + b"".join(rows) + empty
 
 
-def capture_ndi_preview(source_name):
+def capture_ndi_preview(source_name, high=False):
     import ctypes as c
     import struct
     import zlib
@@ -293,8 +293,8 @@ def capture_ndi_preview(source_name):
             sources = ndi.NDIlib_find_get_current_sources(finder, c.byref(count))
             candidate = next((sources[i] for i in range(count.value) if sources[i].name == target), None)
             if candidate is not None:
-                # Valeurs SDK pour BGRX/BGRA et le mode NDI à bande passante réduite.
-                receiver = ndi.NDIlib_recv_create_v3(c.byref(Receiver(candidate, 0, 0, False, b"SoundLive-NDI Preview")))
+                # BGRX/BGRA ; haut débit uniquement pour les captures HD demandées.
+                receiver = ndi.NDIlib_recv_create_v3(c.byref(Receiver(candidate, 0, 100 if high else 0, False, b"SoundLive-NDI Preview")))
                 break
             ndi.NDIlib_find_wait_for_sources(finder, 180)
         if not receiver:
@@ -314,7 +314,10 @@ def capture_ndi_preview(source_name):
                 aspect = frame.aspect
                 if not .1 <= aspect <= 10:
                     aspect = frame.width / frame.height
-                width, height = max(1, min(240, int(135 * aspect))), max(1, min(135, int(240 / aspect)))
+                max_w, max_h = (PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT) if high else (240, 135)
+                if high:
+                    max_w, max_h = min(max_w, frame.width), min(max_h, frame.height)
+                width, height = max(1, min(max_w, int(max_h * aspect))), max(1, min(max_h, int(max_w / aspect)))
                 scanlines = bytearray()
                 columns = [4 * (x * frame.width // width) for x in range(width)]
                 for y in range(height):
@@ -2043,7 +2046,7 @@ class DashboardClient:
                     else:
                         mode, argument = "--capture-ecran", str(display_pid)
                 else:
-                    mode, argument = "--apercu-ndi", source
+                    mode, argument = ("--apercu-ndi-hd" if preview.get("high") is True else "--apercu-ndi"), source
                 threading.Thread(target=self.send_preview,
                                  args=(job, mode, argument, screen, preview.get("automatic") is not True),
                                  daemon=True).start()
@@ -2104,8 +2107,9 @@ class DashboardClient:
             elif mode == "portal":
                 png = self.portal.snapshot(allow_prompt, argument)
             else:
-                png = self.client_command(mode, argument, 11 if screen else 9)
-            if 0 < len(png) <= PREVIEW_LIMIT:
+                png = self.client_command(mode, argument, 11 if screen or mode == "--apercu-ndi-hd" else 9)
+            limit = PREVIEW_HD_LIMIT if mode == "--apercu-ndi-hd" else PREVIEW_LIMIT
+            if 0 < len(png) <= limit:
                 result["image"] = b64encode(png).decode("ascii")
         except RuntimeError as error:
             if screen and str(error):
@@ -3884,8 +3888,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--activer-maintenance-os"]:
             sys.exit(activate_os_maintenance())
-        if len(sys.argv) == 3 and sys.argv[1] == "--apercu-ndi":
-            sys.stdout.buffer.write(capture_ndi_preview(sys.argv[2]))
+        if len(sys.argv) == 3 and sys.argv[1] in ("--apercu-ndi", "--apercu-ndi-hd"):
+            sys.stdout.buffer.write(capture_ndi_preview(sys.argv[2], high=sys.argv[1] == "--apercu-ndi-hd"))
         elif len(sys.argv) == 3 and sys.argv[1] == "--capture-sortie":
             x, y, width, height = map(int, sys.argv[2].split())
             if WINDOWS:
