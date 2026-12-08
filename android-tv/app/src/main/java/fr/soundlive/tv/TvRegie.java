@@ -39,6 +39,11 @@ final class TvRegie {
     private JSONObject cachedProfile;
     private String cachedKey="";
     private long profileAt;
+    private volatile long networkRevision;
+    private long profileNetworkRevision=-1;
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private String networkSignature="";
     private double latency=-1;
     private String latencyJob="";
     private double latencyJobMs=-1;
@@ -67,6 +72,7 @@ final class TvRegie {
     // still alive (e.g. Android TV overlays/settings or a lost window focus).
     void start(){
         if(closed)return;
+        watchNetwork();
         foreground=true;
         if(!running){
             running=true;online=false;
@@ -80,7 +86,62 @@ final class TvRegie {
     }
     void close(){
         closed=true;foreground=false;running=false;ui.removeCallbacks(tick);
+        ui.removeCallbacks(networkChanged);
+        if(connectivity!=null&&networkCallback!=null){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}}
+        networkCallback=null;
         epoch++;io.shutdownNow();previewIo.shutdownNow();
+    }
+    // DHCP can change an IPv4 address without replacing the Android Network.
+    // Observe LinkProperties as well as network arrival/loss. A network change
+    // invalidates only the transport cache, never the reader ID or token.
+    private String networkSignature(){
+        ConnectivityManager cm=connectivity;
+        if(cm==null)return "";
+        List<String> links=new ArrayList<>();
+        for(Network n:cm.getAllNetworks()){
+            NetworkCapabilities nc=cm.getNetworkCapabilities(n);
+            LinkProperties lp=cm.getLinkProperties(n);
+            if(nc==null||lp==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)||nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)))continue;
+            List<String> addresses=new ArrayList<>();
+            for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address)addresses.add(a.toString());
+            Collections.sort(addresses);
+            List<String> routes=new ArrayList<>();
+            for(RouteInfo route:lp.getRoutes())if(route.getDestination().getAddress() instanceof Inet4Address)routes.add(route.toString());
+            Collections.sort(routes);
+            links.add(n.getNetworkHandle()+":"+lp.getInterfaceName()+":"+addresses+":"+routes);
+        }
+        Collections.sort(links);
+        Network active=cm.getActiveNetwork();
+        return (active==null?"-":Long.toString(active.getNetworkHandle()))+"|"+links;
+    }
+    private final Runnable networkChanged=()->{
+        if(closed)return;
+        try{
+            String signature=networkSignature();
+            if(signature.equals(networkSignature))return;
+            networkSignature=signature;networkRevision++;
+            android.util.Log.i("SoundLiveTV","Changement réseau : nouvelle découverte de la régie");
+            if(running){ui.removeCallbacks(tick);ui.post(tick);}
+        }catch(RuntimeException e){android.util.Log.w("SoundLiveTV","Vérification des interfaces réseau",e);}
+    };
+    private void watchNetwork(){
+        if(networkCallback!=null)return;
+        try{
+            connectivity=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if(connectivity==null)return;
+            networkSignature=networkSignature();
+            ConnectivityManager.NetworkCallback callback=new ConnectivityManager.NetworkCallback(){
+                private void changed(){ui.removeCallbacks(networkChanged);ui.postDelayed(networkChanged,300);}
+                @Override public void onAvailable(Network n){changed();}
+                @Override public void onLost(Network n){changed();}
+                @Override public void onLinkPropertiesChanged(Network n,LinkProperties p){changed();}
+                @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){changed();}
+            };
+            connectivity.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build(),callback);
+            networkCallback=callback;
+        }catch(RuntimeException e){android.util.Log.w("SoundLiveTV","Surveillance réseau indisponible",e);}
     }
     void changed(){
         if(paired()&&online&&!locked()){editSeq++;pending=true;prefs.edit().putBoolean("regie_pending",true).apply();}
@@ -134,7 +195,7 @@ final class TvRegie {
     }};
     private void poll(){
         busy=true;
-        final long requestEpoch=epoch,seq=editSeq;
+        final long requestEpoch=epoch,seq=editSeq,requestNetwork=networkRevision;
         final String host=address,reader=id,secret=token;
         final int base=version;
         final boolean send=online&&pending&&base>=0&&!locked();
@@ -162,6 +223,7 @@ final class TvRegie {
                 ui.post(()->{
                     if(epoch!=requestEpoch)return;
                     busy=false;
+                    if(networkRevision!=requestNetwork){ui.removeCallbacks(tick);ui.post(tick);return;}
                     boolean reconnecting=!online;
                     int newVersion=result.optInt("version",-1);
                     JSONObject options=result.optJSONObject("options");
@@ -199,7 +261,7 @@ final class TvRegie {
                     }
                 });
             }catch(Exception e){
-                ui.post(()->{if(epoch==requestEpoch){busy=false;offline(safeError(e));}});
+                ui.post(()->{if(epoch==requestEpoch){busy=false;if(networkRevision!=requestNetwork){ui.removeCallbacks(tick);ui.post(tick);}else offline(safeError(e));}});
             }
         });
     }
@@ -313,6 +375,8 @@ final class TvRegie {
             if(https&&!ca.isEmpty())((HttpsURLConnection)conn).setSSLSocketFactory(tls(ca));
             conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(3500);conn.setReadTimeout(3500);
             conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");
+            // Avoid reusing a TCP connection established before a DHCP change.
+            conn.setRequestProperty("Connection","close");
             if(bearer!=null)conn.setRequestProperty("Authorization","Bearer "+bearer);
             try(OutputStream out=conn.getOutputStream()){out.write(payload.toString().getBytes(StandardCharsets.UTF_8));}
             int status=conn.getResponseCode();if(status!=200)throw new HttpFailure(status,url.getPath());
@@ -327,11 +391,14 @@ final class TvRegie {
         if(privateIP(url.getHost())){
             ConnectivityManager cm=(ConnectivityManager)app.getSystemService(Context.CONNECTIVITY_SERVICE);
             InetAddress ip=InetAddress.getByName(url.getHost());
-            Network selected=null;int prefix=0;
+            Network selected=null,active=cm.getActiveNetwork();int prefix=0;
             for(Network n:cm.getAllNetworks()){
                 LinkProperties lp=cm.getLinkProperties(n);NetworkCapabilities nc=cm.getNetworkCapabilities(n);
                 if(lp==null||nc==null||!(nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))continue;
-                for(RouteInfo route:lp.getRoutes())if(route.getDestination().getPrefixLength()>prefix&&route.matches(ip)){prefix=route.getDestination().getPrefixLength();selected=n;}
+                for(RouteInfo route:lp.getRoutes())if(route.matches(ip)){
+                    int bits=route.getDestination().getPrefixLength();
+                    if(bits>0&&(bits>prefix||(bits==prefix&&n.equals(active)))){prefix=bits;selected=n;}
+                }
             }
             if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
         }
@@ -379,7 +446,8 @@ final class TvRegie {
     }
     private JSONObject discover(String origin,String kind,String identity,String secret)throws Exception{
         String key=origin+"\n"+kind+"\n"+identity+"\n"+secret;
-        if(!key.equals(cachedKey)){cachedKey=key;cachedProfile=null;}
+        long revision=networkRevision;
+        if(!key.equals(cachedKey)||profileNetworkRevision!=revision){cachedKey=key;cachedProfile=null;profileNetworkRevision=revision;}
         long now=SystemClock.elapsedRealtime();
         if(cachedProfile!=null&&now-profileAt<60000)return cachedProfile;
         byte[] rnd=new byte[32];new SecureRandom().nextBytes(rnd);String nonce=hex(rnd);
@@ -394,6 +462,7 @@ final class TvRegie {
         if(!local.isEmpty()&&(!local.startsWith("https://")||p.optString("ca").isEmpty()))throw new SecurityException("Profil privé invalide");
         if(!publicUrl.isEmpty()&&!publicUrl.startsWith("https://"))throw new SecurityException("Profil public invalide");
         if(local.isEmpty()&&publicUrl.isEmpty())throw new IOException("HTTPS indisponible");
+        if(revision!=networkRevision)throw new IOException("Réseau modifié pendant la découverte");
         cachedProfile=p;profileAt=now;return p;
     }
     private JSONObject post(String origin,String kind,String identity,String secret,String path,JSONObject payload)throws Exception{
