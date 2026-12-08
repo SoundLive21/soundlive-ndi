@@ -13,6 +13,8 @@ import socket
 import sys
 import time
 import threading
+import struct
+import subprocess
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -20,8 +22,272 @@ from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 LOGGER = logging.getLogger("emetteur")
+
+def usbmon_header(packet):
+    if len(packet)!=48 or packet[8] not in (ord("C"),ord("E")) or packet[9] not in (0,3):
+        return None
+    bus=struct.unpack_from("=H",packet,12)[0]
+    status,length=struct.unpack_from("=iI",packet,28)
+    error=bool(status or packet[8]==ord("E"))
+    if packet[9]==0:
+        error=error or struct.unpack_from("=i",packet,40)[0]>0
+    return bus,packet[11],bool(packet[10]&128),length if not status and packet[8]==ord("C") else 0,int(error)
+
+def usbpcap_header(packet):
+    if len(packet)!=27:
+        return None
+    header,_,status,_,info,bus,dev,endpoint,transfer,length=struct.unpack("<HQIHBHHBBI",packet)
+    if header<27 or transfer not in (0,3) or not 1<=dev<=127:
+        return None
+    incoming=bool(endpoint&128)
+    completed=bool(info&1)
+    # IN payload is reported on completion; OUT payload on submission.
+    # USBPcap OUT is submitted bytes, not confirmed wire throughput.
+    count=length if incoming==completed and (not completed or status==0) else 0
+    return bus,dev,incoming,count,int(completed and status!=0)
+
+class USBMonitor:
+    """Optional header-only accounting; never stores packet payloads."""
+    def __init__(self, config, folder):
+        self.lock=threading.Lock()
+        self.controllers=[]
+        self.buses={}
+        self.counters={}
+        self.dropped=0
+        self.inventory_state="pending"
+        self.measure_state="disabled"
+        self.last=time.monotonic()
+        enabled=config.get("usb_capture") is True
+        try:
+            local=json.loads((folder/"usb-monitor.json").read_text(encoding="utf-8-sig"))
+            enabled=local.get("enabled") is True
+        except (OSError,ValueError,AttributeError):
+            pass
+        threading.Thread(target=self.inventory,daemon=True).start()
+        if enabled:
+            self.measure_state="pending"
+            threading.Thread(target=self.measure,daemon=True).start()
+
+    def inventory(self):
+        while True:
+            try:
+                controllers=self.windows_inventory() if sys.platform=="win32" else self.linux_inventory()
+                with self.lock:
+                    self.controllers=controllers
+                    self.inventory_state="ready"
+            except (OSError,ValueError,subprocess.SubprocessError):
+                with self.lock:
+                    self.inventory_state="unavailable"
+                    self.controllers=[]
+            time.sleep(30)
+
+    @staticmethod
+    def linux_inventory():
+        root=Path("/sys/bus/usb/devices")
+        controllers={}
+        buses={}
+        def read(p,key,default=""):
+            try:return (p/key).read_text().strip()
+            except OSError:return default
+        for p in sorted(root.glob("usb[0-9]*")):
+            bus=int(read(p,"busnum","0"))
+            if not bus:continue
+            parent=p.resolve().parent
+            controller=controllers.setdefault(str(parent),{"name":parent.name,"id":parent.name,"buses":[],"devices":[]})
+            try:speed=float(read(p,"speed","0"))
+            except ValueError:speed=0
+            controller["buses"].append({"bus":bus,"speed":speed})
+            buses[bus]=controller
+        for p in sorted(root.iterdir()):
+            if ":" in p.name or p.name.startswith("usb"):continue
+            if not (p/"idVendor").is_file():continue
+            try:bus=int(read(p,"busnum"));dev=int(read(p,"devnum"));speed=float(read(p,"speed","0"))
+            except ValueError:continue
+            if bus not in buses:continue
+            c=buses[bus]
+            if len(c["devices"])>=24:continue
+            label=read(p,"product") or read(p,"manufacturer") or p.name
+            c["devices"].append({"name":label[:100],"id":(read(p,"idVendor")+":"+read(p,"idProduct"))[:80],
+                "bus":bus,"address":dev,"port":p.name,"speed":speed})
+        return list(controllers.values())[:8]
+
+    @staticmethod
+    def windows_inventory():
+        script=r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Stop'
+$rows = @(
+ Get-CimInstance Win32_USBController | ForEach-Object {
+  $c = $_
+  $dev = @(Get-CimAssociatedInstance -InputObject $c -Association Win32_USBControllerDevice |
+   Where-Object { $_.PNPDeviceID -match '^USB\\(VID_|ROOT_HUB)' -and $_.PNPDeviceID -notmatch '&MI_[0-9A-F]{2}' } |
+   Sort-Object PNPDeviceID -Unique | Select-Object -First 24 |
+   ForEach-Object { @{name=[string]$_.Name; id=[string](($_.PNPDeviceID -split '\\')[1]); problem=[int]$_.ConfigManagerErrorCode} })
+  @{name=[string]$c.Name; id=[string]$c.PNPDeviceID; devices=$dev; buses=@()}
+ }
+)
+ConvertTo-Json -InputObject $rows -Depth 5 -Compress
+"""
+        exe=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        result=subprocess.run([str(exe),"-NoProfile","-NonInteractive","-Command",script],
+            capture_output=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW,check=True)
+        rows=json.loads(result.stdout.decode("utf-8-sig"))
+        if not isinstance(rows,list):raise ValueError("Inventaire USB invalide")
+        return [{"name":str(c.get("name",""))[:100],"id":str(c.get("id",""))[:100],"buses":[],
+            "devices":[{"name":str(d.get("name",""))[:100],"id":str(d.get("id",""))[:80],"problem":d.get("problem")}
+                       for d in c.get("devices",[])[:24] if isinstance(d,dict)]}
+                for c in rows[:8] if isinstance(c,dict)]
+
+    def count(self, row, source):
+        if row is None:return
+        bus,dev,incoming,length,error=row
+        if not 1<=bus<=65535 or not 1<=dev<=127:return
+        with self.lock:
+            key=(source,bus,dev)
+            c=self.counters.setdefault(key,[0,0,0])
+            c[0 if incoming else 1]+=length
+            c[2]+=error
+
+    def measure(self):
+        if sys.platform=="win32":
+            try:self.windows_measure()
+            except (OSError,ValueError,subprocess.SubprocessError):
+                with self.lock:self.measure_state="unavailable"
+            return
+        try:
+            if not Path("/dev/usbmon0").exists() and os.geteuid()==0:
+                subprocess.run(["modprobe","usbmon"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False)
+            import fcntl
+            fd=os.open("/dev/usbmon0",os.O_RDONLY)
+            try:
+                with self.lock:self.measure_state="ready"
+                check=time.monotonic()
+                while True:
+                    data=os.read(fd,48)
+                    if len(data)!=48:raise OSError("USB monitor closed")
+                    self.count(usbmon_header(data),"usbmon")
+                    if time.monotonic()-check>=3:
+                        check=time.monotonic()
+                        stats=bytearray(8)
+                        try:
+                            fcntl.ioctl(fd,0x80089203,stats,True)
+                            with self.lock:self.dropped+=struct.unpack("=II",stats)[1]
+                        except OSError:pass
+            finally:os.close(fd)
+        except PermissionError:
+            with self.lock:self.measure_state="permission"
+        except (OSError,ValueError,subprocess.SubprocessError):
+            with self.lock:self.measure_state="driver_missing" if not Path("/dev/usbmon0").exists() else "unavailable"
+
+    @staticmethod
+    def windows_job(proc):
+        # Kill capture subprocesses even if the agent is terminated from the tray.
+        import ctypes as c
+        from ctypes import wintypes as w
+        class Basic(c.Structure):
+            _fields_=[("process",c.c_int64),("job",c.c_int64),("flags",w.DWORD),
+                ("min",c.c_size_t),("max",c.c_size_t),("active",w.DWORD),("affinity",c.c_size_t),
+                ("priority",w.DWORD),("scheduling",w.DWORD)]
+        class IO(c.Structure):
+            _fields_=[(x,c.c_uint64) for x in ("read","write","other","read_bytes","write_bytes","other_bytes")]
+        class Extended(c.Structure):
+            _fields_=[("basic",Basic),("io",IO),("process_memory",c.c_size_t),("job_memory",c.c_size_t),
+                ("peak_process",c.c_size_t),("peak_job",c.c_size_t)]
+        k=c.WinDLL("kernel32",use_last_error=True)
+        k.CreateJobObjectW.argtypes=[c.c_void_p,w.LPCWSTR];k.CreateJobObjectW.restype=w.HANDLE
+        k.SetInformationJobObject.argtypes=[w.HANDLE,c.c_int,c.c_void_p,w.DWORD];k.SetInformationJobObject.restype=w.BOOL
+        k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE];k.AssignProcessToJobObject.restype=w.BOOL
+        k.CloseHandle.argtypes=[w.HANDLE];k.CloseHandle.restype=w.BOOL
+        job=k.CreateJobObjectW(None,None)
+        if not job:raise OSError("USB capture job unavailable")
+        info=Extended();info.basic.flags=0x2000
+        if not k.SetInformationJobObject(job,9,c.byref(info),c.sizeof(info)) or not k.AssignProcessToJobObject(job,int(proc._handle)):
+            k.CloseHandle(job);raise OSError("USB capture job unavailable")
+        return k,job
+
+    def windows_measure(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        roots=[Path(os.environ[k]) for k in ("ProgramFiles","ProgramFiles(x86)") if os.environ.get(k)]
+        paths=[root/relative for root in roots for relative in ("USBPcap/USBPcapCMD.exe","Wireshark/extcap/USBPcapCMD.exe")]
+        exe=next((p for p in paths if p.is_file()),None)
+        if exe is None:
+            with self.lock:self.measure_state="driver_missing"
+            return
+        if not c.windll.shell32.IsUserAnAdmin():
+            with self.lock:self.measure_state="permission"
+            return
+        k=c.WinDLL("kernel32",use_last_error=True)
+        query=k.QueryDosDeviceW;query.argtypes=[w.LPCWSTR,w.LPWSTR,w.DWORD];query.restype=w.DWORD
+        buf=c.create_unicode_buffer(65536)
+        n=query(None,buf,len(buf))
+        names=sorted({x for x in buf[:n].split("\0") if re.fullmatch(r"USBPcap[1-9][0-9]*",x,re.I)})[:8] if n else []
+        if not names:
+            with self.lock:self.measure_state="driver_missing"
+            return
+        with self.lock:
+            for name in names:self.buses[name]="pending"
+            self.measure_state="ready"
+        for name in names:
+            threading.Thread(target=self.windows_bus,args=(exe,name),daemon=True).start()
+
+    def windows_bus(self,exe,name):
+        proc=None;job=None
+        try:
+            proc=subprocess.Popen([str(exe),"-d","\\\\.\\"+name,"-A","-s","27","-o","-"],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            k,job=self.windows_job(proc)
+            stream=proc.stdout
+            header=stream.read(24)
+            if len(header)!=24 or header[:4] not in (b"\xd4\xc3\xb2\xa1",b"\x4d\x3c\xb2\xa1") or struct.unpack_from("<I",header,20)[0]!=249:
+                raise ValueError("Unexpected USBPcap header")
+            with self.lock:self.buses[name]="ready"
+            while True:
+                rec=stream.read(16)
+                if len(rec)!=16:break
+                _,_,size,_=struct.unpack("<IIII",rec)
+                if size>27:raise ValueError("Unexpected USBPcap snapshot")
+                packet=stream.read(size)
+                if len(packet)!=size:break
+                self.count(usbpcap_header(packet),name)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            pass
+        finally:
+            if job:k.CloseHandle(job)
+            if proc:
+                if proc.poll() is None:proc.kill()
+                try:proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:pass
+            with self.lock:self.buses[name]="unavailable"
+
+    def sample(self):
+        now=time.monotonic()
+        with self.lock:
+            interval=max(.01,now-self.last);self.last=now
+            counts=self.counters;self.counters={}
+            controllers=self.controllers
+            state=self.measure_state
+            sources=dict(self.buses)
+            dropped=self.dropped;self.dropped=0
+        if sources and all(v=="unavailable" for v in sources.values()):state="unavailable"
+        elif sources and not any(v=="ready" for v in sources.values()):state="pending"
+        grouped={}
+        for (source,bus,dev),(rx,tx,errors) in counts.items():
+            row=grouped.setdefault((source,bus),{"source":source,"bus":bus,"rx":0,"tx":0,"errors":0,"devices":[]})
+            row["rx"]+=rx;row["tx"]+=tx;row["errors"]+=errors
+            row["devices"].append({"address":dev,"rx":round(rx*8/interval/1e6,3),"tx":round(tx*8/interval/1e6,3),"errors":errors})
+        if sys.platform!="win32" and state=="ready":
+            for controller in controllers:
+                for bus in controller["buses"]:
+                    b=bus["bus"];grouped.setdefault(("usbmon",b),{"source":"usbmon","bus":b,"rx":0,"tx":0,"errors":0,"devices":[]})
+        for row in grouped.values():
+            row["rx"]=round(row["rx"]*8/interval/1e6,3);row["tx"]=round(row["tx"]*8/interval/1e6,3)
+            row["devices"]=sorted(row["devices"],key=lambda d:d["rx"]+d["tx"],reverse=True)[:12]
+        return {"usb":{"inventory":self.inventory_state,"state":state,"method":"USBPcap" if sys.platform=="win32" else "usbmon",
+            "controllers":controllers,"buses":list(grouped.values())[:16],"sources":sources,"dropped":dropped,"interval":round(interval,2)}}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -71,6 +337,7 @@ def run(config, status_path=None, cache_path=None):
     opener = RegieTransport(server, host, token, "agent", cache_path=cache_path)
     diag = Diagnostic()
     temperature = CpuTemperature()
+    usb = USBMonitor(config, status_path.parent if status_path else cache_path.parent if cache_path else Path(__file__).resolve().parent)
     latency = None
     def apply_update(job):
         try:
@@ -101,6 +368,7 @@ def run(config, status_path=None, cache_path=None):
             data = {k:data.get(k) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free","interfaces","os","architecture")}
             data.update(battery_info())
             data.update(temperature.sample())
+            data.update(usb.sample())
             payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data,"update_capable":True,"update":update_snapshot()},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
             request = Request(server+"/api/emetteur/poll",data=payload,headers={"Content-Type":"application/json","X-SoundLive-Agent":signature})
