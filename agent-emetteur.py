@@ -160,14 +160,24 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             if not Path("/dev/usbmon0").exists() and os.geteuid()==0:
                 subprocess.run(["modprobe","usbmon"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False)
             import fcntl
+            import ctypes as c
+            import select
             fd=os.open("/dev/usbmon0",os.O_RDONLY)
             try:
+                # MON_IOCX_GET with alloc=0 retrieves the header and discards
+                # the captured payload in the kernel; read(2) would leave it queued.
+                header=c.create_string_buffer(48)
+                args=struct.pack("@PPP",c.addressof(header),0,0)
+                command=0x40009206 | (len(args)<<16)
+                poll=select.poll();poll.register(fd,select.POLLIN)
                 with self.lock:self.measure_state="ready"
                 check=time.monotonic()
                 while True:
-                    data=os.read(fd,48)
-                    if len(data)!=48:raise OSError("USB monitor closed")
-                    self.count(usbmon_header(data),"usbmon")
+                    events=poll.poll(1000)
+                    if events:
+                        if not events[0][1]&select.POLLIN:raise OSError("USB monitor closed")
+                        fcntl.ioctl(fd,command,args)
+                        self.count(usbmon_header(header.raw),"usbmon")
                     if time.monotonic()-check>=3:
                         check=time.monotonic()
                         stats=bytearray(8)
@@ -270,6 +280,7 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             counts=self.counters;self.counters={}
             controllers=self.controllers
             state=self.measure_state
+            inventory=self.inventory_state
             sources=dict(self.buses)
             dropped=self.dropped;self.dropped=0
         if sources and all(v=="unavailable" for v in sources.values()):state="unavailable"
@@ -286,7 +297,7 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
         for row in grouped.values():
             row["rx"]=round(row["rx"]*8/interval/1e6,3);row["tx"]=round(row["tx"]*8/interval/1e6,3)
             row["devices"]=sorted(row["devices"],key=lambda d:d["rx"]+d["tx"],reverse=True)[:12]
-        return {"usb":{"inventory":self.inventory_state,"state":state,"method":"USBPcap" if sys.platform=="win32" else "usbmon",
+        return {"usb":{"inventory":inventory,"state":state,"method":"USBPcap" if sys.platform=="win32" else "usbmon",
             "controllers":controllers,"buses":list(grouped.values())[:16],"sources":sources,"dropped":dropped,"interval":round(interval,2)}}
 
 class NoRedirect(HTTPRedirectHandler):
