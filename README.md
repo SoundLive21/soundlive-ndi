@@ -1410,3 +1410,20 @@ applications ni activer ICS sur le réseau écrans sans plan de reconfiguration.
 ### Désinstallation locale (Windows, Ubuntu, Raspberry Pi)
 
 Depuis un kit décompressé distinct de l'installation, sous le compte utilisateur d'origine et après avoir arrêté la régie ou le lecteur, exécuter `python3 desinstaller_soundlive.py regie --simulation` (ou `lecteur`). Sous Windows utiliser `py -3` au lieu de `python3`. Retirer ensuite `--simulation` pour désinstaller en conservant les données, ou ajouter `--purger` après avoir vérifié une sauvegarde. La procédure cible les installations actuelles aux emplacements standards. Elle conserve Python, SSH, NDI, les réglages système et les autorisations réseau ; vérifier séparément les services réseau système, les anciennes installations et retirer l'association du lecteur dans la régie. Ne pas utiliser le mode purge sur une régie sans sauvegarde vérifiée.
+
+
+### Gestion des overlays OBS (régie 1.4.227)
+
+Dans la console administrateur, clique sur **Gestion des overlays**. Crée un
+bandeau, règle ses couleurs, son titre, son texte (un message par ligne),
+sa vitesse et sa visibilité. Le brouillon ne modifie pas la diffusion tant
+que tu n'as pas cliqué sur **Valider / diffuser**. Copie son URL dans une
+source Navigateur OBS de 1920 × 1080 à 60 FPS. Chaque overlay a sa propre URL
+confidentielle de lecture seule ; ne la diffuse pas publiquement. Les réglages
+validés sont sauvegardés dans `.soundlive-acces/overlays.json`.
+
+Le fond NDI facultatif réutilise les captures des lecteurs en ligne (à la
+demande ou toutes les 30 secondes), uniquement dans les aperçus de la régie.
+Ce n'est pas une vidéo continue. La sortie OBS demeure transparente hors du
+bandeau. La gestion respecte le verrouillage de la console et est réservée
+aux administrateurs.
