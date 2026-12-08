@@ -9,6 +9,7 @@ New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 $statusFile = Join-Path $stateDir 'status.json'
 $logFile = Join-Path $stateDir 'agent.log'
 $configFile = Join-Path $InstallDir 'config.json'
+$usbFile = Join-Path $stateDir 'usb-monitor.json'
 $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
 $script:child = $null
 $icons = @{}
@@ -51,6 +52,9 @@ $upgrade = $menu.Items.Add('Mettre a jour l agent')
 $upgrade.Enabled = $false
 $script:updateJob = $null
 $script:notifiedUpdate = ''
+$usb = $menu.Items.Add('Mesurer le debit USB (USBPcap)')
+$usb.Checked = $false
+try { $usb.Checked = (Get-Content -LiteralPath $usbFile -Raw | ConvertFrom-Json).enabled -eq $true } catch {}
 $logs = $menu.Items.Add('Consulter les journaux')
 $quit = $menu.Items.Add('Quitter')
 $notify.ContextMenuStrip = $menu
@@ -106,6 +110,19 @@ function Update-Status {
 $start.add_Click({try { Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
 $restart.add_Click({try { Stop-Agent; Start-Agent; Update-Status } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message) }})
 $stop.add_Click({Stop-Agent; Update-Status})
+$usb.add_Click({
+    try {
+        $enabled = -not $usb.Checked
+        if ($enabled) {
+            $answer = [Windows.Forms.MessageBox]::Show('La mesure USB utilise USBPcap (a installer) et les droits administrateur. Seuls les compteurs des transferts video/stockage sont transmis, sans contenu. Activer la mesure ?','SoundLive NDI',[Windows.Forms.MessageBoxButtons]::YesNo)
+            if ($answer -ne [Windows.Forms.DialogResult]::Yes) { return }
+        }
+        @{enabled=$enabled} | ConvertTo-Json -Compress | Set-Content -LiteralPath $usbFile -Encoding UTF8
+        $usb.Checked = $enabled
+        if ($script:child -and -not $script:child.HasExited) { Stop-Agent; Start-Agent }
+        Update-Status
+    } catch { [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Monitoring USB') }
+})
 $upgrade.add_Click({
     $job = $script:updateJob
     if (-not $job -or $job.id -cnotmatch '^[a-f0-9]{32}$' -or $job.target -cnotmatch '^\d+\.\d+\.\d+$' -or $job.release -cnotmatch '^\d+\.\d+\.\d+$') { return }
