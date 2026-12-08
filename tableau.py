@@ -358,7 +358,21 @@ function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s
 function same(a,b){return !!b&&fields.every(k=>a[k]===b[k])&&JSON.stringify(a.layout)===JSON.stringify(b.layout);}
 function changed(){return !!selected&&!same(read(),baseline);}
 function status(s){q('status').textContent=s;}
-async function api(path,body){const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;}
+let leavingForSession=false,sessionCheckRunning=false;
+function leaveForSession(path){if(leavingForSession)return;leavingForSession=true;document.querySelector('main').inert=true;location.replace(path);}
+async function api(path,body){
+ const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(r.status===401){leaveForSession('/connexion?etat=expiree');throw Error('Session fermée.');}
+ if(r.status===403&&d.code==='remote_blocked'){leaveForSession('/connexion');throw Error('Accès bloqué.');}
+ if((r.status===423&&d.code==='console_locked')||(r.status===403&&d.code==='overlay_forbidden')){leaveForSession('/');throw Error(d.error||'Accès au gestionnaire indisponible.');}
+ if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;
+}
+async function checkOverlaySession(){if(sessionCheckRunning||leavingForSession)return;sessionCheckRunning=true;try{await api('/api/overlays/session');}catch(e){if(!leavingForSession)status('Vérification de session : '+e.message);}finally{sessionCheckRunning=false;}}
+setInterval(checkOverlaySession,3000);
+window.addEventListener('focus',checkOverlaySession);
+window.addEventListener('pageshow',checkOverlaySession);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkOverlaySession();});
 function show(id){logoEpoch++;layerImageEpoch++;drag=null;selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;q('duplicate').disabled=!selected;layout=baseline?JSON.parse(JSON.stringify(baseline.layout||[])):[];activeLayer=layout[0]?.id||'';syncLayers();
  if(!baseline){draft({visible:false});program({visible:false});q('dirty').textContent='';return;}
  for(const k of fields){const e=q(k);if(e.type==='checkbox')e.checked=baseline[k];else e.value=baseline[k];}
@@ -376,7 +390,7 @@ q('removeLogo').onclick=()=>{logoEpoch++;q('logo').value='';q('logo_visible').ch
 q('form').addEventListener('input',e=>{if(e.target.id==='logo_size'){const l=layout.find(x=>x.id==='logo');if(l&&!l.locked){l.w=Number(q('logo_size').value);l.x=Math.min(l.x,1920-l.w);}}syncLayerPanel();edit();});q('form').addEventListener('submit',e=>{e.preventDefault();mutate('publish',read());});
 q('list').onchange=()=>{const id=q('list').value;if(changed()&&!confirm('Abandonner les modifications non validées ?')){q('list').value=selected;return;}show(id);};
 q('cancel').onclick=()=>show(selected);
-window.addEventListener('beforeunload',e=>{if(changed()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(!leavingForSession&&changed()){e.preventDefault();e.returnValue='';}});
 q('create').onclick=()=>{if(!changed()||confirm('Abandonner les modifications non validées ?'))mutate('create');};
 q('duplicate').onclick=()=>{if(selected&&(!changed()||confirm('Dupliquer la version validée et abandonner le brouillon ?')))mutate('duplicate');};
 q('remove').onclick=()=>{if(selected&&confirm('Supprimer cet overlay ? Son URL OBS ne fonctionnera plus.'))mutate('delete');};
@@ -2509,7 +2523,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -2629,11 +2643,13 @@ class Request(BaseHTTPRequestHandler):
             return
         if not self.dashboard(path):
             return
-        if path in ("/overlays", "/api/overlays"):
+        if path in ("/overlays", "/api/overlays", "/api/overlays/session"):
             if getattr(self,"grants",None) is not None:
-                self.reply(403,{"error":"Administration uniquement."})
+                self.reply(403,{"code":"overlay_forbidden","error":"Administration uniquement."})
             elif path == "/overlays":
                 self.reply(200, OVERLAY_MANAGER)
+            elif path == "/api/overlays/session":
+                self.reply(200,{"ok":True})
             else:
                 with OVERLAY_LOCK:
                     self.reply(200,{"overlays":overlay_read()})
