@@ -82,7 +82,6 @@ MEDIA_TYPES = {
 }
 REMOTE_ACCESS = ROOT / ".soundlive-acces"
 PAGE = ((ROOT / "tableau.html").read_bytes()
-        .replace(b'<button id="add" class="primary">', b'<button type="button" onclick="location.href=\'/overlays\'">Gestion des overlays</button><button id="add" class="primary">')
         .replace(b"__SOFTWARE_VERSION__", SOFTWARE_VERSION.encode("ascii"))
         .replace(b"__CLIENT_VERSION__", CLIENT_VERSION.encode("ascii"))
         .replace(b"__MEDIA_DISK_PERCENT__", str(MEDIA_DISK_PERCENT).encode("ascii"))
