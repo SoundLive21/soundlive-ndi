@@ -32,6 +32,8 @@ final class TvRegie {
     private volatile boolean running;
     private boolean busy,pending,online,foreground,previewBusy;
     private boolean closed;
+    private long lastContact;
+    private static final long OFFLINE_TIMEOUT_MS=12000;
     private String previewJob="";
     private long previousCpu=-1,previousAt=-1,previousRx=-1,previousTx=-1;
     private JSONObject cachedProfile;
@@ -52,10 +54,13 @@ final class TvRegie {
         pending=prefs.getBoolean("regie_pending",false);
     }
     boolean paired(){return !id.isEmpty()&&!token.isEmpty();}
-    boolean locked(){return paired()&&"locked".equals(mode);}
+    boolean locked(){return paired()&&online&&"locked".equals(mode);}
+    boolean offlineFallback(){return paired()&&!online;}
+    boolean canDetach(){return paired()&&online&&!"locked".equals(mode);}
+    boolean canQuit(){return !paired()||!"locked".equals(mode);}
     String address(){return address;}
     String name(){return name;}
-    private String state(){return !paired()?"Autonome":(online?"Régie connectée":"Régie hors ligne")+" · "+(locked()?"verrouillée":"manuel autorisé");}
+    private String state(){return !paired()?"Autonome":!online?"Régie hors ligne · commandes locales temporaires": "Régie connectée · "+(locked()?"verrouillée":"manuel autorisé");}
     private void updateUi(){app.regieState(state(),locked());}
     // The local control lock is independent of the authenticated heartbeat.
     // Keep an associated reader connected while its Activity is stopped but
@@ -78,10 +83,18 @@ final class TvRegie {
         epoch++;io.shutdownNow();previewIo.shutdownNow();
     }
     void changed(){
-        if(paired()&&!locked()){editSeq++;pending=true;prefs.edit().putBoolean("regie_pending",true).apply();}
+        if(paired()&&online&&!locked()){editSeq++;pending=true;prefs.edit().putBoolean("regie_pending",true).apply();}
+        else if(offlineFallback()){pending=false;prefs.edit().putBoolean("regie_pending",false).apply();}
+    }
+    private void offline(String detail){
+        boolean wasOnline=online;
+        online=false;pending=false;editSeq++;
+        prefs.edit().putBoolean("regie_pending",false).apply();
+        app.regieState(state()+(detail.isEmpty()?"":" · "+detail),false);
+        if(wasOnline)app.identify(false,"");
     }
     void detach(){
-        if(locked()||busy)return;
+        if(!canDetach()||busy)return;
         epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
         persist();app.clearMedia();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();app.standaloneUpdate();
     }
@@ -106,13 +119,16 @@ final class TvRegie {
                 JSONObject data=new JSONObject().put("serial",serial).put("kind","android-tv").put("options",settings).put("code",code);
                 JSONObject result=post(origin,"pair","",code,"/api/enroll",data);
                 String newId=result.getString("id"),newToken=result.getString("token"),newName=result.getString("name");
-                ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;persist();app.setWaitingDetails(null,name);updateUi();app.regieNotice("TV associée : "+name);});
+                ui.post(()->{if(epoch!=requestEpoch)return;busy=false;address=origin;id=newId;token=newToken;name=newName;mode="hybrid";version=-1;pending=false;online=true;lastContact=SystemClock.elapsedRealtime();persist();app.setWaitingDetails(null,name);updateUi();app.regieNotice("TV associée : "+name);});
             }catch(Exception e){ui.post(()->{if(epoch==requestEpoch){busy=false;String message="Association impossible : "+safeError(e);app.regieState(message,false);app.regieNotice(message);}});}
         });
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(!running)return;
-        try{if(paired()&&!busy)poll();}
+        try{
+            if(paired()&&online&&SystemClock.elapsedRealtime()-lastContact>=OFFLINE_TIMEOUT_MS)offline("délai de réponse dépassé");
+            if(paired()&&!busy)poll();
+        }
         catch(RuntimeException e){busy=false;android.util.Log.w("SoundLiveTV","Préparation du rapport régie",e);}
         finally{if(running)ui.postDelayed(this,2000);}
     }};
@@ -121,7 +137,7 @@ final class TvRegie {
         final long requestEpoch=epoch,seq=editSeq;
         final String host=address,reader=id,secret=token;
         final int base=version;
-        final boolean send=pending&&base>=0&&!locked();
+        final boolean send=online&&pending&&base>=0&&!locked();
         final JSONObject report;
         try{
             report=app.readerReport();
@@ -145,10 +161,12 @@ final class TvRegie {
                 final JSONObject profile=cachedProfile;
                 ui.post(()->{
                     if(epoch!=requestEpoch)return;
-                    busy=false;online=true;
+                    busy=false;
+                    boolean reconnecting=!online;
                     int newVersion=result.optInt("version",-1);
                     JSONObject options=result.optJSONObject("options");
-                    if(newVersion<0||options==null){online=false;app.regieState("Régie incompatible : version 1.4.218 minimum",locked());return;}
+                    if(newVersion<0||options==null){offline("régie incompatible (1.4.218 minimum)");return;}
+                    online=true;lastContact=SystemClock.elapsedRealtime();
                     String nextMode=result.optString("tv_mode","hybrid");
                     mode="locked".equals(nextMode)?"locked":"hybrid";
                     if(locked()){pending=false;prefs.edit().putString("regie_mode",mode).putBoolean("regie_pending",false).apply();}
@@ -156,7 +174,7 @@ final class TvRegie {
                     boolean newerLocal=editSeq!=seq;
                     boolean conflict=send&&!accepted;
                     boolean remoteChanged=base>=0&&newVersion!=base&&!accepted;
-                    boolean preserveLocal=!locked()&&!conflict&&!remoteChanged&&(newerLocal||(!send&&pending));
+                    boolean preserveLocal=!reconnecting&&!locked()&&!conflict&&!remoteChanged&&(newerLocal||(!send&&pending));
                     version=newVersion;
                     if(preserveLocal){pending=true;}
                     else{
@@ -168,7 +186,8 @@ final class TvRegie {
                     if(waiting!=null){name=waiting.optString("name",name);app.setWaitingDetails(waiting,name);}
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
-                    if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
+                    if(reconnecting)app.regieNotice("Régie reconnectée · réglages réappliqués");
+                    else if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
                     if(foreground&&update!=null&&profile!=null)app.remoteUpdate(update,file->downloadApk(profile,reader,secret,update.getString("id"),file,update.getLong("size")));
                     if(foreground&&profile!=null)app.updateMedia(result.optJSONObject("media"),result.optJSONArray("media_catalog"),result.optString("media_revision",""),(item,file,progress)->downloadMedia(profile,reader,secret,item,file,progress));
                     JSONObject preview=result.optJSONObject("preview_request");
@@ -180,7 +199,7 @@ final class TvRegie {
                     }
                 });
             }catch(Exception e){
-                ui.post(()->{if(epoch==requestEpoch){busy=false;online=false;app.regieState("Régie hors ligne · "+safeError(e),locked());}});
+                ui.post(()->{if(epoch==requestEpoch){busy=false;offline(safeError(e));}});
             }
         });
     }
