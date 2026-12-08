@@ -356,11 +356,11 @@ function makeTicker(stage){
 OVERLAY_OUTPUT = ("""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundLive · Overlay OBS</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}.stage{width:100%;height:100%}"""
  + OVERLAY_CSS + """</style><div class="stage">""" + OVERLAY_MARKUP + """</div><script>""" + OVERLAY_RENDER + r"""
 const draw=makeTicker(document.querySelector('.stage'));let busy=false,loaded=false,pendingReplay=false,frame=0,lastReplay=-Infinity;
-let obsActive=null,obsVisible=null;
+let obsActive=null,obsVisible=null,lastScene=null;
 function queueReplay(){
  pendingReplay=true;
- if(!loaded||document.hidden||frame||obsActive===false)return;
- frame=requestAnimationFrame(()=>{frame=0;if(!pendingReplay||document.hidden||obsActive===false)return;pendingReplay=false;
+ if(!loaded||document.hidden||frame||obsActive===false||obsVisible===false)return;
+ frame=requestAnimationFrame(()=>{frame=0;if(!pendingReplay||document.hidden||obsActive===false||obsVisible===false)return;pendingReplay=false;
   if(performance.now()-lastReplay<120)return;
   lastReplay=performance.now();draw.replay();
  });
@@ -377,6 +377,7 @@ function visibleChanged(visible){
 }
 window.addEventListener('obsSourceActiveChanged',e=>activeChanged(e.detail?.active));
 window.addEventListener('obsSourceVisibleChanged',e=>visibleChanged(e.detail?.visible));
+window.addEventListener('obsSceneChanged',e=>{const name=e.detail?.name;if(typeof name!=='string'||name===lastScene)return;lastScene=name;if(obsActive!==false&&obsVisible!==false)queueReplay();});
 if(window.obsstudio){window.obsstudio.onActiveChange=activeChanged;window.obsstudio.onVisibilityChange=visibleChanged;}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendReplay();else queueReplay();});
 async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});loaded=false;return;}if(r.ok){draw(await r.json());if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}}catch(e){}finally{busy=false;}}
