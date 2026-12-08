@@ -1083,7 +1083,45 @@ function thermalInfo(a){const m=a.metrics||{},platform=m.thermal_platform||(/and
 function cameraAgent(a){return /^mobile-/.test(a.version||"")||typeof a.metrics?.camera_source==="string"||/android|ipados|iphone|ipad|ios\b/i.test(a.os||"")}
 function hasBattery(a){const m=a.metrics||{};return m.battery_present===true||Number.isFinite(m.battery_pct)||cameraAgent(a)}
 function batteryState(m){return m.charging===true?"En charge":m.plugged===true?"Branché · charge suspendue ou complète":m.plugged===false?"Sur batterie":m.charging===false?"Pas en charge":"État inconnu"}
+function usbRate(v){return !Number.isFinite(v)?"—":v>=1000?(v/1000).toFixed(2)+" Gbit/s":v.toFixed(v<1?3:1)+" Mbit/s"}
+function usbState(u){return ({ready:"Mesure active",pending:"Initialisation",disabled:"Mesure non activée",driver_missing:u.method==="USBPcap"?"USBPcap non installé / indisponible":"usbmon indisponible",permission:"Droits administrateur requis",unavailable:"Mesure indisponible"})[u.state]||"—"}
+function usbFacts(u){
+ const rows=[["USB · Mesure",usbState(u)+" · "+u.method],["USB · Contrôleurs détectés",u.inventory==="ready"?u.controllers.length:"Inventaire indisponible"]];
+ if(u.state==="ready"){rows.push(["USB · Intervalle",u.interval+" s"],["USB · Débit entrant",usbRate(u.buses.reduce((n,b)=>n+(b.rx||0),0))],["USB · Débit sortant",usbRate(u.buses.reduce((n,b)=>n+(b.tx||0),0))],["USB · Transferts en erreur",u.buses.reduce((n,b)=>n+(b.errors||0),0)]);if(u.method==="usbmon")rows.push(["USB · Événements perdus",u.dropped]);}
+ for(const c of u.controllers){
+  const rates=u.buses.filter(b=>c.buses.some(x=>x.bus===b.bus));
+  rows.push(["Contrôleur USB",c.name+(rates.length?" · ↓ "+usbRate(rates.reduce((n,b)=>n+(b.rx||0),0))+" · ↑ "+usbRate(rates.reduce((n,b)=>n+(b.tx||0),0)):"")]);
+  for(const bus of c.buses)rows.push(["Bus "+bus.bus,"Vitesse nominale "+usbRate(bus.speed)]);
+  for(const d of c.devices)rows.push(["Périphérique USB",d.name+(d.id?" · "+d.id:"")+(d.port?" · port "+d.port:"")+(d.bus!=null?" · bus "+d.bus+" / adresse "+d.address:"")+(d.speed?" · liaison "+usbRate(d.speed):"")+(d.problem?" · erreur PnP "+d.problem:"")]);
+ }
+ for(const [name,state] of Object.entries(u.sources||{}))rows.push([name,state==="ready"?"Capture active":state==="pending"?"Initialisation":"Capture indisponible"]);
+ for(const b of u.buses){
+  rows.push(["Bus "+b.bus+" · "+b.source,"↓ "+usbRate(b.rx)+" · ↑ "+usbRate(b.tx)+" · erreurs "+b.errors]);
+  for(const d of b.devices){
+   const device=u.method==="usbmon"?u.controllers.flatMap(c=>c.devices).find(x=>x.bus===b.bus&&x.address===d.address):null;
+   rows.push(["USB "+b.bus+":"+d.address+(device?" · "+device.name:""),"↓ "+usbRate(d.rx)+" · ↑ "+usbRate(d.tx)+" · erreurs "+d.errors]);
+  }
+ }
+ if(u.method==="USBPcap")rows.push(["Correspondance Windows","Les bus USBPcap sont des hubs racine ; les adresses USB et l’inventaire CIM ne sont pas associés automatiquement."]);
+ rows.push(["Méthode","Débit utile observé (bulk/iso), hors surcoût protocolaire ; pas un pourcentage de saturation du contrôleur."]);
+ return rows;
+}
+function drawUSB(node,a){
+ const u=a.metrics?.usb;if(!u)return;
+ const section=el("div","usb-agent-summary");section.style.cssText="margin-top:8px;padding:8px;border:1px solid var(--edge);border-radius:8px";
+ section.append(el("strong","","USB · "+(u.inventory==="ready"?u.controllers.length+" contrôleur(s)":"Inventaire")));
+ section.append(el("p","small",a.online?usbState(u):"Hors ligne · dernières mesures"));
+ if(a.online&&u.state==="ready"){
+  const rx=u.buses.reduce((n,b)=>n+(b.rx||0),0),tx=u.buses.reduce((n,b)=>n+(b.tx||0),0);
+  section.append(el("p","","Réception "+usbRate(rx)+" · Émission "+usbRate(tx)));
+  for(const b of u.buses)section.append(el("p","small",b.source+" · bus "+b.bus+" : ↓ "+usbRate(b.rx)+" / ↑ "+usbRate(b.tx)));
+  const errors=u.buses.reduce((n,b)=>n+(b.errors||0),0);
+  if(errors||u.dropped){const warning=el("p","small",errors+" transfert(s) en erreur"+(u.dropped?" · "+u.dropped+" événements perdus":""));warning.style.color="#ffc078";section.append(warning);}
+ }
+ node.append(section);
+}
 function agentFacts(a){const m=a.metrics||{},t=thermalInfo(a),mobile=cameraAgent(a),rows=[];
+if(m.usb)rows.push(...usbFacts(m.usb));
 if(mobile)rows.push(["Source NDI",m.camera_source],["Résolution",m.camera_width&&m.camera_height?m.camera_width+" × "+m.camera_height+" px":null],["Cadence",Number.isFinite(m.camera_fps)?m.camera_fps.toFixed(1)+" FPS":null],["Format vidéo",m.camera_format],["Tally",["Arrêt","Disponible","Preview","À l’antenne"][m.camera_tally]],["Récepteurs NDI",m.camera_receivers],["Microphone",typeof m.camera_audio==="boolean"?(m.camera_audio?"Actif":"Coupé"):null]);
 if(hasBattery(a))rows.push(["Batterie",Number.isFinite(m.battery_pct)?Math.round(m.battery_pct)+" %":null],["Alimentation",batteryState(m)]);
 if(mobile){if(Number.isFinite(m.battery_temp_c))rows.push(["Température batterie",m.battery_temp_c.toFixed(1)+" °C"]);rows.push(["État thermique",t.label])}
@@ -1113,7 +1151,7 @@ if(!mobile&&(Number.isFinite(m.cpu_temp_c)||m.temperature_status==="unavailable"
 }
 if(row.children.length){const traffic=node.querySelector(".traffic-readings");if(traffic)traffic.after(row);else node.append(row)}return warn;
 }
-function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");const statusRow=el("div","agent-status-row");statusRow.append(status);box.append(statusRow);if(!a){if(!q("source-agent").hidden&&accessible){const add=el("button","button-red agent-add","Ajouter un agent");add.type="button";add.onclick=()=>openAgent(g.host);statusRow.append(add)}return}const actions=el("div","monitor-action-row agent-actions");const mobile=cameraAgent(a);g.lastAgent=a;const info=infoButton("Informations",()=>showFacts(g.key,mobile?"Informations caméra":"Informations agent",g.host,agentFacts(g.lastAgent)));actions.append(info,g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(actions);if(!mobile&&a.update_available&&accessible&&!q("source-agent").hidden){const busyUpdate=a.update&&!["success","failed"].includes(a.update.state);const button=el("button","monitor-info-button",a.update_capable?"Mettre à jour · v"+a.update_target:"Migration locale requise · v"+a.update_target);button.type="button";button.disabled=!a.online||!a.update_capable||!!busyUpdate;button.onclick=async()=>{if(!confirm("Mettre à jour l’agent "+g.host+" vers "+a.update_target+" ?"))return;button.disabled=true;try{await api("/api/emetteur/update",{host:g.key});await refresh()}catch(e){error(e.message);button.disabled=false}};actions.append(button)}if(!mobile&&a.update){const states={queued:"Mise à jour demandée",downloading:"Téléchargement de la publication signée",awaiting_approval:"Validation administrateur requise sur le PC",installing:"Installation en cours",success:"Agent mis à jour",failed:"Échec de mise à jour"};const update=el("p","small",states[a.update.state]||a.update.state);if(a.update.detail)update.textContent+=" · "+a.update.detail;box.append(update)}if(!q("source-agent").hidden&&accessible){const remove=el("button","button-red agent-remove","Supprimer l’agent");remove.type="button";remove.onclick=async()=>{if(!confirm("Supprimer l’agent "+g.host+" et révoquer son jeton ? "+(online?"L’agent est actuellement en ligne et ne pourra plus transmettre ses diagnostics. ":"")+"Une nouvelle association sera nécessaire."))return;remove.disabled=true;try{await api("/api/emetteur/config",{host:g.key,revoke:true});await refresh()}catch(e){error(e.message)}finally{remove.disabled=false}};g.removeButton=remove}else{g.removeButton=null}box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online);if(m.ram_scope==="system_estimate"){const ram=node.querySelector(".metric.ram");if(ram){ram.title="Estimation RAM système : pages actives, câblées et compressées (hors cache inactif).";const label=ram.querySelector("span");if(label)label.textContent="RAM (estim.)"}}if(m.cpu_scope==="process"){const cpu=node.querySelector(".metric.cpu");if(cpu){const label=cpu.querySelector("span");if(label)label.textContent="CPU app";cpu.title="Charge CPU de SoundLive Camera, rapportée à la capacité des processeurs logiques accessibles"+(m.cpu_cores?" ("+m.cpu_cores+")":"")}}if(drawPowerTiles(node,a)&&online)box.dataset.state="orange";const power=powerStates.get(g.key);if(online&&(power?.powerLost||power?.chargePaused)){box.dataset.state="orange";const warning=el("p","small","⚡ "+(power.powerLost?"Alimentation interrompue":"Charge suspendue"));warning.style.color="#ffc078";box.append(warning)}if(factsDialog.open&&factsKey===g.key)updateFacts(mobile?"Informations caméra":"Informations agent",g.host,agentFacts(a));if(g.removeButton)box.append(g.removeButton)}
+function drawAgent(g,a){const box=g.agent;box.replaceChildren();const online=!!a?.online,m=a?.metrics||{};box.dataset.state=!a?"":!online?"offline":metrics(m).some(([k,v])=>Number.isFinite(v)&&v>=85)||a.latency>=100?"orange":"online";const status=el("span","badge "+(!a?"":online?"online":"offline"),!a?"Agent non installé":online?"Agent en ligne":"Agent hors ligne");const statusRow=el("div","agent-status-row");statusRow.append(status);box.append(statusRow);if(!a){if(!q("source-agent").hidden&&accessible){const add=el("button","button-red agent-add","Ajouter un agent");add.type="button";add.onclick=()=>openAgent(g.host);statusRow.append(add)}return}const actions=el("div","monitor-action-row agent-actions");const mobile=cameraAgent(a);g.lastAgent=a;const info=infoButton("Informations",()=>showFacts(g.key,mobile?"Informations caméra":"Informations agent",g.host,agentFacts(g.lastAgent)));actions.append(info,g.popupToggle||(g.popupToggle=popupButton("agent:"+g.key)));box.append(actions);if(!mobile&&a.update_available&&accessible&&!q("source-agent").hidden){const busyUpdate=a.update&&!["success","failed"].includes(a.update.state);const button=el("button","monitor-info-button",a.update_capable?"Mettre à jour · v"+a.update_target:"Migration locale requise · v"+a.update_target);button.type="button";button.disabled=!a.online||!a.update_capable||!!busyUpdate;button.onclick=async()=>{if(!confirm("Mettre à jour l’agent "+g.host+" vers "+a.update_target+" ?"))return;button.disabled=true;try{await api("/api/emetteur/update",{host:g.key});await refresh()}catch(e){error(e.message);button.disabled=false}};actions.append(button)}if(!mobile&&a.update){const states={queued:"Mise à jour demandée",downloading:"Téléchargement de la publication signée",awaiting_approval:"Validation administrateur requise sur le PC",installing:"Installation en cours",success:"Agent mis à jour",failed:"Échec de mise à jour"};const update=el("p","small",states[a.update.state]||a.update.state);if(a.update.detail)update.textContent+=" · "+a.update.detail;box.append(update)}if(!q("source-agent").hidden&&accessible){const remove=el("button","button-red agent-remove","Supprimer l’agent");remove.type="button";remove.onclick=async()=>{if(!confirm("Supprimer l’agent "+g.host+" et révoquer son jeton ? "+(online?"L’agent est actuellement en ligne et ne pourra plus transmettre ses diagnostics. ":"")+"Une nouvelle association sera nécessaire."))return;remove.disabled=true;try{await api("/api/emetteur/config",{host:g.key,revoke:true});await refresh()}catch(e){error(e.message)}finally{remove.disabled=false}};g.removeButton=remove}else{g.removeButton=null}box.append(el("p","device-meta address",[a.os,a.architecture,a.ip,a.version?"Agent v"+a.version:"",a.transport?.protocol].filter(Boolean).join(" · ")));const links=(m.interfaces||[]).filter(x=>x.connected),link=links.find(x=>x.to_regie)||links[0];const node=el("div","monitor-metrics metrics");box.append(node);drawMetrics(node,{...m,interface_name:link?.name,interface_kind:link?.kind,rx_mbps:link?.rx_mbps,tx_mbps:link?.tx_mbps},a.latency,online);if(m.ram_scope==="system_estimate"){const ram=node.querySelector(".metric.ram");if(ram){ram.title="Estimation RAM système : pages actives, câblées et compressées (hors cache inactif).";const label=ram.querySelector("span");if(label)label.textContent="RAM (estim.)"}}if(m.cpu_scope==="process"){const cpu=node.querySelector(".metric.cpu");if(cpu){const label=cpu.querySelector("span");if(label)label.textContent="CPU app";cpu.title="Charge CPU de SoundLive Camera, rapportée à la capacité des processeurs logiques accessibles"+(m.cpu_cores?" ("+m.cpu_cores+")":"")}}if(drawPowerTiles(node,a)&&online)box.dataset.state="orange";drawUSB(box,a);const power=powerStates.get(g.key);if(online&&(power?.powerLost||power?.chargePaused)){box.dataset.state="orange";const warning=el("p","small","⚡ "+(power.powerLost?"Alimentation interrompue":"Charge suspendue"));warning.style.color="#ffc078";box.append(warning)}if(factsDialog.open&&factsKey===g.key)updateFacts(mobile?"Informations caméra":"Informations agent",g.host,agentFacts(a));if(g.removeButton)box.append(g.removeButton)}
 const agentDialog=q("source-agent-dialog"),agentForm=q("source-agent-form"),agentHost=q("source-agent-host"),agentSelect=q("source-agent-select"),agentRotate=q("source-agent-rotate"),agentSubmit=q("source-agent-submit"),agentClose=q("source-agent-close"),agentToken=q("source-agent-token"),agentMessage=q("source-agent-message");
 let agentCreating=false,agentCompleted=false;
 function agentExisting(){return groups.get(hostKey(agentHost.value.trim()))?.registered===true}
@@ -1290,6 +1328,36 @@ def emitter_package(value,payload,signature):
         LOGGER.warning("Publication agent indisponible : %s",error)
         return 503,{"error":"Publication signée indisponible sur la régie."}
 
+def usb_agent_report(raw):
+    def text(v):
+        return v[:128] if isinstance(v,str) else ""
+    def num(v,maximum=1_000_000):
+        return v if type(v) in (int,float) and 0<=v<=maximum else None
+    def rows(v,limit):
+        return [r for r in v[:limit] if isinstance(r,dict)] if isinstance(v,list) else []
+    states=("ready","pending","disabled","driver_missing","permission","unavailable")
+    controllers=[]
+    for c in rows(raw.get("controllers"),8):
+        controllers.append({"name":text(c.get("name")),"id":text(c.get("id")),
+            "buses":[{"bus":num(b.get("bus"),65535),"speed":num(b.get("speed"))} for b in rows(c.get("buses"),8)],
+            "devices":[{"name":text(d.get("name")),"id":text(d.get("id")),"port":text(d.get("port")),
+                "bus":num(d.get("bus"),65535),"address":num(d.get("address"),127),
+                "speed":num(d.get("speed")),"problem":num(d.get("problem"),65535)}
+                for d in rows(c.get("devices"),24)]})
+    buses=[]
+    for b in rows(raw.get("buses"),16):
+        buses.append({"source":text(b.get("source")),"bus":num(b.get("bus"),65535),
+            "rx":num(b.get("rx")),"tx":num(b.get("tx")),"errors":num(b.get("errors"),10**9),
+            "devices":[{"address":num(d.get("address"),127),"rx":num(d.get("rx")),"tx":num(d.get("tx")),
+                "errors":num(d.get("errors"),10**9)} for d in rows(b.get("devices"),12)]})
+    sources=raw.get("sources")
+    sources={text(k):v for k,v in list(sources.items())[:8] if isinstance(k,str) and v in states} if isinstance(sources,dict) else {}
+    return {"inventory":raw.get("inventory") if raw.get("inventory") in states else "unavailable",
+        "state":raw.get("state") if raw.get("state") in states else "unavailable",
+        "method":raw.get("method") if raw.get("method") in ("USBPcap","usbmon") else "",
+        "controllers":controllers,"buses":buses,"sources":sources,
+        "dropped":num(raw.get("dropped"),10**9),"interval":num(raw.get("interval"),3600)}
+
 def emitter_poll(value,payload,signature,ip):
     host=value.get("host")
     if not isinstance(host,str) or len(host)>128 or not host.isprintable():
@@ -1344,6 +1412,8 @@ def emitter_poll(value,payload,signature,ip):
     links=raw.get("interfaces")
     links=links if isinstance(links,list) else []
     d["interfaces"]=[dict(name=label(x.get("name")),kind=label(x.get("kind")),connected=x.get("connected") is True,to_regie=x.get("to_regie") is True,rx_mbps=number(x.get("rx_mbps")),tx_mbps=number(x.get("tx_mbps"))) for x in links[:12] if isinstance(x,dict)]
+    if isinstance(raw.get("usb"),dict):
+        d["usb"]=usb_agent_report(raw["usb"])
     EMITTER_REPORTS[host]=dict(host=host,seen=time.time(),timestamp=stamp,ip=ip,version=label(value.get("version")),os=label(raw.get("os")),architecture=label(raw.get("architecture")),latency=number(value.get("latency_ms")),metrics=d)
     report=EMITTER_REPORTS[host]
     report["update_capable"]=value.get("update_capable") is True
@@ -2991,7 +3061,9 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(500, {"error": "Le fichier n’a pas pu être reçu ou enregistré par la régie."})
             return
         limit = 16384
-        if path == "/api/overlays":
+        if path == "/api/emetteur/poll":
+            limit = 128 * 1024
+        elif path == "/api/overlays":
             limit = 1200 * 1024
         elif path == "/api/preview-result":
             limit = 4 * ((PREVIEW_HD_LIMIT + 2) // 3) + 1024
