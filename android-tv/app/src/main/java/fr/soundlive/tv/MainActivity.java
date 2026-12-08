@@ -162,7 +162,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         row.addView(sound,new LinearLayout.LayoutParams(0,-2,1));
         stop=button(enabled?"Arrêter":"Reprendre",()->{if(regie.locked()||(source.isEmpty()&&!mediaMode))return;enabled=!enabled;localChanged();});
         fullscreen=button("Plein écran",()->showMenu(false));
-        quit=button("Quitter",()->{if(!regie.locked())finish();});
+        quit=button("Quitter",()->{if(regie.canQuit())finish();});
         row.addView(stop,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(fullscreen,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(quit,new LinearLayout.LayoutParams(0,-2,1));
@@ -196,6 +196,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         sourceList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         sourceList.setOnItemClickListener((parent,v,pos,id)->{
             if(regie.locked())return;
+            if(regie.offlineFallback()&&mediaMode)media.detach();
             source=adapter.getItem(pos);enabled=true;localChanged();
             waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);
             showMenu(false);
@@ -237,12 +238,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void updateControls(){
         boolean allowed=!regie.locked();
-        lockBanner.setVisibility(allowed?View.GONE:View.VISIBLE);
+        boolean offline=regie.offlineFallback();
+        lockBanner.setVisibility(!allowed||offline?View.VISIBLE:View.GONE);
+        lockBanner.setText(offline?"Régie indisponible — commandes locales temporaires":"Verrouillé par la régie — commandes locales désactivées");
+        lockBanner.setBackgroundColor(offline?0xff8a561d:0xff9f2438);
         quality.setText(low?"Qualité : Low":"Qualité : High");
         sound.setText(muted?"Son coupé":"Son actif");
         stop.setText(enabled?"Arrêter":"Reprendre");
         volumeButton.setText("Volume : "+volume+" %");
-        for(View v:new View[]{quality,sound,stop,volumeButton,quit,ips,applyIp,sourceList})v.setEnabled(allowed);
+        for(View v:new View[]{quality,sound,stop,volumeButton,ips,applyIp,sourceList})v.setEnabled(allowed);
+        quit.setEnabled(regie.canQuit());
         if(!allowed&&menu.getVisibility()==View.VISIBLE&&!menu.hasFocus())regieButton.requestFocus();
     }
     private String waitingText(){return enabled?"En attente du flux vidéo":"Diffusion arrêtée";}
@@ -255,7 +260,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         lastRegieState=text;regieInfo.setText(text);updateControls();
         if(text.startsWith("Régie connectée"))waiting.setConnection("Lecteur rattaché à la régie",0xff95e6b3);
         else if(text.startsWith("Vérification")||text.startsWith("Association en cours"))waiting.setConnection("Vérification du rattachement…",0xffdfcbd1);
-        else if(regie.paired())waiting.setConnection("Régie indisponible · association enregistrée",0xffffc78a);
+        else if(regie.paired())waiting.setConnection("Régie indisponible · commandes locales temporaires",0xffffc78a);
         else waiting.setConnection("Lecteur non associé à la régie",0xffffacb8);
     }
     void updateReport(org.json.JSONObject report)throws org.json.JSONException{updater.report(report);media.report(report);}
@@ -292,7 +297,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             android.app.AlertDialog.Builder d=new android.app.AlertDialog.Builder(this).setTitle("Régie SoundLive")
                 .setMessage(lastRegieState+"\n"+regie.name()+"\n"+regie.address()+"\n"+(TvUpdate.deviceOwner(this)?"Installation silencieuse : appareil administré":Build.VERSION.SDK_INT>=31?"Installation silencieuse : selon autorisation Android":"Installation : confirmation Android requise")+"\nRelance après MAJ : "+(TvInstallReceiver.restartAllowed(this)?"autorisée":"autorisation requise")+"\n"+prefs.getString("tv_restart_status","")).setPositiveButton("Fermer",null)
                 .setNegativeButton("Relance après MAJ",(dialog,which)->restartPermission());
-            if(!regie.locked())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
+            if(regie.canDetach())d.setNeutralButton("Mode autonome",(dialog,which)->new android.app.AlertDialog.Builder(this)
                 .setTitle("Dissocier cette télévision ?").setMessage("La lecture locale continue. Supprime ensuite l’ancienne fiche depuis la régie.")
                 .setNegativeButton("Annuler",null).setPositiveButton("Dissocier",(x,y)->regie.detach()).show());
             d.show();return;
