@@ -52,7 +52,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.226"
+SOFTWARE_VERSION = "1.4.227"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -82,6 +82,7 @@ MEDIA_TYPES = {
 }
 REMOTE_ACCESS = ROOT / ".soundlive-acces"
 PAGE = ((ROOT / "tableau.html").read_bytes()
+        .replace(b'<button id="add" class="primary">', b'<button type="button" onclick="location.href=\'/overlays\'">Gestion des overlays</button><button id="add" class="primary">')
         .replace(b"__SOFTWARE_VERSION__", SOFTWARE_VERSION.encode("ascii"))
         .replace(b"__CLIENT_VERSION__", CLIENT_VERSION.encode("ascii"))
         .replace(b"__MEDIA_DISK_PERCENT__", str(MEDIA_DISK_PERCENT).encode("ascii"))
@@ -89,6 +90,155 @@ PAGE = ((ROOT / "tableau.html").read_bytes()
         .replace(b"__PREVIEW_INTERVAL__", str(PREVIEW_AUTO_INTERVAL).encode("ascii")))
 LOGIN_PAGE = (ROOT / "acces-refuse.html").read_text(encoding="utf-8")
 PERSONAL_ROOT = ROOT / ".soundlive-personal-medias"
+
+# Habillage OBS : brouillon local au navigateur, publication explicite et URL de lecture seule.
+OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
+OVERLAY_LOCK = threading.RLock()
+OVERLAY_DEFAULT = {"name":"Ticker INFO","title":"INFO","text":"Bienvenue !","background":"#111111",
+                   "accent":"#d50925","foreground":"#ffffff","speed":130,"size":34,"clock":False,"visible":True}
+
+def overlay_read():
+    if not OVERLAY_FILE.exists():
+        return {}
+    return json.loads(OVERLAY_FILE.read_text(encoding="utf-8"))
+
+def overlay_save(rows):
+    OVERLAY_FILE.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    tmp = OVERLAY_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows,ensure_ascii=False),encoding="utf-8")
+    replace_preserving_permissions(tmp,OVERLAY_FILE)
+
+def overlay_validate(value):
+    out = {}
+    for key,limit in (("name",80),("title",30),("text",4000)):
+        v = value.get(key)
+        if not isinstance(v,str) or len(v)>limit or (key!="text" and not v.strip()):
+            raise ValueError("Champ invalide : "+key)
+        out[key] = v
+    for key in ("background","accent","foreground"):
+        v = value.get(key)
+        if not isinstance(v,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",v):
+            raise ValueError("Couleur invalide.")
+        out[key] = v
+    for key,lo,hi in (("speed",20,400),("size",18,64)):
+        v = value.get(key)
+        if type(v) is not int or not lo<=v<=hi:
+            raise ValueError("Valeur hors limites : "+key)
+        out[key] = v
+    for key in ("clock","visible"):
+        if type(value.get(key)) is not bool:
+            raise ValueError("Option invalide.")
+        out[key] = value[key]
+    return out
+
+def overlay_mutate(data):
+    with OVERLAY_LOCK:
+        rows = overlay_read()
+        action = data.get("action")
+        key = data.get("id")
+        if action == "create":
+            if len(rows)>=50:
+                raise ValueError("Limite de 50 overlays atteinte.")
+            key = secrets.token_hex(24)
+            rows[key] = {**OVERLAY_DEFAULT,"name":"Overlay "+str(len(rows)+1),"visible":False}
+        elif not isinstance(key,str) or key not in rows:
+            raise ValueError("Overlay introuvable.")
+        elif action == "publish":
+            rows[key] = overlay_validate(data.get("settings") or {})
+        elif action == "delete":
+            del rows[key]
+        else:
+            raise ValueError("Action invalide.")
+        overlay_save(rows)
+        return {"id":key,"overlays":rows}
+
+OVERLAY_CSS = r"""
+.stage{position:relative;overflow:hidden;container-type:inline-size;background:transparent}
+.ticker{position:absolute;bottom:0;left:0;right:0;height:4.2cqw;min-height:1px;display:flex;align-items:stretch;
+  background:var(--bg,#111);color:var(--fg,#fff);border-top:.25cqw solid var(--accent,#d50925);box-sizing:border-box;
+  font:700 1.77cqw Arial,sans-serif;overflow:hidden}
+.ticker[hidden]{display:none}
+.badge{display:flex;align-items:center;padding:0 1.15cqw;background:var(--accent,#d50925);white-space:nowrap;max-width:35%;overflow:hidden}
+.window{flex:1;min-width:0;overflow:hidden;position:relative;display:flex;align-items:center}
+.track{display:flex;align-items:center;white-space:nowrap;position:absolute;left:0;will-change:transform}
+.segment{display:flex;align-items:center;flex:none;white-space:pre}
+.diamond{display:inline-block;color:var(--accent,#d50925);padding:0 1.4cqw;font-size:.65em}
+.clock{display:flex;align-items:center;background:var(--accent,#d50925);padding:0 .9cqw;font-variant-numeric:tabular-nums}
+.clock[hidden]{display:none}
+"""
+OVERLAY_MARKUP = """<div class="ticker" hidden><div class="badge"></div><div class="window"><div class="track"></div></div><div class="clock" hidden></div></div>"""
+OVERLAY_RENDER = r"""
+function makeTicker(stage){
+ const bar=stage.querySelector('.ticker'), track=stage.querySelector('.track'), win=stage.querySelector('.window'), badge=stage.querySelector('.badge'), clock=stage.querySelector('.clock');
+ let current='',animation=null,settings=null;
+ function time(){clock.textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
+ function draw(s,force=false){
+  const key=JSON.stringify(s);if(key===current&&!force)return;current=key;settings=s;
+  if(animation)animation.cancel();track.replaceChildren();bar.hidden=!s.visible;
+  if(!s.visible)return;
+  bar.style.setProperty('--bg',s.background);bar.style.setProperty('--accent',s.accent);bar.style.setProperty('--fg',s.foreground);
+  bar.style.fontSize=(s.size/19.2)+'cqw';badge.textContent=s.title;clock.hidden=!s.clock;time();
+  const lines=s.text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!lines.length)return;
+  const seg=document.createElement('span');seg.className='segment';
+  for(const line of lines){const t=document.createElement('span');t.textContent=line;seg.append(t);const d=document.createElement('span');d.className='diamond';d.textContent='◆';seg.append(d);}
+  track.append(seg);const width=seg.getBoundingClientRect().width;
+  if(!width)return;
+  const copies=Math.min(300,Math.ceil(win.clientWidth/width)+2);for(let i=1;i<copies;i++)track.append(seg.cloneNode(true));
+  const speed=s.speed*stage.clientWidth/1920;
+  animation=track.animate([{transform:'translateX(0px)'},{transform:'translateX(-'+width+'px)'}],{duration:Math.max(100,width/Math.max(1,speed)*1000),iterations:Infinity,easing:'linear'});
+ }
+ new ResizeObserver(()=>{if(settings)draw(settings,true)}).observe(stage);setInterval(time,1000);
+ return draw;
+}
+"""
+OVERLAY_OUTPUT = ("""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundLive · Overlay OBS</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}.stage{width:100%;height:100%}"""
+ + OVERLAY_CSS + """</style><div class="stage">""" + OVERLAY_MARKUP + """</div><script>""" + OVERLAY_RENDER + r"""
+const draw=makeTicker(document.querySelector('.stage'));let busy=false;
+async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});return;}if(r.ok)draw(await r.json());}catch(e){}finally{busy=false;}}
+refresh();setInterval(refresh,500);
+</script></html>""").encode("utf-8")
+
+OVERLAY_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gestion des overlays · SoundLive NDI</title><style>
+*{box-sizing:border-box}body{margin:0;background:#171319;color:#f5f0f3;font:15px system-ui}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1500px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(290px,380px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 15px}label{display:block;margin:11px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input:not([type=checkbox]),textarea,select{width:100%}textarea{resize:vertical;min-height:110px}input[type=color]{height:42px;padding:3px;cursor:pointer}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>*{flex:1}.colors{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stage{width:100%;aspect-ratio:16/9;border:1px solid #70505c;background:#080808}.stage img{position:absolute;width:100%;height:100%;object-fit:contain}.small{color:#c6aeba;font-size:13px}.url{display:flex;gap:8px;margin:12px 0}.url input{min-width:0}.dirty{color:#ffcb77}#status{min-height:1.6em}.live{color:#ffa7b5;font-weight:bold}@media(max-width:850px){main{grid-template-columns:1fr}}
+""" + OVERLAY_CSS + r"""</style><header><strong>SoundLive-NDI · Habillage OBS</strong><a href="/">← Retour à la régie</a></header><main><article><h1>Gestion des overlays</h1><label for="list">Overlay</label><select id="list"></select><div class="row"><button id="create">+ Nouveau</button><button id="remove">Supprimer</button></div><form id="form"><fieldset id="fields" style="border:0;padding:0;margin:0"><label for="name">Nom de l'overlay</label><input id="name" maxlength="80" required><label for="title">Titre fixe</label><input id="title" maxlength="30" required><label for="text">Messages (un par ligne)</label><textarea id="text" maxlength="4000"></textarea><div class="colors"><label>Fond<input type="color" id="background"></label><label>Accent<input type="color" id="accent"></label><label>Texte<input type="color" id="foreground"></label></div><label>Vitesse (px/s à 1920 px)<input type="range" id="speed" min="20" max="400"><output id="speedValue"></output></label><label>Taille du texte (px)<input type="range" id="size" min="18" max="64"><output id="sizeValue"></output></label><label><input type="checkbox" id="clock"> Horloge</label><label><input type="checkbox" id="visible"> Afficher le bandeau</label><div class="row"><button type="submit" class="primary">Valider / diffuser</button><button type="button" id="cancel">Annuler</button></div></fieldset></form><p id="status" role="status"></p><p class="small">Les modifications restent dans l'aperçu jusqu'à validation. URL OBS confidentielle : toute personne qui la possède peut lire le bandeau, mais pas le modifier.</p></article><article><h2>Préparation <span id="dirty" class="dirty"></span></h2><label for="source">Fond NDI (captures, hors diffusion OBS)</label><div class="row"><select id="source"><option value="">Aucun fond</option></select><button id="sources">Actualiser la liste</button><button id="capture">Capturer</button></div><label><input type="checkbox" id="auto"> Actualiser le fond toutes les 30 s</label><p class="small" id="ndiStatus">Sélectionne un flux détecté par un lecteur en ligne.</p><div class="stage" id="draft"><img alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><h2 style="margin-top:20px">Diffusion validée <span class="live">· PROGRAMME</span></h2><div class="stage" id="program"><img alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><label for="url">URL de la source navigateur OBS (1920 × 1080, 60 FPS)</label><div class="url"><input id="url" readonly><button id="copy">Copier</button></div><p class="small">La sortie OBS est transparente hors du bandeau. Le fond NDI sert seulement à la prévisualisation.</p></article></main><script>""" + OVERLAY_RENDER + r"""
+const q=id=>document.getElementById(id);
+const draft=makeTicker(q('draft')),program=makeTicker(q('program'));
+const fields=['name','title','text','background','accent','foreground','speed','size','clock','visible'];
+let rows={},selected='',baseline=null,working=false,capturing=false,previous='',sourceEpoch=0;
+function read(){const o={};for(const k of fields){const e=q(k);o[k]=e.type==='checkbox'?e.checked:e.type==='range'?Number(e.value):e.value;}return o;}
+function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s.speed;q('sizeValue').textContent=s.size;draft(s);q('dirty').textContent=JSON.stringify(s)!==JSON.stringify(baseline)?' · Non validé':'';}
+function changed(){return !!selected&&JSON.stringify(read())!==JSON.stringify(baseline);}
+function status(s){q('status').textContent=s;}
+async function api(path,body){const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;}
+function show(id){selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;
+ if(!baseline){draft({visible:false});program({visible:false});q('dirty').textContent='';return;}
+ for(const k of fields){const e=q(k);if(e.type==='checkbox')e.checked=baseline[k];else e.value=baseline[k];}
+ program(baseline);edit();}
+function list(id){q('list').replaceChildren(new Option('Sélectionner un overlay',''));for(const [k,s] of Object.entries(rows))q('list').append(new Option(s.name,k));show(id);}
+async function mutate(action,settings){if(working)return;working=true;q('create').disabled=true;q('list').disabled=true;q('fields').disabled=true;q('remove').disabled=true;
+ try{const r=await api('/api/overlays',{action,id:selected,settings});rows=r.overlays;list(action==='delete'?'':r.id);status(action==='publish'?'Modifications diffusées.':action==='create'?'Overlay créé, masqué jusqu’à validation.':'Overlay supprimé.');}
+ catch(e){status(e.message);}finally{working=false;q('create').disabled=false;q('list').disabled=false;q('fields').disabled=!selected;q('remove').disabled=!selected;}}
+q('form').addEventListener('input',edit);q('form').addEventListener('submit',e=>{e.preventDefault();mutate('publish',read());});
+q('list').onchange=()=>{const id=q('list').value;if(changed()&&!confirm('Abandonner les modifications non validées ?')){q('list').value=selected;return;}show(id);};
+q('cancel').onclick=()=>show(selected);
+q('create').onclick=()=>{if(!changed()||confirm('Abandonner les modifications non validées ?'))mutate('create');};
+q('remove').onclick=()=>{if(selected&&confirm('Supprimer cet overlay ? Son URL OBS ne fonctionnera plus.'))mutate('delete');};
+q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('url').value);status('URL copiée.');}catch(e){q('url').select();status('Sélectionne et copie l’adresse.');}};
+async function sources(){try{const d=await api('/api/monitoring-sources'),old=q('source').value;q('source').replaceChildren(new Option('Aucun fond',''));for(const s of d.sources)if(s.preview)q('source').append(new Option(s.name,s.name));q('source').value=old;if(q('source').value!==old)clearSource();}catch(e){q('ndiStatus').textContent=e.message;}}
+function clearSource(){sourceEpoch++;previous='';for(const img of document.querySelectorAll('.stage img')){img.hidden=true;img.removeAttribute('src');}q('ndiStatus').textContent=q('source').value?'Prêt à capturer.':'Aucun fond sélectionné.';}
+q('source').onchange=()=>{clearSource();capture(false);};q('sources').onclick=sources;q('capture').onclick=()=>capture(false);
+async function capture(automatic){const source=q('source').value;if(!source||capturing)return;capturing=true;q('capture').disabled=true;const epoch=sourceEpoch;q('ndiStatus').textContent='Capture NDI en cours…';
+ try{let p=await api('/api/preview',{source,previous,automatic});const end=Date.now()+18000;
+ while(p.state==='pending'&&Date.now()<end&&epoch===sourceEpoch){await new Promise(r=>setTimeout(r,950));p=await api('/api/preview?'+new URLSearchParams({source}));}
+ if(epoch!==sourceEpoch)return;if(p.state!=='ready'||!p.image)throw Error(p.error||'Capture indisponible.');
+ previous=p.id;for(const img of document.querySelectorAll('.stage img')){img.src='data:image/png;base64,'+p.image;img.hidden=false;}q('ndiStatus').textContent='Capture NDI · '+new Date(p.captured*1000).toLocaleTimeString('fr-FR')+' · pas une vidéo continue';
+ }catch(e){if(epoch===sourceEpoch)q('ndiStatus').textContent=e.message;}finally{capturing=false;q('capture').disabled=false;if(epoch!==sourceEpoch&&q('source').value)capture(false);}}
+setInterval(()=>{if(q('auto').checked&&!document.hidden)capture(true);},30000);
+q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
+(async()=>{try{rows=(await api('/api/overlays')).overlays;list(Object.keys(rows)[0]);await sources();}catch(e){status(e.message);}})();
+</script></html>""").encode("utf-8")
+
 
 def personal_directory(owner):
     if not isinstance(owner, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", owner):
@@ -2120,7 +2270,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -2160,7 +2310,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -2229,6 +2379,21 @@ class Request(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
+        match = re.fullmatch(r"/overlay/([0-9a-f]{48})(/state)?", path)
+        if match:
+            if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
+                self.reply(403, {"error":"Adresse bloquée."})
+                return
+            if not remote and self.client_address[0] != "127.0.0.1" and (REMOTE_ACCESS / "https-required").exists():
+                self.reply(426, {"error":"HTTPS obligatoire."})
+                return
+            with OVERLAY_LOCK:
+                row = overlay_read().get(match[1])
+            if row is None:
+                self.reply(404, {"error":"Overlay introuvable."})
+            else:
+                self.reply(200, row if match[2] else OVERLAY_OUTPUT)
+            return
         if path == KEYS_PATH:
             try:
                 with INSTALLATION_KEYS_LOCK:
@@ -2247,6 +2412,15 @@ class Request(BaseHTTPRequestHandler):
             self.send_tv_apk(url.query)
             return
         if not self.dashboard(path):
+            return
+        if path in ("/overlays", "/api/overlays"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+            elif path == "/overlays":
+                self.reply(200, OVERLAY_MANAGER)
+            else:
+                with OVERLAY_LOCK:
+                    self.reply(200,{"overlays":overlay_read()})
             return
         if path == "/api/console":
             self.reply(200, {**self.console_state(), "username":getattr(self,"principal",USERNAME), "remote":remote})
@@ -2570,6 +2744,17 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path == "/api/overlays":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                else:
+                    try:
+                        self.reply(200,overlay_mutate(value))
+                    except (ValueError,TypeError,AttributeError) as error:
+                        self.reply(400,{"error":str(error)})
+                    except OSError:
+                        self.reply(500,{"error":"Enregistrement impossible."})
+                return
             if path == "/api/transport":
                 self.reply(*self.transport_profile(value))
                 return
