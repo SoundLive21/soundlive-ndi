@@ -282,14 +282,25 @@ OVERLAY_MARKUP = """<img class="overlay-logo" alt="" hidden><div class="ticker" 
 OVERLAY_RENDER = r"""
 function makeGraphics(stage){
  const bar=stage.querySelector('.ticker'),logo=stage.querySelector('.overlay-logo');
- const nodes=new Map(),visible=new Map();
+ const nodes=new Map(),visible=new Map(),appearances=new Map();
  function updateTime(){for(const node of nodes.values())if(node.dataset.kind==='clock')node.firstChild.textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  setInterval(updateTime,1000);
  function style(node,l,z){Object.assign(node.style,{left:(l.x/19.2)+'%',top:(l.y/10.8)+'%',width:(l.w/19.2)+'%',height:(l.h/10.8)+'%',right:'auto',bottom:'auto',opacity:l.opacity/100,zIndex:String(z+1),fontFamily:l.font,fontWeight:l.bold?'700':'400',fontStyle:l.italic?'italic':'normal',textAlign:l.align});}
- function reveal(node,l,shown){const was=visible.get(l.id);visible.set(l.id,shown);if(shown&&!was&&l.transition!=='none'&&node.animate){const end=l.opacity/100;node.animate(l.transition==='slide'?[{opacity:0,transform:'translateY(12px)'},{opacity:end,transform:'translateY(0)'}]:[{opacity:0},{opacity:end}],{duration:280,easing:'ease-out'});}}
- return function(s,force=false){
+ function reveal(node,l,shown){
+  const was=visible.get(l.id);visible.set(l.id,shown);
+  if(!shown||(!was&&shown)){appearances.get(l.id)?.cancel();appearances.delete(l.id);}
+  if(shown&&!was&&l.transition!=='none'&&node.animate){
+   const end=l.opacity/100;
+   const frames=l.transition==='slide'?[{opacity:0,transform:'translateY(100%)'},{opacity:end,transform:'translateY(0)'}]:[{opacity:0},{opacity:end}];
+   const animation=node.animate(frames,{duration:450,easing:'ease-out',fill:'backwards'});
+   appearances.set(l.id,animation);
+   animation.onfinish=()=>{if(appearances.get(l.id)===animation)appearances.delete(l.id);};
+  }
+ }
+ function reset(){for(const animation of appearances.values())animation.cancel();appearances.clear();visible.clear();}
+ function drawLayers(s,force=false){
   const layers=s.layout||[];const wanted=new Set(layers.map(l=>l.id));
-  for(const [id,node] of nodes)if(!wanted.has(id)){node.remove();nodes.delete(id);visible.delete(id);}
+  for(const [id,node] of nodes)if(!wanted.has(id)){appearances.get(id)?.cancel();appearances.delete(id);node.remove();nodes.delete(id);visible.delete(id);}
   for(const [z,l] of layers.entries()){
    if(l.id==='ticker'||l.id==='logo'){
     const node=l.id==='ticker'?bar:logo;style(node,l,z);
@@ -309,7 +320,9 @@ function makeGraphics(stage){
    }
    reveal(node,l,l.visible);
   }
- };
+ }
+ drawLayers.reset=reset;
+ return drawLayers;
 }
 function makeTicker(stage){
  const bar=stage.querySelector('.ticker'), track=stage.querySelector('.track'), win=stage.querySelector('.window'), badge=stage.querySelector('.badge'), clock=stage.querySelector('.clock'), logo=stage.querySelector('.overlay-logo');
@@ -336,13 +349,37 @@ function makeTicker(stage){
   animation=track.animate([{transform:'translateX(0px)'},{transform:'translateX(-'+width+'px)'}],{duration:Math.max(100,width/Math.max(1,speed)*1000),iterations:Infinity,easing:'linear'});
  }
  new ResizeObserver(()=>{if(settings)draw(settings,true)}).observe(stage);setInterval(time,1000);
+ draw.replay=()=>{graphics.reset();if(settings)draw(settings,true);};
  return draw;
 }
 """
 OVERLAY_OUTPUT = ("""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundLive · Overlay OBS</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}.stage{width:100%;height:100%}"""
  + OVERLAY_CSS + """</style><div class="stage">""" + OVERLAY_MARKUP + """</div><script>""" + OVERLAY_RENDER + r"""
-const draw=makeTicker(document.querySelector('.stage'));let busy=false;
-async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});return;}if(r.ok)draw(await r.json());}catch(e){}finally{busy=false;}}
+const draw=makeTicker(document.querySelector('.stage'));let busy=false,loaded=false,pendingReplay=false,frame=0,lastReplay=-Infinity;
+let obsActive=null,obsVisible=null;
+function queueReplay(){
+ pendingReplay=true;
+ if(!loaded||document.hidden||frame||obsActive===false)return;
+ frame=requestAnimationFrame(()=>{frame=0;if(!pendingReplay||document.hidden||obsActive===false)return;pendingReplay=false;
+  if(performance.now()-lastReplay<120)return;
+  lastReplay=performance.now();draw.replay();
+ });
+}
+function suspendReplay(){lastReplay=-Infinity;pendingReplay=true;if(frame){cancelAnimationFrame(frame);frame=0;}}
+function activeChanged(active){
+ if(typeof active!=='boolean'||active===obsActive)return;obsActive=active;
+ if(active)queueReplay();else suspendReplay();
+}
+function visibleChanged(visible){
+ if(typeof visible!=='boolean'||visible===obsVisible)return;obsVisible=visible;
+ if(!visible){suspendReplay();return;}
+ if(obsActive!==false)queueReplay();
+}
+window.addEventListener('obsSourceActiveChanged',e=>activeChanged(e.detail?.active));
+window.addEventListener('obsSourceVisibleChanged',e=>visibleChanged(e.detail?.visible));
+if(window.obsstudio){window.obsstudio.onActiveChange=activeChanged;window.obsstudio.onVisibilityChange=visibleChanged;}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendReplay();else queueReplay();});
+async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});loaded=false;return;}if(r.ok){draw(await r.json());if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}}catch(e){}finally{busy=false;}}
 refresh();setInterval(refresh,500);
 </script></html>""").encode("utf-8")
 
