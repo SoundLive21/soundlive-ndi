@@ -22,7 +22,7 @@ from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.6"
+VERSION = "1.1.7"
 LOGGER = logging.getLogger("emetteur")
 
 def usbmon_header(packet):
@@ -48,12 +48,48 @@ def usbpcap_header(packet):
     count=length if incoming==completed and (not completed or status==0) else 0
     return bus,dev,incoming,count,int(completed and status!=0)
 
+def usbpcap_devices(output):
+    """Extcap lists real USB addresses separately from composite child nodes."""
+    result={}
+    children={}
+    for line in output.splitlines():
+        if not line.startswith("value "):continue
+        fields=dict(re.findall(r"\{([a-z]+)=([^{}]*)\}",line))
+        value=fields.get("value","")
+        child=re.fullmatch(r"([1-9][0-9]{0,2})_[0-9]+",value)
+        if child:
+            address=int(child.group(1))
+            label=fields.get("display","").strip()
+            if address<=127 and label and label not in children.setdefault(address,[]):
+                children[address].append(label)
+            continue
+        if not re.fullmatch(r"[1-9][0-9]{0,2}",value) or fields.get("enabled")!="true":continue
+        address=int(value)
+        if address>127:continue
+        name=re.sub(r"^\[\d+\]\s*","",fields.get("display","")).strip()
+        if name:result[address]=name[:100]
+    for address,name in list(result.items()):
+        # Composite devices can expose their actual product name in a child.
+        labels=[x for x in children.get(address,[]) if x!=name]
+        if labels:result[address]=(name+" / "+ " / ".join(labels))[:100]
+    return result
+
+def usbpcap_root_instance(link):
+    # Compare locally with Win32_PnPEntity.PNPDeviceID; never export the instance.
+    match=re.search(r"(USB#ROOT_HUB[^#]*#[^#]+)#\{[0-9a-f-]+\}",link,re.I)
+    return match.group(1).replace("#","\\").casefold() if match else ""
+
 class USBMonitor:
     """Optional header-only accounting; never stores packet payloads."""
     def __init__(self, config, folder):
         self.lock=threading.Lock()
+        self.inventory_wakeup=threading.Event()
         self.controllers=[]
         self.buses={}
+        self.bus_numbers={}
+        self.capture_devices={}
+        self.capture_roots={}
+        self.capture_exe=None
         self.counters={}
         self.dropped=0
         self.inventory_state="pending"
@@ -74,6 +110,7 @@ class USBMonitor:
         while True:
             try:
                 controllers=self.windows_inventory() if sys.platform=="win32" else self.linux_inventory()
+                if sys.platform=="win32":self.refresh_windows_topology(controllers)
                 with self.lock:
                     self.controllers=controllers
                     self.inventory_state="ready"
@@ -81,7 +118,8 @@ class USBMonitor:
                 with self.lock:
                     self.inventory_state="unavailable"
                     self.controllers=[]
-            time.sleep(30)
+            self.inventory_wakeup.wait(30)
+            self.inventory_wakeup.clear()
 
     @staticmethod
     def linux_inventory():
@@ -121,11 +159,13 @@ $ErrorActionPreference = 'Stop'
 $rows = @(
  Get-CimInstance Win32_USBController | ForEach-Object {
   $c = $_
-  $dev = @(Get-CimAssociatedInstance -InputObject $c -Association Win32_USBControllerDevice |
+  $associated = @(Get-CimAssociatedInstance -InputObject $c -Association Win32_USBControllerDevice)
+  $roots = @($associated | Where-Object { $_.PNPDeviceID -match '^USB\\ROOT_HUB' } | ForEach-Object { [string]$_.PNPDeviceID })
+  $dev = @($associated |
    Where-Object { $_.PNPDeviceID -match '^USB\\(VID_|ROOT_HUB)' -and $_.PNPDeviceID -notmatch '&MI_[0-9A-F]{2}' } |
    Sort-Object PNPDeviceID -Unique | Select-Object -First 24 |
    ForEach-Object { @{name=[string]$_.Name; id=[string](($_.PNPDeviceID -split '\\')[1]); problem=[int]$_.ConfigManagerErrorCode} })
-  @{name=[string]$c.Name; id=[string]$c.PNPDeviceID; devices=$dev; buses=@()}
+  @{name=[string]$c.Name; id=[string]$c.PNPDeviceID; devices=$dev; buses=@(); roots=$roots}
  }
 )
 ConvertTo-Json -InputObject $rows -Depth 5 -Compress
@@ -135,16 +175,61 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             capture_output=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW,check=True)
         rows=json.loads(result.stdout.decode("utf-8-sig"))
         if not isinstance(rows,list):raise ValueError("Inventaire USB invalide")
-        return [{"name":str(c.get("name",""))[:100],"id":str(c.get("id",""))[:100],"buses":[],
+        return [{"name":str(c.get("name",""))[:100],"id":str(c.get("id",""))[:100],"buses":[],"roots":[str(x).casefold() for x in c.get("roots",[])],
             "devices":[{"name":str(d.get("name",""))[:100],"id":str(d.get("id",""))[:80],"problem":d.get("problem")}
                        for d in c.get("devices",[])[:24] if isinstance(d,dict)]}
                 for c in rows[:8] if isinstance(c,dict)]
+
+    @staticmethod
+    def windows_root(name):
+        import ctypes as c
+        from ctypes import wintypes as w
+        k=c.WinDLL("kernel32",use_last_error=True)
+        k.CreateFileW.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,c.c_void_p,w.DWORD,w.DWORD,w.HANDLE]
+        k.CreateFileW.restype=w.HANDLE
+        k.DeviceIoControl.argtypes=[w.HANDLE,w.DWORD,c.c_void_p,w.DWORD,c.c_void_p,w.DWORD,c.POINTER(w.DWORD),c.c_void_p]
+        k.DeviceIoControl.restype=w.BOOL
+        k.CloseHandle.argtypes=[w.HANDLE];k.CloseHandle.restype=w.BOOL
+        handle=k.CreateFileW("\\\\.\\"+name,0,3,None,3,0,None)
+        if handle==c.c_void_p(-1).value or not handle:return ""
+        try:
+            buf=c.create_unicode_buffer(2048);size=w.DWORD()
+            # IOCTL_USBPCAP_GET_HUB_SYMLINK (read-only).
+            if k.DeviceIoControl(handle,0x22200c,None,0,buf,c.sizeof(buf),c.byref(size),None):
+                return usbpcap_root_instance(buf.value)
+            return ""
+        finally:k.CloseHandle(handle)
+
+    def refresh_windows_topology(self,controllers):
+        with self.lock:
+            exe=self.capture_exe
+            names=list(self.buses)
+            roots=dict(self.capture_roots)
+        devices={}
+        if exe:
+            for name in names:
+                if not roots.get(name):
+                    try:roots[name]=self.windows_root(name)
+                    except OSError:pass
+                try:
+                    output=subprocess.run([str(exe),"--extcap-interface","\\\\.\\"+name,"--extcap-config"],
+                        capture_output=True,timeout=5,creationflags=subprocess.CREATE_NO_WINDOW,check=True)
+                    devices[name]=usbpcap_devices(output.stdout.decode("utf-8","replace"))
+                except (OSError,ValueError,subprocess.SubprocessError):
+                    devices[name]={}
+        for c in controllers:
+            root_ids=c.pop("roots",[])
+            c["capture_sources"]=[name for name,root in roots.items() if root and root in root_ids]
+        with self.lock:
+            self.capture_roots.update(roots)
+            self.capture_devices=devices
 
     def count(self, row, source):
         if row is None:return
         bus,dev,incoming,length,error=row
         if not 1<=bus<=65535 or not 1<=dev<=127:return
         with self.lock:
+            self.bus_numbers[source]=bus
             key=(source,bus,dev)
             c=self.counters.setdefault(key,[0,0,0])
             c[0 if incoming else 1]+=length
@@ -237,11 +322,18 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
         if not names:
             with self.lock:self.measure_state="driver_missing"
             return
+        roots={}
+        for name in names:
+            try:roots[name]=self.windows_root(name)
+            except OSError:pass
         with self.lock:
+            self.capture_exe=exe
+            self.capture_roots=roots
             for name in names:self.buses[name]="pending"
             self.measure_state="ready"
         for name in names:
             threading.Thread(target=self.windows_bus,args=(exe,name),daemon=True).start()
+        self.inventory_wakeup.set()
 
     def windows_bus(self,exe,name):
         proc=None;job=None
@@ -282,6 +374,8 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             state=self.measure_state
             inventory=self.inventory_state
             sources=dict(self.buses)
+            bus_numbers=dict(self.bus_numbers)
+            device_names=dict(self.capture_devices)
             dropped=self.dropped;self.dropped=0
         if sources and all(v=="unavailable" for v in sources.values()):state="unavailable"
         elif sources and not any(v=="ready" for v in sources.values()):state="pending"
@@ -289,14 +383,29 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
         for (source,bus,dev),(rx,tx,errors) in counts.items():
             row=grouped.setdefault((source,bus),{"source":source,"bus":bus,"rx":0,"tx":0,"errors":0,"devices":[]})
             row["rx"]+=rx;row["tx"]+=tx;row["errors"]+=errors
-            row["devices"].append({"address":dev,"rx":round(rx*8/interval/1e6,3),"tx":round(tx*8/interval/1e6,3),"errors":errors})
+            row["devices"].append({"address":dev,"name":device_names.get(source,{}).get(dev,""),"rx":round(rx*8/interval/1e6,3),"tx":round(tx*8/interval/1e6,3),"errors":errors})
         if sys.platform!="win32" and state=="ready":
             for controller in controllers:
                 for bus in controller["buses"]:
-                    b=bus["bus"];grouped.setdefault(("usbmon",b),{"source":"usbmon","bus":b,"rx":0,"tx":0,"errors":0,"devices":[]})
+                    b=bus["bus"];row=grouped.setdefault(("usbmon",b),{"source":"usbmon","bus":b,"rx":0,"tx":0,"errors":0,"devices":[]})
+                    seen={d["address"] for d in row["devices"]}
+                    for d in controller["devices"]:
+                        if d["bus"]==b and d["address"] not in seen:
+                            row["devices"].append({"address":d["address"],"name":d["name"],"rx":0,"tx":0,"errors":0})
+        if sys.platform=="win32":
+            for source,source_state in sources.items():
+                if source_state!="ready":continue
+                bus=bus_numbers.get(source)
+                grouped.setdefault((source,bus),{"source":source,"bus":bus,"rx":0,"tx":0,"errors":0,"devices":[]})
+            for row in grouped.values():
+                if sources.get(row["source"])!="ready":continue
+                seen={d["address"] for d in row["devices"]}
+                for addr,name in device_names.get(row["source"],{}).items():
+                    if addr not in seen:row["devices"].append({"address":addr,"name":name,"rx":0,"tx":0,"errors":0})
         for row in grouped.values():
             row["rx"]=round(row["rx"]*8/interval/1e6,3);row["tx"]=round(row["tx"]*8/interval/1e6,3)
-            row["devices"]=sorted(row["devices"],key=lambda d:d["rx"]+d["tx"],reverse=True)[:12]
+            row["devices"]=sorted(row["devices"],key=lambda d:(bool(d["errors"]),d["rx"]+d["tx"]),reverse=True)[:24]
+        # Prioritize active/error devices; retain idle devices up to the report limit.
         return {"usb":{"inventory":inventory,"state":state,"method":"USBPcap" if sys.platform=="win32" else "usbmon",
             "controllers":controllers,"buses":list(grouped.values())[:16],"sources":sources,"dropped":dropped,"interval":round(interval,2)}}
 
@@ -352,7 +461,6 @@ def run(config, status_path=None, cache_path=None):
     latency = None
     def apply_update(job):
         try:
-            update_status(job,"downloading")
             transport=RegieTransport(server,host,token,"agent",cache_path=cache_path)
             archive,signature=fetch_package(transport,server,host,token,job)
             files=checked_package(archive,signature,job["release"],job["target"],VERSION)
@@ -429,7 +537,7 @@ def main():
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
         sys.stderr = LogStream()
-        logger.info("Agent démarré")
+        logger.info("Agent démarré — version %s", VERSION)
     try:
         run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.status,
             (args.status.parent if args.status else args.config.parent) / "transport.json")
