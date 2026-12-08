@@ -2381,6 +2381,9 @@ class Request(BaseHTTPRequestHandler):
         remote = getattr(self.server, "remote_dashboard", False)
         match = re.fullmatch(r"/overlay/([0-9a-f]{48})(/state)?", path)
         if match:
+            if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
+                self.reply(403, {"error":"Adresse bloquée."})
+                return
             if not remote and self.client_address[0] != "127.0.0.1" and (REMOTE_ACCESS / "https-required").exists():
                 self.reply(426, {"error":"HTTPS obligatoire."})
                 return
