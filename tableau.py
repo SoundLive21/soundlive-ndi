@@ -52,7 +52,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.230"
+SOFTWARE_VERSION = "1.4.231"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -283,7 +283,7 @@ OVERLAY_RENDER = r"""
 function makeGraphics(stage){
  const bar=stage.querySelector('.ticker'),logo=stage.querySelector('.overlay-logo');
  const nodes=new Map(),visible=new Map();
- function updateTime(){for(const node of nodes.values())if(node.dataset.kind==='clock')node.firstChild.textContent=new Date().toLocaleTimeString('fr-FR');}
+ function updateTime(){for(const node of nodes.values())if(node.dataset.kind==='clock')node.firstChild.textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  setInterval(updateTime,1000);
  function style(node,l,z){Object.assign(node.style,{left:(l.x/19.2)+'%',top:(l.y/10.8)+'%',width:(l.w/19.2)+'%',height:(l.h/10.8)+'%',right:'auto',bottom:'auto',opacity:l.opacity/100,zIndex:String(z+1),fontFamily:l.font,fontWeight:l.bold?'700':'400',fontStyle:l.italic?'italic':'normal',textAlign:l.align});}
  function reveal(node,l,shown){const was=visible.get(l.id);visible.set(l.id,shown);if(shown&&!was&&l.transition!=='none'&&node.animate){const end=l.opacity/100;node.animate(l.transition==='slide'?[{opacity:0,transform:'translateY(12px)'},{opacity:end,transform:'translateY(0)'}]:[{opacity:0},{opacity:end}],{duration:280,easing:'ease-out'});}}
@@ -303,7 +303,7 @@ function makeGraphics(stage){
     node._key=key;node.replaceChildren();
     if(l.kind==='image'){if(l.image){const img=document.createElement('img');img.alt='';img.src=l.image;node.append(img);}}
     else if(l.kind!=='shape'){
-     const span=document.createElement('div');span.className=l.kind==='ticker'?'layer-scroll':'layer-content';span.textContent=l.kind==='clock'?new Date().toLocaleTimeString('fr-FR'):l.text;node.append(span);
+     const span=document.createElement('div');span.className=l.kind==='ticker'?'layer-scroll':'layer-content';span.textContent=l.kind==='clock'?new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):l.text;node.append(span);
      if(l.kind==='ticker'&&l.text){const distance=node.clientWidth+span.scrollWidth;span.animate([{transform:'translateX('+node.clientWidth+'px)'},{transform:'translateX(-'+span.scrollWidth+'px)'}],{duration:Math.max(100,distance/(Math.max(1,l.speed*stage.clientWidth/1920))*1000),iterations:Infinity,easing:'linear'});}
     }
    }
