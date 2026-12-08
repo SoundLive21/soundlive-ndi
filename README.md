@@ -1427,3 +1427,19 @@ demande ou toutes les 30 secondes), uniquement dans les aperçus de la régie.
 Ce n'est pas une vidéo continue. La sortie OBS demeure transparente hors du
 bandeau. La gestion respecte le verrouillage de la console et est réservée
 aux administrateurs.
+
+
+### Monitoring USB des agents Windows et Ubuntu
+
+Dans le monitoring des sources NDI, les agents 1.1.6 remontent l'inventaire des contrôleurs et périphériques USB. Les débits sont calculés toutes les trois secondes environ à partir des transferts bulk et isochrones, en Mbit/s ou Gbit/s. Ce n'est pas le débit électrique total du bus et aucun taux de saturation n'est déduit artificiellement.
+
+- **Windows :** installer USBPcap depuis son projet officiel (https://desowin.org/usbpcap/). Après mise à jour, quitter puis rouvrir l'icône de l'agent pour charger le nouveau menu « Mesurer le debit USB (USBPcap) ». La mesure nécessite que l'agent ait les droits administrateur ; aucune élévation automatique n'est effectuée. L'inventaire CIM des contrôleurs est distinct des hubs racine USBPcap et des adresses USB mesurées. Pour identifier un périphérique parmi plusieurs identiques, observer les adresses en activant une capture à la fois.
+- **Ubuntu :** charger usbmon, puis activer le compteur dans le dossier de l'agent et redémarrer le service (si tu souhaites le démarrer).
+
+```bash
+sudo modprobe usbmon
+printf '{"enabled":true}\n' | sudo tee /opt/soundlive-ndi-emetteur/usb-monitor.json
+sudo systemctl restart soundlive-ndi-emetteur.service
+```
+
+Désactivation Ubuntu : remplacer `true` par `false` et redémarrer le service. Les agents existants restent compatibles ; la mesure est désactivée par défaut. Sous Ubuntu les bus sont associés à leur contrôleur via sysfs et la vitesse nominale de chaque liaison est indiquée. Sous Windows, USBPcap mesure les octets entrants capturés et les octets sortants soumis ; les erreurs sont comptabilisées séparément. L'agent ne demande que les en-têtes USB, ignore les transferts de contrôle et d'interruption, ne conserve aucun fichier de capture ni contenu de transfert et ne transmet que des compteurs. Sous Linux, les pertes d'événements usbmon sont indiquées : un débit mesuré en présence de pertes peut être sous-estimé. Aucun pourcentage de saturation réel n'est garanti. La mesure peut augmenter la charge du système : la désactiver si elle perturbe les captures.

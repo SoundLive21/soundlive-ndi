@@ -1,0 +1,25 @@
+name: Test monitoring USB
+on:
+  push:
+    paths:
+      - agent-emetteur.py
+      - tableau.py
+      - tests/test_usb_monitoring.py
+      - .github/workflows/test-usb-monitoring.yml
+  pull_request:
+    paths:
+      - agent-emetteur.py
+      - tableau.py
+      - tests/test_usb_monitoring.py
+      - .github/workflows/test-usb-monitoring.yml
+permissions:
+  contents: read
+jobs:
+  usb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntaxe Python et compteurs USB
+        run: |
+          python3 -m py_compile agent-emetteur.py tableau.py
+          python3 tests/test_usb_monitoring.py
