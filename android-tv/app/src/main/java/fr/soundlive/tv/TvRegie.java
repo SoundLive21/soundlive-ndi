@@ -121,7 +121,7 @@ final class TvRegie {
             if(signature.equals(networkSignature))return;
             networkSignature=signature;networkRevision++;
             android.util.Log.i("SoundLiveTV","Changement réseau : nouvelle découverte de la régie");
-            if(running){ui.removeCallbacks(tick);ui.post(tick);}
+            if(running){ui.removeCallbacks(this.tick);ui.post(this.tick);}
         }catch(RuntimeException e){android.util.Log.w("SoundLiveTV","Vérification des interfaces réseau",e);}
     };
     private void watchNetwork(){
