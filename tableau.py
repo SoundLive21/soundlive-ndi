@@ -97,12 +97,93 @@ OVERLAY_DEFAULT = {"name":"Ticker INFO","title":"INFO","text":"Bienvenue !","bac
                    "accent":"#d50925","foreground":"#ffffff","title_foreground":"#ffffff","speed":130,"size":34,"clock":False,"visible":True,
                    "scroll":True,"logo":"","logo_visible":False,"logo_size":180}
 
+# Coordonnées de référence OBS 1920 × 1080, ordre du fond vers le premier plan.
+def overlay_default_layout(value):
+    width = value.get("logo_size",180)
+    return [
+        {"id":"ticker","kind":"legacy-ticker","name":"Bandeau principal","x":0,"y":999,"w":1920,"h":81,
+         "opacity":100,"locked":False,"transition":"none","font":"Arial","bold":True,"italic":False,"align":"left"},
+        {"id":"logo","kind":"legacy-logo","name":"Logo principal","x":1880-width,"y":40,"w":width,"h":440,
+         "opacity":100,"locked":False,"transition":"none","font":"Arial","bold":True,"italic":False,"align":"left"},
+    ]
+
+def overlay_validate_layout(value, original):
+    if value is None:
+        return overlay_default_layout(original)
+    if not isinstance(value,list) or not 2<=len(value)<=18:
+        raise ValueError("Nombre de calques invalide (maximum 18).")
+    result, ids, image_total = [], set(), 0
+    for layer in value:
+        if not isinstance(layer,dict):
+            raise ValueError("Calque invalide.")
+        key, kind = layer.get("id"), layer.get("kind")
+        if not isinstance(key,str) or not re.fullmatch(r"(ticker|logo|e[0-9a-f]{16})",key) or key in ids:
+            raise ValueError("Identifiant de calque invalide.")
+        ids.add(key)
+        expected = {"ticker":"legacy-ticker","logo":"legacy-logo"}.get(key)
+        if (expected and kind!=expected) or (not expected and kind not in ("text","ticker","shape","clock","image")):
+            raise ValueError("Type de calque invalide.")
+        item = {"id":key,"kind":kind}
+        name = layer.get("name")
+        if not isinstance(name,str) or not name.strip() or len(name)>80:
+            raise ValueError("Nom de calque invalide.")
+        item["name"] = name
+        for field,lo,hi in (("x",0,1900),("y",0,1060),("w",20,1920),("h",20,1080),("opacity",0,100)):
+            v = layer.get(field)
+            if type(v) is not int or not lo<=v<=hi:
+                raise ValueError("Position ou dimension invalide : "+field)
+            item[field] = v
+        if item["x"]+item["w"]>1920 or item["y"]+item["h"]>1080:
+            raise ValueError("Le calque doit rester dans la zone vidéo.")
+        for field,allowed in (("transition",("none","fade","slide")),("font",("Arial","Verdana","Georgia","Tahoma","monospace")),("align",("left","center","right"))):
+            if layer.get(field) not in allowed:
+                raise ValueError("Style de calque invalide.")
+            item[field] = layer[field]
+        for field in ("locked","bold","italic"):
+            if type(layer.get(field)) is not bool:
+                raise ValueError("Option de calque invalide.")
+            item[field] = layer[field]
+        if not expected:
+            for field in ("visible","fill"):
+                if type(layer.get(field)) is not bool:
+                    raise ValueError("Visibilité invalide.")
+                item[field] = layer[field]
+            for field in ("foreground","background"):
+                v = layer.get(field)
+                if not isinstance(v,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",v):
+                    raise ValueError("Couleur de calque invalide.")
+                item[field] = v
+            for field,lo,hi in (("size",12,180),("speed",20,400)):
+                v = layer.get(field)
+                if type(v) is not int or not lo<=v<=hi:
+                    raise ValueError("Taille ou vitesse invalide.")
+                item[field] = v
+            content = layer.get("text","")
+            if not isinstance(content,str) or len(content)>4000:
+                raise ValueError("Texte de calque invalide.")
+            item["text"] = content
+            asset = layer.get("image","")
+            if not isinstance(asset,str) or len(asset)>350_000 or (asset and kind!="image"):
+                raise ValueError("Image de calque invalide.")
+            if asset:
+                if not asset.startswith("data:image/webp;base64,"):
+                    raise ValueError("Format image invalide.")
+                raw = b64decode(asset.partition(",")[2],validate=True)
+                if not 16<=len(raw)<=256*1024 or raw[:4]!=b"RIFF" or raw[8:12]!=b"WEBP":
+                    raise ValueError("Image WebP invalide.")
+                image_total += len(asset)
+            item["image"] = asset
+        result.append(item)
+    if not {"ticker","logo"}<=ids or image_total>700_000:
+        raise ValueError("Calques principaux manquants ou images trop volumineuses.")
+    return result
+
 def overlay_read():
     if not OVERLAY_FILE.exists():
         return {}
     rows = json.loads(OVERLAY_FILE.read_text(encoding="utf-8"))
-    return {key:{**OVERLAY_DEFAULT,"title_foreground":value.get("foreground","#ffffff"),**value}
-            for key,value in rows.items()}
+    return {key:{**OVERLAY_DEFAULT,"title_foreground":value.get("foreground","#ffffff"),
+                 "layout":overlay_default_layout(value),**value} for key,value in rows.items()}
 
 def overlay_save(rows):
     OVERLAY_FILE.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -141,6 +222,7 @@ def overlay_validate(value):
         if not 16<=len(raw)<=256*1024 or raw[:4]!=b"RIFF" or raw[8:12]!=b"WEBP":
             raise ValueError("Image WebP invalide.")
     out["logo"] = logo
+    out["layout"] = overlay_validate_layout(value.get("layout"),out)
     return out
 
 def overlay_mutate(data):
@@ -152,11 +234,18 @@ def overlay_mutate(data):
             if len(rows)>=50:
                 raise ValueError("Limite de 50 overlays atteinte.")
             key = secrets.token_hex(24)
-            rows[key] = {**OVERLAY_DEFAULT,"name":"Overlay "+str(len(rows)+1),"visible":False}
+            rows[key] = {**OVERLAY_DEFAULT,"name":"Overlay "+str(len(rows)+1),"visible":False,
+                         "layout":overlay_default_layout(OVERLAY_DEFAULT)}
         elif not isinstance(key,str) or key not in rows:
             raise ValueError("Overlay introuvable.")
         elif action == "publish":
             rows[key] = overlay_validate(data.get("settings") or {})
+        elif action == "duplicate":
+            if len(rows)>=50:
+                raise ValueError("Limite de 50 overlays atteinte.")
+            copy = {**rows[key],"name":rows[key]["name"][:70]+" (copie)"}
+            key = secrets.token_hex(24)
+            rows[key] = copy
         elif action == "delete":
             del rows[key]
         else:
@@ -181,12 +270,51 @@ OVERLAY_CSS = r"""
 .stage .overlay-logo[hidden]{display:none}
 .track.fixed{position:relative;width:100%;padding:0 1.15cqw;box-sizing:border-box;overflow:hidden;will-change:auto}
 .track.fixed .segment{display:block;min-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.graphic-layer{position:absolute;overflow:hidden;display:flex;align-items:center;box-sizing:border-box;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15}
+.graphic-layer[hidden]{display:none}
+.graphic-layer img{width:100%;height:100%;object-fit:contain;display:block}
+.graphic-layer .layer-content{min-width:0;width:100%;padding:0 .4cqw}
+.graphic-layer .layer-scroll{white-space:nowrap;width:max-content;flex:none;padding:0 .8cqw;will-change:transform}
+.stage .overlay-logo{max-height:none;object-fit:contain}
 """
 
 OVERLAY_MARKUP = """<img class="overlay-logo" alt="" hidden><div class="ticker" hidden><div class="badge"></div><div class="window"><div class="track"></div></div><div class="clock" hidden></div></div>"""
 OVERLAY_RENDER = r"""
+function makeGraphics(stage){
+ const bar=stage.querySelector('.ticker'),logo=stage.querySelector('.overlay-logo');
+ const nodes=new Map(),visible=new Map();let serial='';
+ function updateTime(){for(const node of nodes.values())if(node.dataset.kind==='clock')node.firstChild.textContent=new Date().toLocaleTimeString('fr-FR');}
+ setInterval(updateTime,1000);
+ function style(node,l,z){Object.assign(node.style,{left:(l.x/19.2)+'%',top:(l.y/10.8)+'%',width:(l.w/19.2)+'%',height:(l.h/10.8)+'%',right:'auto',bottom:'auto',opacity:l.opacity/100,zIndex:String(z+1),fontFamily:l.font,fontWeight:l.bold?'700':'400',fontStyle:l.italic?'italic':'normal',textAlign:l.align});}
+ function reveal(node,l,shown){const was=visible.get(l.id);visible.set(l.id,shown);if(shown&&!was&&l.transition!=='none'&&node.animate){const end=l.opacity/100;node.animate(l.transition==='slide'?[{opacity:0,transform:'translateY(12px)'},{opacity:end,transform:'translateY(0)'}]:[{opacity:0},{opacity:end}],{duration:280,easing:'ease-out'});}}
+ return function(s,force=false){
+  const layers=s.layout||[];const wanted=new Set(layers.map(l=>l.id));
+  for(const [id,node] of nodes)if(!wanted.has(id)){node.remove();nodes.delete(id);visible.delete(id);}
+  for(const [z,l] of layers.entries()){
+   if(l.id==='ticker'||l.id==='logo'){
+    const node=l.id==='ticker'?bar:logo;style(node,l,z);
+    if(l.id==='ticker'){node.querySelector('.window').style.justifyContent=l.align==='center'?'center':l.align==='right'?'flex-end':'flex-start';}
+    reveal(node,l,l.id==='ticker'?!!s.visible:!!(s.logo_visible&&s.logo));continue;
+   }
+   let node=nodes.get(l.id);if(!node){node=document.createElement('div');node.className='graphic-layer';stage.append(node);nodes.set(l.id,node);}
+   style(node,l,z);node.hidden=!l.visible;node.dataset.kind=l.kind;node.style.color=l.foreground;node.style.background=l.fill||l.kind==='shape'?l.background:'transparent';node.style.fontSize=(l.size/19.2)+'cqw';
+   const key=JSON.stringify([l.kind,l.text,l.image,l.speed,l.size,l.font,l.bold,l.italic,l.w,l.h]);
+   if(node._key!==key||force){
+    node._key=key;node.replaceChildren();
+    if(l.kind==='image'){if(l.image){const img=document.createElement('img');img.alt='';img.src=l.image;node.append(img);}}
+    else if(l.kind!=='shape'){
+     const span=document.createElement('div');span.className=l.kind==='ticker'?'layer-scroll':'layer-content';span.textContent=l.kind==='clock'?new Date().toLocaleTimeString('fr-FR'):l.text;node.append(span);
+     if(l.kind==='ticker'&&l.text){const distance=node.clientWidth+span.scrollWidth;span.animate([{transform:'translateX('+node.clientWidth+'px)'},{transform:'translateX(-'+span.scrollWidth+'px)'}],{duration:Math.max(100,distance/(Math.max(1,l.speed*stage.clientWidth/1920))*1000),iterations:Infinity,easing:'linear'});}
+    }
+   }
+   reveal(node,l,l.visible);
+  }
+  serial=JSON.stringify(layers);
+ };
+}
 function makeTicker(stage){
  const bar=stage.querySelector('.ticker'), track=stage.querySelector('.track'), win=stage.querySelector('.window'), badge=stage.querySelector('.badge'), clock=stage.querySelector('.clock'), logo=stage.querySelector('.overlay-logo');
+ const graphics=makeGraphics(stage);
  let current='',animation=null,settings=null;
  function time(){clock.textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  function draw(s,force=false){
@@ -194,6 +322,7 @@ function makeTicker(stage){
   if(animation)animation.cancel();track.replaceChildren();bar.hidden=!s.visible;
   logo.hidden=!(s.logo_visible&&s.logo);if(logo.hidden){logo.removeAttribute("src");}else{if(logo.getAttribute("src")!==s.logo)logo.src=s.logo;logo.style.width=((s.logo_size||180)/19.2)+"cqw";}
   track.classList.toggle("fixed",s.scroll===false);
+  graphics(s,force);
   if(!s.visible)return;
   bar.style.setProperty('--bg',s.background);bar.style.setProperty('--accent',s.accent);bar.style.setProperty('--fg',s.foreground);bar.style.setProperty('--title-fg',s.title_foreground||s.foreground);
   bar.style.fontSize=(s.size/19.2)+'cqw';badge.textContent=s.title;clock.hidden=!s.clock;time();
@@ -219,37 +348,73 @@ refresh();setInterval(refresh,500);
 </script></html>""").encode("utf-8")
 
 OVERLAY_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gestion des overlays · SoundLive NDI</title><style>
-*{box-sizing:border-box}body{margin:0;background:#171319;color:#f5f0f3;font:15px system-ui}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1500px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(290px,380px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 15px}label{display:block;margin:11px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input:not([type=checkbox]),textarea,select{width:100%}textarea{resize:vertical;min-height:110px}input[type=color]{height:42px;padding:3px;cursor:pointer}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>*{flex:1}.colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stage{width:100%;aspect-ratio:16/9;border:1px solid #70505c;background:#080808}.stage img.ndi-background{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.small{color:#c6aeba;font-size:13px}.url{display:flex;gap:8px;margin:12px 0}.url input{min-width:0}.dirty{color:#ffcb77}#status{min-height:1.6em}.live{color:#ffa7b5;font-weight:bold}@media(max-width:850px){main{grid-template-columns:1fr}}
-""" + OVERLAY_CSS + r"""</style><header><strong>SoundLive-NDI · Habillage OBS</strong><a href="/">← Retour à la régie</a></header><main><article><h1>Gestion des overlays</h1><label for="list">Overlay</label><select id="list"></select><div class="row"><button id="create">+ Nouveau</button><button id="remove">Supprimer</button></div><form id="form"><fieldset id="fields" style="border:0;padding:0;margin:0"><label for="name">Nom de l'overlay</label><input id="name" maxlength="80" required><label for="title">Titre fixe</label><input id="title" maxlength="30" required><label for="text">Messages (un par ligne)</label><textarea id="text" maxlength="4000"></textarea><div class="colors"><label>Fond<input type="color" id="background"></label><label>Accent<input type="color" id="accent"></label><label>Texte du message<input type="color" id="foreground"></label><label>Texte du titre<input type="color" id="title_foreground"></label></div><label><input type="checkbox" id="scroll"> Faire défiler le texte (sinon texte fixe)</label><label>Vitesse (px/s à 1920 px)<input type="range" id="speed" min="20" max="400"><output id="speedValue"></output></label><label>Taille du texte (px)<input type="range" id="size" min="18" max="64"><output id="sizeValue"></output></label><label><input type="checkbox" id="clock"> Horloge</label><label><input type="checkbox" id="visible"> Afficher le bandeau</label><hr><h2>Logo en haut à droite</h2><label><input type="checkbox" id="logo_visible"> Afficher le logo</label><label for="logoFile">Importer une image PNG, JPEG ou WebP</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"><input type="hidden" id="logo"><button type="button" id="removeLogo">Retirer le logo</button><label>Largeur du logo (px à 1920 px)<input type="range" id="logo_size" min="60" max="480"><output id="logoSizeValue"></output></label><div class="row"><button type="submit" class="primary">Valider / diffuser</button><button type="button" id="cancel">Annuler</button></div></fieldset></form><p id="status" role="status"></p><p class="small">Les modifications restent dans l'aperçu jusqu'à validation. URL OBS confidentielle : toute personne qui la possède peut lire le bandeau, mais pas le modifier.</p></article><article><h2>Préparation <span id="dirty" class="dirty"></span></h2><label for="source">Fond NDI (captures, hors diffusion OBS)</label><div class="row"><select id="source"><option value="">Aucun fond</option></select><button id="sources">Actualiser la liste</button><button id="capture">Capturer</button></div><label for="previewQuality">Qualité de l’aperçu NDI</label><select id="previewQuality"><option value="hd" selected>Haute qualité · jusqu’à 960 × 540</option><option value="standard">Standard · 240 × 135</option></select><label><input type="checkbox" id="auto"> Actualiser le fond toutes les 30 s</label><p class="small" id="ndiStatus">Sélectionne un flux détecté par un lecteur en ligne.</p><div class="stage" id="draft"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><h2 style="margin-top:20px">Diffusion validée <span class="live">· PROGRAMME</span></h2><div class="stage" id="program"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><label for="url">URL de la source navigateur OBS (1920 × 1080, 60 FPS)</label><div class="url"><input id="url" readonly><button id="copy">Copier</button></div><p class="small">La sortie OBS est transparente hors du bandeau et du logo. Le fond NDI sert seulement à la prévisualisation.</p></article></main><script>""" + OVERLAY_RENDER + r"""
+*{box-sizing:border-box}body{margin:0;background:#171319;color:#f5f0f3;font:15px system-ui}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1500px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(290px,380px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 15px}label{display:block;margin:11px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input:not([type=checkbox]),textarea,select{width:100%}textarea{resize:vertical;min-height:110px}input[type=color]{height:42px;padding:3px;cursor:pointer}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>*{flex:1}.colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stage{width:100%;aspect-ratio:16/9;border:1px solid #70505c;background:#080808}.stage img.ndi-background{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.small{color:#c6aeba;font-size:13px}.url{display:flex;gap:8px;margin:12px 0}.url input{min-width:0}.dirty{color:#ffcb77}#status{min-height:1.6em}.live{color:#ffa7b5;font-weight:bold}.graph-panel{margin:18px 0;padding:14px;border:1px solid #55404b;border-radius:8px}.graph-panel fieldset{margin-top:12px;border:1px solid #55404b;min-width:0}.geometry{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.graph-panel select[size]{height:auto}.graph-panel [hidden]{display:none!important}#draft{touch-action:none;cursor:crosshair}.selection-box{position:absolute;z-index:100;outline:2px solid #ff8da5;pointer-events:none;box-sizing:border-box}.selection-box[hidden]{display:none}.resize-handle{position:absolute;right:0;bottom:0;width:18px;height:18px;background:#ff8da5;border:2px solid #261920;pointer-events:auto;cursor:nwse-resize}.selection-box.locked{outline-style:dashed}.selection-box.locked .resize-handle{display:none}@media(max-width:850px){main{grid-template-columns:1fr}}
+""" + OVERLAY_CSS + r"""</style><header><strong>SoundLive-NDI · Habillage OBS</strong><button type="button" class="primary" onclick="location.href=\'/\'">← Retour à la régie</button></header><main><article><h1>Gestion des overlays</h1><label for="list">Overlay</label><select id="list"></select><div class="row"><button id="create">+ Nouveau</button><button id="duplicate">Dupliquer</button><button id="remove">Supprimer</button></div><form id="form"><fieldset id="fields" style="border:0;padding:0;margin:0"><label for="name">Nom de l'overlay</label><input id="name" maxlength="80" required><label for="title">Titre fixe</label><input id="title" maxlength="30" required><label for="text">Messages (un par ligne)</label><textarea id="text" maxlength="4000"></textarea><div class="colors"><label>Fond<input type="color" id="background"></label><label>Accent<input type="color" id="accent"></label><label>Texte du message<input type="color" id="foreground"></label><label>Texte du titre<input type="color" id="title_foreground"></label></div><label><input type="checkbox" id="scroll"> Faire défiler le texte (sinon texte fixe)</label><label>Vitesse (px/s à 1920 px)<input type="range" id="speed" min="20" max="400"><output id="speedValue"></output></label><label>Taille du texte (px)<input type="range" id="size" min="18" max="64"><output id="sizeValue"></output></label><label><input type="checkbox" id="clock"> Horloge</label><label><input type="checkbox" id="visible"> Afficher le bandeau</label><hr><h2>Logo en haut à droite</h2><label><input type="checkbox" id="logo_visible"> Afficher le logo</label><label for="logoFile">Importer une image PNG, JPEG ou WebP</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"><input type="hidden" id="logo"><button type="button" id="removeLogo">Retirer le logo</button><label>Largeur du logo (px à 1920 px)<input type="range" id="logo_size" min="60" max="480"><output id="logoSizeValue"></output></label><div class="row"><button type="submit" class="primary">Valider / diffuser</button><button type="button" id="cancel">Annuler</button></div></fieldset></form><p id="status" role="status"></p><p class="small">Les modifications restent dans l'aperçu jusqu'à validation. URL OBS confidentielle : toute personne qui la possède peut lire le bandeau, mais pas le modifier.</p></article><article><h2>Préparation <span id="dirty" class="dirty"></span></h2><label for="source">Fond NDI (captures, hors diffusion OBS)</label><div class="row"><select id="source"><option value="">Aucun fond</option></select><button id="sources">Actualiser la liste</button><button id="capture">Capturer</button></div><label for="previewQuality">Qualité de l’aperçu NDI</label><select id="previewQuality"><option value="hd" selected>Haute qualité · jusqu’à 960 × 540</option><option value="standard">Standard · 240 × 135</option></select><label><input type="checkbox" id="auto"> Actualiser le fond toutes les 30 s</label><p class="small" id="ndiStatus">Sélectionne un flux détecté par un lecteur en ligne.</p><div class="stage" id="draft" tabindex="0" aria-label="Éditeur graphique : sélectionner, déplacer et redimensionner les calques"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><section id="graphPanel" class="graph-panel"><h2>Éditeur graphique · Calques</h2><p class="small">Sélectionne un calque puis déplace-le sur l’aperçu. Tire le carré en bas à droite pour le redimensionner. Les positions sont en pixels (1920 × 1080).</p><div class="row"><select id="layerType"><option value="text">Texte</option><option value="ticker">Ticker</option><option value="shape">Rectangle</option><option value="clock">Horloge</option><option value="image">Image</option></select><button id="addLayer">+ Ajouter</button></div><label>Calques (premier plan en haut)<select id="layerList" size="5"></select></label><div class="row"><button id="layerFront">Monter ↑</button><button id="layerBack">Descendre ↓</button><button id="layerCopy">Dupliquer</button><button id="layerDelete">Supprimer</button></div><fieldset id="layerFields"><legend>Propriétés du calque</legend><label>Nom<input id="layerName" maxlength="80"></label><div class="geometry"><label>X<input type="number" id="layerX" min="0" max="1900"></label><label>Y<input type="number" id="layerY" min="0" max="1060"></label><label>Largeur<input type="number" id="layerW" min="20" max="1920"></label><label>Hauteur<input type="number" id="layerH" min="20" max="1080"></label></div><label>Opacité<input type="range" id="layerOpacity" min="0" max="100"><output id="layerOpacityValue"></output></label><div class="row"><label><input type="checkbox" id="layerVisible"> Visible</label><label><input type="checkbox" id="layerLocked"> Verrouiller la position</label></div><label>Animation d’apparition<select id="layerTransition"><option value="none">Aucune</option><option value="fade">Fondu</option><option value="slide">Glissement</option></select></label><div id="layerTypography"><label>Police<select id="layerFont"><option>Arial</option><option>Verdana</option><option>Georgia</option><option>Tahoma</option><option>monospace</option></select></label><div class="row"><label><input type="checkbox" id="layerBold"> Gras</label><label><input type="checkbox" id="layerItalic"> Italique</label></div><label>Alignement<select id="layerAlign"><option value="left">Gauche</option><option value="center">Centré</option><option value="right">Droite</option></select></label></div><div id="layerExtra"><label id="layerTextLabel">Texte<textarea id="layerText" maxlength="4000"></textarea></label><div class="colors"><label>Texte<input type="color" id="layerForeground"></label><label>Fond<input type="color" id="layerBackground"></label></div><label><input type="checkbox" id="layerFill"> Fond coloré</label><label>Taille du texte<input type="number" id="layerSize" min="12" max="180"></label><label id="layerSpeedLabel">Vitesse<input type="range" id="layerSpeed" min="20" max="400"></label></div><div id="layerImageArea" hidden><label>Image PNG, JPEG, WebP<input type="file" id="layerImage" accept="image/png,image/jpeg,image/webp"></label><button id="layerImageRemove">Retirer l’image</button></div></fieldset></section><h2 style="margin-top:20px">Diffusion validée <span class="live">· PROGRAMME</span></h2><div class="stage" id="program"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><label for="url">URL de la source navigateur OBS (1920 × 1080, 60 FPS)</label><div class="url"><input id="url" readonly><button id="copy">Copier</button></div><p class="small">La sortie OBS est transparente hors des calques visibles. Le fond NDI sert seulement à la prévisualisation.</p></article></main><script>""" + OVERLAY_RENDER + r"""
 const q=id=>document.getElementById(id);
 const draft=makeTicker(q('draft')),program=makeTicker(q('program'));
 const fields=['name','title','text','background','accent','foreground','title_foreground','speed','size','clock','visible','scroll','logo_visible','logo_size','logo'];
-let rows={},selected='',baseline=null,working=false,capturing=false,previous='',sourceEpoch=0;
-function read(){const o={};for(const k of fields){const e=q(k);o[k]=e.type==='checkbox'?e.checked:e.type==='range'?Number(e.value):e.value;}return o;}
-function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s.speed;q('sizeValue').textContent=s.size;q('logoSizeValue').textContent=s.logo_size;q('speed').disabled=!s.scroll;draft(s);q('dirty').textContent=!same(s,baseline)?' · Non validé':'';}
-function same(a,b){return !!b&&fields.every(k=>a[k]===b[k]);}
+let rows={},selected='',baseline=null,working=false,capturing=false,previous='',sourceEpoch=0,layout=[],activeLayer='',drag=null,layerImageEpoch=0;
+function read(){const o={};for(const k of fields){const e=q(k);o[k]=e.type==='checkbox'?e.checked:e.type==='range'?Number(e.value):e.value;}o.layout=layout;return o;}
+function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s.speed;q('sizeValue').textContent=s.size;q('logoSizeValue').textContent=s.logo_size;q('speed').disabled=!s.scroll;draft(s);outline();q('dirty').textContent=!same(s,baseline)?' · Non validé':'';}
+function same(a,b){return !!b&&fields.every(k=>a[k]===b[k])&&JSON.stringify(a.layout)===JSON.stringify(b.layout);}
 function changed(){return !!selected&&!same(read(),baseline);}
 function status(s){q('status').textContent=s;}
 async function api(path,body){const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;}
-function show(id){logoEpoch++;selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;
+function show(id){logoEpoch++;layerImageEpoch++;drag=null;selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;q('duplicate').disabled=!selected;layout=baseline?JSON.parse(JSON.stringify(baseline.layout||[])):[];activeLayer=layout[0]?.id||'';syncLayers();
  if(!baseline){draft({visible:false});program({visible:false});q('dirty').textContent='';return;}
  for(const k of fields){const e=q(k);if(e.type==='checkbox')e.checked=baseline[k];else e.value=baseline[k];}
- q('logoFile').value='';program(baseline);edit();}
+ q('logoFile').value='';syncLayerPanel();program(baseline);edit();}
 function list(id){q('list').replaceChildren(new Option('Sélectionner un overlay',''));for(const [k,s] of Object.entries(rows))q('list').append(new Option(s.name,k));show(id);}
-async function mutate(action,settings){if(working)return;working=true;q('create').disabled=true;q('list').disabled=true;q('fields').disabled=true;q('remove').disabled=true;
- try{const r=await api('/api/overlays',{action,id:selected,settings});rows=r.overlays;list(action==='delete'?'':r.id);status(action==='publish'?'Modifications diffusées.':action==='create'?'Overlay créé, masqué jusqu’à validation.':'Overlay supprimé.');}
- catch(e){status(e.message);}finally{working=false;q('create').disabled=false;q('list').disabled=false;q('fields').disabled=!selected;q('remove').disabled=!selected;}}
+async function mutate(action,settings){if(working)return;working=true;q('create').disabled=true;q('list').disabled=true;q('fields').disabled=true;q('remove').disabled=true;q('duplicate').disabled=true;q('graphPanel').inert=true;
+ try{const r=await api('/api/overlays',{action,id:selected,settings});rows=r.overlays;list(action==='delete'?'':r.id);status(action==='publish'?'Modifications diffusées.':action==='create'?'Overlay créé, masqué jusqu’à validation.':action==='duplicate'?'Overlay dupliqué.':'Overlay supprimé.');}
+ catch(e){status(e.message);}finally{working=false;q('create').disabled=false;q('list').disabled=false;q('fields').disabled=!selected;q('remove').disabled=!selected;q('duplicate').disabled=!selected;q('graphPanel').inert=!selected;}}
 let logoEpoch=0;
 q('logoFile').onchange=async()=>{const file=q('logoFile').files[0],id=selected,epoch=++logoEpoch;if(!file)return;
  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024){status('Choisis une image PNG, JPEG ou WebP de moins de 10 Mo.');q('logoFile').value='';return;}
- try{const img=await createImageBitmap(file);try{const scale=Math.min(1,512/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);let uri='';for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Logo trop volumineux ou conversion WebP indisponible.');if(selected!==id||epoch!==logoEpoch||working)return;q('logo').value=uri;q('logo_visible').checked=true;edit();status('Logo préparé. Valide pour le diffuser.');}finally{img.close();}}
+ try{const img=await createImageBitmap(file);try{const scale=Math.min(1,512/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);let uri='';for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Logo trop volumineux ou conversion WebP indisponible.');if(selected!==id||epoch!==logoEpoch||working)return;q('logo').value=uri;q('logo_visible').checked=true;syncLayerPanel();edit();status('Logo préparé. Valide pour le diffuser.');}finally{img.close();}}
  catch(e){if(selected===id&&epoch===logoEpoch)status(e.message);}finally{if(epoch===logoEpoch)q('logoFile').value='';}};
-q('removeLogo').onclick=()=>{logoEpoch++;q('logo').value='';q('logo_visible').checked=false;q('logoFile').value='';edit();};
-q('form').addEventListener('input',edit);q('form').addEventListener('submit',e=>{e.preventDefault();mutate('publish',read());});
+q('removeLogo').onclick=()=>{logoEpoch++;q('logo').value='';q('logo_visible').checked=false;q('logoFile').value='';syncLayerPanel();edit();};
+q('form').addEventListener('input',e=>{if(e.target.id==='logo_size'){const l=layout.find(x=>x.id==='logo');if(l){l.w=Number(q('logo_size').value);l.x=Math.min(l.x,1920-l.w);}}syncLayerPanel();edit();});q('form').addEventListener('submit',e=>{e.preventDefault();mutate('publish',read());});
 q('list').onchange=()=>{const id=q('list').value;if(changed()&&!confirm('Abandonner les modifications non validées ?')){q('list').value=selected;return;}show(id);};
 q('cancel').onclick=()=>show(selected);
 q('create').onclick=()=>{if(!changed()||confirm('Abandonner les modifications non validées ?'))mutate('create');};
+q('duplicate').onclick=()=>{if(selected&&(!changed()||confirm('Dupliquer la version validée et abandonner le brouillon ?')))mutate('duplicate');};
 q('remove').onclick=()=>{if(selected&&confirm('Supprimer cet overlay ? Son URL OBS ne fonctionnera plus.'))mutate('delete');};
+const selectionBox=document.createElement('div');selectionBox.className='selection-box';selectionBox.hidden=true;selectionBox.innerHTML='<span class="resize-handle" aria-label="Redimensionner"></span>';q('draft').append(selectionBox);
+const layer=()=>layout.find(l=>l.id===activeLayer);
+const builtin=l=>l&&l.id==='ticker'||l&&l.id==='logo';
+const visibleLayer=l=>l.id==='ticker'?q('visible').checked:l.id==='logo'?q('logo_visible').checked:l.visible;
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(Number(v)||0)));
+function fit(l){l.w=clamp(l.w,l.id==='logo'?60:20,l.id==='logo'?480:1920);l.h=clamp(l.h,20,1080);l.x=clamp(l.x,0,1920-l.w);l.y=clamp(l.y,0,1080-l.h);}
+function outline(){const l=layer();selectionBox.hidden=!l||!selected;if(!l)return;Object.assign(selectionBox.style,{left:l.x/19.2+'%',top:l.y/10.8+'%',width:l.w/19.2+'%',height:l.h/10.8+'%'});selectionBox.classList.toggle('locked',l.locked);}
+function syncLayers(){q('layerList').replaceChildren();for(const l of [...layout].reverse())q('layerList').append(new Option((l.locked?'🔒 ':'')+l.name,l.id));q('layerList').value=activeLayer;q('graphPanel').inert=!selected||working;syncLayerPanel();}
+function syncLayerPanel(){const l=layer();q('layerFields').disabled=!l;const i=layout.indexOf(l);q('layerFront').disabled=!l||i===layout.length-1;q('layerBack').disabled=!l||i===0;q('layerDelete').disabled=!l||builtin(l);q('layerCopy').disabled=!l||builtin(l)||layout.length>=18;q('addLayer').disabled=layout.length>=18||!selected;if(!l){outline();return;}
+ const vals={layerName:l.name,layerX:l.x,layerY:l.y,layerW:l.w,layerH:l.h,layerOpacity:l.opacity,layerTransition:l.transition,layerFont:l.font,layerAlign:l.align,layerText:l.text||'',layerForeground:l.foreground||'#ffffff',layerBackground:l.background||'#111111',layerSize:l.size||48,layerSpeed:l.speed||130};
+ for(const [k,v] of Object.entries(vals))if(document.activeElement!==q(k))q(k).value=v;
+ q('layerOpacityValue').textContent=l.opacity+' %';for(const [k,v] of Object.entries({layerVisible:visibleLayer(l),layerLocked:l.locked,layerBold:l.bold,layerItalic:l.italic,layerFill:l.fill}))q(k).checked=!!v;
+ for(const k of ['layerX','layerY','layerW','layerH'])q(k).disabled=l.locked;
+ q('layerTypography').hidden=['image','shape','legacy-logo'].includes(l.kind);q('layerExtra').hidden=builtin(l)||l.kind==='image';q('layerTextLabel').hidden=!['text','ticker'].includes(l.kind);q('layerSpeedLabel').hidden=l.kind!=='ticker';q('layerImageArea').hidden=l.kind!=='image';outline();
+}
+function selectLayer(id){activeLayer=id;layerImageEpoch++;q('layerImage').value='';syncLayers();}
+function changeLayer(){syncLayerPanel();edit();}
+q('layerList').onchange=()=>selectLayer(q('layerList').value);
+q('addLayer').onclick=()=>{if(!selected||layout.length>=18)return;const kind=q('layerType').value,id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const l={id,kind,name:({text:'Texte',ticker:'Ticker',shape:'Rectangle',clock:'Horloge',image:'Image'})[kind]+' '+(layout.length-1),x:100,y:100,w:kind==='ticker'?900:kind==='image'?300:500,h:kind==='image'?240:90,opacity:100,locked:false,transition:'none',font:'Arial',bold:true,italic:false,align:'left',visible:true,fill:kind==='shape',foreground:'#ffffff',background:'#111111',size:48,speed:130,text:kind==='text'||kind==='ticker'?'Votre texte':'',image:''};layout.push(l);selectLayer(id);edit();};
+q('layerFront').onclick=()=>{const i=layout.indexOf(layer());if(i<0||i===layout.length-1)return;[layout[i],layout[i+1]]=[layout[i+1],layout[i]];syncLayers();edit();};
+q('layerBack').onclick=()=>{const i=layout.indexOf(layer());if(i<=0)return;[layout[i],layout[i-1]]=[layout[i-1],layout[i]];syncLayers();edit();};
+q('layerCopy').onclick=()=>{const l=layer();if(!l||builtin(l)||layout.length>=18)return;const id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const c={...l,id,name:l.name.slice(0,70)+' (copie)',x:l.x+20,y:l.y+20,locked:false};fit(c);layout.push(c);selectLayer(id);edit();};
+q('layerDelete').onclick=()=>{const l=layer();if(!l||builtin(l)||!confirm('Supprimer ce calque du brouillon ?'))return;layout=layout.filter(x=>x.id!==l.id);selectLayer(layout[layout.length-1]?.id||'');edit();};
+q('layerName').onchange=()=>{const l=layer();if(l){l.name=q('layerName').value.trim().slice(0,80)||l.name;syncLayers();edit();}};
+for(const [id,k] of Object.entries({layerX:'x',layerY:'y',layerW:'w',layerH:'h'})){q(id).onchange=()=>{const l=layer();if(!l||l.locked)return;l[k]=Number(q(id).value);fit(l);q(id).value=l[k];if(l.id==='logo')q('logo_size').value=l.w;changeLayer();};}
+for(const [id,k] of Object.entries({layerOpacity:'opacity',layerSize:'size',layerSpeed:'speed',layerForeground:'foreground',layerBackground:'background',layerText:'text',layerTransition:'transition',layerFont:'font',layerAlign:'align',layerBold:'bold',layerItalic:'italic',layerFill:'fill'})){q(id).oninput=()=>{const l=layer(),e=q(id);if(!l)return;l[k]=e.type==='checkbox'?e.checked:e.type==='range'||e.type==='number'?clamp(e.value,Number(e.min),Number(e.max)):e.value;changeLayer();};}
+q('layerVisible').onchange=()=>{const l=layer();if(!l)return;if(l.id==='ticker')q('visible').checked=q('layerVisible').checked;else if(l.id==='logo')q('logo_visible').checked=q('layerVisible').checked;else l.visible=q('layerVisible').checked;changeLayer();};
+q('layerLocked').onchange=()=>{const l=layer();if(l){l.locked=q('layerLocked').checked;syncLayers();edit();}};
+q('layerImageRemove').onclick=()=>{const l=layer();if(l&&l.kind==='image'){layerImageEpoch++;l.image='';edit();}};
+q('layerImage').onchange=async()=>{const l=layer(),file=q('layerImage').files[0],epoch=++layerImageEpoch;if(!l||l.kind!=='image'||!file)return;try{if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('Image PNG, JPEG ou WebP de moins de 10 Mo requise.');const img=await createImageBitmap(file);let uri='';try{const scale=Math.min(1,768/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}}finally{img.close();}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Image trop volumineuse.');if(epoch!==layerImageEpoch||working||layer()!==l)return;l.image=uri;l.visible=true;changeLayer();status('Image préparée, à valider.');}catch(e){if(epoch===layerImageEpoch)status(e.message);}finally{if(epoch===layerImageEpoch)q('layerImage').value='';}};
+function point(e){const r=q('draft').getBoundingClientRect();return {x:(e.clientX-r.left)*1920/r.width,y:(e.clientY-r.top)*1080/r.height};}
+q('draft').addEventListener('pointerdown',e=>{if(!selected||working||e.button!==0)return;const p=point(e),resize=e.target.classList.contains('resize-handle');let l=resize?layer():[...layout].reverse().find(x=>visibleLayer(x)&&p.x>=x.x&&p.x<=x.x+x.w&&p.y>=x.y&&p.y<=x.y+x.h);if(!l)return;selectLayer(l.id);if(l.locked)return;e.preventDefault();q('draft').setPointerCapture(e.pointerId);drag={id:l.id,pointer:e.pointerId,resize,start:p,x:l.x,y:l.y,w:l.w,h:l.h};});
+q('draft').addEventListener('pointermove',e=>{if(!drag||drag.pointer!==e.pointerId)return;const l=layer();if(!l||l.id!==drag.id)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y;if(drag.resize){l.w=clamp(drag.w+dx,l.id==='logo'?60:20,Math.min(1920-drag.x,l.id==='logo'?480:1920));l.h=clamp(drag.h+dy,20,1080-drag.y);}else{l.x=clamp(drag.x+dx,0,1920-l.w);l.y=clamp(drag.y+dy,0,1080-l.h);}if(l.id==='logo')q('logo_size').value=l.w;changeLayer();});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])q('draft').addEventListener(event,()=>{drag=null;});
+q('draft').addEventListener('keydown',e=>{const l=layer(),delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!l||l.locked||!delta)return;e.preventDefault();const step=e.shiftKey?10:1;l.x+=step*delta[0];l.y+=step*delta[1];fit(l);changeLayer();});
 q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('url').value);status('URL copiée.');}catch(e){q('url').select();status('Sélectionne et copie l’adresse.');}};
 async function sources(){try{const d=await api('/api/monitoring-sources'),old=q('source').value;q('source').replaceChildren(new Option('Aucun fond',''));for(const s of d.sources)if(s.preview)q('source').append(new Option(s.name,s.name));q('source').value=old;if(q('source').value!==old)clearSource();}catch(e){q('ndiStatus').textContent=e.message;}}
 function clearSource(){sourceEpoch++;previous='';for(const img of document.querySelectorAll('.stage .ndi-background')){img.hidden=true;img.removeAttribute('src');}q('ndiStatus').textContent=q('source').value?'Prêt à capturer.':'Aucun fond sélectionné.';}
@@ -2413,7 +2578,7 @@ class Request(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
-        match = re.fullmatch(r"/overlay/([0-9a-f]{48})(/state|/logo)?", path)
+        match = re.fullmatch(r"/overlay/([0-9a-f]{48})(/state|/logo|/asset/(e[0-9a-f]{16}))?", path)
         if match:
             if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
                 self.reply(403, {"error":"Adresse bloquée."})
@@ -2430,10 +2595,17 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(404, {"error":"Logo indisponible."})
                 else:
                     self.reply(200,b64decode(row["logo"].partition(",")[2]),content_type="image/webp")
+            elif match[3]:
+                asset = next((layer.get("image","") for layer in row.get("layout",[]) if layer["id"]==match[3] and layer.get("visible")), "")
+                if asset:
+                    self.reply(200,b64decode(asset.partition(",")[2]),content_type="image/webp")
+                else:
+                    self.reply(404,{"error":"Image indisponible."})
             elif match[2] == "/state":
                 logo = row.pop("logo","")
                 row["logo"] = ("/overlay/"+match[1]+"/logo?v="+sha256(logo.encode()).hexdigest()[:20]
                                if logo and row.get("logo_visible") else "")
+                row["layout"] = [{**layer,"image":("/overlay/"+match[1]+"/asset/"+layer["id"]+"?v="+sha256(layer["image"].encode()).hexdigest()[:20] if layer.get("visible") and layer.get("image") else "")} if layer["kind"]=="image" else layer for layer in row["layout"]]
                 self.reply(200,row)
             else:
                 self.reply(200, OVERLAY_OUTPUT)
@@ -2766,7 +2938,7 @@ class Request(BaseHTTPRequestHandler):
             return
         limit = 16384
         if path == "/api/overlays":
-            limit = 384 * 1024
+            limit = 1200 * 1024
         elif path == "/api/preview-result":
             limit = 4 * ((PREVIEW_HD_LIMIT + 2) // 3) + 1024
         elif path == "/api/media-export":
