@@ -469,8 +469,8 @@ for(const guide of [guideX,guideY]){guide.hidden=true;guide.setAttribute('aria-h
 function clearAlignmentGuides(){guideX.hidden=guideY.hidden=true;}
 function showAlignmentGuides(x,y){
  guideX.hidden=x===null;guideY.hidden=y===null;
- if(x!==null)guideX.style.left=x/19.2+'%';
- if(y!==null)guideY.style.top=y/10.8+'%';
+ if(x!==null)guideX.style.left='min('+x/19.2+'%, calc(100% - 1px))';
+ if(y!==null)guideY.style.top='min('+y/10.8+'%, calc(100% - 1px))';
 }
 q('alignmentGuides').onchange=clearAlignmentGuides;
 q('alignmentSnap').onchange=clearAlignmentGuides;
