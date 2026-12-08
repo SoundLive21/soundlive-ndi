@@ -22,7 +22,7 @@ from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.6"
+VERSION = "1.1.7"
 LOGGER = logging.getLogger("emetteur")
 
 def usbmon_header(packet):
@@ -352,7 +352,6 @@ def run(config, status_path=None, cache_path=None):
     latency = None
     def apply_update(job):
         try:
-            update_status(job,"downloading")
             transport=RegieTransport(server,host,token,"agent",cache_path=cache_path)
             archive,signature=fetch_package(transport,server,host,token,job)
             files=checked_package(archive,signature,job["release"],job["target"],VERSION)
@@ -429,7 +428,7 @@ def main():
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
         sys.stderr = LogStream()
-        logger.info("Agent démarré")
+        logger.info("Agent démarré — version %s", VERSION)
     try:
         run(json.loads(args.config.read_text(encoding="utf-8-sig")), args.status,
             (args.status.parent if args.status else args.config.parent) / "transport.json")
