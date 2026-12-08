@@ -17,7 +17,7 @@ header{border-bottom:1px solid var(--edge);background:#130f15;padding:17px 6vw;d
 .release[data-state="current"]{color:var(--green)}
 .release[data-state="available"]{color:#ffc078}
 main{width:min(1120px,90vw);margin:55px auto 80px}h1{margin:0;font-size:clamp(1.28rem,4.8vw,2.45rem);letter-spacing:-.035em;line-height:1.15;white-space:nowrap}
-.heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}
+.heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px 18px;margin-bottom:22px}
 #message{min-height:1.5em;margin:0 0 14px;color:var(--sub)}#message[data-error="true"]{color:#ff8fa0}
 #toasts{position:fixed;inset:16px 16px auto auto;z-index:10;margin:0;width:min(380px,calc(100% - 32px));padding:0;border:0;background:transparent;overflow:visible;pointer-events:none}
 #toasts[hidden]{display:none}
@@ -163,8 +163,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #confirm-action .icon-busy{transform-origin:12px 12px;animation:action-spin .9s linear infinite}
 @keyframes action-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#confirm-action .icon-busy{animation:none}}
-.heading-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-@media(max-width:540px){.heading{flex-direction:column;align-items:flex-start}.heading-actions{justify-content:flex-start}}
+.heading-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-left:auto;max-width:100%}.heading-actions>button{min-height:42px;display:inline-flex;align-items:center;justify-content:center;text-align:center}.heading-actions>button[hidden]{display:none}.session-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.session-actions>button{min-height:42px}.session-actions>button[hidden]{display:none}.session-actions:not(:has(>button:not([hidden]))){display:none}
+@media(max-width:540px){.heading{flex-direction:column;align-items:flex-start}.heading-actions{justify-content:flex-start;margin-left:0}.session-actions{max-width:100%}}
 #group{width:min(575px,92vw)}
 .group-targets{border:1px solid var(--edge);border-radius:9px;margin:16px 0;padding:10px 12px}
 .group-controls{display:flex;gap:8px;flex-wrap:wrap}
@@ -296,7 +296,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release" id="regie-version" aria-live="polite">v<span id="regie-release">__SOFTWARE_VERSION__</span><span id="regie-version-status"></span></span><span id="count">Écrans connectés</span><button type="button" onclick="location.href='/medias-personnels'">Médias personnels</button><button type="button" id="open-users">Utilisateurs</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><button id="logout" type="button" __REMOTE_ONLY__>Me déconnecter</button></header>
+<header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release" id="regie-version" aria-live="polite">v<span id="regie-release">__SOFTWARE_VERSION__</span><span id="regie-version-status"></span></span><span id="count">Écrans connectés</span><button type="button" onclick="location.href='/medias-personnels'">Médias personnels</button><button type="button" id="open-users">Utilisateurs</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><div class="session-actions"><button type="button" id="open-connections" hidden>Accès distant</button><button id="logout" type="button" __REMOTE_ONLY__>Me déconnecter</button></div></header>
 <div id="toasts" popover="manual" hidden></div>
 <template id="toast-template">
   <div class="toast">
@@ -308,7 +308,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   </div>
 </template>
 <main>
-  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="open-connections" hidden>Accès distant</button><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button id="add" class="primary">Ajouter un écran</button></div></div>
+  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button id="add" class="primary">Ajouter un écran</button></div></div>
   <section class="traffic-panel" aria-labelledby="regie-title">
     <h2 id="regie-title">État de la régie</h2>
     <div class="regie-system">

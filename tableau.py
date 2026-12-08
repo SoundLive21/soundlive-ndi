@@ -34,7 +34,7 @@ from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, U
                          RemoteConnections, RemoteDashboard, prepare_access, change_console_lock, is_local_ip)
 from commun import (transport_proof, replace_preserving_permissions, APP_NAME, MEDIA_CHUNK, MEDIA_COUNT_LIMIT, MEDIA_DISK_PERCENT, MEDIA_FILE_LIMIT, MEDIA_FOLDER_LIMIT,
                     MEDIA_LIBRARY_LIMIT, MEDIA_TOTAL_LIMIT,
-                    ORIENTATIONS, PREVIEW_LIMIT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
+                    ORIENTATIONS, PREVIEW_LIMIT, PREVIEW_HD_LIMIT, PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
                     media_available, media_config, media_disk, media_name, media_revision, media_timing,
                     options, release_number, ssh_fingerprints, ssh_pairing_proof)
 from diagnostic import Diagnostic, NetworkRates, OsUpdateCheck, desktop_protocol, desktop_services, network_info, os_update_report
@@ -52,7 +52,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.228"
+SOFTWARE_VERSION = "1.4.229"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -82,7 +82,6 @@ MEDIA_TYPES = {
 }
 REMOTE_ACCESS = ROOT / ".soundlive-acces"
 PAGE = ((ROOT / "tableau.html").read_bytes()
-        .replace(b'<button id="add" class="primary">', b'<button type="button" onclick="location.href=\'/overlays\'">Gestion des overlays</button><button id="add" class="primary">')
         .replace(b"__SOFTWARE_VERSION__", SOFTWARE_VERSION.encode("ascii"))
         .replace(b"__CLIENT_VERSION__", CLIENT_VERSION.encode("ascii"))
         .replace(b"__MEDIA_DISK_PERCENT__", str(MEDIA_DISK_PERCENT).encode("ascii"))
@@ -221,7 +220,7 @@ refresh();setInterval(refresh,500);
 
 OVERLAY_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gestion des overlays · SoundLive NDI</title><style>
 *{box-sizing:border-box}body{margin:0;background:#171319;color:#f5f0f3;font:15px system-ui}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1500px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(290px,380px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 15px}label{display:block;margin:11px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input:not([type=checkbox]),textarea,select{width:100%}textarea{resize:vertical;min-height:110px}input[type=color]{height:42px;padding:3px;cursor:pointer}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.row>*{flex:1}.colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stage{width:100%;aspect-ratio:16/9;border:1px solid #70505c;background:#080808}.stage img.ndi-background{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.small{color:#c6aeba;font-size:13px}.url{display:flex;gap:8px;margin:12px 0}.url input{min-width:0}.dirty{color:#ffcb77}#status{min-height:1.6em}.live{color:#ffa7b5;font-weight:bold}@media(max-width:850px){main{grid-template-columns:1fr}}
-""" + OVERLAY_CSS + r"""</style><header><strong>SoundLive-NDI · Habillage OBS</strong><a href="/">← Retour à la régie</a></header><main><article><h1>Gestion des overlays</h1><label for="list">Overlay</label><select id="list"></select><div class="row"><button id="create">+ Nouveau</button><button id="remove">Supprimer</button></div><form id="form"><fieldset id="fields" style="border:0;padding:0;margin:0"><label for="name">Nom de l'overlay</label><input id="name" maxlength="80" required><label for="title">Titre fixe</label><input id="title" maxlength="30" required><label for="text">Messages (un par ligne)</label><textarea id="text" maxlength="4000"></textarea><div class="colors"><label>Fond<input type="color" id="background"></label><label>Accent<input type="color" id="accent"></label><label>Texte du message<input type="color" id="foreground"></label><label>Texte du titre<input type="color" id="title_foreground"></label></div><label><input type="checkbox" id="scroll"> Faire défiler le texte (sinon texte fixe)</label><label>Vitesse (px/s à 1920 px)<input type="range" id="speed" min="20" max="400"><output id="speedValue"></output></label><label>Taille du texte (px)<input type="range" id="size" min="18" max="64"><output id="sizeValue"></output></label><label><input type="checkbox" id="clock"> Horloge</label><label><input type="checkbox" id="visible"> Afficher le bandeau</label><hr><h2>Logo en haut à droite</h2><label><input type="checkbox" id="logo_visible"> Afficher le logo</label><label for="logoFile">Importer une image PNG, JPEG ou WebP</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"><input type="hidden" id="logo"><button type="button" id="removeLogo">Retirer le logo</button><label>Largeur du logo (px à 1920 px)<input type="range" id="logo_size" min="60" max="480"><output id="logoSizeValue"></output></label><div class="row"><button type="submit" class="primary">Valider / diffuser</button><button type="button" id="cancel">Annuler</button></div></fieldset></form><p id="status" role="status"></p><p class="small">Les modifications restent dans l'aperçu jusqu'à validation. URL OBS confidentielle : toute personne qui la possède peut lire le bandeau, mais pas le modifier.</p></article><article><h2>Préparation <span id="dirty" class="dirty"></span></h2><label for="source">Fond NDI (captures, hors diffusion OBS)</label><div class="row"><select id="source"><option value="">Aucun fond</option></select><button id="sources">Actualiser la liste</button><button id="capture">Capturer</button></div><label><input type="checkbox" id="auto"> Actualiser le fond toutes les 30 s</label><p class="small" id="ndiStatus">Sélectionne un flux détecté par un lecteur en ligne.</p><div class="stage" id="draft"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><h2 style="margin-top:20px">Diffusion validée <span class="live">· PROGRAMME</span></h2><div class="stage" id="program"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><label for="url">URL de la source navigateur OBS (1920 × 1080, 60 FPS)</label><div class="url"><input id="url" readonly><button id="copy">Copier</button></div><p class="small">La sortie OBS est transparente hors du bandeau et du logo. Le fond NDI sert seulement à la prévisualisation.</p></article></main><script>""" + OVERLAY_RENDER + r"""
+""" + OVERLAY_CSS + r"""</style><header><strong>SoundLive-NDI · Habillage OBS</strong><a href="/">← Retour à la régie</a></header><main><article><h1>Gestion des overlays</h1><label for="list">Overlay</label><select id="list"></select><div class="row"><button id="create">+ Nouveau</button><button id="remove">Supprimer</button></div><form id="form"><fieldset id="fields" style="border:0;padding:0;margin:0"><label for="name">Nom de l'overlay</label><input id="name" maxlength="80" required><label for="title">Titre fixe</label><input id="title" maxlength="30" required><label for="text">Messages (un par ligne)</label><textarea id="text" maxlength="4000"></textarea><div class="colors"><label>Fond<input type="color" id="background"></label><label>Accent<input type="color" id="accent"></label><label>Texte du message<input type="color" id="foreground"></label><label>Texte du titre<input type="color" id="title_foreground"></label></div><label><input type="checkbox" id="scroll"> Faire défiler le texte (sinon texte fixe)</label><label>Vitesse (px/s à 1920 px)<input type="range" id="speed" min="20" max="400"><output id="speedValue"></output></label><label>Taille du texte (px)<input type="range" id="size" min="18" max="64"><output id="sizeValue"></output></label><label><input type="checkbox" id="clock"> Horloge</label><label><input type="checkbox" id="visible"> Afficher le bandeau</label><hr><h2>Logo en haut à droite</h2><label><input type="checkbox" id="logo_visible"> Afficher le logo</label><label for="logoFile">Importer une image PNG, JPEG ou WebP</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp"><input type="hidden" id="logo"><button type="button" id="removeLogo">Retirer le logo</button><label>Largeur du logo (px à 1920 px)<input type="range" id="logo_size" min="60" max="480"><output id="logoSizeValue"></output></label><div class="row"><button type="submit" class="primary">Valider / diffuser</button><button type="button" id="cancel">Annuler</button></div></fieldset></form><p id="status" role="status"></p><p class="small">Les modifications restent dans l'aperçu jusqu'à validation. URL OBS confidentielle : toute personne qui la possède peut lire le bandeau, mais pas le modifier.</p></article><article><h2>Préparation <span id="dirty" class="dirty"></span></h2><label for="source">Fond NDI (captures, hors diffusion OBS)</label><div class="row"><select id="source"><option value="">Aucun fond</option></select><button id="sources">Actualiser la liste</button><button id="capture">Capturer</button></div><label for="previewQuality">Qualité de l’aperçu NDI</label><select id="previewQuality"><option value="hd" selected>Haute qualité · jusqu’à 960 × 540</option><option value="standard">Standard · 240 × 135</option></select><label><input type="checkbox" id="auto"> Actualiser le fond toutes les 30 s</label><p class="small" id="ndiStatus">Sélectionne un flux détecté par un lecteur en ligne.</p><div class="stage" id="draft"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><h2 style="margin-top:20px">Diffusion validée <span class="live">· PROGRAMME</span></h2><div class="stage" id="program"><img class="ndi-background" alt="Aperçu de la source NDI" hidden>""" + OVERLAY_MARKUP + r"""</div><label for="url">URL de la source navigateur OBS (1920 × 1080, 60 FPS)</label><div class="url"><input id="url" readonly><button id="copy">Copier</button></div><p class="small">La sortie OBS est transparente hors du bandeau et du logo. Le fond NDI sert seulement à la prévisualisation.</p></article></main><script>""" + OVERLAY_RENDER + r"""
 const q=id=>document.getElementById(id);
 const draft=makeTicker(q('draft')),program=makeTicker(q('program'));
 const fields=['name','title','text','background','accent','foreground','title_foreground','speed','size','clock','visible','scroll','logo_visible','logo_size','logo'];
@@ -254,12 +253,12 @@ q('remove').onclick=()=>{if(selected&&confirm('Supprimer cet overlay ? Son URL O
 q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('url').value);status('URL copiée.');}catch(e){q('url').select();status('Sélectionne et copie l’adresse.');}};
 async function sources(){try{const d=await api('/api/monitoring-sources'),old=q('source').value;q('source').replaceChildren(new Option('Aucun fond',''));for(const s of d.sources)if(s.preview)q('source').append(new Option(s.name,s.name));q('source').value=old;if(q('source').value!==old)clearSource();}catch(e){q('ndiStatus').textContent=e.message;}}
 function clearSource(){sourceEpoch++;previous='';for(const img of document.querySelectorAll('.stage .ndi-background')){img.hidden=true;img.removeAttribute('src');}q('ndiStatus').textContent=q('source').value?'Prêt à capturer.':'Aucun fond sélectionné.';}
-q('source').onchange=()=>{clearSource();capture(false);};q('sources').onclick=sources;q('capture').onclick=()=>capture(false);
-async function capture(automatic){const source=q('source').value;if(!source||capturing)return;capturing=true;q('capture').disabled=true;const epoch=sourceEpoch;q('ndiStatus').textContent='Capture NDI en cours…';
- try{let p=await api('/api/preview',{source,previous,automatic});const end=Date.now()+18000;
- while(p.state==='pending'&&Date.now()<end&&epoch===sourceEpoch){await new Promise(r=>setTimeout(r,950));p=await api('/api/preview?'+new URLSearchParams({source}));}
+q('source').onchange=()=>{clearSource();capture(false);};q('previewQuality').onchange=()=>{clearSource();capture(false);};q('sources').onclick=sources;q('capture').onclick=()=>capture(false);
+async function capture(automatic){const source=q('source').value,quality=q('previewQuality').value;if(!source||capturing)return;capturing=true;q('capture').disabled=true;const epoch=sourceEpoch;q('ndiStatus').textContent='Capture NDI en cours…';
+ try{let p=await api('/api/preview',{source,quality,previous,automatic});const end=Date.now()+18000;
+ while(p.state==='pending'&&Date.now()<end&&epoch===sourceEpoch){await new Promise(r=>setTimeout(r,950));p=await api('/api/preview?'+new URLSearchParams({source,quality}));}
  if(epoch!==sourceEpoch)return;if(p.state!=='ready'||!p.image)throw Error(p.error||'Capture indisponible.');
- previous=p.id;for(const img of document.querySelectorAll('.stage .ndi-background')){img.src='data:image/png;base64,'+p.image;img.hidden=false;}q('ndiStatus').textContent='Capture NDI · '+new Date(p.captured*1000).toLocaleTimeString('fr-FR')+' · pas une vidéo continue';
+ previous=p.id;for(const img of document.querySelectorAll('.stage .ndi-background')){img.src='data:image/png;base64,'+p.image;img.hidden=false;}q('ndiStatus').textContent='Capture NDI · '+(p.width&&p.height?p.width+' × '+p.height+' px · ':'')+new Date(p.captured*1000).toLocaleTimeString('fr-FR')+(quality==='hd'&&!p.high?' · lecteur HD indisponible, qualité standard':'')+' · image fixe';
  }catch(e){if(epoch===sourceEpoch)q('ndiStatus').textContent=e.message;}finally{capturing=false;q('capture').disabled=false;if(epoch!==sourceEpoch&&q('source').value)capture(false);}}
 setInterval(()=>{if(q('auto').checked&&!document.hidden)capture(true);},30000);
 q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
@@ -1223,7 +1222,7 @@ def preview_prune(now):
 
 def preview_status(job):
     public = {"id": job["id"], "state": job["state"]}
-    for field in ("image", "error", "captured", "consent"):
+    for field in ("image", "error", "captured", "consent", "width", "height", "high"):
         if field in job:
             public[field] = job[field]
     return public
@@ -1236,7 +1235,7 @@ def preview_target(data):
             raise ValueError("Sortie vidéo invalide.")
         return ("screen", safe_text(data["screen"])) + ((output,) if output != "0" else ()), None
     source = safe_text(data["source"], 256)
-    return ("source", source), source
+    return ("source-hd" if data.get("quality") == "hd" else "source", source), source
 
 
 def request_preview(data, now):
@@ -1285,13 +1284,17 @@ def request_preview(data, now):
     auto_busy = automatic and any(job["state"] == "pending" and job.get("automatic") for job in PREVIEWS.values())
     if not available or len(busy) >= 4 or auto_busy:
         return 429, {"error": "Captures en cours. Réessaie dans quelques secondes."}
-    device, _ = min(available, key=lambda item: item[1].get("active_source") != source)
+    high_requested = target[0] == "source-hd"
+    hd_readers = [(key, report) for key, report in available
+                  if SCREENS[key].get("kind") != "android-tv"
+                  and release_number(report.get("client_release")) >= (1, 4, 160)] if high_requested else []
+    device, _ = min(hd_readers or available, key=lambda item: item[1].get("active_source") != source)
     if existing is None and len(PREVIEWS) >= 24:
         expired_first = min((name for name in PREVIEWS if PREVIEWS[name]["state"] != "pending"),
                             key=lambda name: PREVIEWS[name]["until"])
         del PREVIEWS[expired_first]
     job = dict(id=secrets.token_hex(12), reader=device, source=source, screen=screen, output=output, state="pending",
-               automatic=automatic, consent=consent, until=now + (PREVIEW_CONSENT_WAIT if consent else PREVIEW_WAIT))
+               automatic=automatic, consent=consent, high=bool(hd_readers), until=now + (PREVIEW_CONSENT_WAIT if consent else PREVIEW_WAIT))
     PREVIEWS[target] = job
     return 200, preview_status(job)
 
@@ -1303,16 +1306,20 @@ def finish_preview(reader, data, now):
     if job is None:
         return 409, {"error": "Cette capture n’est plus demandée."}
     image = data.get("image")
-    if isinstance(image, str) and 0 < len(image) <= 4 * ((PREVIEW_LIMIT + 2) // 3):
+    high = job.get("high") is True
+    limit = PREVIEW_HD_LIMIT if high else PREVIEW_LIMIT
+    max_width, max_height = (PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT) if high else (240, 135)
+    if isinstance(image, str) and 0 < len(image) <= 4 * ((limit + 2) // 3):
         try:
             raw = b64decode(image, validate=True)
         except ValueError:
             raw = b""
-        if (33 <= len(raw) <= PREVIEW_LIMIT and raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-                and 1 <= int.from_bytes(raw[16:20], "big") <= 240
-                and 1 <= int.from_bytes(raw[20:24], "big") <= 135
+        if (33 <= len(raw) <= limit and raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                and 1 <= int.from_bytes(raw[16:20], "big") <= max_width
+                and 1 <= int.from_bytes(raw[20:24], "big") <= max_height
                 and raw[24:29] == b"\x08\x02\x00\x00\x00"):
-            job.update(state="ready", image=image, captured=now, until=now + PREVIEW_FRESH)
+            job.update(state="ready", image=image, captured=now, until=now + PREVIEW_FRESH,
+                       width=int.from_bytes(raw[16:20], "big"), height=int.from_bytes(raw[20:24], "big"))
             return 200, {"ok": True}
     error = data.get("error")
     if not isinstance(error, str) or not error or not job["screen"]:
@@ -2761,7 +2768,7 @@ class Request(BaseHTTPRequestHandler):
         if path == "/api/overlays":
             limit = 384 * 1024
         elif path == "/api/preview-result":
-            limit = 4 * ((PREVIEW_LIMIT + 2) // 3) + 1024
+            limit = 4 * ((PREVIEW_HD_LIMIT + 2) // 3) + 1024
         elif path == "/api/media-export":
             limit = 512 * 1024
         if not 0 < length <= limit:
@@ -4211,7 +4218,7 @@ class Request(BaseHTTPRequestHandler):
                 tv_update = dict(id=job["id"], **job["apk"])
             preview_prune(now)
             preview = next((dict(id=item["id"], source=item["source"], screen=item["screen"],
-                                 automatic=item["automatic"], output=item.get("output", "0")) for item in PREVIEWS.values()
+                                 automatic=item["automatic"], output=item.get("output", "0"), high=item.get("high", False)) for item in PREVIEWS.values()
                             if item["reader"] == key and item["state"] == "pending"), None)
             return 200, dict(options=row["options"], version=row["version"],
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
