@@ -22,6 +22,7 @@ final class TvRegie {
     private final SharedPreferences prefs;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final ExecutorService previewIo=Executors.newSingleThreadExecutor();
     private final String boot=UUID.randomUUID().toString();
     private final String serial;
     private String address,id,token,name,mode;
@@ -29,7 +30,8 @@ final class TvRegie {
     private volatile long epoch=0;
     private long editSeq=0;
     private volatile boolean running;
-    private boolean busy,pending,online;
+    private boolean busy,pending,online,foreground,previewBusy;
+    private boolean closed;
     private String previewJob="";
     private long previousCpu=-1,previousAt=-1,previousRx=-1,previousTx=-1;
     private JSONObject cachedProfile;
@@ -55,9 +57,26 @@ final class TvRegie {
     String name(){return name;}
     private String state(){return !paired()?"Autonome":(online?"Régie connectée":"Régie hors ligne")+" · "+(locked()?"verrouillée":"manuel autorisé");}
     private void updateUi(){app.regieState(state(),locked());}
-    void start(){running=true;online=false;if(paired())app.regieState("Vérification du rattachement…",locked());else updateUi();ui.removeCallbacks(tick);ui.post(tick);}
-    void stop(){running=false;ui.removeCallbacks(tick);}
-    void close(){stop();epoch++;io.shutdownNow();}
+    // The local control lock is independent of the authenticated heartbeat.
+    // Keep an associated reader connected while its Activity is stopped but
+    // still alive (e.g. Android TV overlays/settings or a lost window focus).
+    void start(){
+        if(closed)return;
+        foreground=true;
+        if(!running){
+            running=true;online=false;
+            if(paired())app.regieState("Vérification du rattachement…",locked());else updateUi();
+        }
+        ui.removeCallbacks(tick);ui.post(tick);
+    }
+    void stop(){
+        foreground=false;
+        if(!paired()){running=false;ui.removeCallbacks(tick);}
+    }
+    void close(){
+        closed=true;foreground=false;running=false;ui.removeCallbacks(tick);
+        epoch++;io.shutdownNow();previewIo.shutdownNow();
+    }
     void changed(){
         if(paired()&&!locked()){editSeq++;pending=true;prefs.edit().putBoolean("regie_pending",true).apply();}
     }
@@ -93,8 +112,9 @@ final class TvRegie {
     }
     private final Runnable tick=new Runnable(){public void run(){
         if(!running)return;
-        if(paired()&&!busy)poll();
-        ui.postDelayed(this,2000);
+        try{if(paired()&&!busy)poll();}
+        catch(RuntimeException e){busy=false;android.util.Log.w("SoundLiveTV","Préparation du rapport régie",e);}
+        finally{if(running)ui.postDelayed(this,2000);}
     }};
     private void poll(){
         busy=true;
@@ -102,17 +122,19 @@ final class TvRegie {
         final String host=address,reader=id,secret=token;
         final int base=version;
         final boolean send=pending&&base>=0&&!locked();
-        final JSONObject report=app.readerReport();
+        final JSONObject report;
         try{
+            report=app.readerReport();
             report.put("id",reader).put("boot",boot).put("kind","android-tv")
                 .put("client_release",BuildConfig.VERSION_NAME).put("can_update",false)
                 .put("can_reboot",false).put("can_poweroff",false).put("os_capability","unsupported");
             app.updateReport(report);
             if(send)report.put("local_options",app.controlOptions()).put("local_version",base);
-        }catch(JSONException e){busy=false;return;}
+        }catch(JSONException|RuntimeException e){busy=false;android.util.Log.w("SoundLiveTV","Rapport lecteur invalide",e);return;}
         io.execute(()->{
             try{
-                report.put("diagnostic",diagnostic());
+                try{report.put("diagnostic",diagnostic());}
+                catch(Exception e){android.util.Log.w("SoundLiveTV","Diagnostic indisponible, maintien du heartbeat",e);}
                 if(latency>=0)report.put("latency_ms",latency);
                 if(!latencyJob.isEmpty())report.put("latency_test",new JSONObject().put("id",latencyJob).put("ms",latencyJobMs));
                 long begin=SystemClock.elapsedRealtime();
@@ -127,7 +149,9 @@ final class TvRegie {
                     int newVersion=result.optInt("version",-1);
                     JSONObject options=result.optJSONObject("options");
                     if(newVersion<0||options==null){online=false;app.regieState("Régie incompatible : version 1.4.218 minimum",locked());return;}
-                    mode=result.optString("tv_mode","hybrid");
+                    String nextMode=result.optString("tv_mode","hybrid");
+                    mode="locked".equals(nextMode)?"locked":"hybrid";
+                    if(locked()){pending=false;prefs.edit().putString("regie_mode",mode).putBoolean("regie_pending",false).apply();}
                     boolean accepted=result.optBoolean("local_accepted",false);
                     boolean newerLocal=editSeq!=seq;
                     boolean conflict=send&&!accepted;
@@ -135,19 +159,23 @@ final class TvRegie {
                     boolean preserveLocal=!locked()&&!conflict&&!remoteChanged&&(newerLocal||(!send&&pending));
                     version=newVersion;
                     if(preserveLocal){pending=true;}
-                    else{app.applyRegieOptions(options);pending=false;}
+                    else{
+                        pending=false;
+                        try{app.applyRegieOptions(options);}
+                        catch(RuntimeException e){android.util.Log.w("SoundLiveTV","Application des réglages régie",e);}
+                    }
                     JSONObject waiting=result.optJSONObject("waiting");
                     if(waiting!=null){name=waiting.optString("name",name);app.setWaitingDetails(waiting,name);}
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
                     if(conflict&&!locked())app.regieNotice("Réglages de la régie prioritaires");
-                    if(running&&update!=null&&profile!=null)app.remoteUpdate(update,file->downloadApk(profile,reader,secret,update.getString("id"),file,update.getLong("size")));
-                    if(running&&profile!=null)app.updateMedia(result.optJSONObject("media"),result.optJSONArray("media_catalog"),result.optString("media_revision",""),(item,file,progress)->downloadMedia(profile,reader,secret,item,file,progress));
+                    if(foreground&&update!=null&&profile!=null)app.remoteUpdate(update,file->downloadApk(profile,reader,secret,update.getString("id"),file,update.getLong("size")));
+                    if(foreground&&profile!=null)app.updateMedia(result.optJSONObject("media"),result.optJSONArray("media_catalog"),result.optString("media_revision",""),(item,file,progress)->downloadMedia(profile,reader,secret,item,file,progress));
                     JSONObject preview=result.optJSONObject("preview_request");
-                    if(running&&preview!=null){
+                    if(foreground&&!previewBusy&&preview!=null){
                         String job=preview.optString("id","");
                         if(preview.optBoolean("screen")&&"0".equals(preview.optString("output","0"))&&job.matches("[a-f0-9]{24}")&&!job.equals(previewJob)){
-                            previewJob=job;sendPreview(host,reader,secret,job,requestEpoch);
+                            previewJob=job;sendPreview(profile,reader,secret,job,requestEpoch);
                         }
                     }
                 });
@@ -156,10 +184,13 @@ final class TvRegie {
             }
         });
     }
-    private void sendPreview(String host,String reader,String secret,String job,long requestEpoch){
-        busy=true;
-        final CompletableFuture<android.graphics.Bitmap> capture=app.capturePreview();
-        io.execute(()->{
+    private void sendPreview(JSONObject profile,String reader,String secret,String job,long requestEpoch){
+        if(profile==null)return;
+        previewBusy=true;
+        final CompletableFuture<android.graphics.Bitmap> capture;
+        try{capture=app.capturePreview();}
+        catch(RuntimeException e){previewBusy=false;android.util.Log.w("SoundLiveTV","Capture aperçu",e);return;}
+        previewIo.execute(()->{
             try{
                 JSONObject payload=new JSONObject().put("id",reader).put("job",job);
                 android.graphics.Bitmap bitmap=null;
@@ -170,9 +201,15 @@ final class TvRegie {
                     capture.cancel(false);
                     payload.put("error","Capture de l’application SoundLive TV indisponible. Réessayer.");
                 }finally{if(bitmap!=null)bitmap.recycle();}
-                if(running&&epoch==requestEpoch)post(host,"reader",reader,secret,"/api/preview-result",payload);
+                if(running&&epoch==requestEpoch){
+                    for(String key:new String[]{"private","public"}){
+                        String endpoint=profile.optString(key);if(endpoint.isEmpty())continue;
+                        try{request(endpoint.replaceAll("/+$","")+"/api/preview-result","private".equals(key)?profile.getString("ca"):"",secret,payload,false);break;}
+                        catch(HttpFailure e){throw e;}catch(Exception e){if(Thread.currentThread().isInterrupted())throw e;}
+                    }
+                }
             }catch(Exception ignored){}
-            finally{ui.post(()->{if(epoch==requestEpoch)busy=false;});}
+            finally{ui.post(()->{if(epoch==requestEpoch)previewBusy=false;});}
         });
     }
     private JSONObject diagnostic()throws Exception{
