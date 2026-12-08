@@ -51,15 +51,27 @@ def usbpcap_header(packet):
 def usbpcap_devices(output):
     """Extcap lists real USB addresses separately from composite child nodes."""
     result={}
+    children={}
     for line in output.splitlines():
         if not line.startswith("value "):continue
         fields=dict(re.findall(r"\{([a-z]+)=([^{}]*)\}",line))
         value=fields.get("value","")
+        child=re.fullmatch(r"([1-9][0-9]{0,2})_[0-9]+",value)
+        if child:
+            address=int(child.group(1))
+            label=fields.get("display","").strip()
+            if address<=127 and label and label not in children.setdefault(address,[]):
+                children[address].append(label)
+            continue
         if not re.fullmatch(r"[1-9][0-9]{0,2}",value) or fields.get("enabled")!="true":continue
         address=int(value)
         if address>127:continue
         name=re.sub(r"^\[\d+\]\s*","",fields.get("display","")).strip()
         if name:result[address]=name[:100]
+    for address,name in list(result.items()):
+        # Composite devices can expose their actual product name in a child.
+        labels=[x for x in children.get(address,[]) if x!=name]
+        if labels:result[address]=(name+" / "+ " / ".join(labels))[:100]
     return result
 
 def usbpcap_root_instance(link):
@@ -71,6 +83,7 @@ class USBMonitor:
     """Optional header-only accounting; never stores packet payloads."""
     def __init__(self, config, folder):
         self.lock=threading.Lock()
+        self.inventory_wakeup=threading.Event()
         self.controllers=[]
         self.buses={}
         self.bus_numbers={}
@@ -105,7 +118,8 @@ class USBMonitor:
                 with self.lock:
                     self.inventory_state="unavailable"
                     self.controllers=[]
-            time.sleep(30)
+            self.inventory_wakeup.wait(30)
+            self.inventory_wakeup.clear()
 
     @staticmethod
     def linux_inventory():
@@ -207,7 +221,7 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             root_ids=c.pop("roots",[])
             c["capture_sources"]=[name for name,root in roots.items() if root and root in root_ids]
         with self.lock:
-            self.capture_roots=roots
+            self.capture_roots.update(roots)
             self.capture_devices=devices
 
     def count(self, row, source):
@@ -319,6 +333,7 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
             self.measure_state="ready"
         for name in names:
             threading.Thread(target=self.windows_bus,args=(exe,name),daemon=True).start()
+        self.inventory_wakeup.set()
 
     def windows_bus(self,exe,name):
         proc=None;job=None
@@ -372,7 +387,11 @@ ConvertTo-Json -InputObject $rows -Depth 5 -Compress
         if sys.platform!="win32" and state=="ready":
             for controller in controllers:
                 for bus in controller["buses"]:
-                    b=bus["bus"];grouped.setdefault(("usbmon",b),{"source":"usbmon","bus":b,"rx":0,"tx":0,"errors":0,"devices":[]})
+                    b=bus["bus"];row=grouped.setdefault(("usbmon",b),{"source":"usbmon","bus":b,"rx":0,"tx":0,"errors":0,"devices":[]})
+                    seen={d["address"] for d in row["devices"]}
+                    for d in controller["devices"]:
+                        if d["bus"]==b and d["address"] not in seen:
+                            row["devices"].append({"address":d["address"],"name":d["name"],"rx":0,"tx":0,"errors":0})
         if sys.platform=="win32":
             for source,source_state in sources.items():
                 if source_state!="ready":continue
