@@ -68,6 +68,7 @@ class ReturnScreens:
     def __init__(self, identity, log):
         self.identity,self.log=identity,log
         self.browser=return_browser()
+        self.next_browser_check=0
         self.path=None
         self.server=None
         self.secret=secrets.token_hex(24)
@@ -145,6 +146,9 @@ class ReturnScreens:
 
     def sync(self,wanted):
         now=time.monotonic()
+        if now>=self.next_browser_check:
+            self.browser=return_browser()
+            self.next_browser_check=now+15
         for index,(process,bounds,path) in list(self.players.items()):
             if index not in wanted or wanted[index]!=bounds or path!=self.path or process.poll() is not None:
                 self.stop(index)
@@ -2172,8 +2176,13 @@ class DashboardClient:
         uses_portal = not WINDOWS and self.portal is not None and "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() and os.environ.get("XDG_SESSION_TYPE") == "wayland"
         monitor_capture, monitor_error = self.local_screen_capture or (self.display_info.get("capture") is True, "")
         physical_available = WINDOWS or uses_portal or monitor_capture or bool(shutil.which("grim"))
+        try:
+            diagnostic=self.diagnostic.sample(server)
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+            print(f"Diagnostic lecteur indisponible : {error}",flush=True)
+            diagnostic=None
         report.update(kind=DEVICE_KIND, latency_ms=self.latency_ms, latency_test=self.latency_test,
-                      diagnostic=self.diagnostic.sample(server), can_update=self.can_update,
+                      diagnostic=diagnostic, can_update=self.can_update,
                       client_version=self.version, client_release=SOFTWARE_VERSION, update_target=self.target,
                       update_issue=self.update_issue,
                       update_has_engine=self.has_versioned_engine,
@@ -2374,6 +2383,7 @@ def desktop():
             self.maintenance = OsMaintenance(STATE / "maintenance-os.json")
             self.maintenance.refresh()
             self.work = ThreadPoolExecutor(max_workers=1)
+            self.poll_work = ThreadPoolExecutor(max_workers=1)
             self.request = None
             self.restart_client = False
             self.waiting_data = None
@@ -2951,9 +2961,10 @@ def desktop():
                         and GLib.get_monotonic_time() >= self.retry_at):
                     self.start()
             elif self.player is not None and not self.playing_local and not UBUNTU:
+                # Discovery is not a receive-health signal. Screen Capture can
+                # disappear from a short mDNS scan while its stream is healthy.
+                # Let the running ffplay receiver retain its connection.
                 self.misses += 1
-                if self.misses >= 2:
-                    self.terminate()
             GLib.timeout_add_seconds(5, self.probe)
 
         def discover_outputs(self):
@@ -3466,7 +3477,7 @@ def desktop():
                 display_pid = next((-index - 1 for index in range(display.get_n_monitors())
                                     if display.get_monitor(index) == monitor), 0)
             picture = (self.local_pixbuf, self.local_image_size) if self.local_pixbuf is not None and self.video_ready else None
-            self.request = self.work.submit(self.dashboard.poll, data, display_pid, picture)
+            self.request = self.poll_work.submit(self.dashboard.poll, data, display_pid, picture)
             return GLib.SOURCE_CONTINUE
 
         def apply(self, result):
@@ -3555,6 +3566,7 @@ def desktop():
                         popup[0].destroy()
                 for path in STATE.glob("identification-sortie-*.rgba"):
                     path.unlink(missing_ok=True)
+                screen.poll_work.shutdown(wait=True, cancel_futures=True)
                 screen.work.shutdown(wait=True, cancel_futures=True)
                 if screen.dashboard:
                     screen.dashboard.close()
