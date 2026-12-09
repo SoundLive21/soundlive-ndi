@@ -308,7 +308,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   </div>
 </template>
 <main>
-  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">SoundLive-Retour</button><button id="add" class="primary">Ajouter un écran</button></div></div>
+  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">Gestion des Retours</button><button id="add" class="primary">Ajouter un écran</button></div></div>
   <section class="traffic-panel" aria-labelledby="regie-title">
     <h2 id="regie-title">État de la régie</h2>
     <div class="regie-system">
@@ -3315,6 +3315,7 @@ function syncSourceChoice(card) {
   const filter = card.resolutionChoice;
   resolutionOptions(resolution, available, filter || (ui.bandwidth.value === "0" ? activeResolution : ""));
   const sources = row.online ? [...new Set(row.report.sources || [])] : [];
+  if(row.kind!=="android-tv" && row.paired && (row.report.return_supported || row.options.source==="SoundLive-Retour")) sources.unshift("SoundLive-Retour");
   const items = sources.filter(source => !filter || tagged[source] === filter).map(source =>
     [source, Object.hasOwn(tagged, source) && !available[tagged[source]]?.includes(source)]);
   const signature = JSON.stringify([row.online, items]);
@@ -3421,7 +3422,7 @@ function renderExtraOutputs(card, row) {
   const physical = physicalRows([row]).filter(o=>o.output!=="0");
   const primaryGroup = row.group || "";
   box.hidden = !physical.some(o=>(o.group || "")===primaryGroup);
-  const signature = JSON.stringify([physical.map(o=>o.id),outputs, row.extra_outputs, row.extra_media, row.report.sources, row.media?.enabled,row.output_groups,row.output_names,row.online,row.name,row.identify,row.audio_routes,row.report.audio_devices]);
+  const signature = JSON.stringify([physical.map(o=>o.id),outputs, row.extra_outputs, row.extra_media, row.report.return_supported, row.report.sources, row.media?.enabled,row.output_groups,row.output_names,row.online,row.name,row.identify,row.audio_routes,row.report.audio_devices]);
   if (box.dataset.signature === signature) return;
   box.dataset.signature = signature;
   box.replaceChildren();
@@ -3467,7 +3468,7 @@ function renderExtraOutputs(card, row) {
     outputLegend(heading, Number(output.id) + 1, output,row.output_names?.[output.id]);
     line.dataset.outputId = output.id;
     const source = document.createElement("select");
-    const sources = [...new Set([current.source, ...(row.report.sources || [])].filter(Boolean))];
+    const sources = [...new Set([current.source, ...(row.report.sources || []), ...(row.report.return_supported ? ["SoundLive-Retour"] : [])].filter(Boolean))];
     source.append(new Option("Ne pas diffuser de flux", "off"),
       new Option("Même flux que l’écran 1", "same"),
       ...sources.map(s => new Option(s, "ndi:" + s)));
