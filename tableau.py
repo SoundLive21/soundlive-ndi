@@ -852,7 +852,12 @@ RETURN_STYLE = r"""
 .timer{background:#22212a;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;min-width:0}
 .timer span{font-size:1.7cqw;text-transform:uppercase;letter-spacing:.04em;color:#d4d1db;text-align:center}
 .timer strong{font-size:4.1cqw;font-variant-numeric:tabular-nums;line-height:1.2;color:#fff;white-space:nowrap}
-.timer strong.long{font-size:2.9cqw}.timer strong.warning{color:#ffcb54}.timer strong.late{color:#ff526c}
+.timer strong.long{font-size:2.9cqw}
+.timer strong.warning{color:#ffb13b;animation:return-blink 1s steps(1,end) infinite}
+.timer strong.critical{color:#ff354c;animation:return-blink .55s steps(1,end) infinite}
+.timer.overdue{background:#a61330}.timer.overdue span,.timer.overdue strong{color:#fff}
+@keyframes return-blink{0%,100%{opacity:1}50%{opacity:.15}}
+@media(prefers-reduced-motion:reduce){.timer strong.warning,.timer strong.critical{animation:none}}
 .rundown{background:#1b1921;border-radius:8px;padding:2%;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .rundown h1{font-size:2.1cqw;margin:0 0 1%;color:#e4dae4;overflow-wrap:anywhere}
 .rundown-list{overflow:hidden;flex:1;min-height:0;display:flex;flex-direction:column;gap:1.4%}
@@ -883,7 +888,11 @@ function tick(){
  if(!live)return;
  const elapsed=live.running?Math.max(0,(performance.now()-receivedAt)/1000):0;
  for(const [id,value] of [['totalClock',live.total-elapsed],['sequenceClock',live.sequence-elapsed]]){
-  const node=q(id);node.textContent=duration(value);node.classList.toggle('long',node.textContent.length>8);node.classList.toggle('warning',value>=0&&value<=60);node.classList.toggle('late',value<0);
+  const node=q(id);node.textContent=duration(value);node.classList.toggle('long',node.textContent.length>8);
+  const started=live.current>=0&&live.current<live.sequences.length;
+  node.classList.toggle('warning',started&&value>10&&value<=30);
+  node.classList.toggle('critical',started&&value>=0&&value<=10);
+  node.parentElement.classList.toggle('overdue',value<0);
  }
 }
 function render(data,latency=0){
