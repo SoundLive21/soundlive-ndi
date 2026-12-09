@@ -143,9 +143,15 @@ def system_cleanup(role, dry_run=False):
         return
     if role == "regie":
         if dry_run:
-            print("Nettoyage système prévu : désactivation du partage NAT SoundLive si configuré.")
-        elif Path("/run/soundlive-ndi-internet.json").exists():
+            print("Nettoyage système prévu : partage NAT et services DNS/NTP SoundLive.")
+            return
+        if Path("/run/soundlive-ndi-internet.json").exists():
             subprocess.run(["sudo", "/usr/bin/python3", str(Path(__file__).resolve().parent / "regie-internet.py"), "desactiver"], check=True)
+        if Path("/etc/systemd/system/soundlive-ndi-lan.service").exists():
+            subprocess.run(["sudo", "systemctl", "disable", "--now", "soundlive-ndi-lan.service"], check=True)
+            subprocess.run(["sudo", "rm", "-f", "--", "/etc/systemd/system/soundlive-ndi-lan.service",
+                            "/etc/soundlive-ndi-lan.json", "/usr/local/lib/soundlive-ndi-lan/regie_services.py"], check=True)
+            subprocess.run(["sudo", "systemctl", "daemon-reload"], check=True)
         return
     paths = ["/etc/systemd/system/soundlive-ndi-network.service",
              "/etc/systemd/system/soundlive-ndi-network.timer",
@@ -155,7 +161,9 @@ def system_cleanup(role, dry_run=False):
              "/etc/soundlive-ndi-network.conf",
              "/etc/sudoers.d/soundlive-ecrans",
              "/etc/sudoers.d/soundlive-ndi-maintenance",
-             "/etc/lightdm/lightdm.conf.d/60-soundlive-autologin.conf"]
+             "/etc/lightdm/lightdm.conf.d/60-soundlive-autologin.conf",
+             "/etc/systemd/timesyncd.conf.d/90-soundlive-ndi.conf",
+             "/etc/chrony/conf.d/90-soundlive-ndi.conf"]
     if dry_run:
         for path in paths:
             print("Nettoyage système prévu :", path)
