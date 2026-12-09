@@ -37,7 +37,7 @@ def launcher_lock(path):
         yield True
 
 
-def activate_maintenance():
+def activate_maintenance(action="--activer-maintenance-os"):
     if sys.platform != "linux" or os.geteuid() == 0:
         sys.exit("Lance l’activation sous le compte du lecteur Linux, sans sudo devant Python.")
     from mise_a_jour import ClientUpdate, SAFE_ID
@@ -51,7 +51,7 @@ def activate_maintenance():
                 if not acquired:
                     sys.exit("Une activation est déjà en cours.")
                 env = {**os.environ, "SOUNDLIVE_APP": str(APP)}
-                return subprocess.call([sys.executable, "-B", str(entry), "--activer-maintenance-os"], env=env)
+                return subprocess.call([sys.executable, "-B", str(entry), action], env=env)
     sys.exit("Pousse le client 1.4.38 depuis la régie et attends la confirmation de la mise à jour.")
 
 
@@ -120,9 +120,9 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--activer-maintenance-os"]:
+    if len(sys.argv)==2 and sys.argv[1] in ("--activer-maintenance-os", "--configurer-heure"):
         try:
-            sys.exit(activate_maintenance())
+            sys.exit(activate_maintenance(sys.argv[1]))
         except (OSError, ValueError) as error:
             sys.exit(str(error))
     if sys.platform == "win32" or os.geteuid() == 0:
