@@ -557,7 +557,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 now=SystemClock.elapsedRealtime();
                 if(lastStats==0||now-lastStats>=1000){
                     int[] s=recv==0?null:nativeStats(recv);
-                    final boolean playing=lastFrame>0&&now-lastFrame<2500;
+                    // Screen Capture can send frames only when the image changes.
+                    final boolean playing=lastFrame>0&&(now-lastFrame<15000||(s!=null&&s.length>7&&s[7]>0));
                     final double fps=s!=null&&lastStats!=0?1000.0*(s[5]-previousRendered)/Math.max(1,now-lastStats):0;
                     previousRendered=s==null?0:s[5];lastStats=now;
                     final String name=selected,mode=selectedLow?"Low":"High";
