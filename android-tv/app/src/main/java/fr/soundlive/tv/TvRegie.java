@@ -205,7 +205,7 @@ final class TvRegie {
             report.put("id",reader).put("boot",boot).put("kind","android-tv")
                 .put("client_release",BuildConfig.VERSION_NAME).put("can_update",false)
                 .put("can_reboot",false).put("can_poweroff",false).put("os_capability","unsupported");
-            app.updateReport(report);
+            try{app.updateReport(report);}catch(JSONException|RuntimeException e){android.util.Log.w("SoundLiveTV","Informations complémentaires indisponibles, heartbeat conservé",e);}
             if(send)report.put("local_options",app.controlOptions()).put("local_version",base);
         }catch(JSONException|RuntimeException e){busy=false;android.util.Log.w("SoundLiveTV","Rapport lecteur invalide",e);return;}
         io.execute(()->{
@@ -223,7 +223,8 @@ final class TvRegie {
                 ui.post(()->{
                     if(epoch!=requestEpoch)return;
                     busy=false;
-                    if(networkRevision!=requestNetwork){ui.removeCallbacks(tick);ui.post(tick);return;}
+                    // A valid authenticated reply remains useful if another interface
+                    // changed while the request was in flight. Refresh discovery next poll.
                     boolean reconnecting=!online;
                     int newVersion=result.optInt("version",-1);
                     JSONObject options=result.optJSONObject("options");
@@ -261,6 +262,7 @@ final class TvRegie {
                     }
                 });
             }catch(Exception e){
+                android.util.Log.w("SoundLiveTV","Heartbeat régie : "+safeError(e));
                 ui.post(()->{if(epoch==requestEpoch){busy=false;if(networkRevision!=requestNetwork){ui.removeCallbacks(tick);ui.post(tick);}else offline(safeError(e));}});
             }
         });
@@ -317,7 +319,13 @@ final class TvRegie {
         d.put("interfaces",new JSONArray().put(link));return d;
     }
     private static String safeError(Exception e){
-        if(e instanceof SSLHandshakeException)return "certificat HTTPS invalide";
+        if(e instanceof SSLHandshakeException){
+            for(Throwable cause=e;cause!=null;cause=cause.getCause()){
+                if(cause instanceof java.security.cert.CertificateNotYetValidException)return "certificat HTTPS pas encore valide · vérifier date/heure TV";
+                if(cause instanceof java.security.cert.CertificateExpiredException)return "certificat HTTPS expiré · vérifier date/heure TV et régie";
+            }
+            return "certificat HTTPS invalide";
+        }
         if(e instanceof SocketTimeoutException)return "délai dépassé";
         if(e instanceof ConnectException)return "connexion refusée";
         if(e instanceof SecurityException)return "profil HTTPS non authentifié";
@@ -447,9 +455,10 @@ final class TvRegie {
     private JSONObject discover(String origin,String kind,String identity,String secret)throws Exception{
         String key=origin+"\n"+kind+"\n"+identity+"\n"+secret;
         long revision=networkRevision;
-        if(!key.equals(cachedKey)||profileNetworkRevision!=revision){cachedKey=key;cachedProfile=null;profileNetworkRevision=revision;}
+        if(!key.equals(cachedKey)){cachedKey=key;cachedProfile=null;}
+        if(profileNetworkRevision!=revision){profileAt=0;profileNetworkRevision=revision;}
         long now=SystemClock.elapsedRealtime();
-        if(cachedProfile!=null&&now-profileAt<60000)return cachedProfile;
+        if(cachedProfile!=null&&profileAt>0&&now-profileAt<60000)return cachedProfile;
         byte[] rnd=new byte[32];new SecureRandom().nextBytes(rnd);String nonce=hex(rnd);
         JSONObject challenge=new JSONObject().put("kind",kind).put("identity",identity).put("nonce",nonce);
         challenge.put("proof",proof(secret,"transport-request",challenge));
