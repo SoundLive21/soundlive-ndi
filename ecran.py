@@ -1760,7 +1760,9 @@ class LocalMedia:
 def configure_reader_time():
     """One-time setup of privileged OS clock settings, not a software update."""
     if WINDOWS:
-        raise ValueError("Configure la source NTP Windows dans un terminal administrateur.")
+        from commun import configure_windows_time
+        configure_windows_time(association()["server"])
+        return 0
     if os.geteuid() == 0:
         raise ValueError("Lance cette commande sous le compte du lecteur, sans sudo devant Python.")
     source = MAINTENANCE_KIT.get("installation-lecteur-linux.sh")
