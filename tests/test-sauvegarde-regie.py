@@ -22,6 +22,10 @@ with TemporaryDirectory() as tmp:
     access.mkdir(parents=True)
     (src / "ecrans.json").write_text('{"test":"jeton-fictif"}', encoding="utf-8")
     (access / "acces.json").write_text('{"ip":"192.168.1.2"}', encoding="utf-8")
+    overlay_data = b'{"test-overlay":{"name":"Bandeau","logo":"data:image/webp;base64,AAAA","layout":[]}}'
+    return_data = b'{"title":"Conduite","display":"test-affichage","control":"test-conduite","sequences":[{"title":"Ouverture","duration":120}],"message":"Test"}'
+    (access / "overlays.json").write_bytes(overlay_data)
+    (access / "retour.json").write_bytes(return_data)
     (access / "acme-powerdns.json").write_text(json.dumps({
         "secret": _protect_secret("secret-fictif"), "domain": "ndi.example.fr"}), encoding="utf-8")
     external = base / "external.pem"
@@ -40,6 +44,8 @@ with TemporaryDirectory() as tmp:
         assert create_backup(src, archive, password) >= 7
         assert b"secret-fictif" not in archive.read_bytes()
         files = read_backup(archive, password)
+        assert files[".soundlive-acces/overlays.json"] == overlay_data
+        assert files[".soundlive-acces/retour.json"] == return_data
         assert json.loads(files[".soundlive-acces/acme-powerdns.json"])["secret"]["type"] == "backup"
         for wrong in ("mot-de-passe-incorrect",):
             try:
@@ -64,6 +70,8 @@ with TemporaryDirectory() as tmp:
         assert read_backup(safety, password)["ecrans.json"] == b"ancienne configuration"
         assert (dst / "ecrans.json").read_bytes() == (src / "ecrans.json").read_bytes()
         restored = dst / ".soundlive-acces"
+        assert (restored / "overlays.json").read_bytes() == overlay_data
+        assert (restored / "retour.json").read_bytes() == return_data
         cfg = json.loads((restored / "certificat-acme.json").read_text())
         assert Path(cfg["fullchain"]).parent == restored
         assert Path(cfg["fullchain"]).read_bytes() == external.read_bytes()
