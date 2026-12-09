@@ -716,7 +716,16 @@ def return_save(state):
 
 def return_read():
     if RETURN_FILE.exists():
-        return json.loads(RETURN_FILE.read_text(encoding="utf-8"))
+        state = json.loads(RETURN_FILE.read_text(encoding="utf-8"))
+        # Stable IDs for conductors editing an existing rundown created in 1.4.239.
+        changed = False
+        for row in state["sequences"]:
+            if "id" not in row:
+                row["id"] = secrets.token_hex(8)
+                changed = True
+        if changed:
+            return_save(state)
+        return state
     state = {"display":secrets.token_hex(24),"control":secrets.token_hex(24),
              "title":"Retour plateau","sequences":[],"current":-1,"running":False,
              "total":0,"sequence":0,"started":None,"message":"","priority":"normal",
@@ -757,20 +766,37 @@ def return_apply(state,data,now=None,admin=False):
         state["started"] = now
     seq = state["sequences"]
     if action=="configure":
-        if state["current"]!=-1 or state["running"]:
-            raise ValueError("Réinitialise la conduite avant de modifier le déroulé.")
         title = return_text(data.get("title"),100,True)
         rows = data.get("sequences")
         if not isinstance(rows,list) or len(rows)>100:
             raise ValueError("Maximum 100 séquences.")
         prepared = []
+        ids = set()
         for row in rows:
             if not isinstance(row,dict):
                 raise ValueError("Séquence invalide.")
-            prepared.append({"title":return_text(row.get("title"),120,True),
+            identifier = row.get("id")
+            if not isinstance(identifier,str) or not re.fullmatch(r"[a-f0-9]{16}",identifier) or identifier in ids:
+                raise ValueError("Identifiant de séquence invalide.")
+            ids.add(identifier)
+            prepared.append({"id":identifier,"title":return_text(row.get("title"),120,True),
                              "notes":return_text(row.get("notes",""),500),
                              "duration":return_duration(row.get("duration"))})
-        state.update(title=title,sequences=prepared,total=sum(row["duration"] for row in prepared),sequence=0)
+        current = state["current"]
+        if 0<=current<len(seq):
+            active = seq[current]
+            index = next((i for i,row in enumerate(prepared) if row["id"]==active["id"]),None)
+            if index is None:
+                raise ValueError("Passe à une autre séquence avant de supprimer la séquence active.")
+            # Keep elapsed time and manual adjustments; only planned durations change.
+            state["sequence"] += prepared[index]["duration"]-active["duration"]
+            state["total"] += sum(row["duration"] for row in prepared[index:])-sum(row["duration"] for row in seq[current:])
+            state["current"] = index
+        elif current<0:
+            state["total"] += sum(row["duration"] for row in prepared)-sum(row["duration"] for row in seq)
+        else:
+            state["current"] = len(prepared)
+        state.update(title=title,sequences=prepared)
     elif action=="start":
         if not seq:
             raise ValueError("Prépare le déroulé avant de démarrer.")
@@ -894,13 +920,16 @@ poll();setInterval(poll,500);
 </script></body></html>""").encode("utf-8")
 RETURN_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Conduite</title><style>""" + RETURN_STYLE + r"""
 body{background:#171319;color:#f5f0f3;height:auto}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1600px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 14px}h2{font-size:1.2rem}label{display:block;margin:10px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input,textarea{width:100%}textarea{resize:vertical;min-height:60px}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.go{background:#176641;border-color:#399e65}.row{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;align-items:center}.row>*{flex:1}.small{color:#c6aeba;font-size:13px}.preview{aspect-ratio:16/9;background:#080808;border:1px solid #70505c}.edit-cue{padding:10px;margin:8px 0;border:1px solid #775766;border-radius:8px}.edit-cue .row>*{min-width:0}.sequence-action{display:grid;grid-template-columns:1fr auto;gap:6px;margin:6px 0}.sequence-action.active{background:#154c32;border-radius:6px}#status{min-height:1.5em;color:#ffcb77}dialog{background:#231c25;color:#fff;border:1px solid #775766;border-radius:10px;max-width:90vw}dialog::backdrop{background:#0009}@media(max-width:900px){main{grid-template-columns:1fr}}
-</style><body><header><strong>SoundLive-Retour · Conduite plateau</strong><a id="back" href="/">Retour à la régie</a></header><main><article><h1>Conduite</h1><div id="status" role="status">Connexion…</div><h2>Message plateau</h2><textarea id="message" maxlength="500" placeholder="Message à envoyer au plateau"></textarea><div class="row"><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent · rouge</option></select><button class="primary" id="send">Envoyer</button><button id="clear">Effacer</button></div><hr><h2>Chronomètres et séquences</h2><div class="row"><button id="start" class="go">Démarrer / reprendre</button><button id="pause">Pause</button></div><div class="row"><button id="previous">← Précédente</button><button id="next" class="primary">Suivante →</button></div><div class="row"><button id="reset">Réinitialiser la conduite</button></div><label>Ajuster le temps total</label><div class="row" id="totalAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><label>Ajuster le temps de la séquence</label><div class="row" id="sequenceAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><h2>Accès plateau</h2><label>Écran (lecture seule)</label><input id="displayUrl" readonly><div class="row"><button id="copyDisplay">Copier</button><button id="openDisplay">Ouvrir l’écran</button></div><div id="adminLinks" hidden><label>Conduite dédiée</label><p class="small" id="controlHint"></p><input id="controlUrl" readonly><div class="row"><button id="copyControl">Copier</button><button id="rotateControl">Révoquer le lien</button></div><button id="rotateDisplay">Renouveler le lien écran</button></div><p class="small">Les écrans se synchronisent sur la régie. Les dépassements apparaissent en rouge. Les séquences ne s’enchaînent pas automatiquement.</p></article><article><h2>Aperçu plateau · DIRECT</h2><div class="preview">""" + RETURN_MARKUP + r"""</div><h2 style="margin-top:20px">Séquences · actions directes</h2><div id="sequenceActions"></div><hr><h2>Préparation du déroulé <span id="dirty" class="small"></span></h2><label>Nom du déroulé<input id="title" maxlength="100"></label><p class="small">Durées en heures:minutes:secondes. Réinitialise la conduite avant de modifier le déroulé.</p><div id="editor"></div><div class="row"><button id="add">+ Ajouter une séquence</button><button id="save" class="primary">Enregistrer le déroulé</button><button id="reload">Annuler les modifications</button></div></article></main><dialog id="confirm"><h2>Confirmer l’action</h2><p id="confirmText"></p><form method="dialog" class="row"><button value="cancel">Annuler</button><button value="ok" class="primary">Confirmer</button></form></dialog><script>""" + RETURN_RENDER + r"""
+</style><body><header><strong>SoundLive-Retour · Conduite plateau</strong><button type="button" id="fullscreen">Plein écran</button><button type="button" class="primary" id="back">← Retour à la régie</button></header><main><article><h1>Conduite</h1><div id="status" role="status">Connexion…</div><h2>Message plateau</h2><textarea id="message" maxlength="500" placeholder="Message à envoyer au plateau"></textarea><div class="row"><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent · rouge</option></select><button class="primary" id="send">Envoyer</button><button id="clear">Effacer</button></div><hr><h2>Chronomètres et séquences</h2><div class="row"><button id="start" class="go">Démarrer / reprendre</button><button id="pause">Pause</button></div><div class="row"><button id="previous">← Précédente</button><button id="next" class="primary">Suivante →</button></div><div class="row"><button id="reset">Réinitialiser la conduite</button></div><label>Ajuster le temps total</label><div class="row" id="totalAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><label>Ajuster le temps de la séquence</label><div class="row" id="sequenceAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><h2>Accès plateau</h2><label>Écran (lecture seule)</label><input id="displayUrl" readonly><div class="row"><button id="copyDisplay">Copier</button><button id="openDisplay">Ouvrir l’écran</button></div><div id="adminLinks" hidden><label>Conduite dédiée</label><p class="small" id="controlHint"></p><input id="controlUrl" readonly><div class="row"><button id="copyControl">Copier</button><button id="rotateControl">Révoquer le lien</button></div><button id="rotateDisplay">Renouveler le lien écran</button></div><p class="small">Les écrans se synchronisent sur la régie. Les dépassements apparaissent en rouge. Les séquences ne s’enchaînent pas automatiquement.</p></article><article><h2>Aperçu plateau · DIRECT</h2><div class="preview">""" + RETURN_MARKUP + r"""</div><h2 style="margin-top:20px">Séquences · actions directes</h2><div id="sequenceActions"></div><hr><h2>Préparation du déroulé <span id="dirty" class="small"></span></h2><label>Nom du déroulé<input id="title" maxlength="100"></label><p class="small">Durées en heures:minutes:secondes. Modifiable en direct : le temps écoulé reste acquis. La séquence active doit être conservée.</p><div id="editor"></div><div class="row"><button id="add">+ Ajouter une séquence</button><button id="save" class="primary">Enregistrer le déroulé</button><button id="reload">Annuler les modifications</button></div></article></main><dialog id="confirm"><h2>Confirmer l’action</h2><p id="confirmText"></p><form method="dialog" class="row"><button value="cancel">Annuler</button><button value="discard" id="discard" hidden>Abandonner</button><button value="ok" id="confirmOk" class="primary">Confirmer</button></form></dialog><script>""" + RETURN_RENDER + r"""
 const admin=location.pathname==='/retour',endpoint=admin?'/api/retour':location.pathname+'/state';
 q('back').hidden=!admin;q('adminLinks').hidden=!admin;
-let busy=false,polling=false,dirty=false,editorRevision=-1,editorSignature='',editorRows=[];
+let busy=false,polling=false,dirty=false,editorRevision=-1,editorSignature='',editorRows=[],leaving=false;
 function status(text){q('status').textContent=text;}
 function mark(){dirty=true;q('dirty').textContent=' · Non enregistré';}
-function confirmAction(text){const dialog=q('confirm');if(dialog.open)return Promise.resolve(false);q('confirmText').textContent=text;dialog.returnValue='cancel';return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'),{once:true});dialog.showModal();});}
+function decision(text,{ok='Confirmer',discard=false}={}){const dialog=q('confirm');if(dialog.open)return Promise.resolve('cancel');q('confirmText').textContent=text;q('confirmOk').textContent=ok;q('discard').hidden=!discard;dialog.returnValue='cancel';return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue||'cancel'),{once:true});dialog.showModal();});}
+async function confirmAction(text){return await decision(text)==='ok';}
+q('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch(e){status('Plein écran indisponible : '+e.message);}};
+document.addEventListener('fullscreenchange',()=>q('fullscreen').textContent=document.fullscreenElement?'Quitter le plein écran':'Plein écran');
 function parseDuration(text){const p=text.trim().split(':');if(p.length!==3||p.some(x=>!/^\d+$/.test(x))||+p[1]>59||+p[2]>59)return NaN;return +p[0]*3600+ +p[1]*60+ +p[2];}
 function fillEditor(data){editorRows=data.sequences.map(x=>({...x,durationText:duration(x.duration)}));q('title').value=data.title;editorRevision=data.revision;editorSignature=JSON.stringify([data.title,data.sequences]);dirty=false;q('dirty').textContent='';drawEditor();}
 function drawEditor(){
@@ -912,7 +941,7 @@ function drawEditor(){
   }
   const actions=document.createElement('div');actions.className='row';
   for(const [caption,offset] of [['Monter ↑',-1],['Descendre ↓',1],['Supprimer',0]]){
-   const b=document.createElement('button');b.textContent=caption;b.disabled=offset!==0&&(i+offset<0||i+offset>=editorRows.length);b.onclick=()=>{if(offset)[editorRows[i],editorRows[i+offset]]=[editorRows[i+offset],editorRows[i]];else editorRows.splice(i,1);mark();drawEditor();};actions.append(b);
+   const b=document.createElement('button');b.textContent=caption;b.disabled=offset!==0&&(i+offset<0||i+offset>=editorRows.length);b.onclick=async()=>{if(offset)[editorRows[i],editorRows[i+offset]]=[editorRows[i+offset],editorRows[i]];else{if(live?.sequences[live.current]?.id===row.id){status('Passe à une autre séquence avant de supprimer la séquence active.');return;}if(!await confirmAction('Supprimer « '+row.title+' » du brouillon ?'))return;editorRows.splice(i,1);}mark();drawEditor();};actions.append(b);
   }box.append(actions);editor.append(box);
  });
  updateButtons();
@@ -924,11 +953,11 @@ function updateButtons(){
  q('pause').disabled=!has||busy||!connected||!live.running;
  q('previous').disabled=!has||busy||!connected||current<=0;
  q('next').disabled=!has||busy||!connected||!seq||current>=seq;
- const editable=has&&current===-1&&!live.running&&!busy&&connected;
+ const editable=has&&!busy&&connected;
  q('editor').inert=!editable;q('title').disabled=!editable;q('add').disabled=!editable||editorRows.length>=100;q('save').disabled=!editable||!dirty;q('reload').disabled=!has||!dirty||busy;
  for(const b of q('totalAdjust').querySelectorAll('button'))b.disabled=!has||!connected||busy;
  for(const b of q('sequenceAdjust').querySelectorAll('button'))b.disabled=!has||!connected||busy||current<0||current>=seq;
- for(const b of q('sequenceActions').querySelectorAll('button'))b.disabled=!has||!connected||busy||dirty;
+ for(const b of q('sequenceActions').querySelectorAll('button'))b.disabled=!has||!connected||busy;
  if(admin){q('rotateControl').disabled=!has||busy||!connected;q('rotateDisplay').disabled=!has||busy||!connected;}
 }
 function update(data,latency=0){
@@ -952,7 +981,7 @@ async function poll(){
 }
 async function command(action,extra={}){
  if(!live||busy||!connected)return false;
- if(dirty&&['start','next','previous','goto','reset'].includes(action)){status('Enregistre ou annule le déroulé avant de lancer une séquence.');return false;}
+ 
  busy=true;updateButtons();
  try{
   const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision:live.revision,...extra}),signal:AbortSignal.timeout(8000)});
@@ -961,19 +990,23 @@ async function command(action,extra={}){
  }catch(e){status(e.message);return false;}finally{busy=false;updateButtons();poll();}
 }
 q('title').oninput=()=>{mark();updateButtons();};q('editor').addEventListener('input',updateButtons);
-q('add').onclick=()=>{editorRows.push({title:'Nouvelle séquence',durationText:'00:05:00',notes:''});mark();drawEditor();};
-q('save').onclick=async()=>{const sequences=editorRows.map(row=>({title:row.title,notes:row.notes,duration:parseDuration(row.durationText)}));if(sequences.some(row=>!Number.isInteger(row.duration)||row.duration<1||row.duration>86400)){status('Vérifie les durées HH:MM:SS.');return;}if(editorSignature!==JSON.stringify([live.title,live.sequences])){status('Le déroulé a changé sur une autre console. Annule tes modifications avant de reprendre.');return;}if(await confirmAction('Enregistrer et diffuser le nouveau déroulé ?'))command('configure',{title:q('title').value,sequences});};
+q('add').onclick=()=>{editorRows.push({id:Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join(''),title:'Nouvelle séquence',durationText:'00:05:00',notes:''});mark();drawEditor();};
+async function saveDraft(){const sequences=editorRows.map(row=>({id:row.id,title:row.title,notes:row.notes,duration:parseDuration(row.durationText)}));if(sequences.some(row=>!Number.isInteger(row.duration)||row.duration<1||row.duration>86400)){status('Vérifie les durées HH:MM:SS.');return false;}if(editorSignature!==JSON.stringify([live.title,live.sequences])){status('Le déroulé a changé sur une autre console. Annule tes modifications avant de reprendre.');return false;}return command('configure',{title:q('title').value,sequences});}
+q('save').onclick=async()=>{if(await confirmAction('Enregistrer et diffuser le nouveau déroulé ?'))await saveDraft();};
+async function leave(action){if(busy)return;if(dirty){const choice=await decision('Le déroulé contient des modifications non enregistrées. Les enregistrer avant de quitter ?', {ok:'Enregistrer / diffuser',discard:true});if(choice==='cancel')return;if(choice==='ok'&&!await saveDraft())return;}leaving=true;action();}
+q('back').onclick=()=>leave(()=>location.href='/');
+window.addEventListener('keydown',e=>{if((e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r'))&&dirty){e.preventDefault();if(!e.repeat)leave(()=>location.reload());}},{capture:true});
 q('reload').onclick=async()=>{if(await confirmAction('Abandonner les modifications du déroulé ?'))fillEditor(live);};
-q('send').onclick=()=>command('message',{message:q('message').value,priority:q('priority').value});
-q('clear').onclick=async()=>{if(await command('message',{message:'',priority:'normal'}))q('message').value='';};
-for(const action of ['start','pause','next','previous'])q(action).onclick=()=>command(action);
+q('send').onclick=async()=>{if(await confirmAction('Diffuser ce message sur les écrans plateau ?'))command('message',{message:q('message').value,priority:q('priority').value});};
+q('clear').onclick=async()=>{if(await confirmAction('Effacer le message actuellement diffusé ?')&&await command('message',{message:'',priority:'normal'}))q('message').value='';};
+for(const [action,label] of [['start','Démarrer / reprendre les chronomètres'],['pause','Mettre les chronomètres en pause'],['next','Passer à la séquence suivante'],['previous','Revenir à la séquence précédente']])q(action).onclick=async()=>{if(await confirmAction(label+' ?'))command(action);};
 q('reset').onclick=async()=>{if(await confirmAction('Réinitialiser les chronomètres et revenir au début ?'))command('reset');};
 for(const target of ['total','sequence'])q(target+'Adjust').onclick=e=>{if(e.target.dataset.delta)command('adjust',{target,delta:Number(e.target.dataset.delta)});};
 async function copy(id){try{await navigator.clipboard.writeText(q(id).value);status('Lien copié.');}catch(e){q(id).select();status('Copie le lien sélectionné.');}}
 q('copyDisplay').onclick=()=>copy('displayUrl');q('copyControl').onclick=()=>copy('controlUrl');
 q('openDisplay').onclick=()=>{if(live)window.open(q('displayUrl').value,'_blank','noopener,noreferrer');};
 for(const [id,target] of [['rotateControl','control'],['rotateDisplay','display']])q(id).onclick=async()=>{if(await confirmAction('Révoquer le lien existant ? Les appareils utilisant ce lien seront déconnectés.'))command('rotate',{target});};
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(dirty&&!leaving){e.preventDefault();e.returnValue='';}});
 poll();setInterval(poll,500);
 </script></body></html>""").encode("utf-8")
 
@@ -1327,7 +1360,7 @@ CONSOLE_UI = r"""<style>
 #console-lock-dialog{width:min(440px,92vw)}#console-lock-dialog label{display:block;margin:12px 0}#console-lock-dialog [hidden]{display:none!important}#console-lock-dialog input{width:100%}#console-lock-state{color:#ffc56c;font-weight:700}
 </style><dialog id="console-lock-dialog"><form class="dialog-body" id="console-lock-form"><h2 id="console-lock-title"></h2><p id="console-lock-info"></p><label>Code (6 à 12 chiffres)<input id="console-pin" type="password" inputmode="numeric" pattern="[0-9]{6,12}" required autocomplete="off"></label><label id="console-confirm-label">Confirmer le code<input id="console-pin-confirm" type="password" inputmode="numeric" autocomplete="off"></label><p id="console-lock-error" role="alert"></p><div class="actions"><button type="button" id="console-cancel">Annuler</button><button class="primary" id="console-submit">Valider</button></div></form></dialog><script>
 (()=>{const q=id=>document.getElementById(id),header=document.querySelector("header"),dialog=q("console-lock-dialog");if(!header)return;
-const lock=document.createElement("button"),monitor=document.createElement("button"),state=document.createElement("span");lock.type="button";lock.textContent="Verrouiller";monitor.type="button";let monitorWindow=null;monitor.onclick=()=>{try{if(monitorWindow&&!monitorWindow.closed){monitorWindow.focus();return}const width=Math.min(1500,screen.availWidth),height=Math.min(1000,screen.availHeight);monitorWindow=window.open("/monitoring","soundlive-monitoring","popup=yes,width="+width+",height="+height+",resizable=yes,scrollbars=yes");if(monitorWindow){monitorWindow.focus();return}}catch{}alert("La fenêtre Monitoring a été bloquée par le navigateur. Autorise les fenêtres popup pour cette adresse, puis réessaie.")};monitor.textContent="Monitoring";state.id="console-lock-state";if(location.pathname!=="/monitoring")header.append(monitor,lock,state);else header.append(state);
+const lock=document.createElement("button"),monitor=document.createElement("button"),state=document.createElement("span");lock.type="button";lock.textContent="Verrouiller";monitor.type="button";let monitorWindow=null;monitor.onclick=()=>{try{if(monitorWindow&&!monitorWindow.closed){monitorWindow.focus();return}const width=Math.min(1500,screen.availWidth),height=Math.min(1000,screen.availHeight);monitorWindow=window.open("/monitoring","soundlive-monitoring","popup=yes,width="+width+",height="+height+",resizable=yes,scrollbars=yes");if(monitorWindow){monitorWindow.focus();return}}catch{}alert("La fenêtre Monitoring a été bloquée par le navigateur. Autorise les fenêtres popup pour cette adresse, puis réessaie.")};monitor.textContent="Monitoring";state.id="console-lock-state";if(location.pathname!=="/monitoring"){const anchor=document.getElementById("open-retour");if(anchor)anchor.after(monitor);else header.append(monitor);header.append(lock,state);}else header.append(state);
 let current={locked:false},ready=false;const originalFetch=window.fetch.bind(window);
 async function request(path,data){const r=await originalFetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Error(v.error||"Requête refusée");return v}
 function update(v){current={...current,...v};ready=true;document.body.classList.toggle("console-locked",current.locked);lock.textContent=current.locked?"Déverrouiller":"Verrouiller";state.textContent=current.locked?"Console verrouillée":""}
