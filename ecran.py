@@ -177,8 +177,11 @@ class ReturnScreens:
                          "--disable-session-crashed-bubble","--disable-background-networking",
                          "--no-proxy-server","--user-data-dir="+str(profile),
                          f"--window-position={x},{y}",f"--window-size={w},{h}",url]
-                if not WINDOWS and os.environ.get("DISPLAY"):
-                    command.insert(1,"--ozone-platform=x11")
+                if not WINDOWS:
+                    # Dedicated read-only kiosk: no desktop secret service or keyring.
+                    command.insert(1,"--password-store=basic")
+                    if os.environ.get("DISPLAY"):
+                        command.insert(1,"--ozone-platform=x11")
                 with self.guard:
                     self.active.add(index)
                 process=subprocess.Popen(command,stdout=self.log,stderr=subprocess.STDOUT)
