@@ -199,6 +199,20 @@ def transport_proof(token, purpose, value):
     return hmac.new(token.encode("utf-8"), data, "sha256").hexdigest()
 
 
+def local_transport_ip(address):
+    """Return a literal LAN IPv4, never resolve a hostname."""
+    from ipaddress import IPv4Address, IPv4Network
+    from urllib.parse import urlsplit
+    try:
+        ip = IPv4Address(urlsplit(address).hostname)
+    except (ValueError, TypeError):
+        return None
+    if any(ip in IPv4Network(network) for network in
+           ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8")):
+        return str(ip)
+    return None
+
+
 class RegieTransport:
     """Discover authenticated TLS endpoints and retain private access offline."""
     def __init__(self, server, identity, token, kind, cache_path=None):
@@ -212,6 +226,9 @@ class RegieTransport:
         self.active_kind = None
         self.public_retry_at = 0
         self._load_cache()
+
+    def lan_only(self):
+        return local_transport_ip(self.server) is not None
 
     def _load_cache(self):
         import hmac
@@ -265,26 +282,31 @@ class RegieTransport:
         challenge = dict(kind=self.kind, identity=self.identity, nonce=secrets.token_hex(32))
         proof = transport_proof(self.token, "transport-request", challenge)
         payload = json.dumps(dict(challenge, proof=proof)).encode()
-        candidates = [(self.server, None)]
-        # Explicit HTTPS addresses can bootstrap through the signed LAN discovery
-        # endpoint; never disable certificate verification.
+        candidates = []
+        # The discovery message contains only a nonce and an HMAC, no bearer
+        # token. Prefer the LAN HTTP discovery endpoint; it can recover a new
+        # private CA after a control-room restart or certificate renewal.
         parsed = urlsplit(self.server)
-        if parsed.scheme == "https":
-            from ipaddress import ip_address
-            try:
-                ip_address(parsed.hostname)
-                candidates.append((f"http://{parsed.hostname}:8765", None))
-            except ValueError:
-                pass
-        if self.profile and self.profile.get("private"):
-            candidates.insert(0, (self.profile["private"], self.profile["ca"]))
+        local = local_transport_ip(self.server)
+        cached_private = self.profile.get("private") if self.profile else None
+        cached_ip = local_transport_ip(cached_private) if cached_private else None
+        if local:
+            port = parsed.port if parsed.scheme == "http" and parsed.port else 8765
+            candidates.append((f"http://{local}:{port}", None))
+        if cached_ip:
+            candidates.append((f"http://{cached_ip}:8765", None))
+            candidates.append((cached_private, self.profile["ca"]))
+        if not local:
+            candidates.append((self.server, None))
+        candidates = list(dict.fromkeys(candidates))
         last = None
         for address, ca in candidates:
             try:
-                context = ssl.create_default_context()
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if ca else None
                 if ca:
-                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                     context.load_verify_locations(cadata=ca)
+                elif address.startswith("https://"):
+                    context = ssl.create_default_context()
                 request = Request(address + "/api/transport", payload,
                                   {"Content-Type": "application/json"}, method="POST")
                 with build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=context)).open(request, timeout=3) as response:
@@ -293,6 +315,8 @@ class RegieTransport:
                 if data.get("nonce") != challenge["nonce"] or not hmac.compare_digest(
                         signed, transport_proof(self.token, "transport-response", data)):
                     raise ValueError("Profil HTTPS de la régie non authentifié.")
+                if self.lan_only() and not (local_transport_ip(data.get("private", "")) and data.get("ca")):
+                    raise ValueError("Profil HTTPS privé indisponible sur la régie.")
                 if not data.get("private") and not data.get("public"):
                     raise ValueError("HTTPS indisponible sur la régie.")
                 self.profile, self.checked = data, now + 60
@@ -323,10 +347,13 @@ class RegieTransport:
         errors = []
         # LAN management must not wait for DNS or Internet. Prefer the
         # authenticated private endpoint whenever one is available.
-        order = ("private", "public")
+        order = ("private",) if self.lan_only() else ("private", "public")
         for kind in order:
             address = profile.get(kind)
             if not address:
+                continue
+            if kind == "private" and self.lan_only() and not local_transport_ip(address):
+                errors.append("Adresse HTTPS privée non numérique")
                 continue
             if kind == "public" and profile.get("private") and time.monotonic() < self.public_retry_at:
                 continue
@@ -352,5 +379,6 @@ class RegieTransport:
                 errors.append(f"{kind}: {error}")
                 if kind == "public":
                     self.public_retry_at = time.monotonic() + 30
+        # Do not keep a stale CA/profile after the LAN listener changes.
         self.checked = 0  # Refresh the signed profile on the next attempt.
         raise OSError("Connexion HTTPS à la régie impossible." + (" " + " ; ".join(errors) if errors else "")) from last
