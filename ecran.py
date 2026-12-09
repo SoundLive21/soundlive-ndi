@@ -1757,6 +1757,23 @@ class LocalMedia:
         self.executor.shutdown(wait=False, cancel_futures=True)
 
 
+def configure_reader_time():
+    """One-time setup of privileged OS clock settings, not a software update."""
+    if WINDOWS:
+        raise ValueError("Configure la source NTP Windows dans un terminal administrateur.")
+    if os.geteuid() == 0:
+        raise ValueError("Lance cette commande sous le compte du lecteur, sans sudo devant Python.")
+    source = MAINTENANCE_KIT.get("installation-lecteur-linux.sh")
+    if not source or b"configure_reader_time()" not in source:
+        raise ValueError("Mets d'abord à jour le lecteur avec le nouveau kit SoundLive.")
+    identity = association()
+    with TemporaryDirectory(prefix="soundlive-time-") as directory:
+        script = Path(directory) / "installation-lecteur-linux.sh"
+        script.write_bytes(source)
+        return subprocess.call(["/bin/bash", "-c", 'source "$1" && configure_reader_time "$2"',
+                                "soundlive-ndi", str(script), identity["server"]])
+
+
 def activate_os_maintenance():
     if WINDOWS or os.geteuid() == 0:
         raise ValueError("Lance l’activation sous le compte du lecteur Linux, sans sudo devant Python.")
@@ -4132,6 +4149,8 @@ def run_windows_screen(tk, log):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--configurer-heure"]:
+            sys.exit(configure_reader_time())
         if sys.argv[1:] == ["--activer-maintenance-os"]:
             sys.exit(activate_os_maintenance())
         if len(sys.argv) == 3 and sys.argv[1] in ("--apercu-ndi", "--apercu-ndi-hd"):
