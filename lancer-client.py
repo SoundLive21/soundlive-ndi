@@ -38,7 +38,7 @@ def launcher_lock(path):
 
 
 def activate_maintenance(action="--activer-maintenance-os"):
-    if sys.platform != "linux" or os.geteuid() == 0:
+    if not (sys.platform == "win32" and action == "--configurer-heure") and (sys.platform != "linux" or os.geteuid() == 0):
         sys.exit("Lance l’activation sous le compte du lecteur Linux, sans sudo devant Python.")
     from mise_a_jour import ClientUpdate, SAFE_ID
 
