@@ -25,6 +25,7 @@ import webbrowser
 from commun import APP_NAME, COPYRIGHT
 from regie_dhcp import Service as DhcpService, bind_listener, candidates
 from regie_reseau import INTERNET_OPERATIONS, NetworkAuthorization
+from regie_services import system_status, validate as validate_services
 
 
 def relaunch(root):
@@ -176,6 +177,37 @@ class NetworkControl:
         self.dhcp = DhcpService(self.root / ".soundlive-dhcp", self.interfaces)
         self.authorization = NetworkAuthorization()
         self.lock = threading.Lock()
+        self.service_path = self.root / ".soundlive-acces" / "services-lan.json"
+        self.service_config = {}
+        self.service_error = ""
+        try:
+            self.service_config = json.loads(self.service_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        self.dhcp.services_status = self.services_status
+
+    def services_status(self):
+        if sys.platform != "win32":
+            result = system_status()
+        elif self.authorization.ready:
+            try:
+                result = self.authorization.request("services", operation="status")
+            except (OSError, RuntimeError, ValueError) as error:
+                result = dict(running=False, config={}, error=str(error))
+        else:
+            result = dict(running=False, config={})
+        if not result.get("config"):
+            result["config"] = dict(self.service_config)
+        result["error"] = result.get("error") or self.service_error
+        return result
+
+    def open_authorization(self):
+        self.authorization.open()
+        if sys.platform == "win32" and self.service_config.get("enabled"):
+            try:
+                self.change("services", "start", self.service_config)
+            except (OSError, RuntimeError, ValueError) as error:
+                self.service_error = str(error)
 
     def status(self):
         dhcp = self.dhcp.status()
@@ -188,7 +220,8 @@ class NetworkControl:
             dhcp["interfaces"] = interfaces = []
             interface_error = str(error)
         return {"available": True, "authorized": self.authorization.ready, "interfaces": interfaces,
-                "internet": internet_state().get("gateway"), "dhcp": dhcp, "interface_error": interface_error}
+                "internet": internet_state().get("gateway"), "dhcp": dhcp, "interface_error": interface_error,
+                "services": self.services_status()}
 
     def open_dhcp_socket(self, settings):
         interface = settings.adapter["label"]
@@ -213,6 +246,25 @@ class NetworkControl:
                 if authorized:
                     return self.authorization.request("internet", operation=operation, gateway=gateway)
                 return change_internet(self.root, operation, gateway)
+            if kind == "services" and operation in ("start", "stop"):
+                if not authorized:
+                    raise PermissionError("Autorise la gestion réseau dans le lanceur.")
+                from regie_dhcp import save_json
+                if operation == "start":
+                    if not isinstance(data, dict):
+                        raise ValueError("Configuration LAN invalide.")
+                    row = next((row for row in candidates(self.interfaces()) if row["ip"] == data.get("ip")), None)
+                    if row is None:
+                        raise ValueError("Sélectionne une interface fixe dédiée au réseau écrans.")
+                    config = validate_services({**data, "network": row["network"]})
+                    self.authorization.request("services", operation="start", data=config)
+                    self.service_config = {**config, "enabled": True}
+                else:
+                    self.authorization.request("services", operation="stop")
+                    self.service_config = {**self.service_config, "enabled": False}
+                save_json(self.service_path, self.service_config)
+                self.service_error = ""
+                return None
             if kind == "dhcp" and operation == "stop":
                 self.dhcp.stop()
                 return None
@@ -885,8 +937,8 @@ class Launcher:
     def restore_dialog(self):
         if self.regie is not None or self.busy:
             return
-        if self.network.dhcp.status().get("running"):
-            messagebox.showwarning("Restauration", "Arrête d'abord le serveur DHCP.", parent=self.window)
+        if self.network.dhcp.status().get("running") or self.network.services_status().get("running"):
+            messagebox.showwarning("Restauration", "Arrête d'abord le serveur DHCP et les services DNS/NTP.", parent=self.window)
             return
         from sauvegarde_regie import restore_backup
         source = filedialog.askopenfilename(parent=self.window, title="Restaurer la régie",
@@ -1285,12 +1337,12 @@ class Launcher:
         authorization = self.network.authorization
         enabled = authorization.ready
         prompt = "Retirer l’autorisation de gestion réseau web ?" if enabled else (
-            "Autoriser les sessions web de la régie à gérer le partage Internet et le DHCP "
+            "Autoriser les sessions web de la régie à gérer le partage Internet, le DHCP, le DNS et le NTP "
             "jusqu’à la fermeture du lanceur ?")
         if not messagebox.askyesno("Gestion réseau web", prompt, parent=self.window):
             return
         self.network_button.configure(state="disabled", text="Modification de l’autorisation…")
-        task = self.dhcp_tasks.submit(authorization.revoke if enabled else authorization.open)
+        task = self.dhcp_tasks.submit(authorization.revoke if enabled else self.network.open_authorization)
 
         def receive():
             if not task.done():
