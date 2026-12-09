@@ -408,8 +408,12 @@ static int play(const char *source, bool low, float volume, const char *ready_fi
         if (performance.video_frames != received) {
             received = performance.video_frames;
             last_frame = now;
-        } else if (now - last_frame > (visible ? 4000 : 12000)) {
-            fputs("Flux vidéo NDI absent.\n", stderr);
+        } else if ((!visible && now - last_frame > 20000) ||
+                   (visible && now - last_frame > 15000 &&
+                    NDIlib_recv_get_no_connections(receiver, 0) <= 0)) {
+            // A static screen capture may stop emitting new video frames.
+            // Retain the last frame while the NDI connection remains alive.
+            fputs("Connexion vidéo NDI interrompue.\n", stderr);
             goto finished;
         }
 
@@ -488,6 +492,10 @@ cleanup:
 
 static int run(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--ndi-stable") == 0) {
+        puts("ndi-stable-1");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--multi-ecrans") == 0) {
         puts("multi-ecrans-1");
         return 0;
