@@ -90,9 +90,10 @@ function authFields() {
   (password ? sshPassphrase : sshPassword).value = "";
 }
 sshMethod.addEventListener("change", authFields);
-function message(text, error = false) {
+function message(text, error = false, notify = error) {
   status.textContent = text;
   status.dataset.level = error ? "error" : "";
+  if(notify&&text)window.showToast?.("Terminal SSH",error?"error":"success",text);
 }
 async function api(operation, data) {
   const reply = await fetch("/api/ssh/" + operation, {method:"POST", headers:{"Content-Type":"application/json"},
@@ -118,7 +119,7 @@ async function finish(reason, failed = false) {
   clearTimeout(timer);
   if (pasteDialog.open) pasteDialog.close();
   controls();
-  message(reason, failed);
+  message(reason, failed, true);
   if (current) await api("end", {session:current}).catch(() => {});
 }
 async function sync() {
@@ -159,7 +160,7 @@ form.onsubmit = async event => {
     hostKey.hidden = true;
     terminal.textContent = "";
     if (!opened.pin_warning) sshFingerprint.value = "";
-    message(opened.pin_warning || "Session SSH ouverte", Boolean(opened.pin_warning));
+    message(opened.pin_warning || "Session SSH ouverte", Boolean(opened.pin_warning), true);
     controls();
     terminalInput.focus();
     sync();
