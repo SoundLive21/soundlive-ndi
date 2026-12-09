@@ -1815,7 +1815,7 @@ async function refresh(){if(busy||drag!==null)return;busy=true;try{const data=aw
 refresh();setInterval(refresh,3000);setInterval(()=>{if(!alertDialog.open&&(pendingAlerts.size||recoveries.size))renderAlerts()},1000);setInterval(()=>{const open=[...cards.values()].filter(c=>c.online&&c.preview&&c.d.open&&!c.a.hidden);if(open.length&&!capturing)capture(open[cursor++%open.length])},5000);
 })();</script></html>""".replace("__SHARED_STYLE__",_dashboard_markup.split("<style>",1)[1].split("</style>",1)[0]).replace("__TOASTS__",OPERATOR_TOASTS)
 
-TERMINAL_PAGE = (ROOT / "terminal.html").read_bytes()
+TERMINAL_PAGE = management_toasts((ROOT / "terminal.html").read_bytes())
 BLOCKED_MESSAGE = "Cette adresse IP est bloquée sur la régie. Contacte la régie pour demander le déblocage."
 LOGIN_NOTICES = {
     "fermee": "Tu as été déconnecté de la régie.",
