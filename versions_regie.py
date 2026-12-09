@@ -57,7 +57,7 @@ FILES = frozenset((
     "soundlive-ndi-network.service", "soundlive-ndi-network.timer",
     "installer-pi.sh", "installer-ubuntu.sh", "lecteur-ndi-ubuntu.c", "compiler-lecteur-windows.ps1",
     "lecteur-ndi-ubuntu-amd64", "lecteur-ndi-ubuntu-arm64", "lecteur-ndi-windows.exe",
-    "LISEZ-MOI.txt", "versions_regie.py", "publier-version.py", "README.md",
+    "LISEZ-MOI.txt", "versions_regie.py", "publier-version.py", "README.md", "soundlive-retour.py",
     ".gitignore", "LICENSE", "LICENSE.txt", "COPYING",
 ))
 REQUIRED = {"commun.py", "ecran.py", "diagnostic.py", "mise_a_jour.py", "tableau.py",
