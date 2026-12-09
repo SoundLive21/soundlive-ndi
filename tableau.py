@@ -3706,7 +3706,7 @@ class Request(BaseHTTPRequestHandler):
         limit = 16384
         if path == "/api/retour" or retour_command:
             limit = 256 * 1024
-        elif path == "/api/emetteur/poll":
+        elif path in ("/api/emetteur/poll", "/api/poll"):
             limit = 128 * 1024
         elif path == "/api/overlays":
             limit = 1200 * 1024
@@ -3715,7 +3715,9 @@ class Request(BaseHTTPRequestHandler):
         elif path == "/api/media-export":
             limit = 512 * 1024
         if not 0 < length <= limit:
-            self.reply(400, {"error": "Requête invalide."})
+            if path == "/api/poll":
+                LOGGER.warning("Rapport lecteur refusé (%s octets, limite %s) depuis %s",length,limit,self.client_address[0])
+            self.reply(400, {"error": "Rapport lecteur trop volumineux." if path=="/api/poll" and length>limit else "Requête invalide."})
             return
         if self.reject_legacy_http(path):
             return
@@ -4016,6 +4018,8 @@ class Request(BaseHTTPRequestHandler):
         except (OSError, RuntimeError) as error:
             print(error, flush=True)
             status, result = 500, {"error": "Le serveur n’a pas pu terminer la demande."}
+        if path == "/api/poll" and status != 200:
+            LOGGER.warning("Communication lecteur %s : HTTP %s, %s",self.client_address[0],status,str(result.get("error",""))[:200])
         self.reply(status, result)
 
     def allowed(self, key, index, right):
@@ -5155,6 +5159,7 @@ class Request(BaseHTTPRequestHandler):
                                  display_preview_error=str(data.get("display_preview_error") or "")[:240],
                                  can_update=can_update, client_version=version, client_release=release,
                                  return_supported=data.get("return_supported") is True and row.get("kind")!="android-tv",
+                                 return_client="return_supported" in data,
                                  tv_abi=tv_abi, tv_update_supported=tv_supported,
                                  tv_silent_install=tv_supported and data.get("tv_silent_install") is True,
                                  tv_device_owner=tv_supported and data.get("tv_device_owner") is True,
