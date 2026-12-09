@@ -277,6 +277,11 @@ if [[ -n ${SOUNDLIVE_INSTALL_FINGERPRINT:-} ]]; then
     bash "$here/installer-ssh-linux.sh" recuperer "$SOUNDLIVE_INSTALL_REGIE" "$SOUNDLIVE_INSTALL_FINGERPRINT" "$app"
 fi
 
+if ! $install_only; then
+    time_server=""
+    if ! $update; then time_server=$1; elif [[ $# -ge 2 ]]; then time_server=$2; fi
+    configure_reader_time "$time_server" || echo "Synchronisation NTP à configurer manuellement." >&2
+fi
 if $install_only; then
     echo "Installation sans association."
 elif ! $update; then
