@@ -395,6 +395,27 @@ function read(){const o={};for(const k of fields){const e=q(k);o[k]=e.type==='ch
 function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s.speed;q('sizeValue').textContent=s.size;q('logoSizeValue').textContent=s.logo_size;q('speed').disabled=!s.scroll;draft(s);outline();q('dirty').textContent=!same(s,baseline)?' · Non validé':'';}
 function same(a,b){return !!b&&fields.every(k=>a[k]===b[k])&&JSON.stringify(a.layout)===JSON.stringify(b.layout);}
 function changed(){return !!selected&&!same(read(),baseline);}
+const draftStorageKey='soundlive.overlays.recovery.v1';
+let draftOwner=null;
+function forgetDraftRecovery(){try{sessionStorage.removeItem(draftStorageKey);}catch(e){}}
+function rememberDraft(){
+ if(draftOwner===null||leavingForSession||approvedNavigation)return;
+ if(!changed()){forgetDraftRecovery();return;}
+ try{sessionStorage.setItem(draftStorageKey,JSON.stringify({owner:draftOwner,id:selected,baseline,settings:read(),activeLayer}));}
+ catch(e){/* Browser storage unavailable or quota exceeded: native warning still works. */}
+}
+function loadDraftRecovery(){
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(draftStorageKey)||'null');
+  if(!saved||saved.owner!==draftOwner||!rows[saved.id]||!saved.settings||!Array.isArray(saved.settings.layout)||same(saved.settings,rows[saved.id])){forgetDraftRecovery();return null;}
+  return saved;
+ }catch(e){forgetDraftRecovery();return null;}
+}
+function restoreDraft(saved){
+ for(const k of fields){const e=q(k);if(e.type==='checkbox')e.checked=!!saved.settings[k];else e.value=saved.settings[k];}
+ layout=JSON.parse(JSON.stringify(saved.settings.layout));activeLayer=layout.some(l=>l.id===saved.activeLayer)?saved.activeLayer:layout[0]?.id||'';
+ syncLayers();edit();rememberDraft();
+}
 function status(s){q('status').textContent=s;}
 const confirmDialog=q('overlayConfirm');
 let decisionPending=false;
@@ -407,7 +428,7 @@ function overlayDecision(title,message,{ok='Confirmer',cancel='Annuler',discard=
  return new Promise(resolve=>{confirmDialog.addEventListener('close',()=>resolve(confirmDialog.returnValue||'cancel'),{once:true});confirmDialog.showModal();q('overlayConfirmCancel').focus();});
 }
 let leavingForSession=false,sessionCheckRunning=false;
-function leaveForSession(path){if(leavingForSession)return;leavingForSession=true;if(confirmDialog.open)confirmDialog.close('cancel');document.querySelector('main').inert=true;location.replace(path);}
+function leaveForSession(path){if(leavingForSession)return;leavingForSession=true;forgetDraftRecovery();if(confirmDialog.open)confirmDialog.close('cancel');document.querySelector('main').inert=true;location.replace(path);}
 async function api(path,body){
  const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));
@@ -421,7 +442,7 @@ setInterval(checkOverlaySession,3000);
 window.addEventListener('focus',checkOverlaySession);
 window.addEventListener('pageshow',checkOverlaySession);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkOverlaySession();});
-function show(id){logoEpoch++;layerImageEpoch++;drag=null;clearAlignmentGuides();selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;q('duplicate').disabled=!selected;layout=baseline?JSON.parse(JSON.stringify(baseline.layout||[])):[];activeLayer=layout[0]?.id||'';syncLayers();
+function show(id){forgetDraftRecovery();logoEpoch++;layerImageEpoch++;drag=null;clearAlignmentGuides();selected=id&&rows[id]?id:'';baseline=selected?rows[selected]:null;q('list').value=selected;q('fields').disabled=!selected||working;q('remove').disabled=!selected||working;q('url').value=selected?location.origin+'/overlay/'+selected:'';q('copy').disabled=!selected;q('duplicate').disabled=!selected;layout=baseline?JSON.parse(JSON.stringify(baseline.layout||[])):[];activeLayer=layout[0]?.id||'';syncLayers();
  if(!baseline){draft({visible:false});program({visible:false});q('dirty').textContent='';return;}
  for(const k of fields){const e=q(k);if(e.type==='checkbox')e.checked=baseline[k];else e.value=baseline[k];}
  q('logoFile').value='';syncLayerPanel();program(baseline);edit();}
@@ -440,12 +461,12 @@ q('form').addEventListener('input',e=>{if(e.target.id==='logo_size'){const l=lay
  if(choice==='ok'&&!leavingForSession)await mutate('publish',read());
  }finally{decisionPending=false;}});
 let approvedNavigation=false;
-async function withDraftChoice(action){
+async function withDraftChoice(action,{cancel='Rester sur cet overlay',message='Veux-tu les enregistrer et les diffuser avant de continuer ?'}={}){
  if(working||decisionPending||leavingForSession)return;
  decisionPending=true;
  try{
   if(changed()){
-   const choice=await overlayDecision('Modifications non enregistrées','L’overlay « '+(baseline?.name||q('name').value)+' » contient des modifications non validées.\nVeux-tu les enregistrer et les diffuser avant de continuer ?',{ok:'Valider / diffuser',discard:'Abandonner les modifications',cancel:'Rester sur cet overlay'});
+   const choice=await overlayDecision('Modifications non enregistrées','L’overlay « '+(baseline?.name||q('name').value)+' » contient des modifications non validées.\n'+message,{ok:'Valider / diffuser',discard:'Abandonner les modifications',cancel});
    if(leavingForSession||choice==='cancel')return;
    if(choice==='ok'){if(!q('form').reportValidity()||!await mutate('publish',read()))return;}
    else if(choice!=='discard')return;
@@ -455,8 +476,28 @@ async function withDraftChoice(action){
 }
 q('list').onchange=()=>{const id=q('list').value;q('list').value=selected;if(id!==selected)withDraftChoice(()=>show(id));};
 q('cancel').onclick=async()=>{if(working||decisionPending||!changed())return;decisionPending=true;try{if(await overlayDecision('Annuler les modifications ?','Le brouillon sera abandonné. La diffusion validée ne changera pas.',{ok:'Abandonner',cancel:'Continuer les modifications'})==='ok')show(selected);}finally{decisionPending=false;}};
-window.addEventListener('beforeunload',e=>{if(!leavingForSession&&!approvedNavigation&&(changed()||working)){e.preventDefault();e.returnValue='';}});
-q('returnRegie').onclick=()=>withDraftChoice(()=>{approvedNavigation=true;location.href='/';});
+// Browsers only allow their own generic confirmation for tab closure,
+// address-bar navigation and reloads not handled by this page.
+window.addEventListener('beforeunload',e=>{
+ if(leavingForSession||approvedNavigation)return;
+ rememberDraft();
+ if(changed()||working){e.preventDefault();e.returnValue='';}
+});
+window.addEventListener('pagehide',rememberDraft);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)rememberDraft();});
+function approvedReload(){
+ approvedNavigation=true;forgetDraftRecovery();location.reload();
+}
+window.addEventListener('keydown',e=>{
+ const refresh=e.key==='F5'||((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='r');
+ if(!refresh||leavingForSession)return;
+ if(!confirmDialog.open&&document.activeElement?.matches('input,textarea,select'))document.activeElement.blur();
+ if(!changed()&&!working&&!decisionPending)return;
+ e.preventDefault();
+ if(e.repeat||working||decisionPending)return;
+ withDraftChoice(approvedReload,{cancel:'Continuer les modifications',message:'Veux-tu les enregistrer et les diffuser avant d’actualiser la page ?'});
+},{capture:true});
+q('returnRegie').onclick=()=>withDraftChoice(()=>{approvedNavigation=true;forgetDraftRecovery();location.href='/';});
 q('create').onclick=()=>withDraftChoice(()=>mutate('create'));
 q('duplicate').onclick=()=>{if(selected)withDraftChoice(()=>mutate('duplicate'));};
 q('remove').onclick=async()=>{if(!selected||working||decisionPending)return;decisionPending=true;try{
@@ -643,7 +684,22 @@ async function capture(automatic){const source=q('source').value,quality=q('prev
  }catch(e){if(epoch===sourceEpoch)q('ndiStatus').textContent=e.message;}finally{capturing=false;q('capture').disabled=false;if(epoch!==sourceEpoch&&q('source').value)capture(false);}}
 setInterval(()=>{if(q('auto').checked&&!document.hidden)capture(true);},30000);
 q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
-(async()=>{try{rows=(await api('/api/overlays')).overlays;list(Object.keys(rows)[0]);await sources();}catch(e){status(e.message);}})();
+(async()=>{try{
+ const data=await api('/api/overlays');rows=data.overlays;draftOwner=typeof data.username==='string'?data.username:null;
+ const saved=draftOwner===null?null:loadDraftRecovery();
+ list(saved?saved.id:Object.keys(rows)[0]);
+ if(saved){
+  const conflict=!same(saved.baseline,baseline);
+  restoreDraft(saved);
+  decisionPending=true;
+  try{
+   const choice=await overlayDecision('Modifications non enregistrées','Le brouillon de « '+(baseline?.name||q('name').value)+' » a été récupéré après la fermeture ou l’actualisation de la page.'+(conflict?'\nAttention : la version diffusée a changé depuis la création de ce brouillon. Une validation remplacera ces changements.':'')+'\nVeux-tu le diffuser, l’abandonner ou continuer à le modifier ?',{ok:'Valider / diffuser',discard:'Abandonner les modifications',cancel:'Continuer les modifications'});
+   if(!leavingForSession&&choice==='ok'&&q('form').reportValidity())await mutate('publish',read());
+   else if(!leavingForSession&&choice==='discard')show(selected);
+  }finally{decisionPending=false;}
+ }
+ await sources();
+}catch(e){status(e.message);}})();
 </script></html>""").encode("utf-8")
 
 
@@ -2971,7 +3027,7 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(200,{"ok":True})
             else:
                 with OVERLAY_LOCK:
-                    self.reply(200,{"overlays":overlay_read()})
+                    self.reply(200,{"overlays":overlay_read(),"username":getattr(self,"principal",USERNAME)})
             return
         if path == "/api/console":
             self.reply(200, {**self.console_state(), "username":getattr(self,"principal",USERNAME), "remote":remote})
