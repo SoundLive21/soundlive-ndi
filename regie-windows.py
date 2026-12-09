@@ -767,7 +767,83 @@ class Launcher:
         diagnostic = ttk.Button(actions, text="Diagnostic", command=lambda: apply("diagnostic"))
         diagnostic.pack(side="left", padx=(8, 0))
         close.pack(side="right")
+        ttk.Button(content, text="Résolveur DNS / serveur NTP…",
+                   command=lambda: self.lan_services_dialog(dialog)).pack(fill="x", pady=(12, 0))
         selector.bind("<<ComboboxSelected>>", lambda _event: refresh())
+        refresh()
+
+    def lan_services_dialog(self, parent):
+        dialog = tk.Toplevel(parent)
+        dialog.title("Résolveur DNS et serveur NTP")
+        dialog.transient(parent)
+        pane = ttk.Frame(dialog, padding=18)
+        pane.pack(fill="both", expand=True)
+        rows = candidates(self.network.interfaces())
+        choices = {f"{row['label']} — {row['ip']}": row["ip"] for row in rows}
+        config = self.network.services_status().get("config", {})
+        selected = tk.StringVar(value=next((k for k, v in choices.items() if v == config.get("ip")), next(iter(choices), "")))
+        name = tk.StringVar(value=config.get("name", "ndi.soundlive.fr"))
+        dns, ntp = tk.BooleanVar(value=config.get("dns", True)), tk.BooleanVar(value=config.get("ntp", True))
+        upstream = config.get("upstream", [])
+        first, second = tk.StringVar(value=next(iter(upstream), "")), tk.StringVar(value=upstream[1] if len(upstream)>1 else "")
+        ttk.Label(pane, text="Interface dédiée au réseau écrans").pack(anchor="w")
+        selector = ttk.Combobox(pane, values=list(choices), textvariable=selected, width=48, state="readonly")
+        selector.pack(fill="x")
+        dns_check = ttk.Checkbutton(pane, text="Résolveur DNS (TCP/UDP 53)", variable=dns)
+        dns_check.pack(anchor="w", pady=(8, 0))
+        fields = []
+        for label, variable in (("Nom local de la régie", name), ("DNS amont 1 (facultatif)", first), ("DNS amont 2 (facultatif)", second)):
+            ttk.Label(pane, text=label).pack(anchor="w", pady=(4, 0))
+            entry = ttk.Entry(pane, textvariable=variable)
+            entry.pack(fill="x")
+            fields.append(entry)
+        ntp_check = ttk.Checkbutton(pane, text="Serveur de temps (UDP 123)", variable=ntp)
+        ntp_check.pack(anchor="w", pady=(8, 0))
+        status = tk.StringVar()
+        ttk.Label(pane, textvariable=status, wraplength=420).pack(anchor="w", pady=8)
+        actions = ttk.Frame(pane)
+        actions.pack(fill="x")
+
+        def refresh():
+            current = self.network.services_status()
+            running = current.get("running")
+            status.set(current.get("error") or ("Services actifs · " + current["config"]["ip"] if running else "Services arrêtés"))
+            selector.configure(state="disabled" if running else "readonly")
+            for widget in (*fields, dns_check, ntp_check):
+                widget.configure(state="disabled" if running else "normal")
+            start.configure(state="disabled" if running else "normal")
+            stop.configure(state="normal" if running or current.get("config", {}).get("enabled") else "disabled")
+            dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+
+        def apply(operation):
+            if operation == "stop" and not messagebox.askyesno("Services LAN", "Arrêter DNS et NTP ?", parent=dialog):
+                return
+            data = dict(ip=choices.get(selected.get()), name=name.get(), dns=dns.get(), ntp=ntp.get(),
+                        upstream=[value for value in (first.get().strip(), second.get().strip()) if value])
+            start.configure(state="disabled")
+            stop.configure(state="disabled")
+            dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+            status.set("Modification en cours…")
+            def change():
+                if not self.network.authorization.ready:
+                    self.network.authorization.open()
+                self.network.change("services", operation, data)
+            task = self.dhcp_tasks.submit(change)
+            def receive():
+                if not task.done():
+                    dialog.after(150, receive)
+                    return
+                try:
+                    task.result()
+                except (OSError, ValueError, RuntimeError) as error:
+                    messagebox.showerror("Services LAN", str(error), parent=dialog)
+                refresh()
+            dialog.after(150, receive)
+
+        start = ttk.Button(actions, text="Démarrer", command=lambda: apply("start"))
+        stop = ttk.Button(actions, text="Arrêter", command=lambda: apply("stop"))
+        start.pack(side="left", padx=(0, 8))
+        stop.pack(side="left")
         refresh()
 
     def change_waiting_qr(self):
