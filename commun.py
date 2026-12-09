@@ -213,6 +213,35 @@ def local_transport_ip(address):
     return None
 
 
+def configure_windows_time(server):
+    """Use a reachable LAN NTP source on a dedicated, non-domain Windows reader."""
+    import ctypes
+    import socket
+    import subprocess
+    ip = local_transport_ip(server)
+    if not ip or not ctypes.windll.shell32.IsUserAnAdmin():
+        raise ValueError("Adresse NTP locale et terminal administrateur requis.")
+    # Do not replace domain time policy or a working source when the LAN clock is off.
+    query = bytes([0x23]) + bytes(39) + os.urandom(8)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        sock.connect((ip, 123))
+        sock.send(query)
+        reply = sock.recv(512)
+    if (len(reply) < 48 or reply[0] & 7 != 4 or reply[0] >> 6 == 3
+            or not 1 <= reply[1] <= 15 or reply[24:32] != query[40:48]):
+        raise ValueError("Réponse NTP de la régie invalide.")
+    script = ("$ErrorActionPreference='Stop'; "
+              "if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) {throw 'Horloge gérée par le domaine'}; "
+              "Set-Service W32Time -StartupType Automatic; Start-Service W32Time; "
+              "& w32tm /config ('/manualpeerlist:'+$env:SOUNDLIVE_NTP+',0x8') /syncfromflags:manual /update; "
+              "if ($LASTEXITCODE) {exit $LASTEXITCODE}; "
+              "& w32tm /resync /rediscover; exit $LASTEXITCODE")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   env={**os.environ, "SOUNDLIVE_NTP": ip}, check=True, timeout=30)
+    print("Synchronisation horaire locale configurée :", ip)
+
+
 class RegieTransport:
     """Discover authenticated TLS endpoints and retain private access offline."""
     def __init__(self, server, identity, token, kind, cache_path=None):
