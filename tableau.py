@@ -5154,6 +5154,7 @@ class Request(BaseHTTPRequestHandler):
                                  display_preview_kind="player" if data.get("display_preview_kind") == "player" else "monitor",
                                  display_preview_error=str(data.get("display_preview_error") or "")[:240],
                                  can_update=can_update, client_version=version, client_release=release,
+                                 return_supported=data.get("return_supported") is True and row.get("kind")!="android-tv",
                                  tv_abi=tv_abi, tv_update_supported=tv_supported,
                                  tv_silent_install=tv_supported and data.get("tv_silent_install") is True,
                                  tv_device_owner=tv_supported and data.get("tv_device_owner") is True,
@@ -5180,7 +5181,11 @@ class Request(BaseHTTPRequestHandler):
             preview = next((dict(id=item["id"], source=item["source"], screen=item["screen"],
                                  automatic=item["automatic"], output=item.get("output", "0"), high=item.get("high", False)) for item in PREVIEWS.values()
                             if item["reader"] == key and item["state"] == "pending"), None)
-            return 200, dict(options=row["options"], version=row["version"],
+            return_path = None
+            if row["options"].get("source")=="SoundLive-Retour" or any(v.get("source")=="SoundLive-Retour" for v in row.get("extra_outputs",{}).values()):
+                with RETURN_LOCK:
+                    return_path = "/retour-ecran/"+return_read()["display"]
+            return 200, dict(options=row["options"], version=row["version"], return_path=return_path,
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                              local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
                              media=screen_media(row), extra_media=extra_media_configs(row),
@@ -5273,6 +5278,8 @@ class Request(BaseHTTPRequestHandler):
                 raise ValueError("Source NDI invalide.")
             if enabled and mode == "independent" and not source.strip() and index not in extra_media_folders(row):
                 raise ValueError("Sélectionne une source NDI.")
+            if enabled and (source=="SoundLive-Retour" or (mode=="same" and row["options"].get("source")=="SoundLive-Retour")) and not report.get("return_supported"):
+                raise ValueError("Mets à jour le lecteur et installe Chromium, Chrome ou Edge pour afficher le retour.")
             bandwidth = data.get("bandwidth", row["options"]["bandwidth"])
             volume, muted = data.get("volume", 0), data.get("muted", True)
             if bandwidth not in ("0", "1") or type(volume) is not int or not 0 <= volume <= 100 or type(muted) is not bool:
@@ -5335,6 +5342,8 @@ class Request(BaseHTTPRequestHandler):
                 return 409, {"error": "Réglages modifiés entre-temps. Recharge la page."}
             incoming = data["options"]
             settings = options({"orientation": row["options"].get("orientation", "landscape"), **incoming})
+            if settings["source"]=="SoundLive-Retour" and settings["enabled"] and not row.get("report",{}).get("return_supported"):
+                raise ValueError("Mets à jour le lecteur et installe Chromium, Chrome ou Edge pour afficher le retour.")
             error = resolution_rejection(row, settings, now, data.get("resolution"))
             if error:
                 return 409, {"error": error}
