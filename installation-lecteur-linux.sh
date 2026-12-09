@@ -99,7 +99,7 @@ PY
         sudo chronyc makestep || true
     elif systemctl cat systemd-timesyncd.service >/dev/null 2>&1; then
         sudo install -d -m 0755 /etc/systemd/timesyncd.conf.d || return 1
-        printf '[Time]\nNTP=%s\nFallbackNTP=\n' "$ip" | sudo tee /etc/systemd/timesyncd.conf.d/90-soundlive-ndi.conf >/dev/null || return 1
+        printf '[Time]\nNTP=\nNTP=%s\nFallbackNTP=\n' "$ip" | sudo tee /etc/systemd/timesyncd.conf.d/90-soundlive-ndi.conf >/dev/null || return 1
         sudo systemctl enable --now systemd-timesyncd.service || return 1
         sudo systemctl restart systemd-timesyncd.service || return 1
     else
