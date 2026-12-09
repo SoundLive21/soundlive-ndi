@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from mise_a_jour import ENGINE_ASSETS, FULL_FILES, FULL_LIMIT, digest, full_contents
 from versions_regie import (ARCHIVE, FILES, LEGACY_ARCHIVE, LEGACY_LAUNCHER_NAMES, NAMESPACE,
                             archive_files, release_manifest, software_version)
 
@@ -51,6 +52,21 @@ def main():
     if version is None:
         cli.error("Version introuvable dans tableau.py.")
     print(f"v{version}")
+    # Fail before signing if a target cannot be assembled. Also exercise the
+    # installed-reader digest on the staged files, including large resources.
+    for target in ENGINE_ASSETS:
+        files = full_contents(ROOT, target, release=True)
+        if not set(FULL_FILES) <= files.keys() or sum(map(len, files.values())) > FULL_LIMIT:
+            raise ValueError(f"Paquet client incomplet : {target}.")
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            for name, value in files.items():
+                if name.endswith(".py"):
+                    compile(value, name, "exec")
+                (folder / name).write_bytes(value)
+            if digest(full_contents(folder, target)) != digest(files):
+                raise ValueError(f"Empreinte du paquet installé invalide : {target}.")
+        print(f"Paquet client {target} : {sum(map(len, files.values()))} octets, vérifié.")
     publish(args.sortie, args.cle, ARCHIVE, version)
     if args.compatibilite:
         publish(args.sortie, args.cle, LEGACY_ARCHIVE, version)
