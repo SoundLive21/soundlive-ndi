@@ -36,7 +36,8 @@ final class TvRegie {
     private static final long OFFLINE_TIMEOUT_MS=12000;
     private String previewJob="";
     private long previousCpu=-1,previousAt=-1,previousRx=-1,previousTx=-1;
-    private JSONObject cachedProfile;
+    private volatile JSONObject cachedProfile;
+    private volatile String returnPath="";
     private String cachedKey="";
     private long profileAt;
     private volatile long networkRevision;
@@ -156,7 +157,7 @@ final class TvRegie {
     }
     void detach(){
         if(!canDetach()||busy)return;
-        epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;
+        epoch++;id="";token="";name="";mode="hybrid";version=-1;pending=false;online=false;returnPath="";
         persist();app.clearMedia();app.setWaitingDetails(null,"");app.identify(false,"");updateUi();app.standaloneUpdate();
     }
     private void persist(){
@@ -239,6 +240,8 @@ final class TvRegie {
                     boolean remoteChanged=base>=0&&newVersion!=base&&!accepted;
                     boolean preserveLocal=!reconnecting&&!locked()&&!conflict&&!remoteChanged&&(newerLocal||(!send&&pending));
                     version=newVersion;
+                    String requestedPath=result.optString("return_path","");
+                    returnPath=requestedPath.matches("/retour-ecran/[a-f0-9]{48}")?requestedPath:"";
                     if(preserveLocal){pending=true;}
                     else{
                         pending=false;
@@ -247,6 +250,7 @@ final class TvRegie {
                     }
                     JSONObject waiting=result.optJSONObject("waiting");
                     if(waiting!=null){name=waiting.optString("name",name);app.setWaitingDetails(waiting,name);}
+                    app.syncReturn();
                     app.identify(result.optBoolean("identify"),name);
                     persist();updateUi();
                     if(reconnecting)app.regieNotice("Régie reconnectée · réglages réappliqués");
@@ -411,6 +415,35 @@ final class TvRegie {
             if(selected!=null)conn=(HttpURLConnection)selected.openConnection(url,java.net.Proxy.NO_PROXY);
         }
         return conn==null?(HttpURLConnection)url.openConnection(java.net.Proxy.NO_PROXY):conn;
+    }
+    boolean hasReturnPath(){return !returnPath.isEmpty();}
+    byte[] returnResource(boolean state)throws Exception{
+        JSONObject profile=cachedProfile;
+        String path=returnPath;
+        if(profile==null||!path.matches("/retour-ecran/[a-f0-9]{48}"))throw new IOException("Retour non affecté");
+        Exception last=null;
+        for(String kind:new String[]{"private","public"}){
+            String endpoint=profile.optString(kind);
+            if(endpoint.isEmpty())continue;
+            URL url=new URL(endpoint.replaceAll("/+$","")+path+(state?"/state":""));
+            if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new SecurityException("HTTPS obligatoire");
+            HttpURLConnection conn=null;
+            try{
+                conn=connect(url);
+                if("private".equals(kind))((HttpsURLConnection)conn).setSSLSocketFactory(tls(profile.getString("ca")));
+                conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(3500);conn.setReadTimeout(3500);
+                conn.setRequestProperty("Accept",state?"application/json":"text/html");
+                int code=conn.getResponseCode();
+                if(code!=200)throw new HttpFailure(code,url.getPath());
+                try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    byte[] buffer=new byte[4096];int n;
+                    while((n=in.read(buffer))!=-1){if(out.size()+n>1048576)throw new IOException("Retour trop volumineux");out.write(buffer,0,n);}
+                    return out.toByteArray();
+                }
+            }catch(HttpFailure e){throw e;}catch(Exception e){last=e;}
+            finally{if(conn!=null)conn.disconnect();}
+        }
+        if(last!=null)throw last;throw new IOException("Retour indisponible");
     }
     private void downloadMedia(JSONObject profile,String reader,String secret,TvMedia.Item item,File file,TvMedia.Progress progress)throws Exception{
         Exception last=null;
