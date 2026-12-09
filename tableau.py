@@ -918,7 +918,7 @@ function render(data,latency=0){
 }
 setInterval(tick,100);
 """
-RETURN_SCREEN = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Plateau</title><style>""" + RETURN_STYLE + """</style><body>""" + RETURN_MARKUP + """<script>""" + RETURN_RENDER + r"""
+RETURN_SCREEN = (r"""<!doctype html><html lang="fr" translate="no"><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Plateau</title><style>""" + RETURN_STYLE + """</style><body>""" + RETURN_MARKUP + """<script>""" + RETURN_RENDER + r"""
 let busy=false;
 async function poll(){
  if(busy)return;busy=true;const start=performance.now();const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4500);
