@@ -44,7 +44,7 @@ def stamp(now):
 
 
 def ntp_reply(query, received, sent=None):
-    if len(query) != 48 or query[0] & 7 != 3 or (query[0] >> 3) & 7 not in (3, 4):
+    if len(query) != 48 or query[0] & 7 != 3 or ((query[0] >> 3) & 7) not in (3, 4):
         return None
     if received < 1704067200:  # Ne pas distribuer une horloge manifestement non initialisée.
         return None
@@ -229,3 +229,116 @@ class Services:
         self.servers, self.config = [], {}
     def status(self):
         return dict(running=bool(self.servers), config=dict(self.config))
+
+
+# On Linux, keep the configured clock and resolver available during a reboot
+# of the graphical launcher. The service runs with no root filesystem access
+# and only the capability needed to bind low ports.
+SYSTEM_DIR = Path("/usr/local/lib/soundlive-ndi-lan")
+SYSTEM_CONFIG = Path("/etc/soundlive-ndi-lan.json")
+UNIT_PATH = Path("/etc/systemd/system/soundlive-ndi-lan.service")
+UNIT_NAME = "soundlive-ndi-lan.service"
+UNIT = """[Unit]
+Description=SoundLive NDI - Services DNS et NTP du réseau écrans
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/soundlive-ndi-lan/regie_services.py /etc/soundlive-ndi-lan.json
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def system_status():
+    import subprocess
+    try:
+        config = validate(json.loads(SYSTEM_CONFIG.read_text(encoding="utf-8")))
+        result = subprocess.run(["/usr/bin/systemctl", "is-active", UNIT_NAME],
+                                capture_output=True, text=True, timeout=3)
+        return dict(running=result.returncode == 0, config=config, persistent=True,
+                    error="" if result.returncode == 0 else "Service arrêté ou interface indisponible.")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return dict(running=False, config={}, persistent=True)
+
+
+class LinuxServices:
+    def __init__(self, source):
+        self.source = source
+
+    @staticmethod
+    def _run(*args, check=True):
+        import subprocess
+        result = subprocess.run(["/usr/bin/systemctl", *args], capture_output=True, text=True, timeout=15)
+        if check and result.returncode:
+            raise RuntimeError(result.stderr.strip() or "Erreur systemd : " + " ".join(args))
+        return result
+
+    @staticmethod
+    def _write(path, data, mode=0o644):
+        import os
+        from tempfile import NamedTemporaryFile
+        with NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            tmp = Path(output.name)
+            try:
+                output.write(data)
+                output.flush()
+                os.fchmod(output.fileno(), mode)
+                os.fsync(output.fileno())
+                tmp.replace(path)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    def start(self, data):
+        import subprocess
+        config = validate(data)
+        if self.status()["running"]:
+            raise ValueError("Arrête les services LAN avant de modifier leur configuration.")
+        # Validate availability before changing the persistent configuration.
+        probe = Services()
+        probe.start(config)
+        probe.stop()
+        SYSTEM_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+        if SYSTEM_DIR.is_symlink() or SYSTEM_DIR.stat().st_uid != 0:
+            raise ValueError("Dossier système SoundLive non sûr.")
+        self._write(SYSTEM_DIR / "regie_services.py", self.source.encode("utf-8"))
+        self._write(SYSTEM_CONFIG, json.dumps(config).encode("utf-8"))
+        self._write(UNIT_PATH, UNIT.encode("utf-8"))
+        try:
+            self._run("daemon-reload")
+            self._run("enable", "--now", UNIT_NAME)
+            time.sleep(.6)
+            if not self.status()["running"]:
+                raise RuntimeError("Services LAN non démarrés. Consulte journalctl -u " + UNIT_NAME)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            self._run("disable", "--now", UNIT_NAME, check=False)
+            raise
+
+    def stop(self):
+        if UNIT_PATH.is_file():
+            self._run("disable", "--now", UNIT_NAME)
+        SYSTEM_CONFIG.unlink(missing_ok=True)
+
+    def status(self):
+        return system_status()
+
+
+if __name__ == "__main__":
+    import sys
+    service = Services()
+    service.start(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    try:
+        while True:
+            time.sleep(3600)
+    finally:
+        service.stop()
