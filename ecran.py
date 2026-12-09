@@ -175,6 +175,7 @@ class ReturnScreens:
                 url=f"http://127.0.0.1:{self.server.server_port}/{self.secret}/{index}"
                 command=[self.browser,"--kiosk","--no-first-run","--no-default-browser-check",
                          "--disable-session-crashed-bubble","--disable-background-networking",
+                         "--disable-features=Translate","--disable-translate",
                          "--no-proxy-server","--user-data-dir="+str(profile),
                          f"--window-position={x},{y}",f"--window-size={w},{h}",url]
                 if not WINDOWS:
