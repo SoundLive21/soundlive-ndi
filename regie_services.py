@@ -266,7 +266,7 @@ def system_status():
         config = validate(json.loads(SYSTEM_CONFIG.read_text(encoding="utf-8")))
         result = subprocess.run(["/usr/bin/systemctl", "is-active", UNIT_NAME],
                                 capture_output=True, text=True, timeout=3)
-        return dict(running=result.returncode == 0, config=config, persistent=True,
+        return dict(running=result.returncode == 0, config={**config, "enabled": True}, persistent=True,
                     error="" if result.returncode == 0 else "Service arrêté ou interface indisponible.")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return dict(running=False, config={}, persistent=True)
