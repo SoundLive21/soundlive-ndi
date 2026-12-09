@@ -434,6 +434,17 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       </div>
     </fieldset>
     <pre id="internet-report" tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere" hidden></pre>
+    <fieldset id="lan-services" disabled>
+      <legend>Résolveur DNS et serveur de temps NTP</legend>
+      <p id="lan-state" role="status"></p>
+      <label>Interface dédiée<select id="lan-adapter"></select></label>
+      <label class="check"><input type="checkbox" id="lan-dns" checked> Activer le résolveur DNS (TCP/UDP 53)</label>
+      <label>Nom DNS local de la régie<input id="lan-name" value="ndi.soundlive.fr" maxlength="253"></label>
+      <div class="pair-grid"><label>DNS amont 1 (facultatif)<input id="lan-upstream1" maxlength="15"></label><label>DNS amont 2 (facultatif)<input id="lan-upstream2" maxlength="15"></label></div>
+      <label class="check"><input type="checkbox" id="lan-ntp" checked> Activer le serveur de temps (UDP 123)</label>
+      <p class="small">Le nom local reste disponible sans Internet. Sans DNS amont, les autres noms ne sont pas résolus. Le DHCP SoundLive annonce automatiquement les services actifs aux nouveaux baux.</p>
+      <div class="actions"><button type="button" id="lan-start">Démarrer les services</button><button type="button" id="lan-stop">Arrêter les services</button></div>
+    </fieldset>
     <form id="network-dhcp">
       <fieldset id="network-dhcp-fields" disabled>
         <legend>Serveur DHCP</legend>
@@ -1314,6 +1325,7 @@ const dhcpAdapter = networkDhcp.elements.namedItem("adapter");
 const dhcpStart = document.querySelector("#network-dhcp-start");
 const dhcpStop = document.querySelector("#network-dhcp-stop");
 const networkPath = "/api/regie-network";
+const lan=id=>document.getElementById("lan-"+id);
 let networkState = null;
 let networkBusy = false;
 
@@ -1327,6 +1339,11 @@ function networkControls() {
   dhcpFields.disabled = !authorized || networkState?.dhcp.running;
   dhcpStart.disabled = dhcpFields.disabled || !dhcpAdapter.value;
   dhcpStop.disabled = !authorized || !networkState?.dhcp.config.enabled;
+  const running=!!networkState?.services?.running;
+  document.getElementById("lan-services").disabled=!authorized;
+  for(const id of ["adapter","dns","name","upstream1","upstream2","ntp"])lan(id).disabled=running;
+  lan("start").disabled=running||!lan("adapter").value||!(lan("dns").checked||lan("ntp").checked);
+  lan("stop").disabled=!running&&!networkState?.services?.config?.enabled;
   networkRefresh.disabled = networkBusy;
 }
 
@@ -1339,6 +1356,7 @@ function networkOptions(select, options, selected) {
 
 function renderNetwork(result) {
   const previous = networkState?.dhcp.config;
+  const previousServices=networkState?.services?.config;
   networkState = result.available ? result : null;
   if (!networkState) {
     networkAccess.textContent = "Démarre la régie depuis le lanceur graphique pour gérer le réseau.";
@@ -1350,6 +1368,10 @@ function renderNetwork(result) {
     "Partage configuré · " + result.internet : "Partage désactivé";
   networkOptions(internetAdapter, result.interfaces.map(row => new Option(row.label + " · " + row.ip, row.ip)),
     result.internet);
+  const service=result.services||{},sc=service.config||{};
+  networkOptions(lan("adapter"),result.dhcp.interfaces.map(row=>new Option(row.label+" · "+row.ip,row.ip)),sc.ip||result.internet);
+  if(JSON.stringify(previousServices)!==JSON.stringify(sc)&&sc.ip){lan("dns").checked=sc.dns===true;lan("ntp").checked=sc.ntp===true;lan("name").value=sc.name||"ndi.soundlive.fr";for(const i of [1,2])lan("upstream"+i).value=sc.upstream?.[i-1]||"";}
+  lan("state").textContent=service.error||(service.running?"Actif · "+sc.ip+" · "+[sc.dns?"DNS":null,sc.ntp?"NTP":null].filter(Boolean).join(" / ")+(service.persistent?" · démarrage automatique":""):"Services arrêtés");
   const {running, config, interfaces, leases, error} = result.dhcp;
   const choice = config.adapter ? JSON.stringify([config.adapter, config.ip]) : "";
   const changed = JSON.stringify(config) !== JSON.stringify(previous);
@@ -1385,10 +1407,12 @@ async function networkRequest(data) {
       internetReport.hidden = !result.report;
     }
     renderNetwork(await call(networkPath, undefined, 12000));
+    if(data)showToast("Gestion réseau","success","Action appliquée.");
   } catch (error) {
     networkAccess.textContent = "Actualise l’état réseau avant de réessayer.";
     networkError.textContent = error.message;
     networkError.hidden = false;
+    showToast("Gestion réseau","error",error.message);
     if (error.status === 403 && networkState) networkState.authorized = false;
   } finally {
     networkBusy = false;
@@ -1401,7 +1425,9 @@ document.querySelector("#network-open").onclick = () => {
   networkRequest();
 };
 networkRefresh.onclick = () => networkRequest();
-internetAdapter.onchange = dhcpAdapter.onchange = networkControls;
+internetAdapter.onchange = dhcpAdapter.onchange = lan("adapter").onchange = lan("dns").onchange = lan("ntp").onchange = networkControls;
+lan("start").onclick=()=>networkRequest({kind:"services",operation:"start",data:{ip:lan("adapter").value,name:lan("name").value.trim(),dns:lan("dns").checked,ntp:lan("ntp").checked,upstream:[lan("upstream1").value,lan("upstream2").value].map(x=>x.trim()).filter(Boolean)}});
+lan("stop").onclick=async()=>{if(confirm("Arrêter les services DNS/NTP ? Les lecteurs peuvent nécessiter un renouvellement DHCP."))networkRequest({kind:"services",operation:"stop"});};
 internetEnable.onclick = () => networkRequest({kind:"internet", operation:"activer", data:internetAdapter.value});
 internetDisable.onclick = () => networkRequest({kind:"internet", operation:"desactiver"});
 document.querySelector("#internet-diagnostic").onclick = () => networkRequest({kind:"internet", operation:"diagnostic",
