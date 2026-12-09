@@ -1502,3 +1502,48 @@ sudo systemctl restart soundlive-ndi-emetteur.service
 ```
 
 Désactivation Ubuntu : remplacer `true` par `false` et redémarrer le service. Les agents existants restent compatibles ; la mesure est désactivée par défaut. Sous Ubuntu les bus sont associés à leur contrôleur via sysfs et la vitesse nominale de chaque liaison est indiquée. La jauge de débit utile rapporté au nominal est orange à 70 % et rouge à 85 % ; elle ne mesure pas la saturation physique. Les erreurs et pertes d'événements déclenchent un avertissement orange. Sous Windows, USBPcap mesure les octets entrants capturés et les octets sortants soumis ; les erreurs sont comptabilisées séparément. L'agent ne demande que les en-têtes USB, ignore les transferts de contrôle et d'interruption, ne conserve aucun fichier de capture ni contenu de transfert et ne transmet que des compteurs. Sous Linux, les pertes d'événements usbmon sont indiquées : un débit mesuré en présence de pertes peut être sous-estimé. Aucun pourcentage de saturation réel n'est garanti. La mesure peut augmenter la charge du système : la désactiver si elle perturbe les captures.
+
+
+## Services LAN — résolveur DNS et serveur de temps
+
+Dans le lanceur, **Partage Internet → Résolveur DNS / serveur NTP**, ou dans
+**Gestion réseau** de la régie web, autorise la gestion réseau, sélectionne
+l'IPv4 fixe de l'interface dédiée aux lecteurs et active DNS et/ou NTP.
+Les deux services sont indépendants du NAT et restent utilisables sans
+connexion Internet. Sous Linux, ils sont installés comme service systemd
+`soundlive-ndi-lan.service` démarré automatiquement au boot. Sous Windows,
+ils sont actifs pendant l'autorisation réseau du lanceur (à renouveler après
+redémarrage) ; les règles de pare-feu sont limitées à l'interface et au LAN.
+
+- **DNS** : TCP/UDP 53. Le nom local configuré (par exemple
+  `ndi.soundlive.fr`) renvoie l'IPv4 de la régie sans DNS public. Les autres
+  requêtes sont relayées vers les DNS amont IPv4 explicitement renseignés.
+  Sans DNS amont, seule la résolution locale est disponible. Ne configure
+  pas le résolveur sur une interface exposée à Internet.
+- **NTP** : UDP 123. Les lecteurs utilisent l'horloge de la régie (source
+  locale de secours, stratum 10), qui doit elle-même être à l'heure.
+- **DHCP SoundLive** : lorsqu'un service est actif sur la même interface,
+  les baux annoncent l'adresse de la régie en option 6 (DNS) et/ou 42 (NTP).
+  Renouvelle les baux existants après une modification. Pour les lecteurs
+  à IP fixe, configure le DNS IPv4 de leur profil réseau sur la régie.
+- Vérifie les ports avant de démarrer. Ne coupe pas les services DNS/NTP
+  existants à l'aveugle. Sous Ubuntu, si un pare-feu local bloque les
+  requêtes, autorise uniquement les ports concernés depuis le sous-réseau
+  écrans vers l'IP de la régie. Consulte
+  `journalctl -u soundlive-ndi-lan.service -n 50` pour le diagnostic.
+- Configuration des lecteurs déjà associés, après mise à jour du client :
+  depuis le compte du lecteur Linux (ne pas lancer Python en root),
+  `python3 ~/.local/share/soundlive-ndi/lancer-client.py --configurer-heure`.
+  La commande demande les droits sudo pour installer la configuration
+  systemd-timesyncd ou chrony, uniquement après validation d'une réponse
+  NTP de la régie. Les installateurs Linux font aussi ce contrôle avant
+  l'association. Sous Windows, lance le lanceur client avec
+  `--configurer-heure` depuis une console administrateur du compte lecteur
+  (postes hors domaine). Les appareils Android TV non administrés ne
+  permettent pas à SoundLive TV de modifier la source horaire système.
+  Configure leur date/heure via Android selon les options du constructeur.
+- Si l'horloge d'un lecteur est déjà fausse au point de bloquer TLS,
+  corrige-la d'abord depuis SSH ou directement sur le lecteur pour recevoir
+  la mise à jour. Aucun contrôle de certificat TLS n'est désactivé.
+- Le fichier `.soundlive-acces/services-lan.json` est inclus dans la
+  sauvegarde chiffrée ; les services doivent être réactivés après restauration.
