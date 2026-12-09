@@ -10,6 +10,7 @@ import gzip
 from hashlib import sha256
 from hmac import compare_digest
 from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import platform
@@ -41,6 +42,190 @@ from mise_a_jour import (ClientUpdate, FULL_LIMIT, IDENTIFICATION_RENDER_SOURCE,
                          MAINTENANCE_FILES, MAINTENANCE_KIT, OS_JOB_ID, OS_NAMESPACE, RESTART, SSH_ACCESS_KEY,
                          authorize_ssh_key, digest, engine_name, maintenance_manifest,
                          ssh_keygen_path, update_target, verify_manifest)
+
+
+
+RETURN_SOURCE = "SoundLive-Retour"
+
+def return_browser():
+    for name in ("chromium","chromium-browser","google-chrome","google-chrome-stable","microsoft-edge","msedge","chrome"):
+        found=shutil.which(name)
+        if found:
+            return found
+    if WINDOWS:
+        for folder in ("PROGRAMFILES","PROGRAMFILES(X86)","LOCALAPPDATA"):
+            for name in ("Google/Chrome/Application/chrome.exe","Microsoft/Edge/Application/msedge.exe"):
+                if os.environ.get(folder):
+                    path=Path(os.environ[folder])/name
+                    if path.is_file():
+                        return str(path)
+    return None
+
+class ReturnScreens:
+    """Kiosk browser on each selected output; fixed read-only loopback proxy
+    uses the existing paired reader's authenticated TLS transport (including
+    private CA). No browser certificate bypass or remote control endpoint."""
+    def __init__(self, identity, log):
+        self.identity,self.log=identity,log
+        self.browser=return_browser()
+        self.path=None
+        self.server=None
+        self.secret=secrets.token_hex(24)
+        self.players={}
+        self.ready_at={}
+        self.retries={}
+        self.errors={}
+        self.active=set()
+        self.guard=threading.RLock()
+
+    def set_path(self,path):
+        self.path=path if isinstance(path,str) and re.fullmatch(r"/retour-ecran/[a-f0-9]{48}",path) else None
+
+    def serve(self):
+        if self.server:
+            return
+        owner=self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*_):
+                pass
+            def do_GET(self):
+                match=re.fullmatch(r"/"+owner.secret+r"/([0-7])(/state)?",urlsplit(self.path).path)
+                if self.headers.get("Host")!="127.0.0.1:"+str(self.server.server_port) or not match or not owner.path:
+                    self.send_error(404)
+                    return
+                index=match[1]
+                with owner.guard:
+                    allowed=index in owner.active
+                if not allowed:
+                    self.send_error(404)
+                    return
+                state=bool(match[2])
+                try:
+                    identity=owner.identity
+                    transport=reader_transport(identity["server"],identity["id"],identity["token"])
+                    request=Request(identity["server"]+owner.path+("/state" if state else ""),headers={"Accept":"application/json" if state else "text/html"})
+                    with transport.open(request,timeout=4) as upstream:
+                        body=upstream.read(1024*1024+1)
+                    if len(body)>1024*1024:
+                        raise ValueError("Réponse Retour trop volumineuse.")
+                    if state:
+                        data=json.loads(body)
+                        if not isinstance(data,dict) or "server_time" not in data:
+                            raise ValueError("État Retour invalide.")
+                        with owner.guard:
+                            owner.ready_at[index]=time.monotonic()
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/json; charset=utf-8" if state else "text/html; charset=utf-8")
+                    self.send_header("Content-Length",str(len(body)))
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Referrer-Policy","no-referrer")
+                    self.send_header("X-Content-Type-Options","nosniff")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (OSError,ValueError,RuntimeError,HTTPException):
+                    try:self.send_error(503,"Regie indisponible")
+                    except OSError:pass
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        self.server.daemon_threads=True
+        threading.Thread(target=self.server.serve_forever,daemon=True,name="soundlive-retour-proxy").start()
+
+    def stop(self,index):
+        entry=self.players.pop(index,None)
+        with self.guard:
+            self.ready_at.pop(index,None)
+            self.active.discard(index)
+        if entry:
+            process=entry[0]
+            if process.poll() is None:
+                process.terminate()
+                try:process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=2)
+
+    def sync(self,wanted):
+        now=time.monotonic()
+        for index,(process,bounds,path) in list(self.players.items()):
+            if index not in wanted or wanted[index]!=bounds or path!=self.path or process.poll() is not None:
+                self.stop(index)
+                self.retries[index]=now+2
+        for index in list(self.errors):
+            if index not in wanted:
+                self.errors.pop(index,None)
+        for index,bounds in wanted.items():
+            if index in self.players:
+                continue
+            if now<self.retries.get(index,0):
+                continue
+            if not self.path or not self.identity:
+                self.errors[index]="Lien retour en attente de la régie."
+                continue
+            if not self.browser:
+                self.errors[index]="Installe Chromium, Chrome ou Edge sur ce lecteur."
+                continue
+            try:
+                self.serve()
+                x,y,w,h=bounds
+                profile=STATE/"retour-browser"/index
+                profile.mkdir(mode=0o700,parents=True,exist_ok=True)
+                url=f"http://127.0.0.1:{self.server.server_port}/{self.secret}/{index}"
+                command=[self.browser,"--kiosk","--no-first-run","--no-default-browser-check",
+                         "--disable-session-crashed-bubble","--disable-background-networking",
+                         "--no-proxy-server","--user-data-dir="+str(profile),
+                         f"--window-position={x},{y}",f"--window-size={w},{h}",url]
+                if not WINDOWS and os.environ.get("DISPLAY"):
+                    command.insert(1,"--ozone-platform=x11")
+                with self.guard:
+                    self.active.add(index)
+                process=subprocess.Popen(command,stdout=self.log,stderr=subprocess.STDOUT)
+                self.players[index]=(process,bounds,self.path)
+                self.errors.pop(index,None)
+            except (OSError,ValueError) as error:
+                self.stop(index)
+                self.errors[index]=str(error)[:240]
+                self.retries[index]=now+5
+        # A browser started during a network failure must retry its initial
+        # navigation, but once a page has loaded it handles reconnection itself.
+        for index,(process,bounds,path) in list(self.players.items()):
+            with self.guard:
+                seen=self.ready_at.get(index)
+            if seen is None:
+                first=self.retries.setdefault("initial-"+index,now)
+                if now-first>15:
+                    self.stop(index)
+                    self.retries[index]=now+3
+                    self.retries.pop("initial-"+index,None)
+            else:
+                self.retries.pop("initial-"+index,None)
+
+    def ready(self,index):
+        with self.guard:
+            return index in self.players and index in self.ready_at and self.players[index][0].poll() is None
+
+    def report(self,outputs):
+        for row in outputs:
+            index=row["id"]
+            if index in self.players or index in self.errors:
+                row.update(playing=self.ready(index),local=False,active_media="",media_error=self.errors.get(index,""))
+        return outputs
+
+    def close(self):
+        for index in list(self.players):
+            self.stop(index)
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server=None
+
+def return_wanted(outputs,settings,extra,primary_media,extra_media):
+    wanted={}
+    for output in outputs:
+        index=output["id"]
+        selected=settings if index=="0" else extra.get(index,{})
+        source=settings["source"] if index=="0" or selected.get("mode")=="same" else selected.get("source")
+        if selected.get("enabled") is True and source==RETURN_SOURCE and not (primary_media if index=="0" else index in extra_media):
+            wanted[index]=tuple(output[k] for k in ("x","y","width","height"))
+    return wanted
 
 
 def native_player_path(app, client_dir, filename, linux_sdl=False):
@@ -2152,6 +2337,7 @@ def desktop():
                 print(error, file=log)
             self.dashboard = DashboardClient(self.identity, self.settings["orientation"]) if self.identity else None
             self.media = LocalMedia(self.identity)
+            self.returns = ReturnScreens(self.identity,log)
             self.connection_status = None
             self.regie_state = None
             self.sources = []
@@ -2759,7 +2945,7 @@ def desktop():
                     })
             except GLib.Error as error:
                 print(error, file=self.log)
-            if self.settings["source"] in self.sources:
+            if self.settings["source"]!=RETURN_SOURCE and self.settings["source"] in self.sources:
                 self.misses = 0
                 if (self.settings["enabled"] and not self.media.enabled and self.player is None
                         and GLib.get_monotonic_time() >= self.retry_at):
@@ -2869,7 +3055,7 @@ def desktop():
                 selected = self.extra_settings.get(index, {})
                 entry = self.extra_players.get(index)
                 local = self.extra_media_players.get(index)
-                if (local and local.ready) or (entry and entry[0].poll() is None and entry[2].exists()):
+                if self.returns.ready(index) or (local and local.ready) or (entry and entry[0].poll() is None and entry[2].exists()):
                     window.hide()
                     continue
                 texts = (self.screen_name.get_text(), waiting_output_name(self.waiting_data, index), (waiting_group({"group": self.output_groups[index]}) if index in self.output_groups else self.group_label.get_text() if self.group_label.get_visible() else ""),
@@ -2976,7 +3162,7 @@ def desktop():
                         continue
                     source = self.settings["source"] if selected.get("mode") == "same" else selected.get("source")
                     running = self.extra_players.get(index)
-                    if source and (source in self.sources or (running and running[0].poll() is None and running[1][0] == source)):
+                    if source and source!=RETURN_SOURCE and (source in self.sources or (running and running[0].poll() is None and running[1][0] == source)):
                         wanted[index] = (source, selected.get("bandwidth", self.settings["bandwidth"]), output["x"], output["y"],
                                          output["width"], output["height"], 0 if selected.get("muted", True) else selected.get("volume", 0),
                                          audio_target(output, self.audio_routes, self.audio_devices))
@@ -3045,7 +3231,7 @@ def desktop():
                         self.waiting()
 
         def start(self):
-            if self.maintenance.active or self.display_suspended:
+            if self.maintenance.active or self.display_suspended or (self.settings['source']==RETURN_SOURCE and not self.media.enabled):
                 return
             volume = 0 if self.settings["muted"] else self.settings["volume"]
             command = [
@@ -3193,6 +3379,28 @@ def desktop():
                 self.start()
             self.sync_outputs()
             self.sync_local_outputs()
+            outputs=self.outputs
+            if not outputs and not self.display_suspended:
+                display=self.window.get_display()
+                monitor=display.get_primary_monitor() or display.get_monitor(0)
+                if monitor:
+                    rect=monitor.get_geometry()
+                    outputs=[dict(id="0",x=rect.x,y=rect.y,width=rect.width,height=rect.height)]
+            wanted={} if self.maintenance.active or self.display_suspended else return_wanted(outputs,self.settings,self.extra_settings,self.media.enabled,self.extra_media_settings)
+            was_primary="0" in self.returns.players
+            self.returns.sync(wanted)
+            if "0" in wanted:
+                self.video_ready=self.returns.ready("0")
+                self.playing_local=False
+                self.active_source=RETURN_SOURCE if self.video_ready else None
+                if self.video_ready:
+                    self.window.hide()
+                elif not self.window.get_visible():
+                    self.waiting()
+            elif was_primary:
+                self.video_ready=False
+                self.active_source=None
+                self.waiting()
             if self.dashboard and not self.maintenance.active:
                 self.sync_extra_orientation()
             self.sync_waiting_outputs()
@@ -3225,14 +3433,14 @@ def desktop():
             state = "Arrêté" if not self.settings["enabled"] else "Lecture" if self.video_ready else "En attente"
             capability = ("setup_required" if not (self.maintenance.helper.is_file() and self.maintenance.unit.is_file())
                           else "ready" if self.dashboard.can_update else "key_required")
-            data = dict(id=self.identity["id"], boot=BOOT, state=state, sources=self.sources,
+            data = dict(id=self.identity["id"], boot=BOOT, state=state, sources=self.sources, return_supported=bool(self.returns.browser),
                         os_capability=capability, os_result=self.maintenance.report(),
                         active_source=self.active_source if state == "Lecture" else None,
                         error=self.error, can_poweroff=True, media_status=self.media.report(),
                         local_video=self.playing_local, identification=self.identification_state,
                         audio_devices=self.audio_devices,
-                        outputs=report_outputs(self.outputs, self.video_ready, self.playing_local,
-                                               self.extra_players, self.extra_media_players))
+                        outputs=self.returns.report(report_outputs(self.outputs, self.video_ready, self.playing_local,
+                                               self.extra_players, self.extra_media_players)))
             display_pid = self.player.pid if state == "Lecture" and self.player else 0
             display = self.window.get_display()
             if UBUNTU and display_pid > 0 and not self.playing_local and display.__gtype__.name != "GdkX11Display":
@@ -3267,6 +3475,7 @@ def desktop():
                 self.terminate()
                 self.waiting()
             new = options(result["options"])
+            self.returns.set_path(result.get("return_path"))
             self.audio_routes = result.get("audio_routes") or {}
             self.extra_settings = result.get("extra_outputs") or {}
             self.extra_media_settings = result.get("extra_media") or {}
@@ -3328,6 +3537,7 @@ def desktop():
                 Gtk.main()
             finally:
                 screen.terminate()
+                screen.returns.close()
                 for window, _, _ in screen.extra_waiting.values():
                     window.destroy()
                 for index in list(screen.extra_players):
@@ -3427,6 +3637,7 @@ def run_windows_screen(tk, log):
     extra_waiting = {}
     extra_media_settings = {}
     extra_media_players = {}
+    returns = ReturnScreens(identity,log)
     next_displays = 0
 
     badge = tk.Toplevel(root, background="#17141a")
@@ -3636,7 +3847,7 @@ def run_windows_screen(tk, log):
             window, labels, image = extra_waiting[index]
             entry = extra_players.get(index)
             local = extra_media_players.get(index)
-            if (local and local.ready) or (entry and entry[0].poll() is None and entry[2].exists()):
+            if returns.ready(index) or (local and local.ready) or (entry and entry[0].poll() is None and entry[2].exists()):
                 window.withdraw()
                 continue
             selected = extra_settings.get(index, {})
@@ -3675,7 +3886,7 @@ def run_windows_screen(tk, log):
                     continue
                 source = settings["source"] if selected.get("mode") == "same" else selected.get("source")
                 running = extra_players.get(index)
-                if source and (source in sources or (running and running[0].poll() is None and running[1][0] == source)):
+                if source and source!=RETURN_SOURCE and (source in sources or (running and running[0].poll() is None and running[1][0] == source)):
                     wanted[index] = (source, selected.get("bandwidth", settings["bandwidth"]),
                                      0 if selected.get("muted", True) else selected.get("volume", 0))
         for index, (process, config, path) in list(extra_players.items()):
@@ -3757,6 +3968,7 @@ def run_windows_screen(tk, log):
                 try:
                     answer = finished.result()
                     new = options(answer["options"])
+                    returns.set_path(answer.get("return_path"))
                     extra_settings = answer.get("extra_outputs") or {}
                     extra_media_settings = answer.get("extra_media") or {}
                     media.receive(answer.get("media"), answer.get("media_catalog"))
@@ -3827,7 +4039,7 @@ def run_windows_screen(tk, log):
                         playing_local = ready = True
                         media.play_error = ""
                         root.withdraw()
-                elif settings["source"] in sources:
+                elif settings["source"]!=RETURN_SOURCE and settings["source"] in sources:
                     READY.unlink(missing_ok=True)
                     volume = 0 if settings["muted"] else settings["volume"]
                     player = subprocess.Popen([PLAYER, settings["source"], settings["bandwidth"], str(volume), str(READY)],
@@ -3835,6 +4047,15 @@ def run_windows_screen(tk, log):
                                               env={**os.environ, "SOUNDLIVE_DISPLAY_INDEX": "0"} if displays else None)
             sync_extra()
             sync_local_outputs()
+            wanted={} if display_suspended else return_wanted(displays,settings,extra_settings,media.enabled,extra_media_settings)
+            was_primary="0" in returns.players
+            returns.sync(wanted)
+            if "0" in wanted:
+                ready=returns.ready("0")
+                playing_local=False
+                if ready:root.withdraw()
+            elif was_primary:
+                ready=False
             sync_waiting_outputs()
             if not ready:
                 show_waiting()
@@ -3846,10 +4067,10 @@ def run_windows_screen(tk, log):
                 state = "Arrêté" if not settings["enabled"] else "Lecture" if ready else "En attente"
                 source = local_name if playing_local else settings["source"]
                 request = work.submit(client.poll, dict(id=identity["id"], boot=BOOT, state=state,
-                    sources=sources, active_source=source if ready else None,
+                    sources=sources, active_source=source if ready else None,return_supported=bool(returns.browser),
                     error=failure, can_poweroff=True, can_reboot=True,
                     local_video=playing_local, media_status=media.report(), identification=identification_state,
-                    outputs=report_outputs(displays, ready, playing_local, extra_players, extra_media_players)),
+                    outputs=returns.report(report_outputs(displays, ready, playing_local, extra_players, extra_media_players))),
                     player.pid if state == "Lecture" and player else extra_media_players["0"].process.pid
                     if state == "Lecture" and "0" in extra_media_players and extra_media_players["0"].process else os.getpid())
                 next_poll = now + 2
@@ -3870,6 +4091,7 @@ def run_windows_screen(tk, log):
     finally:
         try:
             stop_player()
+            returns.close()
             for index in list(extra_players):
                 stop_extra(index)
             for local in extra_media_players.values():
