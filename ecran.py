@@ -1323,8 +1323,16 @@ def supports_multi_outputs(program):
         return False
 
 
+def stable_ndi_engine(program):
+    try:
+        result=subprocess.run([str(program),"--ndi-stable"],capture_output=True,timeout=2)
+        return result.returncode==0 and result.stdout.strip()==b"ndi-stable-1"
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+
 def updated_identification_player(program, log):
-    if not IDENTIFICATION_RENDER_SOURCE or supports_multi_outputs(program):
+    if not IDENTIFICATION_RENDER_SOURCE or stable_ndi_engine(program):
         return program
     compiler = shutil.which("gcc")
     pkg_config = shutil.which("pkg-config")
@@ -1337,7 +1345,7 @@ def updated_identification_player(program, log):
     revision = sha256(IDENTIFICATION_RENDER_SOURCE).hexdigest()[:24]
     folder = STATE / "identification-rendu" / revision
     engine = folder / "lecteur-ndi-ubuntu"
-    if engine.is_file() and supports_multi_outputs(engine):
+    if engine.is_file() and supports_multi_outputs(engine) and stable_ndi_engine(engine):
         return str(engine)
     try:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1349,8 +1357,8 @@ def updated_identification_player(program, log):
             source.write_bytes(IDENTIFICATION_RENDER_SOURCE)
             subprocess.run([compiler, "-O2", "-std=c11", "-I", str(include), str(source), *flags,
                             str(library), "-o", str(pending)], check=True, capture_output=True, timeout=14)
-            if not supports_multi_outputs(pending):
-                raise RuntimeError("Le nouveau moteur ne répond pas au test d’identification.")
+            if not supports_multi_outputs(pending) or not stable_ndi_engine(pending):
+                raise RuntimeError("Le nouveau moteur ne répond pas au test de stabilité NDI.")
             pending.replace(engine)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         details = getattr(error, "stderr", None)
