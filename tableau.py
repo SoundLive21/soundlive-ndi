@@ -862,6 +862,7 @@ RETURN_STYLE = r"""
 .cue .headline span:first-child{min-width:0;overflow-wrap:anywhere}.cue .headline span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
 .cue .notes{font-size:1.6cqw;color:#e5e0e6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.5em;overflow:hidden}
 .connection{font-size:1.2cqw;color:#ffcf74;text-align:right;min-height:1.3em}
+@supports not (font-size:1cqw){.announcement{font-size:3.3vw}.announcement.empty{font-size:2vw}.timer span{font-size:1.7vw}.timer strong{font-size:4.1vw}.timer strong.long{font-size:2.9vw}.rundown h1{font-size:2.1vw}.cue{border-left-width:.45vw}.cue .headline{font-size:2.3vw}.cue .notes{font-size:1.6vw}.connection{font-size:1.2vw}}
 """
 RETURN_MARKUP = r"""
 <div class="plateau"><div class="announcement empty" id="announcement">Aucun message</div><div class="plateau-body"><div class="timers">
@@ -911,10 +912,10 @@ setInterval(tick,100);
 RETURN_SCREEN = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Plateau</title><style>""" + RETURN_STYLE + """</style><body>""" + RETURN_MARKUP + """<script>""" + RETURN_RENDER + r"""
 let busy=false;
 async function poll(){
- if(busy)return;busy=true;const start=performance.now();
- try{const response=await fetch(location.pathname+'/state',{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!response.ok)throw Error('HTTP '+response.status);render(await response.json(),performance.now()-start);}
+ if(busy)return;busy=true;const start=performance.now();const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),4500);
+ try{const response=await fetch(location.pathname+'/state',{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('HTTP '+response.status);render(await response.json(),performance.now()-start);}
  catch(e){connected=false;q('connection').textContent='Connexion régie interrompue · dernière conduite conservée';}
- finally{busy=false;}
+ finally{clearTimeout(timeout);busy=false;}
 }
 poll();setInterval(poll,500);
 </script></body></html>""").encode("utf-8")
@@ -2609,6 +2610,8 @@ def apply_tv_local(row, data, now):
         return False
     try:
         settings = options({**row["options"], **incoming})
+        if settings["source"]=="SoundLive-Retour" and settings["enabled"] and data.get("return_supported") is not True:
+            return False
         if resolution_rejection(row, settings, now, None):
             return False
     except (ValueError, KeyError, TypeError):
@@ -5158,7 +5161,7 @@ class Request(BaseHTTPRequestHandler):
                                  display_preview_kind="player" if data.get("display_preview_kind") == "player" else "monitor",
                                  display_preview_error=str(data.get("display_preview_error") or "")[:240],
                                  can_update=can_update, client_version=version, client_release=release,
-                                 return_supported=data.get("return_supported") is True and row.get("kind")!="android-tv",
+                                 return_supported=data.get("return_supported") is True,
                                  return_client="return_supported" in data,
                                  tv_abi=tv_abi, tv_update_supported=tv_supported,
                                  tv_silent_install=tv_supported and data.get("tv_silent_install") is True,
