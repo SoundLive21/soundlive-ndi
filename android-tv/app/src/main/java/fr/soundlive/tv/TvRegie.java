@@ -289,7 +289,7 @@ final class TvRegie {
                     payload.put("error","Capture de l’application SoundLive TV indisponible. Réessayer.");
                 }finally{if(bitmap!=null)bitmap.recycle();}
                 if(running&&epoch==requestEpoch){
-                    for(String key:new String[]{"private","public"}){
+                    for(String key:new String[]{"private"}){
                         String endpoint=profile.optString(key);if(endpoint.isEmpty())continue;
                         try{request(endpoint.replaceAll("/+$","")+"/api/preview-result","private".equals(key)?profile.getString("ca"):"",secret,payload,false);break;}
                         catch(HttpFailure e){throw e;}catch(Exception e){if(Thread.currentThread().isInterrupted())throw e;}
@@ -422,7 +422,7 @@ final class TvRegie {
         String path=returnPath;
         if(profile==null||!path.matches("/retour-ecran/[a-f0-9]{48}"))throw new IOException("Retour non affecté");
         Exception last=null;
-        for(String kind:new String[]{"private","public"}){
+        for(String kind:new String[]{"private"}){
             String endpoint=profile.optString(kind);
             if(endpoint.isEmpty())continue;
             URL url=new URL(endpoint.replaceAll("/+$","")+path+(state?"/state":""));
@@ -447,7 +447,7 @@ final class TvRegie {
     }
     private void downloadMedia(JSONObject profile,String reader,String secret,TvMedia.Item item,File file,TvMedia.Progress progress)throws Exception{
         Exception last=null;
-        for(String k:new String[]{"private","public"}){
+        for(String k:new String[]{"private"}){
             String endpoint=profile.optString(k);if(endpoint.isEmpty())continue;
             URL url=new URL(endpoint.replaceAll("/+$","")+"/api/client-media?id="+Uri.encode(reader)+"&file="+Uri.encode(item.id));
             if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new SecurityException("HTTPS obligatoire");
@@ -467,7 +467,7 @@ final class TvRegie {
     }
     private void downloadApk(JSONObject profile,String reader,String secret,String job,File file,long size)throws Exception{
         Exception last=null;
-        for(String k:new String[]{"private","public"}){
+        for(String k:new String[]{"private"}){
             String endpoint=profile.optString(k);if(endpoint.isEmpty())continue;
             URL url=new URL(endpoint.replaceAll("/+$","")+"/api/tv-apk?id="+Uri.encode(reader)+"&job="+Uri.encode(job));
             if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new SecurityException("HTTPS obligatoire");
@@ -485,6 +485,12 @@ final class TvRegie {
         }
         if(last!=null)throw last;throw new IOException("HTTPS indisponible");
     }
+    private static boolean validPrivateEndpoint(String endpoint){
+        try{
+            URL url=new URL(endpoint);
+            return "https".equals(url.getProtocol())&&privateIP(url.getHost())&&url.getUserInfo()==null;
+        }catch(MalformedURLException e){return false;}
+    }
     private JSONObject discover(String origin,String kind,String identity,String secret)throws Exception{
         String key=origin+"\n"+kind+"\n"+identity+"\n"+secret;
         long revision=networkRevision;
@@ -497,25 +503,34 @@ final class TvRegie {
         challenge.put("proof",proof(secret,"transport-request",challenge));
         JSONObject p;
         try{p=request(origin+"/api/transport","",null,challenge,true);}
-        catch(IOException e){if(cachedProfile!=null&&!(e instanceof HttpFailure))return cachedProfile;throw e;}
+        catch(IOException e){
+            JSONObject cached=cachedProfile;
+            if(cached==null||e instanceof HttpFailure)throw e;
+            String endpoint=cached.optString("private");
+            if(validPrivateEndpoint(endpoint)){
+                URL localUrl=new URL(endpoint);
+                String alternate="http://"+localUrl.getHost()+":8765";
+                if(!alternate.equals(origin)){
+                    try{p=request(alternate+"/api/transport","",null,challenge,true);}
+                    catch(IOException retry){if(retry instanceof HttpFailure)throw retry;return cached;}
+                }else return cached;
+            }else throw e;
+        }
         String signature=p.getString("proof");p.remove("proof");
         if(!nonce.equals(p.optString("nonce"))||!MessageDigest.isEqual(signature.getBytes(StandardCharsets.US_ASCII),proof(secret,"transport-response",p).getBytes(StandardCharsets.US_ASCII)))throw new SecurityException("Profil non authentifié");
-        String local=p.optString("private"),publicUrl=p.optString("public");
-        if(!local.isEmpty()&&(!local.startsWith("https://")||p.optString("ca").isEmpty()))throw new SecurityException("Profil privé invalide");
-        if(!publicUrl.isEmpty()&&!publicUrl.startsWith("https://"))throw new SecurityException("Profil public invalide");
-        if(local.isEmpty()&&publicUrl.isEmpty())throw new IOException("HTTPS indisponible");
-        if(revision!=networkRevision)throw new IOException("Réseau modifié pendant la découverte");
-        cachedProfile=p;profileAt=now;return p;
+        String local=p.optString("private");
+        if(!validPrivateEndpoint(local)||p.optString("ca").isEmpty())throw new SecurityException("Profil HTTPS privé invalide");
+        cachedProfile=p;profileAt=revision==networkRevision?now:0;return p;
     }
     private JSONObject post(String origin,String kind,String identity,String secret,String path,JSONObject payload)throws Exception{
         JSONObject p=discover(origin,kind,identity,secret);Exception last=null;
         String bearer="reader".equals(kind)?secret:null;
-        for(String k:new String[]{"private","public"}){
+        for(String k:new String[]{"private"}){
             String endpoint=p.optString(k);if(endpoint.isEmpty())continue;
             try{return request(endpoint.replaceAll("/+$","")+path,"private".equals(k)?p.getString("ca"):"",bearer,payload,false);}
             catch(HttpFailure e){throw e;}catch(Exception e){last=e;}
         }
-        cachedProfile=null;
-        if(last!=null)throw last;throw new IOException("HTTPS indisponible");
+        profileAt=0; // Renew the signed LAN profile on the next heartbeat.
+        if(last!=null)throw last;throw new IOException("HTTPS privé indisponible");
     }
 }
