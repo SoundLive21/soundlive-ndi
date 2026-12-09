@@ -848,7 +848,7 @@ RETURN_RENDER = r"""
 const q=id=>document.getElementById(id);
 let live=null,receivedAt=0,clockOffset=0,connected=false;
 function duration(value){
- const n=Math.ceil(Math.abs(value)),pad=v=>String(v).padStart(2,'0');
+ const n=value<0?Math.floor(-value):Math.ceil(value),pad=v=>String(v).padStart(2,'0');
  return (value<0?'-':'')+pad(Math.floor(n/3600))+':'+pad(Math.floor(n/60)%60)+':'+pad(n%60);
 }
 function tick(){
@@ -876,7 +876,7 @@ function render(data,latency=0){
    if(row.notes){const notes=document.createElement('div');notes.className='notes';notes.textContent=row.notes;box.append(notes);}
    list.append(box);
   });
-  if(!data.sequences.length)list.textContent='En attente du déroulé';
+  if(!data.sequences.length)list.textContent='En attente du déroulé';else if(data.current>=data.sequences.length){list.replaceChildren();list.textContent='Déroulé terminé';}
  }
  tick();
 }
@@ -894,7 +894,7 @@ poll();setInterval(poll,500);
 </script></body></html>""").encode("utf-8")
 RETURN_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Conduite</title><style>""" + RETURN_STYLE + r"""
 body{background:#171319;color:#f5f0f3;height:auto}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1600px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 14px}h2{font-size:1.2rem}label{display:block;margin:10px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input,textarea{width:100%}textarea{resize:vertical;min-height:60px}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.go{background:#176641;border-color:#399e65}.row{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;align-items:center}.row>*{flex:1}.small{color:#c6aeba;font-size:13px}.preview{aspect-ratio:16/9;background:#080808;border:1px solid #70505c}.edit-cue{padding:10px;margin:8px 0;border:1px solid #775766;border-radius:8px}.edit-cue .row>*{min-width:0}.sequence-action{display:grid;grid-template-columns:1fr auto;gap:6px;margin:6px 0}.sequence-action.active{background:#154c32;border-radius:6px}#status{min-height:1.5em;color:#ffcb77}dialog{background:#231c25;color:#fff;border:1px solid #775766;border-radius:10px;max-width:90vw}dialog::backdrop{background:#0009}@media(max-width:900px){main{grid-template-columns:1fr}}
-</style><body><header><strong>SoundLive-Retour · Conduite plateau</strong><a id="back" href="/">Retour à la régie</a></header><main><article><h1>Conduite</h1><div id="status" role="status">Connexion…</div><h2>Message plateau</h2><textarea id="message" maxlength="500" placeholder="Message à envoyer au plateau"></textarea><div class="row"><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent · rouge</option></select><button class="primary" id="send">Envoyer</button><button id="clear">Effacer</button></div><hr><h2>Chronomètres et séquences</h2><div class="row"><button id="start" class="go">Démarrer / reprendre</button><button id="pause">Pause</button></div><div class="row"><button id="previous">← Précédente</button><button id="next" class="primary">Suivante →</button></div><div class="row"><button id="reset">Réinitialiser la conduite</button></div><label>Ajuster le temps total</label><div class="row" id="totalAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><label>Ajuster le temps de la séquence</label><div class="row" id="sequenceAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><h2>Accès plateau</h2><label>Écran (lecture seule)</label><input id="displayUrl" readonly><div class="row"><button id="copyDisplay">Copier</button><button id="openDisplay">Ouvrir l’écran</button></div><div id="adminLinks" hidden><label>Conduite dédiée (lien confidentiel donnant le droit de pilotage)</label><input id="controlUrl" readonly><div class="row"><button id="copyControl">Copier</button><button id="rotateControl">Révoquer le lien</button></div><button id="rotateDisplay">Renouveler le lien écran</button></div><p class="small">Les écrans se synchronisent sur la régie. Les dépassements apparaissent en rouge. Les séquences ne s’enchaînent pas automatiquement.</p></article><article><h2>Aperçu plateau · DIRECT</h2><div class="preview">""" + RETURN_MARKUP + r"""</div><h2 style="margin-top:20px">Séquences · actions directes</h2><div id="sequenceActions"></div><hr><h2>Préparation du déroulé <span id="dirty" class="small"></span></h2><label>Nom du déroulé<input id="title" maxlength="100"></label><p class="small">Durées en heures:minutes:secondes. Réinitialise la conduite avant de modifier le déroulé.</p><div id="editor"></div><div class="row"><button id="add">+ Ajouter une séquence</button><button id="save" class="primary">Enregistrer le déroulé</button><button id="reload">Annuler les modifications</button></div></article></main><dialog id="confirm"><h2>Confirmer l’action</h2><p id="confirmText"></p><form method="dialog" class="row"><button value="cancel">Annuler</button><button value="ok" class="primary">Confirmer</button></form></dialog><script>""" + RETURN_RENDER + r"""
+</style><body><header><strong>SoundLive-Retour · Conduite plateau</strong><a id="back" href="/">Retour à la régie</a></header><main><article><h1>Conduite</h1><div id="status" role="status">Connexion…</div><h2>Message plateau</h2><textarea id="message" maxlength="500" placeholder="Message à envoyer au plateau"></textarea><div class="row"><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent · rouge</option></select><button class="primary" id="send">Envoyer</button><button id="clear">Effacer</button></div><hr><h2>Chronomètres et séquences</h2><div class="row"><button id="start" class="go">Démarrer / reprendre</button><button id="pause">Pause</button></div><div class="row"><button id="previous">← Précédente</button><button id="next" class="primary">Suivante →</button></div><div class="row"><button id="reset">Réinitialiser la conduite</button></div><label>Ajuster le temps total</label><div class="row" id="totalAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><label>Ajuster le temps de la séquence</label><div class="row" id="sequenceAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><h2>Accès plateau</h2><label>Écran (lecture seule)</label><input id="displayUrl" readonly><div class="row"><button id="copyDisplay">Copier</button><button id="openDisplay">Ouvrir l’écran</button></div><div id="adminLinks" hidden><label>Conduite dédiée</label><p class="small" id="controlHint"></p><input id="controlUrl" readonly><div class="row"><button id="copyControl">Copier</button><button id="rotateControl">Révoquer le lien</button></div><button id="rotateDisplay">Renouveler le lien écran</button></div><p class="small">Les écrans se synchronisent sur la régie. Les dépassements apparaissent en rouge. Les séquences ne s’enchaînent pas automatiquement.</p></article><article><h2>Aperçu plateau · DIRECT</h2><div class="preview">""" + RETURN_MARKUP + r"""</div><h2 style="margin-top:20px">Séquences · actions directes</h2><div id="sequenceActions"></div><hr><h2>Préparation du déroulé <span id="dirty" class="small"></span></h2><label>Nom du déroulé<input id="title" maxlength="100"></label><p class="small">Durées en heures:minutes:secondes. Réinitialise la conduite avant de modifier le déroulé.</p><div id="editor"></div><div class="row"><button id="add">+ Ajouter une séquence</button><button id="save" class="primary">Enregistrer le déroulé</button><button id="reload">Annuler les modifications</button></div></article></main><dialog id="confirm"><h2>Confirmer l’action</h2><p id="confirmText"></p><form method="dialog" class="row"><button value="cancel">Annuler</button><button value="ok" class="primary">Confirmer</button></form></dialog><script>""" + RETURN_RENDER + r"""
 const admin=location.pathname==='/retour',endpoint=admin?'/api/retour':location.pathname+'/state';
 q('back').hidden=!admin;q('adminLinks').hidden=!admin;
 let busy=false,polling=false,dirty=false,editorRevision=-1,editorSignature='',editorRows=[];
@@ -933,7 +933,8 @@ function updateButtons(){
 }
 function update(data,latency=0){
  const changed=!live||live.revision!==data.revision;render(data,latency);
- q('displayUrl').value=location.origin+data.display_url;if(admin)q('controlUrl').value=location.origin+data.control_url;
+ q('displayUrl').value=(data.access_origin||location.origin)+data.display_url;
+ if(admin){q('controlUrl').value=(data.control_available?(data.access_origin||location.origin):location.origin)+data.control_url;q('controlHint').textContent=data.control_available?'Lien confidentiel donnant le droit de pilotage.':'Accès web distant désactivé : active-le pour une conduite depuis un autre poste.';}
  if(!dirty&&editorSignature!==JSON.stringify([data.title,data.sequences]))fillEditor(data);
  if(changed){
   const box=q('sequenceActions');box.replaceChildren();data.sequences.forEach((row,index)=>{
@@ -3237,17 +3238,33 @@ class Request(BaseHTTPRequestHandler):
     def session_status(self):
         self.reply(200, {"remaining_ms": self.session_remaining, "warning_ms": SESSION_WARNING * 1000, "username": getattr(self,"principal",USERNAME)})
 
-    def return_link_allowed(self,remote,write=False):
-        if remote and (not getattr(self.server,"web_enabled",True) or self.server.remote_connections.is_blocked(self.client_address[0])):
+    def return_link_allowed(self,remote,write=False,conductor=False):
+        if remote and ((conductor and not getattr(self.server,"web_enabled",True)) or self.server.remote_connections.is_blocked(self.client_address[0])):
             self.reply(403,{"error":"Accès distant indisponible."})
             return False
-        if not remote and self.client_address[0]!="127.0.0.1" and (REMOTE_ACCESS/"https-required").exists():
+        if not remote and self.client_address[0]!="127.0.0.1":
             self.reply(426,{"error":"HTTPS obligatoire."})
             return False
         if write and self.headers.get("Origin")!=("https://" if remote else "http://")+str(self.headers.get("Host","")):
             self.reply(403,{"error":"Origine non autorisée."})
             return False
         return True
+
+    def return_view(self,state,admin=False,conductor=False):
+        data=return_public(state,admin=admin,conductor=conductor)
+        if admin or conductor:
+            remote=getattr(self.server,"remote_dashboard",False)
+            tls=getattr(self.server,"tls_listener",None)
+            if remote:
+                origin="https://"+self.headers.get("Host","")
+            elif tls is not None:
+                host=tls.certificate_name or tls.server_address[0]
+                origin="https://"+(f"[{host}]" if ":" in host else host)+":"+str(tls.server_port)
+            else:
+                origin=f"http://127.0.0.1:{self.server.server_port}"
+            data["access_origin"]=origin
+            data["control_available"]=remote or tls is None or getattr(tls,"web_enabled",False)
+        return data
 
     def return_command(self,data,token=None):
         with RETURN_LOCK:
@@ -3258,7 +3275,7 @@ class Request(BaseHTTPRequestHandler):
             try:
                 return_apply(state,data,admin=token is None)
                 return_save(state)
-                self.reply(200,return_public(state,admin=token is None,conductor=token is not None))
+                self.reply(200,self.return_view(state,admin=token is None,conductor=token is not None))
             except (ValueError,TypeError) as error:
                 self.reply(400,{"error":str(error)})
             except OSError:
@@ -3270,7 +3287,7 @@ class Request(BaseHTTPRequestHandler):
         remote = getattr(self.server, "remote_dashboard", False)
         retour_match = re.fullmatch(r"/retour-(ecran|conduite)/([0-9a-f]{48})(/state)?", path)
         if retour_match:
-            if not self.return_link_allowed(remote):
+            if not self.return_link_allowed(remote,conductor=retour_match[1]=="conduite"):
                 return
             with RETURN_LOCK:
                 state = return_read()
@@ -3279,7 +3296,7 @@ class Request(BaseHTTPRequestHandler):
                 if not hmac.compare_digest(token,retour_match[2]):
                     self.reply(404,{"error":"Lien retour invalide ou révoqué."})
                 elif retour_match[3]:
-                    self.reply(200,return_public(state,conductor=conductor))
+                    self.reply(200,self.return_view(state,conductor=conductor))
                 else:
                     self.reply(200,RETURN_MANAGER if conductor else RETURN_SCREEN)
             return
@@ -3341,7 +3358,7 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(200,RETURN_MANAGER)
             else:
                 with RETURN_LOCK:
-                    self.reply(200,return_public(return_read(),admin=True))
+                    self.reply(200,self.return_view(return_read(),admin=True))
             return
         if path in ("/overlays", "/api/overlays", "/api/overlays/session"):
             if getattr(self,"grants",None) is not None:
@@ -3671,7 +3688,7 @@ class Request(BaseHTTPRequestHandler):
             return
         payload = self.rfile.read(length)
         if retour_command:
-            if not self.return_link_allowed(remote,write=True):
+            if not self.return_link_allowed(remote,write=True,conductor=True):
                 return
             try:
                 data=json.loads(payload)
