@@ -305,7 +305,7 @@ class RegieTransport:
             # endpoints. TLS still validates the certificate on every request.
             self.checked = now + 15
             return self.profile
-        raise OSError("Découverte de la régie impossible. Vérifie son adresse IP locale.") from last
+        raise OSError("Découverte de la régie impossible. Vérifie son adresse IP locale." + (f" ({last})" if last else "")) from last
 
     def open(self, request, timeout=5):
         import ssl
@@ -320,12 +320,15 @@ class RegieTransport:
         original = urlsplit(request.full_url)
         suffix = original.path + (("?" + original.query) if original.query else "")
         last = None
+        errors = []
         # LAN management must not wait for DNS or Internet. Prefer the
         # authenticated private endpoint whenever one is available.
         order = ("private", "public")
         for kind in order:
             address = profile.get(kind)
             if not address:
+                continue
+            if kind == "public" and profile.get("private") and time.monotonic() < self.public_retry_at:
                 continue
             if urlsplit(address).scheme != "https":
                 raise ValueError("Adresse HTTPS invalide.")
@@ -346,6 +349,8 @@ class RegieTransport:
                 raise
             except (URLError, OSError) as error:
                 last = error
+                errors.append(f"{kind}: {error}")
                 if kind == "public":
                     self.public_retry_at = time.monotonic() + 30
-        raise OSError("Connexion HTTPS à la régie impossible.") from last
+        self.checked = 0  # Refresh the signed profile on the next attempt.
+        raise OSError("Connexion HTTPS à la régie impossible." + (" " + " ; ".join(errors) if errors else "")) from last
