@@ -85,7 +85,7 @@ def serve(channel, token=None):
         internet = (ROOT / "regie-internet.py").read_text(encoding="utf-8")
         bind = run_path(str(ROOT / "regie_dhcp.py"))["bind_listener"]
     module = run_path(str(ROOT / "regie_services.py"))
-    services = (module["Services"]() if sys.platform == "win32" else
+    services = (module["WindowsServices"]() if sys.platform == "win32" else
                 module["LinuxServices"]((ROOT / "regie_services.py").read_text(encoding="utf-8")))
     try:
         serve_requests(channel, token, internet, bind, services)
