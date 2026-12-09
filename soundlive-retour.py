@@ -128,6 +128,9 @@ def main():
         command=[browser,"--kiosk","--no-first-run","--no-default-browser-check",
                  "--disable-session-crashed-bubble","--disable-features=Translate",
                  "--user-data-dir="+str(PROFILE),url]
+        if os.name!="nt":
+            # This isolated kiosk profile never stores user passwords.
+            command.insert(1,"--password-store=basic")
         child=subprocess.Popen(command)
         child.wait()
         child=None
