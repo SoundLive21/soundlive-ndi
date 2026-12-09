@@ -416,7 +416,7 @@ function restoreDraft(saved){
  layout=JSON.parse(JSON.stringify(saved.settings.layout));activeLayer=layout.some(l=>l.id===saved.activeLayer)?saved.activeLayer:layout[0]?.id||'';
  syncLayers();edit();rememberDraft();
 }
-function status(s){q('status').textContent=s;}
+function status(s,tone='success'){q('status').textContent=s;if(s&&tone)window.showToast?.(tone==='error'?'Action impossible':'Gestion des overlays',tone,s);}
 const confirmDialog=q('overlayConfirm');
 let decisionPending=false;
 function overlayDecision(title,message,{ok='Confirmer',cancel='Annuler',discard=''}={}){
@@ -437,7 +437,7 @@ async function api(path,body){
  if((r.status===423&&d.code==='console_locked')||(r.status===403&&d.code==='overlay_forbidden')){leaveForSession('/');throw Error(d.error||'Accès au gestionnaire indisponible.');}
  if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;
 }
-async function checkOverlaySession(){if(sessionCheckRunning||leavingForSession)return;sessionCheckRunning=true;try{await api('/api/overlays/session');}catch(e){if(!leavingForSession)status('Vérification de session : '+e.message);}finally{sessionCheckRunning=false;}}
+async function checkOverlaySession(){if(sessionCheckRunning||leavingForSession)return;sessionCheckRunning=true;try{await api('/api/overlays/session');}catch(e){if(!leavingForSession)status('Vérification de session : '+e.message,'error');}finally{sessionCheckRunning=false;}}
 setInterval(checkOverlaySession,3000);
 window.addEventListener('focus',checkOverlaySession);
 window.addEventListener('pageshow',checkOverlaySession);
@@ -449,13 +449,13 @@ function show(id){forgetDraftRecovery();logoEpoch++;layerImageEpoch++;drag=null;
 function list(id){q('list').replaceChildren(new Option('Sélectionner un overlay',''));for(const [k,s] of Object.entries(rows))q('list').append(new Option(s.name,k));show(id);}
 async function mutate(action,settings){if(working||leavingForSession)return false;working=true;q('create').disabled=true;q('list').disabled=true;q('fields').disabled=true;q('remove').disabled=true;q('duplicate').disabled=true;q('graphPanel').inert=true;
  try{const r=await api('/api/overlays',{action,id:selected,settings});rows=r.overlays;list(action==='delete'?'':r.id);status(action==='publish'?'Modifications diffusées.':action==='create'?'Overlay créé, masqué jusqu’à validation.':action==='duplicate'?'Overlay dupliqué.':'Overlay supprimé.');return true;}
- catch(e){status(e.message);return false;}finally{working=false;q('create').disabled=false;q('list').disabled=false;q('fields').disabled=!selected;q('remove').disabled=!selected;q('duplicate').disabled=!selected;q('graphPanel').inert=!selected;}}
+ catch(e){status(e.message,'error');return false;}finally{working=false;q('create').disabled=false;q('list').disabled=false;q('fields').disabled=!selected;q('remove').disabled=!selected;q('duplicate').disabled=!selected;q('graphPanel').inert=!selected;}}
 let logoEpoch=0;
 q('logoFile').onchange=async()=>{const file=q('logoFile').files[0],id=selected,epoch=++logoEpoch;if(!file)return;
- if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024){status('Choisis une image PNG, JPEG ou WebP de moins de 10 Mo.');q('logoFile').value='';return;}
+ if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024){status('Choisis une image PNG, JPEG ou WebP de moins de 10 Mo.','error');q('logoFile').value='';return;}
  try{const img=await createImageBitmap(file);try{const scale=Math.min(1,512/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);let uri='';for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Logo trop volumineux ou conversion WebP indisponible.');if(selected!==id||epoch!==logoEpoch||working)return;q('logo').value=uri;q('logo_visible').checked=true;const mainLogo=layout.find(x=>x.id==='logo');if(mainLogo&&!mainLogo.locked){mainLogo.h=clamp(mainLogo.w*img.height/img.width,20,1080-mainLogo.y);}syncLayerPanel();edit();status('Logo préparé. Valide pour le diffuser.');}finally{img.close();}}
- catch(e){if(selected===id&&epoch===logoEpoch)status(e.message);}finally{if(epoch===logoEpoch)q('logoFile').value='';}};
-q('removeLogo').onclick=()=>{logoEpoch++;q('logo').value='';q('logo_visible').checked=false;q('logoFile').value='';syncLayerPanel();edit();};
+ catch(e){if(selected===id&&epoch===logoEpoch)status(e.message,'error');}finally{if(epoch===logoEpoch)q('logoFile').value='';}};
+q('removeLogo').onclick=()=>{logoEpoch++;q('logo').value='';q('logo_visible').checked=false;q('logoFile').value='';syncLayerPanel();edit();status('Logo retiré du brouillon.');};
 q('form').addEventListener('input',e=>{if(e.target.id==='logo_size'){const l=layout.find(x=>x.id==='logo');if(l&&!l.locked){l.w=Number(q('logo_size').value);l.x=Math.min(l.x,1920-l.w);}}syncLayerPanel();edit();});q('form').addEventListener('submit',async e=>{e.preventDefault();if(working||decisionPending||!selected)return;decisionPending=true;try{
  const choice=await overlayDecision('Valider les modifications ?','Les modifications de « '+q('name').value+' » seront enregistrées et diffusées immédiatement dans OBS.',{ok:'Valider / diffuser',cancel:'Continuer les modifications'});
  if(choice==='ok'&&!leavingForSession)await mutate('publish',read());
@@ -475,7 +475,7 @@ async function withDraftChoice(action,{cancel='Rester sur cet overlay',message='
  }finally{decisionPending=false;}
 }
 q('list').onchange=()=>{const id=q('list').value;q('list').value=selected;if(id!==selected)withDraftChoice(()=>show(id));};
-q('cancel').onclick=async()=>{if(working||decisionPending||!changed())return;decisionPending=true;try{if(await overlayDecision('Annuler les modifications ?','Le brouillon sera abandonné. La diffusion validée ne changera pas.',{ok:'Abandonner',cancel:'Continuer les modifications'})==='ok')show(selected);}finally{decisionPending=false;}};
+q('cancel').onclick=async()=>{if(working||decisionPending||!changed())return;decisionPending=true;try{if(await overlayDecision('Annuler les modifications ?','Le brouillon sera abandonné. La diffusion validée ne changera pas.',{ok:'Abandonner',cancel:'Continuer les modifications'})==='ok'){show(selected);status('Modifications abandonnées.');}}finally{decisionPending=false;}};
 // Browsers only allow their own generic confirmation for tab closure,
 // address-bar navigation and reloads not handled by this page.
 window.addEventListener('beforeunload',e=>{
@@ -619,10 +619,10 @@ function syncLayerPanel(){const l=layer();q('logo_size').disabled=!!layout.find(
 function selectLayer(id){clearAlignmentGuides();activeLayer=id;layerImageEpoch++;q('layerImage').value='';syncLayers();}
 function changeLayer(){syncLayerPanel();edit();}
 q('layerList').onchange=()=>selectLayer(q('layerList').value);
-q('addLayer').onclick=()=>{if(!selected||layout.length>=18)return;const kind=q('layerType').value,id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const l={id,kind,name:({text:'Texte',ticker:'Ticker',shape:'Rectangle',clock:'Horloge',image:'Image'})[kind]+' '+(layout.length-1),x:100,y:100,w:kind==='ticker'?900:kind==='image'?300:500,h:kind==='image'?240:90,opacity:100,locked:false,transition:'none',font:'Arial',bold:true,italic:false,align:'left',visible:true,fill:kind==='shape',foreground:'#ffffff',background:'#111111',size:48,speed:130,text:kind==='text'||kind==='ticker'?'Votre texte':'',image:''};layout.push(l);selectLayer(id);edit();};
-q('layerFront').onclick=()=>{const i=layout.indexOf(layer());if(i<0||i===layout.length-1)return;[layout[i],layout[i+1]]=[layout[i+1],layout[i]];syncLayers();edit();};
-q('layerBack').onclick=()=>{const i=layout.indexOf(layer());if(i<=0)return;[layout[i],layout[i-1]]=[layout[i-1],layout[i]];syncLayers();edit();};
-q('layerCopy').onclick=()=>{const l=layer();if(!l||builtin(l)||layout.length>=18)return;const id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');if(layout.reduce((sum,x)=>sum+(x.image||'').length,0)+(l.image||'').length>700000){status('Limite totale des images atteinte.');return;}const c={...l,id,name:l.name.slice(0,70)+' (copie)',x:l.x+20,y:l.y+20,locked:false};fit(c);layout.push(c);selectLayer(id);edit();};
+q('addLayer').onclick=()=>{if(!selected||layout.length>=18)return;const kind=q('layerType').value,id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const l={id,kind,name:({text:'Texte',ticker:'Ticker',shape:'Rectangle',clock:'Horloge',image:'Image'})[kind]+' '+(layout.length-1),x:100,y:100,w:kind==='ticker'?900:kind==='image'?300:500,h:kind==='image'?240:90,opacity:100,locked:false,transition:'none',font:'Arial',bold:true,italic:false,align:'left',visible:true,fill:kind==='shape',foreground:'#ffffff',background:'#111111',size:48,speed:130,text:kind==='text'||kind==='ticker'?'Votre texte':'',image:''};layout.push(l);selectLayer(id);edit();status('Calque ajouté au brouillon : '+l.name);};
+q('layerFront').onclick=()=>{const i=layout.indexOf(layer());if(i<0||i===layout.length-1)return;[layout[i],layout[i+1]]=[layout[i+1],layout[i]];syncLayers();edit();status('Calque avancé dans le brouillon.');};
+q('layerBack').onclick=()=>{const i=layout.indexOf(layer());if(i<=0)return;[layout[i],layout[i-1]]=[layout[i-1],layout[i]];syncLayers();edit();status('Calque reculé dans le brouillon.');};
+q('layerCopy').onclick=()=>{const l=layer();if(!l||builtin(l)||layout.length>=18)return;const id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');if(layout.reduce((sum,x)=>sum+(x.image||'').length,0)+(l.image||'').length>700000){status('Limite totale des images atteinte.','error');return;}const c={...l,id,name:l.name.slice(0,70)+' (copie)',x:l.x+20,y:l.y+20,locked:false};fit(c);layout.push(c);selectLayer(id);edit();status('Calque dupliqué dans le brouillon.');};
 const clipboardFields={ticker:['title','text','background','accent','foreground','title_foreground','speed','size','clock','visible','scroll'],logo:['logo','logo_visible','logo_size']};
 function syncLayerClipboard(){
  q('layerClipboardCopy').disabled=!selected||!layer();
@@ -652,36 +652,36 @@ q('layerClipboardPaste').onclick=async()=>{
    if(c.id==='logo')q('logo_size').value=c.w;
   }finally{decisionPending=false;}
  }else{
-  if(layout.length>=18){status('Limite de 18 calques atteinte.');return;}
-  if(layout.reduce((sum,l)=>sum+(l.image||'').length,0)+(c.image||'').length>700000){status('Limite totale des images atteinte.');return;}
+  if(layout.length>=18){status('Limite de 18 calques atteinte.','error');return;}
+  if(layout.reduce((sum,l)=>sum+(l.image||'').length,0)+(c.image||'').length>700000){status('Limite totale des images atteinte.','error');return;}
   c.id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');
   layout.push(c);
  }
  selectLayer(c.id);edit();status('Calque collé dans le brouillon : '+c.name);
 };
-q('layerDelete').onclick=()=>{const l=layer();if(!l||builtin(l)||!confirm('Supprimer ce calque du brouillon ?'))return;layout=layout.filter(x=>x.id!==l.id);selectLayer(layout[layout.length-1]?.id||'');edit();};
+q('layerDelete').onclick=()=>{const l=layer();if(!l||builtin(l)||!confirm('Supprimer ce calque du brouillon ?'))return;layout=layout.filter(x=>x.id!==l.id);selectLayer(layout[layout.length-1]?.id||'');edit();status('Calque supprimé du brouillon.');};
 q('layerName').onchange=()=>{const l=layer();if(l){l.name=q('layerName').value.trim().slice(0,80)||l.name;syncLayers();edit();}};
 for(const [id,k] of Object.entries({layerX:'x',layerY:'y',layerW:'w',layerH:'h'})){q(id).onchange=()=>{const l=layer();if(!l||l.locked)return;l[k]=Number(q(id).value);fit(l);q(id).value=l[k];if(l.id==='logo')q('logo_size').value=l.w;changeLayer();};}
 for(const [id,k] of Object.entries({layerOpacity:'opacity',layerSize:'size',layerSpeed:'speed',layerForeground:'foreground',layerBackground:'background',layerText:'text',layerTransition:'transition',layerFont:'font',layerAlign:'align',layerBold:'bold',layerItalic:'italic',layerFill:'fill'})){q(id).oninput=()=>{const l=layer(),e=q(id);if(!l)return;l[k]=e.type==='checkbox'?e.checked:e.type==='range'||e.type==='number'?clamp(e.value,Number(e.min),Number(e.max)):e.value;changeLayer();};}
 q('layerVisible').onchange=()=>{const l=layer();if(!l)return;if(l.id==='ticker')q('visible').checked=q('layerVisible').checked;else if(l.id==='logo')q('logo_visible').checked=q('layerVisible').checked;else l.visible=q('layerVisible').checked;changeLayer();};
 q('layerLocked').onchange=()=>{const l=layer();if(l){l.locked=q('layerLocked').checked;syncLayers();edit();}};
-q('layerImageRemove').onclick=()=>{const l=layer();if(l&&l.kind==='image'){layerImageEpoch++;l.image='';edit();}};
-q('layerImage').onchange=async()=>{const l=layer(),file=q('layerImage').files[0],epoch=++layerImageEpoch;if(!l||l.kind!=='image'||!file)return;try{if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('Image PNG, JPEG ou WebP de moins de 10 Mo requise.');const img=await createImageBitmap(file);let uri='';try{const scale=Math.min(1,768/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}}finally{img.close();}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Image trop volumineuse.');if(epoch!==layerImageEpoch||working||layer()!==l)return;const total=layout.reduce((sum,x)=>sum+(x===l?uri.length:(x.image||'').length),0);if(total>700000)throw Error('Limite totale des images de cet overlay atteinte.');l.image=uri;l.visible=true;changeLayer();status('Image préparée, à valider.');}catch(e){if(epoch===layerImageEpoch)status(e.message);}finally{if(epoch===layerImageEpoch)q('layerImage').value='';}};
+q('layerImageRemove').onclick=()=>{const l=layer();if(l&&l.kind==='image'){layerImageEpoch++;l.image='';edit();status('Image retirée du brouillon.');}};
+q('layerImage').onchange=async()=>{const l=layer(),file=q('layerImage').files[0],epoch=++layerImageEpoch;if(!l||l.kind!=='image'||!file)return;try{if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('Image PNG, JPEG ou WebP de moins de 10 Mo requise.');const img=await createImageBitmap(file);let uri='';try{const scale=Math.min(1,768/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.9,.75,.55,.35]){uri=canvas.toDataURL('image/webp',quality);if(uri.length<=349500)break;}}finally{img.close();}if(!uri.startsWith('data:image/webp;base64,')||uri.length>349500)throw Error('Image trop volumineuse.');if(epoch!==layerImageEpoch||working||layer()!==l)return;const total=layout.reduce((sum,x)=>sum+(x===l?uri.length:(x.image||'').length),0);if(total>700000)throw Error('Limite totale des images de cet overlay atteinte.');l.image=uri;l.visible=true;changeLayer();status('Image préparée, à valider.');}catch(e){if(epoch===layerImageEpoch)status(e.message,'error');}finally{if(epoch===layerImageEpoch)q('layerImage').value='';}};
 function point(e){const stage=q('draft'),r=stage.getBoundingClientRect();return {x:(e.clientX-r.left-stage.clientLeft)*1920/Math.max(1,stage.clientWidth),y:(e.clientY-r.top-stage.clientTop)*1080/Math.max(1,stage.clientHeight)};}
 q('draft').addEventListener('pointerdown',e=>{if(!selected||working||e.button!==0)return;const p=point(e),resize=e.target.classList.contains('resize-handle');let l=resize?layer():[...layout].reverse().find(x=>visibleLayer(x)&&p.x>=x.x&&p.x<=x.x+x.w&&p.y>=x.y&&p.y<=x.y+x.h);if(!l)return;selectLayer(l.id);if(l.locked)return;e.preventDefault();q('draft').setPointerCapture(e.pointerId);drag={id:l.id,pointer:e.pointerId,resize,start:p,x:l.x,y:l.y,w:l.w,h:l.h};});
 q('draft').addEventListener('pointermove',e=>{if(!drag||drag.pointer!==e.pointerId)return;const l=layer();if(!l||l.id!==drag.id)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y;if(drag.resize){l.w=clamp(drag.w+dx,l.id==='logo'?60:20,Math.min(1920-drag.x,l.id==='logo'?480:1920));l.h=clamp(drag.h+dy,20,1080-drag.y);}else{l.x=clamp(drag.x+dx,0,1920-l.w);l.y=clamp(drag.y+dy,0,1080-l.h);alignMovingLayer(l,e);}if(l.id==='logo')q('logo_size').value=l.w;changeLayer();});
 for(const event of ['pointerup','pointercancel','lostpointercapture'])q('draft').addEventListener(event,e=>{if(drag&&drag.pointer!==e.pointerId)return;drag=null;clearAlignmentGuides();});
 q('draft').addEventListener('keydown',e=>{if(working||!selected)return;const l=layer(),delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!l||l.locked||!delta)return;e.preventDefault();const step=e.shiftKey?10:1;l.x+=step*delta[0];l.y+=step*delta[1];fit(l);changeLayer();});
-q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('url').value);status('URL copiée.');}catch(e){q('url').select();status('Sélectionne et copie l’adresse.');}};
-async function sources(){try{const d=await api('/api/monitoring-sources'),old=q('source').value;q('source').replaceChildren(new Option('Aucun fond',''));for(const s of d.sources)if(s.preview)q('source').append(new Option(s.name,s.name));q('source').value=old;if(q('source').value!==old)clearSource();}catch(e){q('ndiStatus').textContent=e.message;}}
+q('copy').onclick=async()=>{try{await navigator.clipboard.writeText(q('url').value);status('URL copiée.');}catch(e){q('url').select();status('Sélectionne et copie l’adresse.','error');}};
+async function sources(manual=false){try{const d=await api('/api/monitoring-sources'),old=q('source').value;q('source').replaceChildren(new Option('Aucun fond',''));for(const s of d.sources)if(s.preview)q('source').append(new Option(s.name,s.name));q('source').value=old;if(q('source').value!==old)clearSource();if(manual)status('Liste des sources actualisée.');}catch(e){q('ndiStatus').textContent=e.message;status(e.message,'error');}}
 function clearSource(){sourceEpoch++;previous='';for(const img of document.querySelectorAll('.stage .ndi-background')){img.hidden=true;img.removeAttribute('src');}q('ndiStatus').textContent=q('source').value?'Prêt à capturer.':'Aucun fond sélectionné.';}
-q('source').onchange=()=>{clearSource();capture(false);};q('previewQuality').onchange=()=>{clearSource();capture(false);};q('sources').onclick=sources;q('capture').onclick=()=>capture(false);
+q('source').onchange=()=>{clearSource();capture(false);};q('previewQuality').onchange=()=>{clearSource();capture(false);};q('sources').onclick=()=>sources(true);q('capture').onclick=()=>capture(false);
 async function capture(automatic){const source=q('source').value,quality=q('previewQuality').value;if(!source||capturing)return;capturing=true;q('capture').disabled=true;const epoch=sourceEpoch;q('ndiStatus').textContent='Capture NDI en cours…';
  try{let p=await api('/api/preview',{source,quality,previous,automatic});const end=Date.now()+18000;
  while(p.state==='pending'&&Date.now()<end&&epoch===sourceEpoch){await new Promise(r=>setTimeout(r,950));p=await api('/api/preview?'+new URLSearchParams({source,quality}));}
  if(epoch!==sourceEpoch)return;if(p.state!=='ready'||!p.image)throw Error(p.error||'Capture indisponible.');
- previous=p.id;for(const img of document.querySelectorAll('.stage .ndi-background')){img.src='data:image/png;base64,'+p.image;img.hidden=false;}q('ndiStatus').textContent='Capture NDI · '+(p.width&&p.height?p.width+' × '+p.height+' px · ':'')+new Date(p.captured*1000).toLocaleTimeString('fr-FR')+(quality==='hd'&&!p.high?' · lecteur HD indisponible, qualité standard':'')+' · image fixe';
- }catch(e){if(epoch===sourceEpoch)q('ndiStatus').textContent=e.message;}finally{capturing=false;q('capture').disabled=false;if(epoch!==sourceEpoch&&q('source').value)capture(false);}}
+ previous=p.id;for(const img of document.querySelectorAll('.stage .ndi-background')){img.src='data:image/png;base64,'+p.image;img.hidden=false;}q('ndiStatus').textContent='Capture NDI · '+(p.width&&p.height?p.width+' × '+p.height+' px · ':'')+new Date(p.captured*1000).toLocaleTimeString('fr-FR')+(quality==='hd'&&!p.high?' · lecteur HD indisponible, qualité standard':'')+' · image fixe';if(!automatic)status('Capture NDI actualisée.');
+ }catch(e){if(epoch===sourceEpoch){q('ndiStatus').textContent=e.message;if(!automatic)status(e.message,'error');}}finally{capturing=false;q('capture').disabled=false;if(epoch!==sourceEpoch&&q('source').value)capture(false);}}
 setInterval(()=>{if(q('auto').checked&&!document.hidden)capture(true);},30000);
 q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
 (async()=>{try{
@@ -699,7 +699,7 @@ q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
   }finally{decisionPending=false;}
  }
  await sources();
-}catch(e){status(e.message);}})();
+}catch(e){status(e.message,'error');}})();
 </script></html>""").encode("utf-8")
 
 
@@ -934,11 +934,11 @@ body{background:#171319;color:#f5f0f3;height:auto}header{padding:18px 24px;backg
 const admin=location.pathname==='/retour',endpoint=admin?'/api/retour':location.pathname+'/state';
 q('back').hidden=!admin;q('adminLinks').hidden=!admin;
 let busy=false,polling=false,dirty=false,editorRevision=-1,editorSignature='',editorRows=[],leaving=false;
-function status(text){q('status').textContent=text;}
+function status(text,tone='success'){q('status').textContent=text;if(text&&tone)window.showToast?.(tone==='error'?'Action impossible':'Gestion des Retours',tone,text);}
 function mark(){dirty=true;q('dirty').textContent=' · Non enregistré';}
 function decision(text,{ok='Confirmer',discard=false}={}){const dialog=q('confirm');if(dialog.open)return Promise.resolve('cancel');q('confirmText').textContent=text;q('confirmOk').textContent=ok;q('discard').hidden=!discard;dialog.returnValue='cancel';return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue||'cancel'),{once:true});dialog.showModal();});}
 async function confirmAction(text){return await decision(text)==='ok';}
-q('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch(e){status('Plein écran indisponible : '+e.message);}};
+q('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();}catch(e){status('Plein écran indisponible : '+e.message,'error');}};
 document.addEventListener('fullscreenchange',()=>q('fullscreen').textContent=document.fullscreenElement?'Quitter le plein écran':'Plein écran');
 function parseDuration(text){const p=text.trim().split(':');if(p.length!==3||p.some(x=>!/^\d+$/.test(x))||+p[1]>59||+p[2]>59)return NaN;return +p[0]*3600+ +p[1]*60+ +p[2];}
 function fillEditor(data){editorRows=data.sequences.map(x=>({...x,durationText:duration(x.duration)}));q('title').value=data.title;editorRevision=data.revision;editorSignature=JSON.stringify([data.title,data.sequences]);dirty=false;q('dirty').textContent='';drawEditor();}
@@ -951,7 +951,7 @@ function drawEditor(){
   }
   const actions=document.createElement('div');actions.className='row';
   for(const [caption,offset] of [['Monter ↑',-1],['Descendre ↓',1],['Supprimer',0]]){
-   const b=document.createElement('button');b.textContent=caption;b.disabled=offset!==0&&(i+offset<0||i+offset>=editorRows.length);b.onclick=async()=>{if(offset)[editorRows[i],editorRows[i+offset]]=[editorRows[i+offset],editorRows[i]];else{if(live?.sequences[live.current]?.id===row.id){status('Passe à une autre séquence avant de supprimer la séquence active.');return;}if(!await confirmAction('Supprimer « '+row.title+' » du brouillon ?'))return;editorRows.splice(i,1);}mark();drawEditor();};actions.append(b);
+   const b=document.createElement('button');b.textContent=caption;b.disabled=offset!==0&&(i+offset<0||i+offset>=editorRows.length);b.onclick=async()=>{if(offset)[editorRows[i],editorRows[i+offset]]=[editorRows[i+offset],editorRows[i]];else{if(live?.sequences[live.current]?.id===row.id){status('Passe à une autre séquence avant de supprimer la séquence active.','error');return;}if(!await confirmAction('Supprimer « '+row.title+' » du brouillon ?'))return;editorRows.splice(i,1);}mark();drawEditor();status(offset?'Séquence déplacée dans le brouillon.':'Séquence supprimée du brouillon.');};actions.append(b);
   }box.append(actions);editor.append(box);
  });
  updateButtons();
@@ -985,8 +985,8 @@ function update(data,latency=0){
 }
 async function poll(){
  if(busy||polling)return;polling=true;const start=performance.now();
- try{const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(!busy&&(!live||data.revision>=live.revision))update(data,performance.now()-start);if(q('status').textContent==='Connexion…'||q('status').textContent.startsWith('Connexion interrompue'))status('Régie connectée');}
- catch(e){connected=false;q('connection').textContent='Connexion interrompue';status('Connexion interrompue : '+e.message);updateButtons();}
+ try{const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(!busy&&(!live||data.revision>=live.revision))update(data,performance.now()-start);if(q('status').textContent==='Connexion…')status('Régie connectée',null);else if(q('status').textContent.startsWith('Connexion interrompue'))status('Régie reconnectée.');}
+ catch(e){connected=false;q('connection').textContent='Connexion interrompue';status('Connexion interrompue : '+e.message,'error');updateButtons();}
  finally{polling=false;}
 }
 async function command(action,extra={}){
@@ -996,23 +996,23 @@ async function command(action,extra={}){
  try{
   const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision:live.revision,...extra}),signal:AbortSignal.timeout(8000)});
   const data=await response.json();if(!response.ok)throw Error(data.error||'HTTP '+response.status);
-  if(action==='configure')dirty=false;update(data);if(action==='configure')fillEditor(data);status('Action enregistrée.');return true;
- }catch(e){status(e.message);return false;}finally{busy=false;updateButtons();poll();}
+  if(action==='configure')dirty=false;update(data);if(action==='configure')fillEditor(data);const messages={configure:'Déroulé enregistré et diffusé.',start:'Chronomètres démarrés.',pause:'Chronomètres en pause.',next:'Séquence suivante activée.',previous:'Séquence précédente activée.',goto:'Séquence activée.',reset:'Conduite réinitialisée.',adjust:'Chronomètre '+(extra.target==='total'?'total':'séquence')+' ajusté.',message:extra.message?'Message diffusé.':'Message effacé.',rotate:'Lien renouvelé.'};status(messages[action]||'Action enregistrée.');return true;
+ }catch(e){status(e.message,'error');return false;}finally{busy=false;updateButtons();poll();}
 }
 q('title').oninput=()=>{mark();updateButtons();};q('editor').addEventListener('input',updateButtons);
-q('add').onclick=()=>{editorRows.push({id:Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join(''),title:'Nouvelle séquence',durationText:'00:05:00',notes:''});mark();drawEditor();};
-async function saveDraft(){const sequences=editorRows.map(row=>({id:row.id,title:row.title,notes:row.notes,duration:parseDuration(row.durationText)}));if(sequences.some(row=>!Number.isInteger(row.duration)||row.duration<1||row.duration>86400)){status('Vérifie les durées HH:MM:SS.');return false;}if(editorSignature!==JSON.stringify([live.title,live.sequences])){status('Le déroulé a changé sur une autre console. Annule tes modifications avant de reprendre.');return false;}return command('configure',{title:q('title').value,sequences});}
+q('add').onclick=()=>{editorRows.push({id:Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join(''),title:'Nouvelle séquence',durationText:'00:05:00',notes:''});mark();drawEditor();status('Séquence ajoutée au brouillon.');};
+async function saveDraft(){const sequences=editorRows.map(row=>({id:row.id,title:row.title,notes:row.notes,duration:parseDuration(row.durationText)}));if(sequences.some(row=>!Number.isInteger(row.duration)||row.duration<1||row.duration>86400)){status('Vérifie les durées HH:MM:SS.','error');return false;}if(editorSignature!==JSON.stringify([live.title,live.sequences])){status('Le déroulé a changé sur une autre console. Annule tes modifications avant de reprendre.','error');return false;}return command('configure',{title:q('title').value,sequences});}
 q('save').onclick=async()=>{if(await confirmAction('Enregistrer et diffuser le nouveau déroulé ?'))await saveDraft();};
 async function leave(action){if(busy)return;if(dirty){const choice=await decision('Le déroulé contient des modifications non enregistrées. Les enregistrer avant de quitter ?', {ok:'Enregistrer / diffuser',discard:true});if(choice==='cancel')return;if(choice==='ok'&&!await saveDraft())return;}leaving=true;action();}
 q('back').onclick=()=>leave(()=>location.href='/');
 window.addEventListener('keydown',e=>{if((e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r'))&&dirty){e.preventDefault();if(!e.repeat)leave(()=>location.reload());}},{capture:true});
-q('reload').onclick=async()=>{if(await confirmAction('Abandonner les modifications du déroulé ?'))fillEditor(live);};
+q('reload').onclick=async()=>{if(await confirmAction('Abandonner les modifications du déroulé ?')){fillEditor(live);status('Modifications abandonnées.');}};
 q('send').onclick=async()=>{if(await confirmAction('Diffuser ce message sur les écrans plateau ?'))command('message',{message:q('message').value,priority:q('priority').value});};
 q('clear').onclick=async()=>{if(await confirmAction('Effacer le message actuellement diffusé ?')&&await command('message',{message:'',priority:'normal'}))q('message').value='';};
 for(const [action,label] of [['start','Démarrer / reprendre les chronomètres'],['pause','Mettre les chronomètres en pause'],['next','Passer à la séquence suivante'],['previous','Revenir à la séquence précédente']])q(action).onclick=async()=>{if(await confirmAction(label+' ?'))command(action);};
 q('reset').onclick=async()=>{if(await confirmAction('Réinitialiser les chronomètres et revenir au début ?'))command('reset');};
 for(const target of ['total','sequence'])q(target+'Adjust').onclick=e=>{if(e.target.dataset.delta)command('adjust',{target,delta:Number(e.target.dataset.delta)});};
-async function copy(id){try{await navigator.clipboard.writeText(q(id).value);status('Lien copié.');}catch(e){q(id).select();status('Copie le lien sélectionné.');}}
+async function copy(id){try{await navigator.clipboard.writeText(q(id).value);status('Lien copié.');}catch(e){q(id).select();status('Copie le lien sélectionné.','error');}}
 q('copyDisplay').onclick=()=>copy('displayUrl');q('copyControl').onclick=()=>copy('controlUrl');
 q('openDisplay').onclick=()=>{if(live)window.open(q('displayUrl').value,'_blank','noopener,noreferrer');};
 for(const [id,target] of [['rotateControl','control'],['rotateDisplay','display']])q(id).onclick=async()=>{if(await confirmAction('Révoquer le lien existant ? Les appareils utilisant ce lien seront déconnectés.'))command('rotate',{target});};
@@ -1050,14 +1050,15 @@ const q=id=>document.getElementById(id);let state,busy=false;
 async function api(path,data,raw=false){const r=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":raw?"application/octet-stream":"application/json"},body:raw?data:JSON.stringify(data)});if(r.status===401){location.href="/connexion";throw Error("Session expirée")}const v=await r.json();if(!r.ok)throw Error(v.error||r.status);return v}
 const query=(extra={})=>new URLSearchParams({owner:q("owner").value,folder:q("folder").value,...extra});
 const act=(action,extra={})=>api("/api/personal-media",{owner:q("owner").value,folder:q("folder").value,action,...extra});
-const run=f=>async()=>{if(busy)return;busy=true;const controls=[...document.querySelectorAll("button,select,input")];controls.forEach(x=>x.disabled=true);try{q("message").textContent="Traitement en cours…";await f();await load();q("message").textContent="Terminé."}catch(e){q("message").textContent=e.message}finally{busy=false;controls.forEach(x=>x.disabled=false)}};
+const message=(text,error=false)=>{q("message").textContent=text;window.showToast?.(error?"Action impossible":"Médias personnels",error?"error":"success",text)};
+const run=f=>async()=>{if(busy)return;busy=true;const controls=[...document.querySelectorAll("button,select,input")];controls.forEach(x=>x.disabled=true);try{q("message").textContent="Traitement en cours…";const result=await f();if(result!==false){await load();message("Modifications enregistrées.")}else q("message").textContent=""}catch(e){message(e.message,true)}finally{busy=false;controls.forEach(x=>x.disabled=false)}};
 function options(node,items,previous){node.replaceChildren(...items.map(([v,n])=>new Option(n,v)));if(items.some(x=>x[0]===previous))node.value=previous}
 async function load(){const owner=q("owner").value,folder=q("folder").value,screen=q("screen").value;state=await api("/api/personal-media?"+new URLSearchParams({owner}));options(q("owner"),state.owners.map(x=>[x,x]),state.owner);options(q("folder"),Object.entries(state.folders).map(([id,f])=>[id,f.name]),folder);options(q("screen"),Object.entries(state.screens),screen);draw()}
-function draw(){const box=q("items");box.replaceChildren();for(const item of state.folders[q("folder").value]?.items||[]){const row=document.createElement("div");row.className="row";const name=document.createElement("a");name.textContent=item.name;name.href="/api/personal-media/file?"+query({file:item.id});name.target="_blank";name.rel="noopener";const rename=document.createElement("button"),remove=document.createElement("button");rename.textContent="Renommer";remove.textContent="Supprimer";rename.onclick=run(async()=>{const n=prompt("Nouveau nom",item.name);if(n)await act("rename-file",{file:item.id,name:n})});remove.onclick=run(async()=>{if(confirm("Supprimer "+item.name+" ?"))await act("remove-file",{file:item.id})});row.append(name,rename,remove);box.append(row)}}
-q("owner").onchange=()=>load().catch(e=>q("message").textContent=e.message);q("folder").onchange=draw;
-q("create").onclick=run(async()=>{const name=prompt("Nom du dossier");if(name)await act("create",{name})});q("rename").onclick=run(async()=>{const name=prompt("Nouveau nom",state.folders[q("folder").value]?.name);if(name)await act("rename",{name})});q("remove").onclick=run(async()=>{if(confirm("Supprimer le dossier et ses fichiers ?"))await act("remove-folder")});
-q("upload").onclick=run(async()=>{for(const file of q("files").files){q("message").textContent="Envoi : "+file.name;await api("/api/personal-media/upload?"+query({name:file.name}),file,true)}q("files").value=""});
-q("play").onclick=run(async()=>{if(!q("screen").value)throw Error("Aucun écran autorisé.");await act("play",{screen:q("screen").value})});load().catch(e=>q("message").textContent=e.message);
+function draw(){const box=q("items");box.replaceChildren();for(const item of state.folders[q("folder").value]?.items||[]){const row=document.createElement("div");row.className="row";const name=document.createElement("a");name.textContent=item.name;name.href="/api/personal-media/file?"+query({file:item.id});name.target="_blank";name.rel="noopener";const rename=document.createElement("button"),remove=document.createElement("button");rename.textContent="Renommer";remove.textContent="Supprimer";rename.onclick=run(async()=>{const n=prompt("Nouveau nom",item.name);if(!n)return false;await act("rename-file",{file:item.id,name:n})});remove.onclick=run(async()=>{if(!confirm("Supprimer "+item.name+" ?"))return false;await act("remove-file",{file:item.id})});row.append(name,rename,remove);box.append(row)}}
+q("owner").onchange=()=>load().catch(e=>message(e.message,true));q("folder").onchange=draw;
+q("create").onclick=run(async()=>{const name=prompt("Nom du dossier");if(!name)return false;await act("create",{name})});q("rename").onclick=run(async()=>{const name=prompt("Nouveau nom",state.folders[q("folder").value]?.name);if(!name)return false;await act("rename",{name})});q("remove").onclick=run(async()=>{if(!confirm("Supprimer le dossier et ses fichiers ?"))return false;await act("remove-folder")});
+q("upload").onclick=run(async()=>{if(!q("files").files.length)return false;for(const file of q("files").files){q("message").textContent="Envoi : "+file.name;await api("/api/personal-media/upload?"+query({name:file.name}),file,true)}q("files").value=""});
+q("play").onclick=run(async()=>{if(!q("screen").value)throw Error("Aucun écran autorisé.");await act("play",{screen:q("screen").value})});load().catch(e=>message(e.message,true));
 </script></html>"""
 SHARED_ACTION_DIALOG = """<style>#sl-action[data-state="success"] .dialog-heading svg{background:#20362a;color:var(--green)}#sl-action .dialog-heading path{display:none}#sl-action[data-state="confirm"] .icon-confirm,#sl-action[data-state="success"] .icon-success,#sl-action[data-state="error"] .icon-error{display:inline}</style><dialog id="sl-action" aria-labelledby="sl-title" aria-describedby="sl-detail">
   <form class="dialog-body" method="dialog">
@@ -1112,12 +1113,13 @@ const open=()=>{if(dialog.open)return;dialog.showModal();load().catch(e=>slResul
 
 USERS_PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Utilisateurs · SoundLive NDI</title><style>body{background:#171319;color:#fff;font:16px system-ui;margin:24px}button,input,select{font:inherit;padding:8px;margin:4px;background:#302631;color:white;border:1px solid #806070;border-radius:6px}a{color:#ffc0cd}fieldset{margin:12px 0;border:1px solid #604a59}label{display:inline-block;margin:4px}table{border-collapse:collapse}td,th{padding:6px;text-align:left}#matrix{overflow:auto}button{cursor:pointer}</style><a href="/">← Régie</a><h1>Utilisateurs et groupes</h1><p>Les droits directs et ceux des groupes se cumulent. Le compte regie reste administrateur.</p><select id="kind"><option value="users">Utilisateurs</option><option value="groups">Groupes</option></select><select id="existing"></select><form id="editor"><label>Identifiant <input id="name" required pattern="[A-Za-z0-9_.-]{1,32}"></label><section id="userfields"><label>Mot de passe <input id="password" type="password" autocomplete="new-password"></label><label><input id="enabled" type="checkbox" checked> Actif</label><div id="members"></div></section><h2>Droits par écran</h2><div id="matrix"></div><button>Enregistrer</button><button type="button" id="remove">Supprimer</button></form><p id="message" role="status"></p><script>
 const q=id=>document.getElementById(id), rights={view:"Voir",preview:"Aperçu",play:"Lecture/arrêt",source:"Source/qualité",audio:"Audio",media:"Diffuser médias",identify:"Identifier",maintenance:"Maintenance",configuration:"Orientation"};let db;
+function message(text,error=false){q("message").textContent=text;window.showToast?.(error?"Action impossible":"Utilisateurs et groupes",error?"error":"success",text)}
 async function api(path,data){const r=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Error(v.error||r.status);return v}
 function draw(){const kind=q("kind").value,n=q("existing").value,entry=db[kind][n]||{};q("name").value=n;q("name").readOnly=!!n;q("password").value="";q("enabled").checked=entry.enabled!==false;q("userfields").hidden=kind!=="users";q("members").replaceChildren();for(const g of Object.keys(db.groups)){const l=document.createElement("label"),i=document.createElement("input");i.type="checkbox";i.value=g;i.checked=(entry.groups||[]).includes(g);l.append(i,g);q("members").append(l)}const table=document.createElement("table"),head=table.insertRow();for(const title of ["Écran",...Object.values(rights)]){const th=document.createElement("th");th.textContent=title;head.append(th)}for(const [id,name] of Object.entries(db.screens)){const row=table.insertRow();row.insertCell().textContent=name;for(const p of Object.keys(rights)){const i=document.createElement("input");i.type="checkbox";i.dataset.screen=id;i.value=p;i.checked=(entry.grants?.[id]||[]).includes(p);i.setAttribute("aria-label",name+" "+rights[p]);row.insertCell().append(i)}}q("matrix").replaceChildren(table);q("remove").disabled=!n}
 async function load(){db=await api("/api/users");q("existing").replaceChildren(new Option("Nouveau",""),...Object.keys(db[q("kind").value]).map(x=>new Option(x,x)));draw()}
-q("kind").onchange=()=>load().catch(e=>q("message").textContent=e.message);q("existing").onchange=draw;
-q("editor").onsubmit=async e=>{e.preventDefault();try{const grants={};for(const i of q("matrix").querySelectorAll("input:checked"))(grants[i.dataset.screen]??=[]).push(i.value);await api("/api/users",{kind:q("kind").value,name:q("name").value,password:q("password").value,enabled:q("enabled").checked,groups:[...q("members").querySelectorAll("input:checked")].map(i=>i.value),grants});await load();q("message").textContent="Enregistré."}catch(e){q("message").textContent=e.message}};
-q("remove").onclick=async()=>{if(!confirm("Supprimer cet élément ?"))return;try{await api("/api/users",{kind:q("kind").value,name:q("existing").value,delete:true});await load()}catch(e){q("message").textContent=e.message}};load().catch(e=>q("message").textContent=e.message);
+q("kind").onchange=()=>load().catch(e=>message(e.message,true));q("existing").onchange=draw;
+q("editor").onsubmit=async e=>{e.preventDefault();try{const grants={};for(const i of q("matrix").querySelectorAll("input:checked"))(grants[i.dataset.screen]??=[]).push(i.value);await api("/api/users",{kind:q("kind").value,name:q("name").value,password:q("password").value,enabled:q("enabled").checked,groups:[...q("members").querySelectorAll("input:checked")].map(i=>i.value),grants});await load();message("Modifications enregistrées.")}catch(e){message(e.message,true)}};
+q("remove").onclick=async()=>{if(!confirm("Supprimer cet élément ?"))return;try{await api("/api/users",{kind:q("kind").value,name:q("existing").value,delete:true});await load();message("Élément supprimé.")}catch(e){message(e.message,true)}};load().catch(e=>message(e.message,true));
 </script></html>"""
 OPERATOR_PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SoundLive NDI · Opérateur</title><style>__SHARED_STYLE__
 .operator-controls{display:grid;gap:8px}.operator-controls label{margin:8px 0}.operator-preview img{display:block;width:100%;max-height:280px;object-fit:contain;border-radius:8px;background:#100d12}.operator-preview img[hidden]{display:none}.operator-output{margin-top:16px}.operator-output legend{font-weight:600}.operator-output .actions{margin-top:8px}.operator-header-statuses{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.operator-preview{margin:8px 0}.operator-preview button{width:100%}.operator-card h2{min-width:0}.operator-card .badge{white-space:nowrap}.operator-controls button{white-space:normal}
@@ -1365,6 +1367,23 @@ function showToast(title, tone, detail = "") {
   toast.timer = setTimeout(() => dismissToast(key), 7000);
 }
 window.showToast=showToast;}</script>"""
+# Standalone managers reuse exactly the dashboard toast markup, styling and timing.
+def management_toasts(page):
+    binary = isinstance(page, bytes)
+    if binary:
+        page = page.decode("utf-8")
+    style = _dashboard_markup.split("<style>", 1)[1].split("</style>", 1)[0]
+    toast_css = "\n".join(line for line in style.splitlines() if line.startswith(("#toasts", ".toast")))
+    toast_css += "\n#toasts{z-index:10000}"
+    page = page.replace("<script>", "<style>" + toast_css + "</style>" + OPERATOR_TOASTS + "<script>", 1)
+    return page.encode("utf-8") if binary else page
+
+
+OVERLAY_MANAGER = management_toasts(OVERLAY_MANAGER)
+RETURN_MANAGER = management_toasts(RETURN_MANAGER)
+PERSONAL_MEDIA_PAGE = management_toasts(PERSONAL_MEDIA_PAGE)
+USERS_PAGE = management_toasts(USERS_PAGE)
+
 OPERATOR_PAGE = OPERATOR_PAGE.replace("</html>", OPERATOR_TOASTS + SHARED_ACTION_DIALOG + PERSONAL_MEDIA_DIALOG + "</html>").replace("__SHARED_STYLE__", _dashboard_markup.split("<style>", 1)[1].split("</style>", 1)[0]).replace("__OP_VERSION__", SOFTWARE_VERSION).replace("__SHARED_TEMPLATES__", shared_dashboard_template("card") + shared_dashboard_template("preview-template"))
 CONSOLE_UI = r"""<style>
 #console-lock-dialog{width:min(440px,92vw)}#console-lock-dialog label{display:block;margin:12px 0}#console-lock-dialog [hidden]{display:none!important}#console-lock-dialog input{width:100%}#console-lock-state{color:#ffc56c;font-weight:700}
