@@ -163,7 +163,7 @@ extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_tv_MainActivity_nativePump(J
 extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_tv_MainActivity_nativeStats(JNIEnv* e,jclass,jlong p) {
     auto* r=receiver(p);
     if(!r)return nullptr;
-    jint stats[]={r->width,r->height,r->rateN,r->rateD,r->received,r->rendered,r->dropped,NDIlib_recv_get_no_connections(r->ndi,0)};
+    jint stats[]={r->width,r->height,r->rateN,r->rateD,r->received,r->rendered,r->dropped,NDIlib_recv_get_no_connections(r->ndi)};
     auto a=e->NewIntArray(8);
     if(a)e->SetIntArrayRegion(a,0,8,stats);
     return a;
