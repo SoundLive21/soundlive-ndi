@@ -231,6 +231,58 @@ class Services:
         return dict(running=bool(self.servers), config=dict(self.config))
 
 
+class WindowsServices(Services):
+    """Scope firewall exceptions to the chosen local address and reader subnet."""
+    @staticmethod
+    def _firewall(config=None):
+        import os
+        import subprocess
+        import sys
+        script = """
+$ErrorActionPreference='Stop'
+$names=@('SoundLive-NDI-LAN-DNS-UDP','SoundLive-NDI-LAN-DNS-TCP','SoundLive-NDI-LAN-NTP')
+foreach($n in $names){Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule}
+if($env:SOUNDLIVE_LAN_IP){
+    $common=@{Direction='Inbound';Action='Allow';LocalAddress=$env:SOUNDLIVE_LAN_IP;RemoteAddress=$env:SOUNDLIVE_LAN_NETWORK;Program=$env:SOUNDLIVE_LAN_PROGRAM;Profile='Any'}
+    if($env:SOUNDLIVE_LAN_DNS -eq '1'){
+        New-NetFirewallRule @common -Name $names[0] -DisplayName $names[0] -Protocol UDP -LocalPort 53 | Out-Null
+        New-NetFirewallRule @common -Name $names[1] -DisplayName $names[1] -Protocol TCP -LocalPort 53 | Out-Null
+    }
+    if($env:SOUNDLIVE_LAN_NTP -eq '1'){
+        New-NetFirewallRule @common -Name $names[2] -DisplayName $names[2] -Protocol UDP -LocalPort 123 | Out-Null
+    }
+}
+"""
+        config = config or {}
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                env={**os.environ, "SOUNDLIVE_LAN_IP": config.get("ip", ""),
+                                     "SOUNDLIVE_LAN_NETWORK": config.get("network", ""),
+                                     "SOUNDLIVE_LAN_PROGRAM": sys.executable,
+                                     "SOUNDLIVE_LAN_DNS": str(int(bool(config.get("dns")))),
+                                     "SOUNDLIVE_LAN_NTP": str(int(bool(config.get("ntp"))))},
+                                capture_output=True, text=True, errors="replace", timeout=15)
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "Pare-feu Windows : configuration LAN impossible.")
+
+    def start(self, data):
+        super().start(data)
+        try:
+            self._firewall(self.config)
+        except BaseException:
+            super().stop()
+            try:
+                self._firewall()
+            except Exception:
+                pass
+            raise
+
+    def stop(self):
+        running = bool(self.servers)
+        super().stop()
+        if running:
+            self._firewall()
+
+
 # On Linux, keep the configured clock and resolver available during a reboot
 # of the graphical launcher. The service runs with no root filesystem access
 # and only the capability needed to bind low ports.
