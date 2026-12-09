@@ -410,7 +410,7 @@ static int play(const char *source, bool low, float volume, const char *ready_fi
             last_frame = now;
         } else if ((!visible && now - last_frame > 20000) ||
                    (visible && now - last_frame > 15000 &&
-                    NDIlib_recv_get_no_connections(receiver, 0) <= 0)) {
+                    NDIlib_recv_get_no_connections(receiver) <= 0)) {
             // A static screen capture may stop emitting new video frames.
             // Retain the last frame while the NDI connection remains alive.
             fputs("Connexion vidéo NDI interrompue.\n", stderr);
