@@ -3317,7 +3317,7 @@ function syncSourceChoice(card) {
   const filter = card.resolutionChoice;
   resolutionOptions(resolution, available, filter || (ui.bandwidth.value === "0" ? activeResolution : ""));
   const sources = row.online ? [...new Set(row.report.sources || [])] : [];
-  const retourLabel = row.report.return_supported ? "Retour-Conduite" : row.kind==="android-tv" ? "Retour-Conduite · mise à jour TV nécessaire" : !row.online ? "Retour-Conduite · lecteur hors ligne" : row.report.return_supported===false && row.report.return_client ? "Retour-Conduite · navigateur à installer" : "Retour-Conduite · lecteur à mettre à jour";
+  const retourLabel = row.report.return_supported ? "RETOUR-CONDUITE" : row.kind==="android-tv" ? "RETOUR-CONDUITE · mise à jour TV nécessaire" : !row.online ? "RETOUR-CONDUITE · lecteur hors ligne" : row.report.return_supported===false && row.report.return_client ? "RETOUR-CONDUITE · navigateur à installer" : "RETOUR-CONDUITE · lecteur à mettre à jour";
   const items = sources.filter(source => !filter || tagged[source] === filter).map(source =>
     [source, Object.hasOwn(tagged, source) && !available[tagged[source]]?.includes(source)]);
   const signature = JSON.stringify([row.online, items, retourLabel, row.report.return_supported]);
@@ -3472,7 +3472,7 @@ function renderExtraOutputs(card, row) {
     line.dataset.outputId = output.id;
     const source = document.createElement("select");
     const sources = [...new Set([current.source, ...(row.report.sources || [])].filter(s=>s&&s!=="SoundLive-Retour"))];
-    const retour = new Option(row.report.return_supported ? "Retour-Conduite" : "Retour-Conduite · mise à jour / navigateur requis","ndi:SoundLive-Retour");retour.disabled=!row.report.return_supported;
+    const retour = new Option(row.report.return_supported ? "RETOUR-CONDUITE" : "RETOUR-CONDUITE · mise à jour / navigateur requis","ndi:SoundLive-Retour");retour.disabled=!row.report.return_supported;
     source.append(new Option("Ne pas diffuser de flux", "off"),
       new Option("Même flux que l’écran 1", "same"), retour,
       ...sources.map(s => new Option(s, "ndi:" + s)));
