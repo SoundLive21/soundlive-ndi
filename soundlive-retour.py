@@ -126,7 +126,7 @@ def main():
             time.sleep(3)
             continue
         command=[browser,"--kiosk","--no-first-run","--no-default-browser-check",
-                 "--disable-session-crashed-bubble","--disable-features=Translate",
+                 "--disable-session-crashed-bubble","--disable-features=Translate","--disable-translate",
                  "--user-data-dir="+str(PROFILE),url]
         if os.name!="nt":
             # This isolated kiosk profile never stores user passwords.
