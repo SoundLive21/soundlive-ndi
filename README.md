@@ -1315,6 +1315,53 @@ signés, lance `publier-version.py --compatibilite` avec ta clé habituelle.
 Tu peux également installer le nouveau ZIP manuellement dans le dossier
 de régie existant.
 
+## SoundLive-Retour — écran plateau et conduite
+
+Depuis la régie, ouvre **SoundLive-Retour**. Prépare le déroulé (titre,
+durée HH:MM:SS et notes de chaque séquence), enregistre-le, puis utilise les
+actions Démarrer, Pause, Précédente, Suivante ou Activer. Les chronomètres
+sont calculés sur la régie : le temps total part de la somme des séquences
+et ne redémarre pas à chaque changement de séquence. Les dépassements sont
+affichés en rouge et les séquences ne s'enchaînent pas automatiquement.
+Les messages normaux ou urgents sont diffusés immédiatement en haut du plateau.
+
+L'écran dispose d'un lien confidentiel en lecture seule. La conduite dédiée
+utilise un autre lien confidentiel, révocable depuis l'administration,
+qui donne les droits de pilotage sans ouvrir le reste de la régie.
+Active l'accès web distant pour utiliser la conduite depuis un autre poste.
+Le lien écran peut être utilisé sur le transport HTTPS de la régie.
+Ne partage jamais le lien de conduite avec les écrans.
+
+### Lecteur plein écran (Linux, Raspberry Pi, Windows)
+
+Installe Python 3 et Chromium, Google Chrome ou Microsoft Edge dans une
+session graphique. Copie le fichier `soundlive-retour.py` de l'archive dans
+un emplacement permanent du poste et lance-le avec le lien écran fourni
+par la régie :
+
+```bash
+python3 soundlive-retour.py --url 'https://REGIE:8766/retour-ecran/JETON' --autostart
+```
+
+Sous Windows :
+
+```powershell
+py -3 soundlive-retour.py --url "https://REGIE:8766/retour-ecran/JETON" --autostart
+```
+
+Remplace l'exemple par l'URL complète copiée. Les démarrages suivants
+ne nécessitent pas de répéter l'URL. `--configure-only` configure sans
+ouvrir le navigateur ; `--no-autostart --configure-only` retire le démarrage
+automatique. Le lecteur attend la régie et relance le navigateur kiosque
+en cas de fermeture. La page conserve les derniers compteurs en cas de
+coupure réseau et indique la perte de connexion.
+
+Pour HTTPS privé, installe la CA de confiance de la régie dans le navigateur
+et, si nécessaire, indique également son PEM au lanceur avec `--ca`.
+Aucune désactivation de la vérification TLS n'est effectuée.
+Le lecteur Retour est indépendant des lecteurs NDI : il n'est pas encore
+associé à leur inventaire ni à leurs commandes de monitoring.
+
 ## Correctif SSL sous Windows (depuis 1.4.81)
 
 La vérification des versions GitHub utilise HTTPS et continue à **vérifier les certificats TLS**.
