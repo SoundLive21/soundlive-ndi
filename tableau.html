@@ -3315,15 +3315,16 @@ function syncSourceChoice(card) {
   const filter = card.resolutionChoice;
   resolutionOptions(resolution, available, filter || (ui.bandwidth.value === "0" ? activeResolution : ""));
   const sources = row.online ? [...new Set(row.report.sources || [])] : [];
-  if(row.kind!=="android-tv" && row.paired && (row.report.return_supported || row.options.source==="SoundLive-Retour")) sources.unshift("SoundLive-Retour");
+  const retourLabel = row.report.return_supported ? "SoundLive-Retour" : row.kind==="android-tv" ? "SoundLive-Retour · mise à jour TV nécessaire" : !row.online ? "SoundLive-Retour · lecteur hors ligne" : row.report.return_supported===false && row.report.return_client ? "SoundLive-Retour · navigateur à installer" : "SoundLive-Retour · lecteur à mettre à jour";
   const items = sources.filter(source => !filter || tagged[source] === filter).map(source =>
     [source, Object.hasOwn(tagged, source) && !available[tagged[source]]?.includes(source)]);
-  const signature = JSON.stringify([row.online, items]);
+  const signature = JSON.stringify([row.online, items, retourLabel, row.report.return_supported]);
   if (signature !== card.sources) {
     const hint = new Option(items.length ? "Choisir une source" :
       row.online ? "Aucune source détectée" : "Récepteur hors ligne", "");
     hint.disabled = true;
-    list.replaceChildren(hint, new Option("Ne pas diffuser de flux", "\u0000off"), ...items.map(([source, disabled]) => {
+    const retour = new Option(retourLabel,"SoundLive-Retour");retour.disabled=!row.report.return_supported;
+    list.replaceChildren(hint, new Option("Ne pas diffuser de flux", "\u0000off"), retour, ...items.filter(([source])=>source!=="SoundLive-Retour").map(([source, disabled]) => {
       const option = new Option(source + (disabled ? " · Non validée pour cet écran" : ""), source);
       option.disabled = disabled;
       return option;
@@ -3468,9 +3469,10 @@ function renderExtraOutputs(card, row) {
     outputLegend(heading, Number(output.id) + 1, output,row.output_names?.[output.id]);
     line.dataset.outputId = output.id;
     const source = document.createElement("select");
-    const sources = [...new Set([current.source, ...(row.report.sources || []), ...(row.report.return_supported ? ["SoundLive-Retour"] : [])].filter(Boolean))];
+    const sources = [...new Set([current.source, ...(row.report.sources || [])].filter(s=>s&&s!=="SoundLive-Retour"))];
+    const retour = new Option(row.report.return_supported ? "SoundLive-Retour" : "SoundLive-Retour · mise à jour / navigateur requis","ndi:SoundLive-Retour");retour.disabled=!row.report.return_supported;
     source.append(new Option("Ne pas diffuser de flux", "off"),
-      new Option("Même flux que l’écran 1", "same"),
+      new Option("Même flux que l’écran 1", "same"), retour,
       ...sources.map(s => new Option(s, "ndi:" + s)));
     source.value = current.enabled !== true ? "off" :
       current.mode === "same" ? "same" : current.source ? "ndi:" + current.source : "off";
