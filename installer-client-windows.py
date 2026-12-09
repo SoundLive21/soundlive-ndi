@@ -197,6 +197,13 @@ def main():
     command = ["verifier"] if args.mettre_a_jour else ["associer"]
     command.extend(value for value in (args.serveur, args.code) if value)
     if not args.installer_seul:
+        from commun import configure_windows_time
+        import json
+        try:
+            time_server = args.serveur or json.loads(pairing.read_text(encoding="utf-8"))["server"]
+            configure_windows_time(time_server)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print("Synchronisation NTP non configurée :", error)
         subprocess.run([sys.executable, "-B", str(ROOT / "ecran.py"), *command], check=True)
     for filename in (*FILES, "lancer-client.py"):
         shutil.copy2(ROOT / filename, app / filename)
