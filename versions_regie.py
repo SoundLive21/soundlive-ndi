@@ -48,7 +48,7 @@ FILES = frozenset((
     "configurer-session-lecteur-linux.sh", "configurer-session-lecteur-windows.ps1",
     "preparer-lecteur-linux.sh", "preparer-lecteur-windows.ps1", "installation_lecteur.py",
     "installer-ssh-linux.sh",
-    "regie-internet.py", "regie-internet-windows.ps1", "regie_dhcp.py", "regie_reseau.py",
+    "regie-internet.py", "regie-internet-windows.ps1", "regie_dhcp.py", "regie_reseau.py", "regie_services.py",
     "terminal.html", "terminal_ssh.py", "installer-bureau-distant-linux.sh", "installer-bureau-distant-windows.ps1",
     "identification-linux.txt", "maintenance-os.sh", "soundlive-ndi-maintenance.service",
     "installer-ssh-windows.ps1", "installation-lecteur-linux.sh", "installer-regie-linux.sh",
@@ -125,6 +125,8 @@ def required_files(version):
         files.update(("agent-emetteur.py", "installer-emetteur-linux.sh", "installer-emetteur-windows.ps1"))
     if version >= (1, 4, 215):
         files.update(("agent_update.py", "agent-tray.ps1", "agent-update-windows.ps1"))
+    if version >= (1, 4, 246):
+        files.add("regie_services.py")
     return files
 
 
