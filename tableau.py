@@ -703,6 +703,280 @@ q('auto').onchange=()=>{if(q('auto').checked)capture(true);};
 </script></html>""").encode("utf-8")
 
 
+
+# Retour plateau : conduite indépendante, horloges pilotées par la régie.
+RETURN_FILE = REMOTE_ACCESS / "retour.json"
+RETURN_LOCK = threading.RLock()
+
+def return_save(state):
+    RETURN_FILE.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    tmp = RETURN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state,ensure_ascii=False),encoding="utf-8")
+    replace_preserving_permissions(tmp,RETURN_FILE)
+
+def return_read():
+    if RETURN_FILE.exists():
+        return json.loads(RETURN_FILE.read_text(encoding="utf-8"))
+    state = {"display":secrets.token_hex(24),"control":secrets.token_hex(24),
+             "title":"Retour plateau","sequences":[],"current":-1,"running":False,
+             "total":0,"sequence":0,"started":None,"message":"","priority":"normal",
+             "revision":0}
+    return_save(state)
+    return state
+
+def return_public(state,admin=False,conductor=False,now=None):
+    now = time.time() if now is None else now
+    elapsed = max(0,now-state["started"]) if state["running"] and state["started"] is not None else 0
+    data = {k:v for k,v in state.items() if k not in ("display","control","started")}
+    data.update(total=state["total"]-elapsed,sequence=state["sequence"]-elapsed,server_time=now)
+    if admin or conductor:
+        data["display_url"] = "/retour-ecran/"+state["display"]
+    if admin:
+        data["control_url"] = "/retour-conduite/"+state["control"]
+    return data
+
+def return_text(value,limit,required=False):
+    if not isinstance(value,str) or len(value)>limit or (required and not value.strip()):
+        raise ValueError("Texte invalide.")
+    return value.strip()
+
+def return_duration(value,minimum=1,maximum=86400):
+    if type(value) is not int or not minimum<=value<=maximum:
+        raise ValueError("Durée invalide (en secondes).")
+    return value
+
+def return_apply(state,data,now=None,admin=False):
+    now = time.time() if now is None else now
+    action = data.get("action")
+    if type(data.get("revision")) is not int or data["revision"]!=state["revision"]:
+        raise ValueError("La conduite a changé : actualise les informations.")
+    if state["running"]:
+        elapsed = max(0,now-state["started"])
+        state["total"] -= elapsed
+        state["sequence"] -= elapsed
+        state["started"] = now
+    seq = state["sequences"]
+    if action=="configure":
+        if state["current"]!=-1 or state["running"]:
+            raise ValueError("Réinitialise la conduite avant de modifier le déroulé.")
+        title = return_text(data.get("title"),100,True)
+        rows = data.get("sequences")
+        if not isinstance(rows,list) or len(rows)>100:
+            raise ValueError("Maximum 100 séquences.")
+        prepared = []
+        for row in rows:
+            if not isinstance(row,dict):
+                raise ValueError("Séquence invalide.")
+            prepared.append({"title":return_text(row.get("title"),120,True),
+                             "notes":return_text(row.get("notes",""),500),
+                             "duration":return_duration(row.get("duration"))})
+        state.update(title=title,sequences=prepared,total=sum(row["duration"] for row in prepared),sequence=0)
+    elif action=="start":
+        if not seq:
+            raise ValueError("Prépare le déroulé avant de démarrer.")
+        if state["current"]==-1:
+            state.update(current=0,sequence=seq[0]["duration"])
+        if state["current"]>=len(seq):
+            raise ValueError("Conduite terminée. Réinitialise ou reviens à une séquence.")
+        state.update(running=True,started=now)
+    elif action=="pause":
+        state.update(running=False,started=None)
+    elif action in ("next","previous","goto"):
+        if not seq:
+            raise ValueError("Aucune séquence.")
+        index = state["current"] + (1 if action=="next" else -1) if action!="goto" else data.get("index")
+        if type(index) is not int or not 0<=index<=len(seq) or (action=="goto" and index==len(seq)):
+            raise ValueError("Séquence indisponible.")
+        state["current"]=index
+        state["sequence"]=seq[index]["duration"] if index<len(seq) else 0
+        if index==len(seq):
+            state.update(running=False,started=None)
+    elif action=="reset":
+        state.update(current=-1,running=False,started=None,total=sum(row["duration"] for row in seq),sequence=0,message="",priority="normal")
+    elif action=="adjust":
+        target=data.get("target")
+        if target not in ("total","sequence") or (target=="sequence" and not 0<=state["current"]<len(seq)):
+            raise ValueError("Chronomètre indisponible.")
+        delta=return_duration(data.get("delta"),-3600,3600)
+        state[target]=max(-8640000,min(8640000,state[target]+delta))
+    elif action=="message":
+        priority=data.get("priority","normal")
+        if priority not in ("normal","urgent"):
+            raise ValueError("Priorité invalide.")
+        state.update(message=return_text(data.get("message"),500),priority=priority)
+    elif action=="rotate":
+        if not admin:
+            raise ValueError("Administration uniquement.")
+        target=data.get("target")
+        if target not in ("display","control"):
+            raise ValueError("Lien invalide.")
+        state[target]=secrets.token_hex(24)
+    else:
+        raise ValueError("Action invalide.")
+    state["revision"]+=1
+    return state
+
+RETURN_STYLE = r"""
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:system-ui,sans-serif;background:#101014;color:#fff}
+.plateau{width:100%;height:100%;display:grid;grid-template-rows:16% minmax(0,1fr);gap:1%;padding:1%;overflow:hidden;container-type:size}
+.announcement{display:flex;align-items:center;justify-content:center;text-align:center;background:#25242b;border-radius:8px;padding:0 2%;font-weight:750;font-size:3.3cqw;line-height:1.13;white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden}
+.announcement.urgent{background:#a61330;color:white}.announcement.empty{color:#999;font-size:2cqw}
+.plateau-body{display:grid;grid-template-columns:25% minmax(0,1fr);gap:1%;min-height:0}
+.timers{display:grid;grid-template-rows:repeat(3,minmax(0,1fr));gap:2%;min-width:0}
+.timer{background:#22212a;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:8px;min-width:0}
+.timer span{font-size:1.7cqw;text-transform:uppercase;letter-spacing:.04em;color:#d4d1db;text-align:center}
+.timer strong{font-size:4.1cqw;font-variant-numeric:tabular-nums;line-height:1.2;color:#fff;white-space:nowrap}
+.timer strong.long{font-size:2.9cqw}.timer strong.warning{color:#ffcb54}.timer strong.late{color:#ff526c}
+.rundown{background:#1b1921;border-radius:8px;padding:2%;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.rundown h1{font-size:2.1cqw;margin:0 0 1%;color:#e4dae4;overflow-wrap:anywhere}
+.rundown-list{overflow:hidden;flex:1;min-height:0;display:flex;flex-direction:column;gap:1.4%}
+.cue{background:#302d37;padding:1% 2%;border-left:.45cqw solid #77717d;border-radius:5px;flex-shrink:0;min-width:0}
+.cue.active{background:#154c32;border-color:#70e1a1}.cue.done{opacity:.42}.cue.next{border-color:#ffcd64}
+.cue .headline{display:flex;gap:2%;justify-content:space-between;font-size:2.3cqw;font-weight:700;line-height:1.18}
+.cue .headline span:first-child{min-width:0;overflow-wrap:anywhere}.cue .headline span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.cue .notes{font-size:1.6cqw;color:#e5e0e6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.5em;overflow:hidden}
+.connection{font-size:1.2cqw;color:#ffcf74;text-align:right;min-height:1.3em}
+"""
+RETURN_MARKUP = r"""
+<div class="plateau"><div class="announcement empty" id="announcement">Aucun message</div><div class="plateau-body"><div class="timers">
+<div class="timer"><span>Heure</span><strong id="wallClock">--:--:--</strong></div>
+<div class="timer"><span>Temps total restant</span><strong id="totalClock">--:--:--</strong></div>
+<div class="timer"><span>Temps séquence</span><strong id="sequenceClock">--:--:--</strong></div>
+</div><div class="rundown"><h1 id="showTitle">Retour plateau</h1><div id="rundown" class="rundown-list"></div><div class="connection" id="connection">Connexion à la régie…</div></div></div></div>
+"""
+RETURN_RENDER = r"""
+const q=id=>document.getElementById(id);
+let live=null,receivedAt=0,clockOffset=0,connected=false;
+function duration(value){
+ const n=Math.ceil(Math.abs(value)),pad=v=>String(v).padStart(2,'0');
+ return (value<0?'-':'')+pad(Math.floor(n/3600))+':'+pad(Math.floor(n/60)%60)+':'+pad(n%60);
+}
+function tick(){
+ q('wallClock').textContent=new Date(Date.now()+clockOffset).toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour12:false});
+ if(!live)return;
+ const elapsed=live.running?Math.max(0,(performance.now()-receivedAt)/1000):0;
+ for(const [id,value] of [['totalClock',live.total-elapsed],['sequenceClock',live.sequence-elapsed]]){
+  const node=q(id);node.textContent=duration(value);node.classList.toggle('long',node.textContent.length>8);node.classList.toggle('warning',value>=0&&value<=60);node.classList.toggle('late',value<0);
+ }
+}
+function render(data,latency=0){
+ const previous=live;live=data;receivedAt=performance.now()-latency/2;clockOffset=data.server_time*1000-Date.now()+latency/2;
+ connected=true;q('connection').textContent=data.running?'EN COURS':data.current>=data.sequences.length&&data.sequences.length?'TERMINÉ':data.current<0?'EN ATTENTE':'EN PAUSE';
+ if(!previous||previous.revision!==data.revision){
+  const msg=q('announcement');msg.textContent=data.message||'Aucun message';msg.className='announcement '+(!data.message?'empty':data.priority==='urgent'?'urgent':'');
+  q('showTitle').textContent=data.title;
+  const list=q('rundown');list.replaceChildren();
+  const start=Math.max(0,Math.min(data.current<0?0:data.current,data.sequences.length-1));
+  data.sequences.forEach((row,i)=>{
+   if(i<start)return;
+   const box=document.createElement('div');box.className='cue '+(i===data.current?'active':i<data.current?'done':i===data.current+1?'next':'');
+   const title=document.createElement('div');title.className='headline';
+   const label=document.createElement('span');label.textContent=(i===data.current?'EN COURS · ':i===data.current+1?'SUIVANT · ':'')+(i+1)+'. '+row.title;
+   const time=document.createElement('span');time.textContent=duration(row.duration);title.append(label,time);box.append(title);
+   if(row.notes){const notes=document.createElement('div');notes.className='notes';notes.textContent=row.notes;box.append(notes);}
+   list.append(box);
+  });
+  if(!data.sequences.length)list.textContent='En attente du déroulé';
+ }
+ tick();
+}
+setInterval(tick,100);
+"""
+RETURN_SCREEN = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Plateau</title><style>""" + RETURN_STYLE + """</style><body>""" + RETURN_MARKUP + """<script>""" + RETURN_RENDER + r"""
+let busy=false;
+async function poll(){
+ if(busy)return;busy=true;const start=performance.now();
+ try{const response=await fetch(location.pathname+'/state',{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!response.ok)throw Error('HTTP '+response.status);render(await response.json(),performance.now()-start);}
+ catch(e){connected=false;q('connection').textContent='Connexion régie interrompue · dernière conduite conservée';}
+ finally{busy=false;}
+}
+poll();setInterval(poll,500);
+</script></body></html>""").encode("utf-8")
+RETURN_MANAGER = (r"""<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>SoundLive-Retour · Conduite</title><style>""" + RETURN_STYLE + r"""
+body{background:#171319;color:#f5f0f3;height:auto}header{padding:18px 24px;background:#231a23;border-bottom:1px solid #55404b;display:flex;gap:20px;align-items:center;flex-wrap:wrap}a{color:#ffb6c3}main{max-width:1600px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);gap:20px}article{padding:18px;background:#231c25;border:1px solid #55404b;border-radius:12px;min-width:0}h1,h2{margin:0 0 14px}h2{font-size:1.2rem}label{display:block;margin:10px 0 4px}input,textarea,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:6px;padding:9px}input,textarea{width:100%}textarea{resize:vertical;min-height:60px}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.primary{background:#c91b3a;border-color:#e04360;font-weight:700}.go{background:#176641;border-color:#399e65}.row{display:flex;flex-wrap:wrap;gap:8px;margin:9px 0;align-items:center}.row>*{flex:1}.small{color:#c6aeba;font-size:13px}.preview{aspect-ratio:16/9;background:#080808;border:1px solid #70505c}.edit-cue{padding:10px;margin:8px 0;border:1px solid #775766;border-radius:8px}.edit-cue .row>*{min-width:0}.sequence-action{display:grid;grid-template-columns:1fr auto;gap:6px;margin:6px 0}.sequence-action.active{background:#154c32;border-radius:6px}#status{min-height:1.5em;color:#ffcb77}dialog{background:#231c25;color:#fff;border:1px solid #775766;border-radius:10px;max-width:90vw}dialog::backdrop{background:#0009}@media(max-width:900px){main{grid-template-columns:1fr}}
+</style><body><header><strong>SoundLive-Retour · Conduite plateau</strong><a id="back" href="/">Retour à la régie</a></header><main><article><h1>Conduite</h1><div id="status" role="status">Connexion…</div><h2>Message plateau</h2><textarea id="message" maxlength="500" placeholder="Message à envoyer au plateau"></textarea><div class="row"><select id="priority"><option value="normal">Normal</option><option value="urgent">Urgent · rouge</option></select><button class="primary" id="send">Envoyer</button><button id="clear">Effacer</button></div><hr><h2>Chronomètres et séquences</h2><div class="row"><button id="start" class="go">Démarrer / reprendre</button><button id="pause">Pause</button></div><div class="row"><button id="previous">← Précédente</button><button id="next" class="primary">Suivante →</button></div><div class="row"><button id="reset">Réinitialiser la conduite</button></div><label>Ajuster le temps total</label><div class="row" id="totalAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><label>Ajuster le temps de la séquence</label><div class="row" id="sequenceAdjust"><button data-delta="-60">− 1 min</button><button data-delta="-10">− 10 s</button><button data-delta="10">+ 10 s</button><button data-delta="60">+ 1 min</button></div><h2>Accès plateau</h2><label>Écran (lecture seule)</label><input id="displayUrl" readonly><div class="row"><button id="copyDisplay">Copier</button><button id="openDisplay">Ouvrir l’écran</button></div><div id="adminLinks" hidden><label>Conduite dédiée (lien confidentiel donnant le droit de pilotage)</label><input id="controlUrl" readonly><div class="row"><button id="copyControl">Copier</button><button id="rotateControl">Révoquer le lien</button></div><button id="rotateDisplay">Renouveler le lien écran</button></div><p class="small">Les écrans se synchronisent sur la régie. Les dépassements apparaissent en rouge. Les séquences ne s’enchaînent pas automatiquement.</p></article><article><h2>Aperçu plateau · DIRECT</h2><div class="preview">""" + RETURN_MARKUP + r"""</div><h2 style="margin-top:20px">Séquences · actions directes</h2><div id="sequenceActions"></div><hr><h2>Préparation du déroulé <span id="dirty" class="small"></span></h2><label>Nom du déroulé<input id="title" maxlength="100"></label><p class="small">Durées en heures:minutes:secondes. Réinitialise la conduite avant de modifier le déroulé.</p><div id="editor"></div><div class="row"><button id="add">+ Ajouter une séquence</button><button id="save" class="primary">Enregistrer le déroulé</button><button id="reload">Annuler les modifications</button></div></article></main><dialog id="confirm"><h2>Confirmer l’action</h2><p id="confirmText"></p><form method="dialog" class="row"><button value="cancel">Annuler</button><button value="ok" class="primary">Confirmer</button></form></dialog><script>""" + RETURN_RENDER + r"""
+const admin=location.pathname==='/retour',endpoint=admin?'/api/retour':location.pathname+'/state';
+q('back').hidden=!admin;q('adminLinks').hidden=!admin;
+let busy=false,polling=false,dirty=false,editorRevision=-1,editorSignature='',editorRows=[];
+function status(text){q('status').textContent=text;}
+function mark(){dirty=true;q('dirty').textContent=' · Non enregistré';}
+function confirmAction(text){const dialog=q('confirm');if(dialog.open)return Promise.resolve(false);q('confirmText').textContent=text;dialog.returnValue='cancel';return new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'),{once:true});dialog.showModal();});}
+function parseDuration(text){const p=text.trim().split(':');if(p.length!==3||p.some(x=>!/^\d+$/.test(x))||+p[1]>59||+p[2]>59)return NaN;return +p[0]*3600+ +p[1]*60+ +p[2];}
+function fillEditor(data){editorRows=data.sequences.map(x=>({...x,durationText:duration(x.duration)}));q('title').value=data.title;editorRevision=data.revision;editorSignature=JSON.stringify([data.title,data.sequences]);dirty=false;q('dirty').textContent='';drawEditor();}
+function drawEditor(){
+ const editor=q('editor');editor.replaceChildren();
+ editorRows.forEach((row,i)=>{
+  const box=document.createElement('div');box.className='edit-cue';
+  for(const [key,caption,limit] of [['title','Séquence '+(i+1),120],['durationText','Durée HH:MM:SS',8],['notes','Informations plateau',500]]){
+   const label=document.createElement('label');label.textContent=caption;const input=document.createElement(key==='notes'?'textarea':'input');input.maxLength=limit;input.value=row[key];input.oninput=()=>{row[key]=input.value;mark();};label.append(input);box.append(label);
+  }
+  const actions=document.createElement('div');actions.className='row';
+  for(const [caption,offset] of [['Monter ↑',-1],['Descendre ↓',1],['Supprimer',0]]){
+   const b=document.createElement('button');b.textContent=caption;b.disabled=offset!==0&&(i+offset<0||i+offset>=editorRows.length);b.onclick=()=>{if(offset)[editorRows[i],editorRows[i+offset]]=[editorRows[i+offset],editorRows[i]];else editorRows.splice(i,1);mark();drawEditor();};actions.append(b);
+  }box.append(actions);editor.append(box);
+ });
+ updateButtons();
+}
+function updateButtons(){
+ const has=!!live,seq=has?live.sequences.length:0,current=has?live.current:-1;
+ for(const id of ['send','clear','reset'])q(id).disabled=!has||busy||!connected;
+ q('start').disabled=!has||busy||!connected||!seq||live.running||current>=seq;
+ q('pause').disabled=!has||busy||!connected||!live.running;
+ q('previous').disabled=!has||busy||!connected||current<=0;
+ q('next').disabled=!has||busy||!connected||!seq||current>=seq;
+ const editable=has&&current===-1&&!live.running&&!busy&&connected;
+ q('editor').inert=!editable;q('title').disabled=!editable;q('add').disabled=!editable||editorRows.length>=100;q('save').disabled=!editable||!dirty;q('reload').disabled=!has||!dirty||busy;
+ for(const b of q('totalAdjust').querySelectorAll('button'))b.disabled=!has||!connected||busy;
+ for(const b of q('sequenceAdjust').querySelectorAll('button'))b.disabled=!has||!connected||busy||current<0||current>=seq;
+ for(const b of q('sequenceActions').querySelectorAll('button'))b.disabled=!has||!connected||busy||dirty;
+ if(admin){q('rotateControl').disabled=!has||busy||!connected;q('rotateDisplay').disabled=!has||busy||!connected;}
+}
+function update(data,latency=0){
+ const changed=!live||live.revision!==data.revision;render(data,latency);
+ q('displayUrl').value=location.origin+data.display_url;if(admin)q('controlUrl').value=location.origin+data.control_url;
+ if(!dirty&&editorSignature!==JSON.stringify([data.title,data.sequences]))fillEditor(data);
+ if(changed){
+  const box=q('sequenceActions');box.replaceChildren();data.sequences.forEach((row,index)=>{
+   const line=document.createElement('div');line.className='sequence-action '+(index===data.current?'active':'');
+   const text=document.createElement('span');text.textContent=(index+1)+'. '+row.title+' · '+duration(row.duration);
+   const button=document.createElement('button');button.textContent='Activer';button.onclick=async()=>{if(await confirmAction('Passer à « '+row.title+' » ?'))command('goto',{index});};line.append(text,button);box.append(line);
+  });
+ }updateButtons();
+}
+async function poll(){
+ if(busy||polling)return;polling=true;const start=performance.now();
+ try{const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(4500)});if(!response.ok)throw Error('HTTP '+response.status);const data=await response.json();if(!busy&&(!live||data.revision>=live.revision))update(data,performance.now()-start);if(q('status').textContent==='Connexion…'||q('status').textContent.startsWith('Connexion interrompue'))status('Régie connectée');}
+ catch(e){connected=false;q('connection').textContent='Connexion interrompue';status('Connexion interrompue : '+e.message);updateButtons();}
+ finally{polling=false;}
+}
+async function command(action,extra={}){
+ if(!live||busy||!connected)return false;
+ if(dirty&&['start','next','previous','goto','reset'].includes(action)){status('Enregistre ou annule le déroulé avant de lancer une séquence.');return false;}
+ busy=true;updateButtons();
+ try{
+  const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision:live.revision,...extra}),signal:AbortSignal.timeout(8000)});
+  const data=await response.json();if(!response.ok)throw Error(data.error||'HTTP '+response.status);
+  if(action==='configure')dirty=false;update(data);if(action==='configure')fillEditor(data);status('Action enregistrée.');return true;
+ }catch(e){status(e.message);return false;}finally{busy=false;updateButtons();poll();}
+}
+q('title').oninput=()=>{mark();updateButtons();};q('editor').addEventListener('input',updateButtons);
+q('add').onclick=()=>{editorRows.push({title:'Nouvelle séquence',durationText:'00:05:00',notes:''});mark();drawEditor();};
+q('save').onclick=async()=>{const sequences=editorRows.map(row=>({title:row.title,notes:row.notes,duration:parseDuration(row.durationText)}));if(sequences.some(row=>!Number.isInteger(row.duration)||row.duration<1||row.duration>86400)){status('Vérifie les durées HH:MM:SS.');return;}if(editorSignature!==JSON.stringify([live.title,live.sequences])){status('Le déroulé a changé sur une autre console. Annule tes modifications avant de reprendre.');return;}if(await confirmAction('Enregistrer et diffuser le nouveau déroulé ?'))command('configure',{title:q('title').value,sequences});};
+q('reload').onclick=async()=>{if(await confirmAction('Abandonner les modifications du déroulé ?'))fillEditor(live);};
+q('send').onclick=()=>command('message',{message:q('message').value,priority:q('priority').value});
+q('clear').onclick=async()=>{if(await command('message',{message:'',priority:'normal'}))q('message').value='';};
+for(const action of ['start','pause','next','previous'])q(action).onclick=()=>command(action);
+q('reset').onclick=async()=>{if(await confirmAction('Réinitialiser les chronomètres et revenir au début ?'))command('reset');};
+for(const target of ['total','sequence'])q(target+'Adjust').onclick=e=>{if(e.target.dataset.delta)command('adjust',{target,delta:Number(e.target.dataset.delta)});};
+async function copy(id){try{await navigator.clipboard.writeText(q(id).value);status('Lien copié.');}catch(e){q(id).select();status('Copie le lien sélectionné.');}}
+q('copyDisplay').onclick=()=>copy('displayUrl');q('copyControl').onclick=()=>copy('controlUrl');
+q('openDisplay').onclick=()=>{if(live)window.open(q('displayUrl').value,'_blank','noopener,noreferrer');};
+for(const [id,target] of [['rotateControl','control'],['rotateDisplay','display']])q(id).onclick=async()=>{if(await confirmAction('Révoquer le lien existant ? Les appareils utilisant ce lien seront déconnectés.'))command('rotate',{target});};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+poll();setInterval(poll,500);
+</script></body></html>""").encode("utf-8")
+
+
 def personal_directory(owner):
     if not isinstance(owner, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", owner):
         raise ValueError("Utilisateur invalide.")
@@ -2858,7 +3132,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/retour")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -2898,7 +3172,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/retour", "/api/retour")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -2963,10 +3237,52 @@ class Request(BaseHTTPRequestHandler):
     def session_status(self):
         self.reply(200, {"remaining_ms": self.session_remaining, "warning_ms": SESSION_WARNING * 1000, "username": getattr(self,"principal",USERNAME)})
 
+    def return_link_allowed(self,remote,write=False):
+        if remote and (not getattr(self.server,"web_enabled",True) or self.server.remote_connections.is_blocked(self.client_address[0])):
+            self.reply(403,{"error":"Accès distant indisponible."})
+            return False
+        if not remote and self.client_address[0]!="127.0.0.1" and (REMOTE_ACCESS/"https-required").exists():
+            self.reply(426,{"error":"HTTPS obligatoire."})
+            return False
+        if write and self.headers.get("Origin")!=("https://" if remote else "http://")+str(self.headers.get("Host","")):
+            self.reply(403,{"error":"Origine non autorisée."})
+            return False
+        return True
+
+    def return_command(self,data,token=None):
+        with RETURN_LOCK:
+            state=return_read()
+            if token is not None and not hmac.compare_digest(state["control"],token):
+                self.reply(404,{"error":"Lien de conduite révoqué."})
+                return
+            try:
+                return_apply(state,data,admin=token is None)
+                return_save(state)
+                self.reply(200,return_public(state,admin=token is None,conductor=token is not None))
+            except (ValueError,TypeError) as error:
+                self.reply(400,{"error":str(error)})
+            except OSError:
+                self.reply(500,{"error":"Enregistrement impossible."})
+
     def do_GET(self):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
+        retour_match = re.fullmatch(r"/retour-(ecran|conduite)/([0-9a-f]{48})(/state)?", path)
+        if retour_match:
+            if not self.return_link_allowed(remote):
+                return
+            with RETURN_LOCK:
+                state = return_read()
+                conductor = retour_match[1]=="conduite"
+                token = state["control" if conductor else "display"]
+                if not hmac.compare_digest(token,retour_match[2]):
+                    self.reply(404,{"error":"Lien retour invalide ou révoqué."})
+                elif retour_match[3]:
+                    self.reply(200,return_public(state,conductor=conductor))
+                else:
+                    self.reply(200,RETURN_MANAGER if conductor else RETURN_SCREEN)
+            return
         match = re.fullmatch(r"/overlay/([0-9a-f]{48})(/state|/logo|/asset/(e[0-9a-f]{16}))?", path)
         if match:
             if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
@@ -3017,6 +3333,15 @@ class Request(BaseHTTPRequestHandler):
             self.send_tv_apk(url.query)
             return
         if not self.dashboard(path):
+            return
+        if path in ("/retour", "/api/retour"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement. Demande le lien de conduite dédié."})
+            elif path=="/retour":
+                self.reply(200,RETURN_MANAGER)
+            else:
+                with RETURN_LOCK:
+                    self.reply(200,return_public(return_read(),admin=True))
             return
         if path in ("/overlays", "/api/overlays", "/api/overlays/session"):
             if getattr(self,"grants",None) is not None:
@@ -3327,8 +3652,11 @@ class Request(BaseHTTPRequestHandler):
                     print(error, flush=True)
                     self.reply(500, {"error": "Le fichier n’a pas pu être reçu ou enregistré par la régie."})
             return
+        retour_command = re.fullmatch(r"/retour-conduite/([0-9a-f]{48})/state",path)
         limit = 16384
-        if path == "/api/emetteur/poll":
+        if path == "/api/retour" or retour_command:
+            limit = 256 * 1024
+        elif path == "/api/emetteur/poll":
             limit = 128 * 1024
         elif path == "/api/overlays":
             limit = 1200 * 1024
@@ -3342,6 +3670,17 @@ class Request(BaseHTTPRequestHandler):
         if self.reject_legacy_http(path):
             return
         payload = self.rfile.read(length)
+        if retour_command:
+            if not self.return_link_allowed(remote,write=True):
+                return
+            try:
+                data=json.loads(payload)
+                if not isinstance(data,dict):
+                    raise ValueError("Requête invalide.")
+                self.return_command(data,retour_command[1])
+            except (ValueError,TypeError) as error:
+                self.reply(400,{"error":str(error)})
+            return
         if path in RECEIVER_PATHS:
             if remote and self.server.remote_connections.is_blocked(self.client_address[0]):
                 self.reply(403, {"error": "Adresse bloquée."})
@@ -3355,6 +3694,12 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path == "/api/retour":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                else:
+                    self.return_command(value)
+                return
             if path == "/api/overlays":
                 if getattr(self,"grants",None) is not None:
                     self.reply(403,{"error":"Administration uniquement."})
