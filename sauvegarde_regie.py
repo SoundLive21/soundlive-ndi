@@ -193,6 +193,10 @@ def restore_backup(root, source, password, ip=None):
     from acces_regie import is_local_ip
     root = Path(root).resolve()
     files = read_backup(source, password)
+    if root == ROOT and sys.platform != "win32":
+        from regie_services import system_status
+        if system_status().get("running"):
+            raise ValueError("Arrête les services DNS/NTP avant de restaurer la régie.")
     if ip and not is_local_ip(ip):
         raise ValueError("L'adresse HTTPS doit être une IPv4 locale.")
     name = ".soundlive-acces/acme-powerdns.json"
@@ -220,6 +224,12 @@ def restore_backup(root, source, password, ip=None):
     if name in files:
         config = json.loads(files[name])
         config["enabled"] = False  # Revalider l'interface avant d'émettre du DHCP.
+        files[name] = encode_json(config)
+
+    name = ".soundlive-acces/services-lan.json"
+    if name in files:
+        config = json.loads(files[name])
+        config["enabled"] = False  # Revalider l'interface et les ports sur le PC de destination.
         files[name] = encode_json(config)
 
     # Sauvegarde de sécurité chiffrée avant toute écriture, si une régie existe.
