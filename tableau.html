@@ -1565,7 +1565,7 @@ function renderSourceGallery(rows) {
   const u=id=>document.getElementById("users-"+id), modal=u("dialog");
   const rights={view:"Voir",preview:"Aperçu",play:"Lecture / arrêt",source:"Source / qualité",audio:"Audio",media:"Médias",identify:"Identifier",maintenance:"Maintenance",configuration:"Orientation"};
   let db,kind="users",selected="",busy=false,dirty=false;
-  const message=(text="",error=false)=>{u("message").textContent=text;u("message").dataset.error=String(error);if(error&&text)showToast("Gestion des utilisateurs","error",text)};
+  const message=(text="",error=false)=>{u("message").textContent=text;u("message").dataset.error=String(error);if(text&&text!=="Chargement…")showToast("Gestion des utilisateurs",error?"error":"success",text)};
   const discard=()=>!dirty||confirm("Abandonner les modifications non enregistrées ?");
   function list(){
     u("admin").hidden=kind!=="users";
@@ -1885,6 +1885,7 @@ confirmCopy.onclick = async () => {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       confirmCopyStatus.textContent = "Commande copiée.";
+      showToast("Commande copiée","success");
       return;
     }
   } catch {}
@@ -1893,6 +1894,7 @@ confirmCopy.onclick = async () => {
   let copied = false;
   try { copied = document.execCommand("copy"); } catch {}
   confirmCopyStatus.textContent = copied ? "Commande copiée." : "Commande sélectionnée. Appuie sur Ctrl+C pour la copier.";
+  showToast(copied?"Commande copiée":"Copie manuelle requise",copied?"success":"error",copied?"":confirmCopyStatus.textContent);
 };
 function batchOutcome(detail, title, failures, total) {
   return {
@@ -4743,7 +4745,7 @@ async function refreshConnections() {
     empty.hidden = connections.length > 0;
     empty.textContent = enabled ? "Aucun navigateur distant actif." : "Accès distant désactivé.";
     const feedback=select(connectionsDialog,"#connections-feedback");
-    const manage=async (path,data)=>{try{await call(path,data);feedback.textContent="Modification enregistrée.";await refreshConnections()}catch(e){feedback.textContent=e.message}};
+    const manage=async (path,data)=>{try{await call(path,data);feedback.textContent="Modification enregistrée.";showToast("Accès distant","success",feedback.textContent);await refreshConnections()}catch(e){feedback.textContent=e.message;showToast("Accès distant","error",e.message)}};
     const lock=(name,locked)=>{if(confirm((locked?"Verrouiller ":"Déverrouiller ")+name+" ?"))manage("/api/users",{kind:"users",name,locked})};
     list.replaceChildren(...connections.map(({id,ip,agent,seen,username,active}) => {
       const item=document.createElement("li"),name=document.createElement("strong"),meta=document.createElement("p"),actions=document.createElement("div"),disconnect=document.createElement("button");
