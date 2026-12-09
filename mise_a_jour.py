@@ -46,9 +46,9 @@ class OpenSSHError(RuntimeError):
         self.reason = reason
 
 
-def contents(folder):
+def contents(folder, *, limit=LIMIT):
     files = {name: (folder / name).read_bytes() for name in FILES}
-    if sum(map(len, files.values())) > LIMIT:
+    if sum(map(len, files.values())) > limit:
         raise ValueError("Le paquet du client est trop volumineux.")
     return files
 
@@ -89,8 +89,10 @@ def check_engine(payload, target):
 
 
 def full_contents(folder, target, *, release=False, include_engine=True, ssh_public=""):
-    files = contents(folder)
+    # Full updates already use FULL_LIMIT in verify(), including on older
+    # readers. Keep the 512 KiB limit only for legacy four-file packages.
     launcher = folder / "lancer-client.py"
+    files = contents(folder, limit=FULL_LIMIT if release or launcher.is_file() else LIMIT)
     if release or launcher.is_file():
         files[launcher.name] = launcher.read_bytes()
     engine = ENGINE_ASSETS.get(target) if include_engine else None
@@ -121,8 +123,6 @@ def full_contents(folder, target, *, release=False, include_engine=True, ssh_pub
         files["mise_a_jour.py"] += f"MAINTENANCE_KIT = {kit!r}\n".encode("ascii")
         if ssh_public:
             files["mise_a_jour.py"] += f"SSH_ACCESS_KEY = {ssh_public!r}\n".encode("ascii")
-        if sum(len(files[name]) for name in FILES) > LIMIT:
-            raise ValueError("Le client et ses ressources dépassent la limite de mise à jour.")
     if sum(map(len, files.values())) > FULL_LIMIT:
         raise ValueError("Le dossier applicatif est trop volumineux.")
     return files
