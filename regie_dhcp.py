@@ -155,7 +155,7 @@ class Packet:
     def address(self):
         return IPv4Address(self.header[7])
 
-    def reply(self, kind, settings, address=None):
+    def reply(self, kind, settings, address=None, services=None):
         _, hardware, size, _, xid, _, flags, current, _, _, _, mac, _, _ = self.header
         options = [(53, bytes([kind])), (54, settings.server.packed)]
         if kind != NAK:
@@ -163,8 +163,13 @@ class Packet:
                             (28, settings.network.broadcast_address.packed)))
             if settings.router:
                 options.append((3, settings.router.packed))
-            if settings.dns:
-                options.append((6, b"".join(item.packed for item in settings.dns)))
+            active = (services or {}).get("config", {}) if (services or {}).get("running") else {}
+            same_interface = active.get("ip") == str(settings.server)
+            dns = (settings.server,) if same_interface and active.get("dns") else settings.dns
+            if dns:
+                options.append((6, b"".join(item.packed for item in dns)))
+            if same_interface and active.get("ntp"):
+                options.append((42, settings.server.packed))
             if address is not None:
                 options.append((51, struct.pack("!I", settings.minutes * 60)))
         if 61 in self.options:
@@ -364,6 +369,7 @@ class Service:
         self.worker = None
         self.stopped = Event()
         self.error = ""
+        self.services_status = lambda: {}
         try:
             self.config = json.loads((path / "configuration.json").read_text(encoding="utf-8"))
             if not isinstance(self.config, dict):
@@ -425,8 +431,15 @@ class Service:
         settings = leases.settings
         broadcast = str(settings.network.broadcast_address) if sys.platform == "win32" else "255.255.255.255"
         check_at = monotonic() + 5
+        services_at, services = 0, {}
         try:
             while not self.stopped.is_set():
+                if monotonic() >= services_at:
+                    try:
+                        services = self.services_status()
+                    except (OSError, RuntimeError, ValueError):
+                        services = {}
+                    services_at = monotonic() + 10
                 if monotonic() >= check_at:
                     if settings.adapter not in candidates(self.interfaces()):
                         raise ValueError("Interface DHCP modifiée ou déconnectée. Redémarre le serveur après vérification.")
@@ -446,7 +459,7 @@ class Service:
                                    and packet.address in settings.network
                                    and packet.address not in (settings.network.network_address, settings.network.broadcast_address)
                                    and not packet.header[6] & 0x8000 else broadcast)
-                    listener.sendto(packet.reply(kind, settings, assigned), (destination, 68))
+                    listener.sendto(packet.reply(kind, settings, assigned, services), (destination, 68))
         except (OSError, RuntimeError, ValueError) as error:
             with self.lock:
                 self.error = str(error)
