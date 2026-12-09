@@ -84,6 +84,14 @@ def serve(channel, token=None):
     else:
         internet = (ROOT / "regie-internet.py").read_text(encoding="utf-8")
         bind = run_path(str(ROOT / "regie_dhcp.py"))["bind_listener"]
+    services = run_path(str(ROOT / "regie_services.py"))["Services"]()
+    try:
+        serve_requests(channel, token, internet, bind, services)
+    finally:
+        services.stop()
+
+
+def serve_requests(channel, token, internet, bind, services):
     send(channel, {"ready": True, "token": token})
     while True:
         try:
@@ -94,6 +102,15 @@ def serve(channel, token=None):
             if request.get("kind") == "internet":
                 report = admin_internet(internet, request.get("operation"), request.get("gateway"))
                 send(channel, {"ok": True, "report": report})
+            elif request.get("kind") == "services":
+                operation = request.get("operation")
+                if operation == "start":
+                    services.start(request.get("data"))
+                elif operation == "stop":
+                    services.stop()
+                elif operation != "status":
+                    raise ValueError("Action des services LAN inconnue.")
+                send(channel, {"ok": True, "report": services.status()})
             elif request.get("kind") == "dhcp" and sys.platform.startswith("linux"):
                 interface = request.get("interface")
                 if not isinstance(interface, str) or not 0 < len(interface.encode()) < 16 or "\0" in interface:
@@ -104,7 +121,7 @@ def serve(channel, token=None):
                     socket.send_fds(channel, [b"D"], [listener.fileno()])
             else:
                 raise ValueError("Action réseau inconnue.")
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
             send(channel, {"ok": False, "error": str(error)})
 
 
