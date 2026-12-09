@@ -72,6 +72,18 @@ value=sys.argv[1]
 ip=IPv4Address(urlsplit(value if "://" in value else "http://"+value).hostname)
 if not any(ip in IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
     raise SystemExit("Adresse NTP locale IPv4 requise.")
+import socket, struct, os
+query = bytes([0x23])+bytes(39)+os.urandom(8)
+try:
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        sock.connect((str(ip),123))
+        sock.send(query)
+        reply=sock.recv(512)
+    if len(reply)<48 or reply[0]&7!=4 or reply[0]>>6==3 or not 1<=reply[1]<=15 or reply[24:32]!=query[40:48]:
+        raise OSError("Réponse NTP invalide")
+except OSError as error:
+    raise SystemExit("NTP de la régie indisponible : "+str(error))
 print(ip)
 PY
     ) || return 1
