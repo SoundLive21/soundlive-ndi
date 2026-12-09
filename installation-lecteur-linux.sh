@@ -58,6 +58,45 @@ install_os_maintenance() (
         sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/soundlive-ndi-maintenance
 )
 
+# Configure the dedicated reader to use the control room clock, without DNS.
+configure_reader_time() (
+    local server=${1:-} ip active
+    if [[ -z $server ]]; then
+        server=$(/usr/bin/python3 -c 'import json,os,pathlib; p=pathlib.Path(os.environ.get("XDG_CONFIG_HOME",str(pathlib.Path.home()/".config")))/"soundlive-ndi/association.json"; print(json.loads(p.read_text())["server"])') || return 1
+    fi
+    ip=$(/usr/bin/python3 - "$server" <<'PY'
+from ipaddress import IPv4Address, IPv4Network
+from urllib.parse import urlsplit
+import sys
+value=sys.argv[1]
+ip=IPv4Address(urlsplit(value if "://" in value else "http://"+value).hostname)
+if not any(ip in IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
+    raise SystemExit("Adresse NTP locale IPv4 requise.")
+print(ip)
+PY
+    ) || return 1
+    if systemctl is-active --quiet chrony.service || systemctl is-active --quiet chronyd.service; then
+        if [[ ! -d /etc/chrony/conf.d ]] || ! grep -Eq '^[[:space:]]*confdir[[:space:]]+/etc/chrony/conf.d([[:space:]]|$)' /etc/chrony/chrony.conf; then
+            echo "Chrony utilise une configuration personnalisée : ajoute server $ip iburst prefer." >&2
+            return 1
+        fi
+        printf 'server %s iburst prefer\n' "$ip" | sudo tee /etc/chrony/conf.d/90-soundlive-ndi.conf >/dev/null || return 1
+        active=chrony.service
+        systemctl is-active --quiet "$active" || active=chronyd.service
+        sudo systemctl restart "$active" || return 1
+        sudo chronyc makestep || true
+    elif systemctl cat systemd-timesyncd.service >/dev/null 2>&1; then
+        sudo install -d -m 0755 /etc/systemd/timesyncd.conf.d || return 1
+        printf '[Time]\nNTP=%s\nFallbackNTP=\n' "$ip" | sudo tee /etc/systemd/timesyncd.conf.d/90-soundlive-ndi.conf >/dev/null || return 1
+        sudo systemctl enable --now systemd-timesyncd.service || return 1
+        sudo systemctl restart systemd-timesyncd.service || return 1
+    else
+        echo 'Aucun client NTP compatible installé. Installe systemd-timesyncd ou chrony.' >&2
+        return 1
+    fi
+    printf 'Synchronisation horaire locale configurée : %s (UDP 123).\n' "$ip"
+)
+
 prepare_remote_access() {
     local kit=$1 platform=$2
     bash "$kit/installer-ssh-linux.sh" configurer
