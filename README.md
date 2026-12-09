@@ -1359,8 +1359,20 @@ coupure réseau et indique la perte de connexion.
 Pour HTTPS privé, installe la CA de confiance de la régie dans le navigateur
 et, si nécessaire, indique également son PEM au lanceur avec `--ca`.
 Aucune désactivation de la vérification TLS n'est effectuée.
-Le lecteur Retour est indépendant des lecteurs NDI : il n'est pas encore
-associé à leur inventaire ni à leurs commandes de monitoring.
+Le lecteur Retour autonome reste disponible. Sur les lecteurs NDI Windows,
+Ubuntu et Raspberry Pi à partir de la version 1.4.161, installe un navigateur
+Chromium, Chrome ou Edge, puis sélectionne **SoundLive-Retour** dans les
+sources de l'écran. Le lecteur utilise son transport HTTPS authentifié pour
+charger le retour via un proxy local en lecture seule. La diffusion NDI peut
+être rétablie en sélectionnant une source NDI. Le placement multi-écran dépend
+du navigateur et du gestionnaire de fenêtres ; Android TV n'est pas pris en
+charge par ce mode.
+
+Le déroulé est modifiable en direct : les durées des séquences actives et
+futures ajustent le temps restant sans effacer le temps déjà écoulé.
+La séquence active ne peut pas être supprimée avant d'en avoir activé une autre.
+Les actions de conduite sont confirmées dans des fenêtres intégrées. Le bouton
+Plein écran fonctionne également dans la conduite dédiée.
 
 ## Correctif SSL sous Windows (depuis 1.4.81)
 
