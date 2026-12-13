@@ -2212,6 +2212,8 @@ class AudioPlayer:
         self.wanted=set()
         self.devices=[]
         self.device_at=0
+        self.device_future=None
+        self.device_worker=ThreadPoolExecutor(max_workers=1)
         self.prune_at=0
         self.supported=False
         try:
@@ -2404,6 +2406,8 @@ class AudioPlayer:
 
     def start_pipeline(self,item):
         Gst=self.gst
+        if not self.devices:
+            raise RuntimeError("Aucune sortie audio PipeWire/PulseAudio disponible.")
         if self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
             raise RuntimeError("Sortie audio sélectionnée indisponible.")
         pipeline=Gst.ElementFactory.make("playbin")
@@ -2411,12 +2415,12 @@ class AudioPlayer:
         if pipeline is None or fake is None:
             raise RuntimeError("Moteur GStreamer incomplet.")
         pipeline.set_property("video-sink",fake)
+        output=Gst.ElementFactory.make("pulsesink")
+        if output is None:
+            raise RuntimeError("Plugin audio PulseAudio/PipeWire manquant.")
         if self.config["sink"]:
-            output=Gst.ElementFactory.make("pulsesink")
-            if output is None:
-                raise RuntimeError("Plugin audio PulseAudio/PipeWire manquant.")
             output.set_property("device",self.config["sink"])
-            pipeline.set_property("audio-sink",output)
+        pipeline.set_property("audio-sink",output)
         pipeline.set_property("uri",self.path(item).resolve().as_uri())
         pipeline.set_property("volume",0.0 if self.config["muted"] else self.config["volume"]/100)
         self.pipeline=pipeline
@@ -2428,8 +2432,11 @@ class AudioPlayer:
         if not self.supported:
             return
         now=time.monotonic()
-        if now>=self.device_at:
-            self.devices=audio_sinks()
+        if self.device_future is not None and self.device_future.done():
+            self.devices=self.device_future.result()
+            self.device_future=None
+        if self.device_future is None and now>=self.device_at:
+            self.device_future=self.device_worker.submit(audio_sinks)
             self.device_at=now+5
         if self.pending and self.pending.done():
             try:
@@ -2515,6 +2522,7 @@ class AudioPlayer:
         self.closed.set()
         self.stop_pipeline()
         self.executor.shutdown(wait=True,cancel_futures=True)
+        self.device_worker.shutdown(wait=True,cancel_futures=True)
 
 
 def headless_audio():

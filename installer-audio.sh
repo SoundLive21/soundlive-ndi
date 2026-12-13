@@ -26,6 +26,14 @@ sudo apt install -y python3 python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-tools \
 sudo loginctl enable-linger "$(id -un)"
 sudo usermod -aG audio "$(id -un)"
 sudo systemctl enable --now bluetooth.service
+# Autorise le compte audio dédié à utiliser le Bluetooth sans session graphique.
+if wireplumber --version 2>&1 | grep -Eq '(^| )0\.[5-9][0-9]*\.'; then
+    mkdir -p "$config_dir/wireplumber/wireplumber.conf.d"
+    printf '%s\n' 'wireplumber.profiles = { main = { monitor.bluez.seat-monitoring = disabled } }' > "$config_dir/wireplumber/wireplumber.conf.d/90-soundlive-audio.conf"
+else
+    mkdir -p "$config_dir/wireplumber/bluetooth.lua.d"
+    printf '%s\n' 'bluez_monitor.properties["with-logind"] = false' > "$config_dir/wireplumber/bluetooth.lua.d/90-soundlive-audio.lua"
+fi
 mkdir -p "$app" "$config_dir/systemd/user"
 systemctl --user stop soundlive-audio.service 2>/dev/null || true
 # Éviter la concurrence avec une session graphique : le lecteur devient audio seul.

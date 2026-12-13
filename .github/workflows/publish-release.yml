@@ -18,6 +18,8 @@ jobs:
         run: |
           python3 -m py_compile ecran.py tableau.py commun.py publier-version.py agent-emetteur.py agent_update.py
           bash -n installer-ubuntu.sh
+          bash -n installer-audio.sh
+          python3 tests/test-audio.py
           bash -n installer-emetteur-linux.sh
           python3 tests/test-multi-output-media.py
           python3 tests/test-battery.py

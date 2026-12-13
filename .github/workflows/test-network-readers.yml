@@ -69,6 +69,8 @@ jobs:
           python3 tests/test-transport-lan.py
           python3 tests/test-lan-services.py
           python3 tests/test-production-feedback.py
+          python3 tests/test-audio.py
+          bash -n installer-audio.sh
           python3 -m py_compile tableau.py
           python3 -m py_compile regie_services.py regie_reseau.py regie_dhcp.py regie-windows.py commun.py ecran.py lancer-client.py installer-client-windows.py
           bash -n installation-lecteur-linux.sh
