@@ -3440,10 +3440,16 @@ class Request(BaseHTTPRequestHandler):
         if isinstance(value, bytes):
             body = value
             content_type = content_type or "text/html; charset=utf-8"
-            if content_type.startswith("text/html") and b"</head>" in body:
-                body = body.replace(b"</head>", b"<style>button,input[type=button],input[type=submit],input[type=reset]{font-weight:700!important}</style></head>", 1)
-            elif content_type.startswith("text/html") and b"</style>" in body:
-                body = body.replace(b"</style>", b"button,input[type=button],input[type=submit],input[type=reset]{font-weight:700!important}</style>", 1)
+            if content_type.startswith("text/html"):
+                # Apply after all page-specific styles, including modal styles.
+                button_style = b"<style id='sl-action-font'>html body button,html body button *,html body input[type=button],html body input[type=submit],html body input[type=reset],html body [role=button],html body [role=button] *,html body a.media-download,html body a.ssh-prepare-button,html body a[class*=button]{font-weight:700!important}</style>"
+                if b"</body>" in body:
+                    pos = body.rfind(b"</body>")
+                elif b"</html>" in body:
+                    pos = body.rfind(b"</html>")
+                else:
+                    pos = len(body)
+                body = body[:pos] + button_style + body[pos:]
         else:
             body = json.dumps(value, ensure_ascii=False).encode()
             content_type = "application/json; charset=utf-8"
