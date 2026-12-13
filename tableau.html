@@ -299,7 +299,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release" id="regie-version" aria-live="polite">v<span id="regie-release">__SOFTWARE_VERSION__</span><span id="regie-version-status"></span></span><span id="count">Écrans connectés</span><button type="button" onclick="location.href='/medias-personnels'">Médias personnels</button><button type="button" id="open-users">Utilisateurs</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><div class="session-actions"><button id="logout" type="button" __REMOTE_ONLY__>Me déconnecter</button><button type="button" id="open-connections" hidden>Accès distant</button></div></header>
+<header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release" id="regie-version" aria-live="polite">v<span id="regie-release">__SOFTWARE_VERSION__</span><span id="regie-version-status"></span></span><span id="count">Écrans connectés</span><button type="button" id="open-users">Utilisateurs</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><div class="session-actions"><button id="logout" type="button" __REMOTE_ONLY__>Me déconnecter</button><button type="button" id="open-connections" hidden>Accès distant</button></div></header>
 <div id="toasts" popover="manual" hidden></div>
 <template id="toast-template">
   <div class="toast">
@@ -311,7 +311,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   </div>
 </template>
 <main>
-  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">Gestion des Retours</button><button type="button" id="open-audio" data-audio-manager aria-haspopup="dialog">Gestion audio</button><button id="add" class="primary" type="button" aria-label="Ajouter un lecteur" title="Ajouter un lecteur" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div></div>
+  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">Gestion des Retours</button><button type="button" id="open-personal-media" onclick="location.href='/medias-personnels'" aria-haspopup="dialog">Gestion des images et vidéo</button><button type="button" id="open-audio" data-audio-manager aria-haspopup="dialog">Gestion audio</button><button id="add" class="primary" type="button" aria-label="Ajouter un lecteur" title="Ajouter un lecteur" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div></div>
   <section class="traffic-panel" aria-labelledby="regie-title">
     <h2 id="regie-title">État de la régie</h2>
     <div class="regie-system">
