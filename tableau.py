@@ -37,6 +37,8 @@ from commun import (transport_proof, replace_preserving_permissions, APP_NAME, M
                     ORIENTATIONS, PREVIEW_LIMIT, PREVIEW_HD_LIMIT, PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT, SOFTWARE_VERSION as CLIENT_VERSION, SSH_PAIRING_PREFIX,
                     media_available, media_config, media_disk, media_name, media_revision, media_timing,
                     options, release_number, ssh_fingerprints, ssh_pairing_proof)
+from commun import (AUDIO_EXTENSIONS, AUDIO_TRACK_LIMIT, AUDIO_LIBRARY_LIMIT, AUDIO_TOTAL_LIMIT,
+                    audio_name, audio_item, audio_settings, audio_configuration)
 from diagnostic import Diagnostic, NetworkRates, OsUpdateCheck, desktop_protocol, desktop_services, network_info, os_update_report
 from certificats_acme import configure_certificate, disable_certificate
 from gestion_acme_powerdns import RenewalService, get_config, disable_automatic
@@ -1161,7 +1163,7 @@ q("remove").onclick=async()=>{if(!confirm("Supprimer cet élément ?"))return;tr
 </script></html>"""
 OPERATOR_PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SoundLive NDI · Opérateur</title><style>__SHARED_STYLE__
 .operator-controls{display:grid;gap:8px}.operator-controls label{margin:8px 0}.operator-preview img{display:block;width:100%;max-height:280px;object-fit:contain;border-radius:8px;background:#100d12}.operator-preview img[hidden]{display:none}.operator-output{margin-top:16px}.operator-output legend{font-weight:600}.operator-output .actions{margin-top:8px}.operator-header-statuses{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.operator-preview{margin:8px 0}.operator-preview button{width:100%}.operator-card h2{min-width:0}.operator-card .badge{white-space:nowrap}.operator-controls button{white-space:normal}
-</style><header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release">v__OP_VERSION__</span><span id="count"></span><button type="button" data-personal-media>Mes médias</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><button id="logout">Me déconnecter</button></header><main><div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="personal-groups">Organiser les écrans</button><button id="group-action">Actions de groupe</button><button type="button" id="identify-manager-open" aria-haspopup="dialog" disabled>Identifier les écrans…</button></div></div><details class="preview-section" id="source-previews" open hidden><summary>Aperçu des sources NDI disponibles <small id="source-count"></small></summary><div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><label for="source-search">Rechercher un flux NDI</label><input type="search" id="source-search" placeholder="Nom du flux…" style="flex:1;min-width:180px;max-width:520px"><span id="source-search-result" role="status"></span></div><label class="check"><input type="checkbox" id="auto-previews" checked> Actualiser automatiquement les aperçus visibles</label><p id="source-empty" class="muted" hidden>Aucune source NDI détectée par les lecteurs connectés.</p><div class="preview-grid" id="source-grid"></div></details><p id="message" role="status"></p><div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><span id="reader-search-result" role="status"></span></div><div id="screens"></div></main><footer class="project-credits">© 2026 Société SoundLive · Auteur : DUVERNOY Matthieu &amp; ChatGPT · <a href="mailto:contact@soundlive.fr">contact@soundlive.fr</a></footer><dialog id="personal-groups-dialog" aria-labelledby="personal-groups-title" style="width:min(680px,94vw)"><div class="dialog-body"><h2 id="personal-groups-title">Mes groupes d’écrans</h2><p class="small">Les modifications concernent uniquement ton compte.</p><fieldset class="group-targets"><legend>Écrans à déplacer</legend><div class="group-controls"><button id="pg-all">Tout sélectionner</button><button id="pg-none">Tout désélectionner</button></div><div id="pg-list" class="group-choices"></div></fieldset><label>Groupe de destination<select id="pg-target"></select></label><label id="pg-new-label" hidden>Nom du nouveau groupe<input id="pg-new" maxlength="80"></label><div class="actions"><button id="pg-rename">Renommer un groupe</button><button id="pg-remove">Supprimer un groupe</button></div><div class="actions"><button id="pg-close">Fermer</button><button id="pg-save" class="primary">Enregistrer</button></div></div></dialog><dialog id="group-dialog" aria-labelledby="group-title">
+</style><header><span class="mark" aria-hidden="true"></span><strong>SoundLive-NDI</strong><span class="release">v__OP_VERSION__</span><span id="count"></span><button type="button" data-personal-media>Mes médias</button><button type="button" onclick="location.href='/audio'">Gestion audio</button><span class="connected-user">Connecté : <strong>__CONNECTED_USER__</strong></span><button id="logout">Me déconnecter</button></header><main><div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="personal-groups">Organiser les écrans</button><button id="group-action">Actions de groupe</button><button type="button" id="identify-manager-open" aria-haspopup="dialog" disabled>Identifier les écrans…</button></div></div><details class="preview-section" id="source-previews" open hidden><summary>Aperçu des sources NDI disponibles <small id="source-count"></small></summary><div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><label for="source-search">Rechercher un flux NDI</label><input type="search" id="source-search" placeholder="Nom du flux…" style="flex:1;min-width:180px;max-width:520px"><span id="source-search-result" role="status"></span></div><label class="check"><input type="checkbox" id="auto-previews" checked> Actualiser automatiquement les aperçus visibles</label><p id="source-empty" class="muted" hidden>Aucune source NDI détectée par les lecteurs connectés.</p><div class="preview-grid" id="source-grid"></div></details><p id="message" role="status"></p><div class="reader-search" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><label for="reader-search">Rechercher un lecteur</label><input type="search" id="reader-search" placeholder="Nom du lecteur, écran ou groupe…" style="flex:1;min-width:180px;max-width:520px"><span id="reader-search-result" role="status"></span></div><div id="screens"></div></main><footer class="project-credits">© 2026 Société SoundLive · Auteur : DUVERNOY Matthieu &amp; ChatGPT · <a href="mailto:contact@soundlive.fr">contact@soundlive.fr</a></footer><dialog id="personal-groups-dialog" aria-labelledby="personal-groups-title" style="width:min(680px,94vw)"><div class="dialog-body"><h2 id="personal-groups-title">Mes groupes d’écrans</h2><p class="small">Les modifications concernent uniquement ton compte.</p><fieldset class="group-targets"><legend>Écrans à déplacer</legend><div class="group-controls"><button id="pg-all">Tout sélectionner</button><button id="pg-none">Tout désélectionner</button></div><div id="pg-list" class="group-choices"></div></fieldset><label>Groupe de destination<select id="pg-target"></select></label><label id="pg-new-label" hidden>Nom du nouveau groupe<input id="pg-new" maxlength="80"></label><div class="actions"><button id="pg-rename">Renommer un groupe</button><button id="pg-remove">Supprimer un groupe</button></div><div class="actions"><button id="pg-close">Fermer</button><button id="pg-save" class="primary">Enregistrer</button></div></div></dialog><dialog id="group-dialog" aria-labelledby="group-title">
   <form id="group-form" class="dialog-body">
     <h2 id="group-title">Actions de groupe</h2>
     <fieldset class="group-targets">
@@ -3161,6 +3163,178 @@ def support_target(key):
                     ssh_host_fingerprints=row.get("ssh_host_fingerprints", []))
 
 
+# SoundLive Audio : bibliothèque commune, lecteurs autonomes et droits audio existants.
+AUDIO_ROOT = MEDIA_ROOT / "_audio"
+AUDIO_CATALOG = REMOTE_ACCESS / "audio-catalog.json"
+AUDIO_UPLOAD_LOCK = threading.Lock()
+
+def audio_catalog():
+    if not AUDIO_CATALOG.exists():
+        return {}
+    return json.loads(AUDIO_CATALOG.read_text(encoding="utf-8"))
+
+def audio_save_catalog(catalog):
+    AUDIO_CATALOG.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    tmp = AUDIO_CATALOG.with_suffix(".tmp")
+    tmp.write_text(json.dumps(catalog,ensure_ascii=False,indent=2),encoding="utf-8")
+    replace_preserving_permissions(tmp,AUDIO_CATALOG)
+
+def audio_for_reader(row, catalog=None):
+    value = audio_settings(row.get("audio",{}))
+    if catalog is None:
+        catalog = audio_catalog()
+    items = catalog.get(value["playlist"],{}).get("items",[])
+    if not items:
+        value["state"] = "stop"
+    return audio_configuration({**value,"items":items})
+
+def audio_capable(row):
+    return row.get("kind") in ("pi","ubuntu") and row.get("report",{}).get("audio_supported") is True
+
+def audio_report(value):
+    if not isinstance(value,dict):
+        return {}
+    def integer(name,limit):
+        v=value.get(name)
+        return min(limit,max(0,v)) if type(v) is int else 0
+    return dict(state=value.get("state") if value.get("state") in ("play","pause","stop","loading","error") else "stop",
+                track=str(value.get("track",""))[:32],title=str(value.get("title",""))[:180],
+                position=integer("position",86400),duration=integer("duration",86400),
+                cached=integer("cached",AUDIO_TRACK_LIMIT),count=integer("count",AUDIO_TRACK_LIMIT),
+                error=str(value.get("error",""))[:240])
+
+def audio_library_action(catalog,data):
+    action = data.get("action")
+    playlist = data.get("playlist")
+    if action=="create":
+        if len(catalog)>=MEDIA_FOLDER_LIMIT:
+            raise ValueError("Maximum 32 playlists.")
+        key=secrets.token_hex(16)
+        catalog[key]={"name":audio_name(data.get("name")),"items":[]}
+        return []
+    if not isinstance(playlist,str) or playlist not in catalog:
+        raise ValueError("Playlist introuvable.")
+    folder=catalog[playlist]
+    items=folder["items"]
+    if action=="rename":
+        folder["name"]=audio_name(data.get("name"))
+    elif action=="delete":
+        del catalog[playlist]
+        return [item["id"] for item in items]
+    elif action=="empty":
+        folder["items"]=[]
+        return [item["id"] for item in items]
+    elif action=="reorder":
+        ids=data.get("items")
+        if not isinstance(ids,list) or len(ids)!=len(items) or any(not isinstance(i,str) for i in ids) or set(ids)!={item["id"] for item in items}:
+            raise ValueError("Ordre des titres invalide.")
+        by_id={item["id"]:item for item in items}
+        folder["items"]=[by_id[i] for i in ids]
+    elif action in ("remove","rename-track","move"):
+        item=next((x for x in items if x["id"]==data.get("track")),None)
+        if item is None:
+            raise ValueError("Titre introuvable.")
+        if action=="remove":
+            items.remove(item)
+            return [item["id"]]
+        if action=="rename-track":
+            name=audio_name(data.get("name"),True)
+            if Path(name).suffix.lower()!=Path(item["name"]).suffix.lower():
+                raise ValueError("Conserve l’extension du fichier.")
+            item["name"]=name
+        else:
+            destination=data.get("destination")
+            if not isinstance(destination,str) or destination not in catalog or destination==playlist:
+                raise ValueError("Destination invalide.")
+            other=catalog[destination]["items"]
+            if len(other)>=AUDIO_TRACK_LIMIT:
+                raise ValueError("Playlist de destination pleine.")
+            items.remove(item)
+            other.append(item)
+    else:
+        raise ValueError("Action bibliothèque inconnue.")
+    return []
+
+def audio_control(row,catalog,data):
+    current=audio_settings(row.get("audio",{}))
+    action=data.get("action")
+    if action=="load":
+        playlist=data.get("playlist")
+        if not isinstance(playlist,str) or not catalog.get(playlist,{}).get("items"):
+            raise ValueError("Choisis une playlist non vide.")
+        current.update(playlist=playlist,state="play",operation="restart",command=secrets.token_hex(16))
+    elif action in ("play","pause","stop","next","previous","seek","track"):
+        items=catalog.get(current["playlist"],{}).get("items",[])
+        if action!="stop" and not items:
+            raise ValueError("Charge une playlist.")
+        current["operation"]=""
+        if action in ("play","pause","stop"):
+            current["state"]=action
+        else:
+            current["operation"]=action
+            if action=="seek":
+                current["position"]=data.get("position")
+            if action=="track":
+                track=data.get("track")
+                if track not in {i["id"] for i in items}:
+                    raise ValueError("Titre absent de la playlist.")
+                current.update(track=track,state="play")
+        current["command"]=secrets.token_hex(16)
+    elif action=="settings":
+        for key in ("volume","muted","shuffle","repeat","sink"):
+            if key in data:
+                current[key]=data[key]
+        if "sink" in data and data["sink"] and data["sink"] not in {d["id"] for d in row.get("report",{}).get("audio_devices",[])}:
+            raise ValueError("Sortie audio indisponible sur ce lecteur.")
+    else:
+        raise ValueError("Commande audio inconnue.")
+    return audio_settings(current)
+
+AUDIO_PAGE = r"""<!doctype html><html lang="fr" translate="no"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google" content="notranslate"><title>SoundLive · Gestion audio</title><style>
+*{box-sizing:border-box}body{margin:0;background:#171319;color:#f5f0f3;font:16px system-ui}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#231a23;border-bottom:1px solid #55404b;padding:15px 20px}header strong{flex:1}main{max-width:1320px;margin:auto;padding:16px;display:grid;grid-template-columns:minmax(290px,1fr) minmax(290px,1fr);gap:16px}article{min-width:0;background:#231c25;border:1px solid #55404b;border-radius:12px;padding:18px}h1,h2{margin:0 0 14px}h1{font-size:1.35rem}h2{font-size:1.12rem}label{display:block;margin:10px 0 5px}input,select,button{font:inherit;color:inherit;background:#302631;border:1px solid #775766;border-radius:7px;padding:10px}input:not([type=checkbox]),select{width:100%;min-width:0}button{cursor:pointer;min-height:44px}button.action{background:#c91b3a;border-color:#e04360;font-weight:700}button:disabled{opacity:.45;cursor:default}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.row>*{flex:1;min-width:0}.small{color:#c6aeba;font-size:.86rem}ol{padding:0;list-style:none}li{display:flex;align-items:center;gap:7px;flex-wrap:wrap;border:1px solid #55404b;border-radius:8px;padding:8px;margin:6px 0}li strong{flex:1;min-width:130px;overflow-wrap:anywhere}li.active{border-color:#70e1a1;background:#154c32}li.drag{outline:2px solid #ffbdde}.grip{cursor:grab;color:#c6aeba}#progress{width:100%}#status{min-height:1.5em;color:#ffcb77}#title{overflow-wrap:anywhere;font-size:1.3rem;font-weight:700}#state{color:#98e6b2}.player-card{background:#17131a;border:1px solid #55404b;border-radius:8px;padding:12px;margin:12px 0}dialog{background:#231c25;color:#fff;border:1px solid #775766;border-radius:12px;max-width:94vw;width:450px}dialog::backdrop{background:#0009}[hidden]{display:none!important}@media(max-width:700px){main{grid-template-columns:1fr;padding:10px}article{padding:14px}header{padding:12px}.row button{min-width:90px}}
+</style><header><strong>SoundLive · Gestion audio</strong><button id="back">Retour à la régie</button><button id="logout" class="action" __LOGOUT_HIDDEN__>Me déconnecter</button></header><main><article><h1>Lecteurs audio</h1><label>Lecteur<select id="reader"></select></label><div class="player-card"><div id="state">—</div><div id="title">Aucun titre</div><div class="small" id="cache"></div><input id="progress" type="range" min="0" max="0" value="0" aria-label="Position de lecture"><div id="time" class="small">00:00 / 00:00</div><div class="row"><button class="action" data-command="previous">⏮ Précédent</button><button class="action" data-command="play">▶ Lecture</button><button class="action" data-command="pause">⏸ Pause</button><button class="action" data-command="stop">■ Arrêt</button><button class="action" data-command="next">⏭ Suivant</button></div><label>Volume <output id="volumeValue">50 %</output><input id="volume" type="range" min="0" max="100"></label><label><input id="muted" type="checkbox"> Couper le son</label><label>Sortie audio<select id="sink"></select></label><label>Répétition<select id="repeat"><option value="all">Playlist en boucle</option><option value="one">Titre en boucle</option><option value="off">Aucune</option></select></label><label><input id="shuffle" type="checkbox"> Lecture aléatoire</label><button class="action" id="apply">Appliquer les réglages</button></div><div id="status" role="status"></div><p class="small">La musique est lue sur le lecteur, pas sur le téléphone. Elle continue si la régie ou le réseau devient indisponible.</p></article><article><h1>Bibliothèque · Playlists</h1><label>Dossier musical<select id="playlist"></select></label><div id="libraryEdit" hidden><div class="row"><button class="action" id="create">Créer un dossier</button><button class="action" id="rename">Renommer</button><button class="action" id="empty">Vider</button><button class="action" id="delete">Supprimer</button></div><label>Fichiers audio<input id="files" type="file" multiple accept=".mp3,.wav,.flac,.m4a,.aac,.ogg,.opus"></label><button class="action" id="upload">Importer les fichiers</button><p class="small" id="uploadStatus"></p></div><button class="action" id="load">Lancer cette playlist sur le lecteur</button><p class="small">Pour réordonner les titres, glisse la poignée ou utilise les flèches.</p><ol id="tracks"></ol></article></main><dialog id="confirm"><h2 id="confirmTitle">Confirmer</h2><p id="confirmText"></p><input id="confirmInput" maxlength="180" hidden><form method="dialog" class="row"><button value="cancel" autofocus>Annuler</button><button class="action" value="ok">Confirmer</button></form></dialog><script>
+const q=id=>document.getElementById(id);let state=null,busy=false,polling=false,dirty=false,drag=null,trackSignature='',readerSignature='',playlistSignature='',selectedReader=new URLSearchParams(location.search).get('reader')||'';
+function message(s){q('status').textContent=s;}
+function decision(text,initial=null){const d=q('confirm');if(d.open)return Promise.resolve(null);q('confirmText').textContent=text;q('confirmInput').hidden=initial===null;q('confirmInput').value=initial??'';d.returnValue='cancel';return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'?(initial===null?true:q('confirmInput').value.trim()):null),{once:true});d.showModal();(initial===null?d.querySelector('[value=cancel]'):q('confirmInput')).focus();});}
+async function request(path,data,raw=false){const r=await fetch(path,{cache:'no-store',...(data===undefined?{}:{method:'POST',headers:{'Content-Type':raw?'application/octet-stream':'application/json'},body:raw?data:JSON.stringify(data)})});if(r.status===401){location.replace('/connexion');throw Error('Session expirée');}const v=await r.json();if(!r.ok)throw Error(v.error||'Requête refusée');return v;}
+function options(el,entries,wanted){el.replaceChildren(...entries.map(([value,label])=>new Option(label,value)));if(entries.some(x=>x[0]===wanted))el.value=wanted;}
+function fmt(n){n=Math.max(0,Math.floor(n||0));return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
+function reader(){return state?.readers?.[q('reader').value];}function folder(){return state?.playlists?.[q('playlist').value];}
+function render(force=false){if(!state)return;const rs=JSON.stringify(Object.entries(state.readers).map(([id,r])=>[id,r.name+(r.online?'':' · hors ligne')]));
+ if(rs!==readerSignature){options(q('reader'),Object.entries(state.readers).map(([id,r])=>[id,r.name+(r.headless?' · audio seul':'')+(r.online?'':' · hors ligne')]),q('reader').value||selectedReader);readerSignature=rs;dirty=false;}
+ const p=q('playlist').value,ps=JSON.stringify(Object.entries(state.playlists).map(([id,f])=>[id,f.name]));if(ps!==playlistSignature){options(q('playlist'),Object.entries(state.playlists).map(([id,f])=>[id,f.name]),p||reader()?.settings.playlist);playlistSignature=ps;}
+ q('libraryEdit').hidden=!state.admin;
+ const r=reader(),f=folder(),status=r?.report||{},cfg=r?.settings||{};
+ q('state').textContent=!r?'Aucun lecteur audio compatible':!r.online?'Lecteur hors ligne':({play:'En lecture',pause:'En pause',stop:'Arrêté',loading:'Chargement',error:'Erreur'})[status.state]||'En attente';
+ q('title').textContent=status.title||'Aucun titre';q('cache').textContent=r?(status.cached||0)+' / '+(status.count||0)+' titres synchronisés'+(status.error?' · '+status.error:''):'Installe ou mets à jour un lecteur Linux compatible.';
+ if(document.activeElement!==q('progress')){q('progress').max=status.duration||0;q('progress').value=status.position||0;}q('progress').disabled=!r?.online||!status.duration||busy;q('time').textContent=fmt(status.position)+' / '+fmt(status.duration);
+ if(!dirty||force){q('volume').value=cfg.volume??50;q('volumeValue').textContent=q('volume').value+' %';q('muted').checked=!!cfg.muted;q('shuffle').checked=!!cfg.shuffle;q('repeat').value=cfg.repeat||'all';const devices=[['','Sortie système par défaut'],...(r?.devices||[]).map(d=>[d.id,d.label])];if(cfg.sink&&!devices.some(d=>d[0]===cfg.sink))devices.push([cfg.sink,'Sortie non disponible : '+cfg.sink]);options(q('sink'),devices,cfg.sink||'');}
+ for(const b of document.querySelectorAll('[data-command],#apply,#load'))b.disabled=busy||!r||(!r.online&&b.id!=='load')||(b.id==='load'&&!f?.items.length);
+ const signature=JSON.stringify([q('playlist').value,f?.items,status.track,state.admin,cfg.playlist]);if(signature!==trackSignature){trackSignature=signature;drawTracks();}
+ for(const id of ['rename','empty','delete','upload'])q(id).disabled=busy||!f;
+}
+function drawTracks(){const list=q('tracks'),f=folder(),r=reader();list.replaceChildren();if(!f)return;f.items.forEach((item,index)=>{const li=document.createElement('li');li.classList.toggle('active',r?.settings.playlist===q('playlist').value&&r?.report.track===item.id);const grip=document.createElement('span');grip.className='grip';grip.textContent='⠿';grip.draggable=state.admin;grip.ondragstart=e=>{drag=item.id;e.dataTransfer.setData('text/plain',item.id);};grip.ondragend=()=>{drag=null;};li.ondragover=e=>{if(drag&&drag!==item.id){e.preventDefault();li.classList.add('drag');}};li.ondragleave=()=>li.classList.remove('drag');li.ondrop=e=>{e.preventDefault();li.classList.remove('drag');if(!drag||drag===item.id)return;const ids=f.items.map(x=>x.id),from=ids.indexOf(drag);if(from<0)return;ids.splice(from,1);ids.splice(index,0,drag);drag=null;library('reorder',{items:ids},'Déplacer le titre ?');};const title=document.createElement('strong');title.textContent=(index+1)+'. '+item.name;li.append(grip,title);
+ function button(label,fn,disabled=false){const b=document.createElement('button');b.className='action';b.textContent=label;b.disabled=disabled;b.onclick=fn;li.append(b);}
+ button('▶',()=>control('track',{track:item.id},'Lire « '+item.name+' » ?'),!r?.online||r?.settings.playlist!==q('playlist').value);
+ if(state.admin){for(const [label,offset] of [['↑',-1],['↓',1]])button(label,()=>{const ids=f.items.map(x=>x.id);[ids[index],ids[index+offset]]=[ids[index+offset],ids[index]];library('reorder',{items:ids},'Déplacer le titre ?');},index+offset<0||index+offset>=f.items.length);
+ button('Renommer',async()=>{const name=await decision('Nouveau nom du titre',item.name);if(name)await library('rename-track',{track:item.id,name},null);});button('Déplacer',async()=>{const names=Object.entries(state.playlists).filter(([id])=>id!==q('playlist').value);if(!names.length){message('Crée un autre dossier.');return;}const name=await decision('Nom exact de la playlist de destination : '+names.map(x=>x[1].name).join(', '),'');if(name){const matches=names.filter(x=>x[1].name===name);if(matches.length!==1){message('Destination ambiguë ou inconnue.');return;}await library('move',{track:item.id,destination:matches[0][0]},null);}});button('Supprimer',()=>library('remove',{track:item.id},'Supprimer « '+item.name+' » ?'));}
+ list.append(li);});}
+async function refresh(){if(polling||busy)return;polling=true;try{state=await request('/api/audio');render();}catch(e){message(e.message);}finally{polling=false;}}
+async function perform(path,data){if(busy)return;busy=true;render();try{await request(path,data);dirty=false;message('Action enregistrée.');}catch(e){message(e.message);}finally{busy=false;await refresh();render(true);}}
+async function control(action,extra={},text='Confirmer cette action ?'){const id=q('reader').value;if(!id||busy)return;if(text&&!await decision(text))return;await perform('/api/audio',{action,id,...extra});}
+async function library(action,extra={},text='Confirmer cette action ?'){const playlist=q('playlist').value;if(busy)return;if(text&&!await decision(text))return;await perform('/api/audio-library',{action,playlist,...extra});}
+q('reader').onchange=()=>{dirty=false;selectedReader=q('reader').value;const p=reader()?.settings.playlist;if(state?.playlists[p])q('playlist').value=p;render(true);};q('playlist').onchange=()=>{trackSignature='';render();};
+for(const b of document.querySelectorAll('[data-command]'))b.onclick=()=>control(b.dataset.command,{},'Confirmer : '+b.textContent+' ?');
+for(const id of ['volume','muted','shuffle','repeat','sink'])q(id).oninput=()=>{dirty=true;q('volumeValue').textContent=q('volume').value+' %';};
+q('apply').onclick=()=>control('settings',{volume:Number(q('volume').value),muted:q('muted').checked,shuffle:q('shuffle').checked,repeat:q('repeat').value,sink:q('sink').value},'Appliquer les réglages audio ?');
+q('progress').onchange=()=>control('seek',{position:Number(q('progress').value)},'Changer la position de lecture ?');
+q('load').onclick=()=>control('load',{playlist:q('playlist').value},'Lancer la playlist « '+folder()?.name+' » ?');
+q('create').onclick=async()=>{const name=await decision('Nom du nouveau dossier','');if(name)await library('create',{name},null);};q('rename').onclick=async()=>{const name=await decision('Nouveau nom du dossier',folder()?.name||'');if(name)await library('rename',{name},null);};q('empty').onclick=()=>library('empty',{},'Vider cette playlist ?');q('delete').onclick=()=>library('delete',{},'Supprimer cette playlist et ses fichiers ?');
+q('upload').onclick=async()=>{const files=[...q('files').files],playlist=q('playlist').value;if(!files.length||!playlist||busy)return;if(!await decision('Importer '+files.length+' fichier(s) ?'))return;busy=true;render();try{for(const [i,file] of files.entries()){q('uploadStatus').textContent=(i+1)+' / '+files.length+' · '+file.name;await request('/api/audio-upload?'+new URLSearchParams({playlist,name:file.name}),file,true);}q('files').value='';q('uploadStatus').textContent='Import terminé.';}catch(e){q('uploadStatus').textContent=e.message;}finally{busy=false;refresh();}};
+q('back').onclick=()=>location.href='/';q('logout').onclick=async()=>{if(await decision('Se déconnecter ?')){await request('/api/session/deconnexion',{});location.href='/connexion';}};
+refresh();setInterval(refresh,2000);
+</script></html>"""
+
 class Request(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(8)
@@ -3235,7 +3409,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/retour")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3251,7 +3425,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3279,7 +3453,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/retour", "/api/retour")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -3331,7 +3505,9 @@ class Request(BaseHTTPRequestHandler):
             return
         if self.remote_session:
             connections.disconnect_if_owned(self.client_address[0], self.remote_session)
-        self.reply(303, b"", location="/", session=session)
+        grants=self.server.grants(username) if username!=USERNAME else None
+        audio_only=bool(grants) and any("audio" in rights for rights in grants.values()) and all(set(rights)<={"view","audio"} for rights in grants.values())
+        self.reply(303, b"", location="/audio" if audio_only else "/", session=session)
 
     def connected_user_label(self):
         username = getattr(self,"principal",USERNAME)
@@ -3449,6 +3625,9 @@ class Request(BaseHTTPRequestHandler):
             return
         if self.reject_legacy_http(path):
             return
+        if path == "/api/client-audio":
+            self.send_audio(url.query)
+            return
         if path == "/api/client-media":
             self.send_media(url.query, preview=False)
             return
@@ -3456,6 +3635,13 @@ class Request(BaseHTTPRequestHandler):
             self.send_tv_apk(url.query)
             return
         if not self.dashboard(path):
+            return
+        if path in ("/audio","/api/audio"):
+            status,result=self.audio_view()
+            if status!=200 or path=="/api/audio":
+                self.reply(status,result)
+            else:
+                self.reply(200,AUDIO_PAGE.replace("__LOGOUT_HIDDEN__","" if getattr(self.server,"remote_dashboard",False) else "hidden").encode("utf-8"))
             return
         if path in ("/retour", "/api/retour"):
             if getattr(self,"grants",None) is not None:
@@ -3672,6 +3858,148 @@ class Request(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "Page introuvable."})
 
+
+    def audio_access(self,key):
+        row=SCREENS.get(key)
+        grants=getattr(self,"grants",None)
+        return bool(row and row.get("token") and (grants is None or "audio" in grants.get(key+":0",set())))
+
+    def audio_view(self):
+        with LOCK:
+            catalog=audio_catalog()
+            now=time.time()
+            readers={key:dict(name=row["name"],online=now-row.get("report",{}).get("seen",0)<ONLINE_AGE,
+                              headless=row.get("report",{}).get("audio_headless") is True,
+                              settings=audio_settings(row.get("audio",{})),report=row.get("report",{}).get("audio_status",{}),
+                              devices=row.get("report",{}).get("audio_devices",[]))
+                     for key,row in SCREENS.items() if self.audio_access(key) and audio_capable(row)}
+            admin=getattr(self,"grants",None) is None
+            if not admin and not any("audio" in rights for rights in self.grants.values()):
+                return 403,{"error":"Droit audio requis."}
+            return 200,dict(admin=admin,readers=readers,playlists=catalog)
+
+    def audio_action(self,path,data):
+        with LOCK:
+            catalog=audio_catalog()
+            if path=="/api/audio-library":
+                if getattr(self,"grants",None) is not None:
+                    return 403,{"error":"Gestion de la bibliothèque réservée à l’administration."}
+                removed=audio_library_action(catalog,data)
+                audio_save_catalog(catalog)
+                for identifier in removed:
+                    try:
+                        (AUDIO_ROOT / identifier).unlink(missing_ok=True)
+                    except OSError:
+                        LOGGER.warning("Fichier audio à nettoyer : %s",identifier)
+                return 200,{"ok":True}
+            key=data.get("id")
+            if not isinstance(key,str) or not self.audio_access(key):
+                return 403,{"error":"Accès audio refusé."}
+            row=SCREENS[key]
+            if not audio_capable(row):
+                return 409,{"error":"Lecteur audio non compatible ou non déclaré."}
+            previous=row.get("audio")
+            row["audio"]=audio_control(row,catalog,data)
+            try:
+                save()
+            except OSError:
+                if previous is None: row.pop("audio",None)
+                else: row["audio"]=previous
+                raise
+            return 200,{"ok":True}
+
+    def audio_upload(self,raw_query,length):
+        if getattr(self,"grants",None) is not None:
+            self.reply(403,{"error":"Import audio réservé à l’administration."})
+            return
+        query=parse_qs(raw_query,max_num_fields=2)
+        playlist=query["playlist"][0]
+        name=audio_name(query["name"][0],True)
+        if not 0<length<=MEDIA_FILE_LIMIT:
+            raise ValueError("Fichier audio trop volumineux (256 Mio maximum).")
+        AUDIO_ROOT.mkdir(parents=True,mode=0o700,exist_ok=True)
+        with AUDIO_UPLOAD_LOCK:
+            with LOCK:
+                catalog=audio_catalog()
+                if playlist not in catalog or len(catalog[playlist]["items"])>=AUDIO_TRACK_LIMIT:
+                    raise ValueError("Playlist absente ou pleine.")
+                all_items=[i for f in catalog.values() for i in f["items"]]
+                if len(all_items)>=AUDIO_LIBRARY_LIMIT or sum(i["size"] for i in all_items)+length>AUDIO_TOTAL_LIMIT:
+                    raise ValueError("Limite de la bibliothèque audio atteinte.")
+            if length>media_available(media_disk(AUDIO_ROOT)):
+                raise ValueError("Espace disque insuffisant.")
+            identifier=secrets.token_hex(16)
+            checksum=sha256()
+            with NamedTemporaryFile(dir=AUDIO_ROOT,delete=False) as handle:
+                temporary=Path(handle.name)
+                try:
+                    remaining=length
+                    while remaining:
+                        chunk=self.rfile.read(min(MEDIA_CHUNK,remaining))
+                        if not chunk:
+                            raise ValueError("Transfert audio incomplet.")
+                        handle.write(chunk)
+                        checksum.update(chunk)
+                        remaining-=len(chunk)
+                    handle.flush()
+                    handle.close()
+                    with LOCK:
+                        catalog=audio_catalog()
+                        if playlist not in catalog or len(catalog[playlist]["items"])>=AUDIO_TRACK_LIMIT:
+                            raise ValueError("Playlist supprimée ou pleine.")
+                        item=audio_item(dict(id=identifier,name=name,size=length,sha256=checksum.hexdigest()))
+                        target=AUDIO_ROOT / identifier
+                        temporary.replace(target)
+                        catalog[playlist]["items"].append(item)
+                        try:
+                            audio_save_catalog(catalog)
+                        except OSError:
+                            target.unlink(missing_ok=True)
+                            raise
+                finally:
+                    temporary.unlink(missing_ok=True)
+        self.reply(200,{"ok":True,"id":identifier})
+
+    def send_audio(self,raw_query):
+        if getattr(self.server,"remote_dashboard",False) and self.server.remote_connections.is_blocked(self.client_address[0]):
+            self.reply(403,{"error":"Adresse bloquée."})
+            return
+        try:
+            query=parse_qs(raw_query,max_num_fields=2)
+            key,identifier=query["id"][0],query["file"][0]
+        except (KeyError,ValueError):
+            self.reply(400,{"error":"Fichier audio invalide."})
+            return
+        with LOCK:
+            row=SCREENS.get(key)
+            token=row and row.get("token")
+            if not token or not token_matches(self.headers.get("Authorization"),"Bearer "+token):
+                self.reply(403,{"error":"Accès audio refusé."})
+                return
+            item=next((i for i in audio_for_reader(row)["items"] if i["id"]==identifier),None)
+            try:
+                stream=(AUDIO_ROOT / identifier).open("rb") if item else None
+            except OSError:
+                stream=None
+        if stream is None:
+            self.reply(404,{"error":"Fichier audio indisponible."})
+            return
+        with stream:
+            self.send_response(200)
+            self.send_header("Content-Type","application/octet-stream")
+            self.send_header("Content-Length",str(item["size"]))
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            try:
+                remaining=item["size"]
+                while remaining:
+                    chunk=stream.read(min(MEDIA_CHUNK,remaining))
+                    if not chunk: break
+                    self.wfile.write(chunk)
+                    remaining-=len(chunk)
+            except OSError:
+                pass
+
     def connection_transport(self):
         if not getattr(self.server, "remote_dashboard", False):
             return {"protocol": "HTTP", "certificate": "—", "address": ""}
@@ -3686,7 +4014,7 @@ class Request(BaseHTTPRequestHandler):
     def reject_legacy_http(self, path):
         if (not getattr(self.server, "remote_dashboard", False)
                 and path != "/api/transport"
-                and (path in RECEIVER_PATHS or path == "/api/client-media")
+                and (path in RECEIVER_PATHS or path in ("/api/client-media","/api/client-audio"))
                 and (REMOTE_ACCESS / "https-required").exists()):
             self.reply(426, {"error": "HTTPS obligatoire pour les lecteurs et agents."})
             return True
@@ -3751,6 +4079,15 @@ class Request(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
+        if path == "/api/audio-upload":
+            if self.dashboard(path,write=True):
+                try:
+                    self.audio_upload(url.query,length)
+                except (ValueError,KeyError) as error:
+                    self.reply(400,{"error":str(error)})
+                except OSError:
+                    self.reply(500,{"error":"Import audio impossible."})
+            return
         if path == "/api/personal-media/upload":
             if self.dashboard(path,write=True):
                 try:
@@ -3819,6 +4156,9 @@ class Request(BaseHTTPRequestHandler):
             value = json.loads(payload)
             if not isinstance(value, dict):
                 raise ValueError("Requête invalide.")
+            if path in ("/api/audio","/api/audio-library"):
+                self.reply(*self.audio_action(path,value))
+                return
             if path == "/api/retour":
                 if getattr(self,"grants",None) is not None:
                     self.reply(403,{"error":"Administration uniquement."})
@@ -5211,7 +5551,10 @@ class Request(BaseHTTPRequestHandler):
             known = sorted(set(physical_outputs(row)) | {o["id"] for o in outputs}, key=int)
             changed_outputs = known != row.get("known_outputs")
             row["known_outputs"] = known
+            audio_supported=row["kind"] in ("pi","ubuntu") and data.get("audio_supported") is True
+            audio_headless=audio_supported and data.get("audio_headless") is True
             row["report"] = dict(transport=self.connection_transport(), audio_devices=audio_devices, outputs=outputs, outputs_reported=outputs_reported, seen=now, ip=self.client_address[0], state=state, boot=boot,
+                                 audio_supported=audio_supported,audio_headless=audio_headless,audio_status=audio_report(data.get("audio_status")) if audio_supported else {},
                                  os_capability=os_capability,
                                  os_health=os_update_report(data.get("os_health")),
                                  identification=identification,
@@ -5266,6 +5609,7 @@ class Request(BaseHTTPRequestHandler):
             return 200, dict(options=row["options"], version=row["version"], return_path=return_path,
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                              local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
+                             audio=audio_for_reader(row) if audio_supported else None,
                              media=screen_media(row), extra_media=extra_media_configs(row),
                              media_catalog=catalog_items(row), media_revision=media_revision(screen_media(row)),
                              preview_request=preview,

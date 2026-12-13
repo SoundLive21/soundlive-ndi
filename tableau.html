@@ -308,7 +308,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
   </div>
 </template>
 <main>
-  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">Gestion des Retours</button><button id="add" class="primary">Ajouter un écran</button></div></div>
+  <div class="heading"><h1>Gestion des écrans NDI</h1><div class="heading-actions"><button id="manage-screens" disabled>Organiser les écrans</button><button id="open-group" disabled>Actions de groupe</button><button type="button" id="open-overlays" onclick="window.open('/overlays','_blank','noopener')">Gestion des overlays</button><button type="button" id="open-retour" onclick="window.open('/retour','_blank','noopener')">Gestion des Retours</button><button type="button" id="open-audio" onclick="location.href='/audio'">Gestion audio</button><button id="add" class="primary">Ajouter un écran</button></div></div>
   <section class="traffic-panel" aria-labelledby="regie-title">
     <h2 id="regie-title">État de la régie</h2>
     <div class="regie-system">
@@ -917,6 +917,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       </fieldset>
       </form>
       <button class="manage-media full-action" type="button" hidden aria-haspopup="dialog">Images et vidéos</button>
+      <button class="manage-audio full-action" type="button" hidden>Audio</button>
 
       <div class="action-row"><button class="info" type="button" hidden>Informations</button><button class="remove" type="button">Retirer</button></div>
       <div class="action-row" hidden><button class="reboot" type="button" hidden>Redémarrer</button><button class="poweroff" type="button" hidden>Éteindre</button></div>
@@ -3620,6 +3621,7 @@ function render(row) {
   const card = cardFor(row.id);
   const {el, ui, form} = card;
   card.data = row;
+  const audioButton=select(el,".manage-audio");audioButton.hidden=!row.report.audio_supported;audioButton.onclick=()=>location.href="/audio?reader="+encodeURIComponent(row.id);audioButton.textContent="Audio"+(row.report.audio_headless?" · lecteur autonome":"");
   renderExtraOutputs(card, row);
   const primary = (row.report.outputs || []).find(o => o.id === "0");
   const primaryDisplay = (row.report.outputs || []).length <= 1 ? row.report.display : null;

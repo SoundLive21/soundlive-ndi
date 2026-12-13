@@ -35,6 +35,60 @@ MEDIA_EXTENSIONS = {
     ".mp4": "mov", ".m4v": "mov", ".mov": "mov", ".webm": "matroska", ".mkv": "matroska",
 }
 
+# Audio indépendant des sorties vidéo. Identifiants opaques, jamais de chemin fourni par le navigateur.
+AUDIO_EXTENSIONS = (".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus")
+AUDIO_TRACK_LIMIT = 128
+AUDIO_LIBRARY_LIMIT = 512
+AUDIO_TOTAL_LIMIT = 4 * 1024**3
+
+def audio_name(name, file=False):
+    if (not isinstance(name, str) or not name.strip() or len(name) > 180
+            or not name.isprintable() or any(ch in name for ch in "/\\")
+            or (file and Path(name).suffix.lower() not in AUDIO_EXTENSIONS)):
+        raise ValueError("Nom audio invalide.")
+    return name.strip()
+
+def audio_item(item):
+    if (not isinstance(item, dict) or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id","")))
+            or not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256","")))
+            or type(item.get("size")) is not int or not 0 < item["size"] <= MEDIA_FILE_LIMIT):
+        raise ValueError("Fichier audio invalide.")
+    return dict(id=item["id"], sha256=item["sha256"], size=item["size"], name=audio_name(item.get("name"), True))
+
+def audio_settings(value):
+    if not isinstance(value, dict):
+        raise ValueError("Configuration audio invalide.")
+    playlist = value.get("playlist","")
+    state, repeat = value.get("state","stop"), value.get("repeat","all")
+    volume, muted, shuffle = value.get("volume",50), value.get("muted",False), value.get("shuffle",False)
+    sink = value.get("sink","")
+    command = value.get("command","")
+    operation = value.get("operation","")
+    track = value.get("track","")
+    position = value.get("position",0)
+    if (not isinstance(playlist,str) or playlist and not re.fullmatch(r"[a-f0-9]{32}",playlist)
+            or state not in ("play","pause","stop") or repeat not in ("off","all","one")
+            or type(volume) is not int or not 0 <= volume <= 100
+            or type(muted) is not bool or type(shuffle) is not bool
+            or not isinstance(sink,str) or len(sink)>256 or any(ord(ch)<32 for ch in sink)
+            or not isinstance(command,str) or command and not re.fullmatch(r"[a-f0-9]{32}",command)
+            or operation not in ("","next","previous","seek","track","restart")
+            or not isinstance(track,str) or track and not re.fullmatch(r"[a-f0-9]{32}",track)
+            or type(position) is not int or not 0 <= position <= 86400):
+        raise ValueError("Réglages audio invalides.")
+    return dict(playlist=playlist,state=state,repeat=repeat,volume=volume,muted=muted,shuffle=shuffle,
+                sink=sink,command=command,operation=operation,track=track,position=position)
+
+def audio_configuration(value):
+    settings = audio_settings(value)
+    items = value.get("items",[])
+    if not isinstance(items,list) or len(items)>AUDIO_TRACK_LIMIT:
+        raise ValueError("Playlist invalide.")
+    items = [audio_item(item) for item in items]
+    if len({item["id"] for item in items}) != len(items) or sum(item["size"] for item in items)>AUDIO_TOTAL_LIMIT:
+        raise ValueError("Playlist audio trop volumineuse ou fichiers en double.")
+    return {**settings,"items":items}
+
 
 SSH_PAIRING_PREFIX = "sl77_"
 SSH_FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
