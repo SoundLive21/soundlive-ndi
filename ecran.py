@@ -1614,6 +1614,8 @@ def pair(server, code):
     transport = RegieTransport(server, "", code, "pair")
     board = serial()
     data = dict(serial=board, kind=DEVICE_KIND, options=initial_settings())
+    if os.environ.get("SOUNDLIVE_AUDIO_ONLY") == "1":
+        data["reader_mode"] = "audio"
     if not WINDOWS and code.startswith(SSH_PAIRING_PREFIX):
         if not os.environ.get("SOUNDLIVE_INSTALL_FINGERPRINT"):
             raise ValueError("Utilise la commande complète d’installation affichée par la régie.")

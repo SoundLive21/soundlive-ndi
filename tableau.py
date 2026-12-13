@@ -2741,10 +2741,18 @@ def enroll_reader(data, now):
             kind = "ubuntu" if serial.startswith("pc-") else "pi"
         if kind not in DEVICE_KINDS or row.get("kind") not in (None, kind):
             return 409, {"error": "Le type de récepteur ne correspond pas au code créé."}
+        if row.get("reader_mode") == "audio" and data.get("reader_mode") != "audio":
+            return 409, {"error": "Utilise installer-audio.sh pour ce lecteur sans affichage."}
+        if data.get("reader_mode") == "audio" and kind != "pi":
+            return 409, {"error": "Le mode audio autonome est réservé au Raspberry Pi."}
+        if row.get("reader_mode") == "av" and data.get("reader_mode") == "audio":
+            return 409, {"error": "Crée un code d’association Audio uniquement."}
         if any(existing.get("serial") == serial for existing in SCREENS.values()):
             return 409, {"error": "Ce récepteur est déjà associé. Retire d’abord son ancienne fiche."}
         token = secrets.token_urlsafe(32)
         updated = {**row, "options": settings, "token": token, "serial": serial, "version": 1, "kind": kind}
+        if data.get("reader_mode") == "audio":
+            updated["reader_mode"] = "audio"
         for field in ("pairing", "pairing_until", "installation_fingerprint", "exchange_ssh"):
             updated.pop(field, None)
         if fingerprints:
@@ -3352,7 +3360,7 @@ q('progress').onchange=()=>control('seek',{position:Number(q('progress').value)}
 q('load').onclick=()=>control('load',{playlist:q('playlist').value},'Lancer la playlist « '+folder()?.name+' » ?');
 q('create').onclick=async()=>{const name=await decision('Nom du nouveau dossier','');if(name)await library('create',{name},null);};q('rename').onclick=async()=>{const name=await decision('Nouveau nom du dossier',folder()?.name||'');if(name)await library('rename',{name},null);};q('empty').onclick=()=>library('empty',{},'Vider cette playlist ?');q('delete').onclick=()=>library('delete',{},'Supprimer cette playlist et ses fichiers ?');
 q('upload').onclick=async()=>{const files=[...q('files').files],playlist=q('playlist').value;if(!files.length||!playlist||busy)return;if(!await decision('Importer '+files.length+' fichier(s) ?'))return;busy=true;render();try{for(const [i,file] of files.entries()){q('uploadStatus').textContent=(i+1)+' / '+files.length+' · '+file.name;await request('/api/audio-upload?'+new URLSearchParams({playlist,name:file.name}),file,true);}q('files').value='';q('uploadStatus').textContent='Import terminé.';}catch(e){q('uploadStatus').textContent=e.message;}finally{busy=false;refresh();}};
-q('pair').onclick=async()=>{if(busy)return;const name=await decision('Nom du Raspberry Pi audio','');if(!name)return;busy=true;render();try{const p=await request('/api/pair',{kind:'pi',name,prepare_installation:false,exchange_ssh:false});q('pairCode').textContent='Code (15 min) : '+p.code+' · Sur le Raspberry Pi : bash installer-audio.sh '+(location.hostname==='127.0.0.1'||location.hostname==='localhost'?'http://IP_DE_LA_REGIE:8765':location.origin)+' '+p.code;}catch(e){message(e.message);}finally{busy=false;render();}};
+q('pair').onclick=async()=>{if(busy)return;const name=await decision('Nom du Raspberry Pi audio','');if(!name)return;busy=true;render();try{const p=await request('/api/pair',{kind:'pi',name,reader_mode:'audio',prepare_installation:true,exchange_ssh:false});q('pairCode').textContent='Code (15 min) : '+p.code+' · Sur le Raspberry Pi : bash installer-audio.sh '+(p.installation_fingerprint?'--empreinte-regie '+p.installation_fingerprint+' ':'')+(location.hostname==='127.0.0.1'||location.hostname==='localhost'?'http://IP_DE_LA_REGIE:8765':location.origin)+' '+p.code;}catch(e){message(e.message);}finally{busy=false;render();}};
 q('back').onclick=requestClose;q('logout').onclick=async()=>{if(await decision('Se déconnecter ?')){await request('/api/session/deconnexion',{});location.href='/connexion';}};
 refresh();setInterval(refresh,2000);
 </script></html>"""
@@ -3873,6 +3881,7 @@ class Request(BaseHTTPRequestHandler):
                         audio_routes=row.get("audio_routes", {}),
                         installation_network=row.get("installation_network", {}),
                         paired="token" in row, version=row.get("version", 0), kind=row.get("kind"),
+                        reader_mode="audio" if report.get("audio_headless") is True else row.get("reader_mode","av"),
                         tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                         support=support_methods(row.get("kind"),
                                                 (report.get("diagnostic") or {}).get("desktop_protocol"),
@@ -4349,6 +4358,8 @@ class Request(BaseHTTPRequestHandler):
                         row = SCREENS.get(identifier) if isinstance(identifier, str) else None
                         if not row or "token" in row or time.time() >= row.get("pairing_until", 0):
                             raise ValueError("Ajoute un nouvel écran avec un code d'association encore valide.")
+                        if row.get("reader_mode") == "audio":
+                            raise ValueError("Utilise la commande installer-audio.sh : le déploiement SSH vidéo n’est pas adapté.")
                         kind, code = row.get("kind"), row.get("pairing")
                         install_fingerprint = row.get("installation_fingerprint")
                     if not isinstance(install_fingerprint, str) or not SAFE_ID.fullmatch(install_fingerprint):
@@ -5440,12 +5451,17 @@ class Request(BaseHTTPRequestHandler):
             kind = data.get("kind")
             if kind is not None and kind not in DEVICE_KINDS:
                 raise ValueError("Choisis Raspberry Pi, Ubuntu, Windows ou Android TV.")
+            reader_mode = data.get("reader_mode")
+            if reader_mode not in (None,"av","audio") or reader_mode == "audio" and kind != "pi":
+                raise ValueError("Le mode audio sans écran nécessite un Raspberry Pi.")
             fingerprint = data.get("installation_fingerprint")
-            exchange_ssh = bool(fingerprint and kind in ("pi", "ubuntu") and data.get("exchange_ssh") is True)
+            exchange_ssh = bool(reader_mode!="audio" and fingerprint and kind in ("pi", "ubuntu") and data.get("exchange_ssh") is True)
             if exchange_ssh:
                 code = SSH_PAIRING_PREFIX + code
             SCREENS[key] = dict(name=safe_text(data["name"]), kind=kind, pairing=code,
                                 pairing_until=now + 900, exchange_ssh=exchange_ssh)
+            if reader_mode is not None:
+                SCREENS[key]["reader_mode"] = reader_mode
             network = data.get("installation_network")
             if isinstance(network, dict):
                 fields = ("installation", "regie", "hostname", "address", "ssid", "ethernet", "wifi_interface", "gateway", "dns", "dns2", "wifi")
@@ -5602,6 +5618,9 @@ class Request(BaseHTTPRequestHandler):
             row["known_outputs"] = known
             audio_supported=row["kind"] in ("pi","ubuntu") and data.get("audio_supported") is True
             audio_headless=row["kind"] in ("pi","ubuntu") and data.get("audio_headless") is True
+            if audio_headless and row.get("reader_mode") != "audio":
+                row["reader_mode"] = "audio"
+                changed_outputs = True
             audio_engine=row["kind"] in ("pi","ubuntu") and data.get("audio_engine") is True
             music=audio_device_list(data["music_audio_devices"]) if "music_audio_devices" in data else audio_devices
             row["report"] = dict(transport=self.connection_transport(), audio_devices=audio_devices, outputs=outputs, outputs_reported=outputs_reported, seen=now, ip=self.client_address[0], state=state, boot=boot,
@@ -5660,7 +5679,7 @@ class Request(BaseHTTPRequestHandler):
             return 200, dict(options=row["options"], version=row["version"], return_path=return_path,
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
                              local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
-                             audio=audio_for_reader(row) if audio_supported or audio_headless else None,
+                             audio=audio_for_reader(row) if audio_supported or audio_headless or audio_engine else None,
                              media=screen_media(row), extra_media=extra_media_configs(row),
                              media_catalog=catalog_items(row), media_revision=media_revision(screen_media(row)),
                              preview_request=preview,

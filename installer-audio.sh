@@ -5,8 +5,17 @@ if (( EUID == 0 )); then
     echo "Exécute ce script avec le compte du lecteur, sans sudo devant bash."
     exit 1
 fi
+fingerprint=""
+if [[ ${1:-} == --empreinte-regie ]]; then
+    fingerprint=${2:-}
+    if [[ ! $fingerprint =~ ^[a-f0-9]{64}$ ]]; then
+        echo "Empreinte invalide : utilise la commande générée par la régie." >&2
+        exit 2
+    fi
+    shift 2
+fi
 if [[ $# -ne 2 && ! ( $# -eq 1 && $1 == --mettre-a-jour ) ]]; then
-    echo "Usage : bash installer-audio.sh http://IP_REGIE:8765 CODE"
+    echo "Usage : bash installer-audio.sh [--empreinte-regie EMPREINTE] http://IP_REGIE:8765 CODE"
     echo "Mise à jour d’un lecteur associé : bash installer-audio.sh --mettre-a-jour"
     exit 1
 fi
@@ -41,11 +50,19 @@ if [[ -f "$config_dir/autostart/ndi-ecran.desktop" ]]; then
     mv "$config_dir/autostart/ndi-ecran.desktop" "$config_dir/autostart/ndi-ecran.desktop.audio-disabled"
 fi
 if [[ $1 != --mettre-a-jour ]]; then
-    /usr/bin/python3 "$here/ecran.py" associer "$1" "$2"
+    if [[ -n $fingerprint ]]; then
+        keys_dir=$(mktemp -d)
+        trap 'rm -rf -- "$keys_dir"' EXIT
+        /usr/bin/python3 "$here/installation_lecteur.py" "$1" "$fingerprint" "$keys_dir"
+        install -m 644 "$keys_dir/regie-update.pub" "$app/regie-update.pub"
+        rm -rf -- "$keys_dir"
+        trap - EXIT
+    fi
+    SOUNDLIVE_AUDIO_ONLY=1 /usr/bin/python3 "$here/ecran.py" associer "$1" "$2"
     configure_reader_time "$1" || echo "NTP à configurer si nécessaire." >&2
 fi
 install -m 644 "$here/commun.py" "$here/diagnostic.py" "$here/mise_a_jour.py" "$here/ecran.py" "$here/lancer-client.py" "$app/"
-if [[ -r "$here/regie-update.pub" ]]; then
+if [[ -z $fingerprint && -r "$here/regie-update.pub" ]]; then
     install -m 644 "$here/regie-update.pub" "$app/"
 elif [[ ! -r "$app/regie-update.pub" ]]; then
     echo "Copie la clé publique regie-update.pub de TA régie dans ce kit pour les futures mises à jour signées." >&2
