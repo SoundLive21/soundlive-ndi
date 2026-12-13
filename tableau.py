@@ -54,7 +54,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.260"
+SOFTWARE_VERSION = "1.4.261"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -951,7 +951,7 @@ function tick(){
  const overrun=activeRow?Math.max(live.sequence_overruns?.[activeRow.id]||0,elapsed-live.sequence):0;
  const direct=q('sequenceActions');if(direct&&activeRow){const line=Array.from(direct.children).find(x=>x.dataset.sequenceId===activeRow.id);if(line){const badge=line.querySelector('.sequence-overrun');badge.textContent=overrun>0?'Dépassement +'+duration(Math.ceil(overrun)):'';badge.hidden=overrun<=0;}}
  updateSequenceActions();
- for(const cue of q('rundown').querySelectorAll('.cue[data-index]')){const i=Number(cue.dataset.index),row=live.sequences[i];cue.dataset.state=sequenceActionState(i,live.current,live.sequences.length,live.sequence-elapsed);cue.dataset.alert=i===live.current&&live.sequence-elapsed<=30?(live.sequence-elapsed<0?'red':'orange'):'';const extra=cue.querySelector('.cue-overrun');const over=i===live.current?overrun:(live.sequence_overruns?.[row.id]||0);extra.hidden=over<=0;extra.textContent=over>0?'Dépassement +'+duration(Math.ceil(over)):'';}
+ for(const cue of q('rundown').querySelectorAll('.cue[data-index]')){const i=Number(cue.dataset.index),row=live.sequences[i];cue.dataset.state=sequenceActionState(i,live.current,live.sequences.length,live.sequence-elapsed);cue.dataset.alert=i===live.current&&live.sequence-elapsed<=30?(live.sequence-elapsed<0?'red':'orange'):'';const extra=cue.querySelector('.cue-overrun');const over=i===live.current?overrun:(live.sequence_overruns?.[row.id]||0);const late=cue.dataset.state==='late'?Math.max(0,elapsed-live.sequence):0;extra.hidden=over<=0&&late<=0;extra.textContent=late>0?'En retard +'+duration(Math.ceil(late)):over>0?'Dépassement +'+duration(Math.ceil(over)):'';}
  for(const [id,value] of [['totalClock',live.total-elapsed],['sequenceClock',live.sequence-elapsed]]){
   const node=q(id);node.textContent=value<0?'+'+duration(Math.ceil(-value)):duration(value);node.classList.toggle('long',node.textContent.length>8);
   const started=live.current>=0&&live.current<live.sequences.length;
