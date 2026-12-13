@@ -878,7 +878,7 @@ RETURN_STYLE = r"""
 .timer strong.long{font-size:2.9cqw}
 .timer strong.warning{color:#ffb13b;animation:return-blink 1s steps(1,end) infinite}
 .timer strong.critical{color:#ff354c;animation:return-blink .55s steps(1,end) infinite}
-.timer.clock{background:#fff}.timer.clock span,.timer.clock strong{color:#171319}.timer.safe{background:#183c2b}.timer.near{background:#9b581b}.timer.near span,.timer.near strong,.timer.safe span,.timer.safe strong{color:#fff}.timer.overdue{background:#a61330}.timer.overdue span,.timer.overdue strong{color:#fff}.timer.flashing{animation:timer-pulse 1s ease-in-out infinite alternate}.timer.overdue.flashing{animation:timer-red-pulse .6s ease-in-out infinite alternate}@keyframes timer-pulse{to{background:#e76b27}}@keyframes timer-red-pulse{to{background:#ef304c}}@media(prefers-reduced-motion:reduce){.timer.flashing,.timer.overdue.flashing{animation:none}}
+.timer.clock:not(.near):not(.overdue){background:#fff}.timer.clock:not(.near):not(.overdue) span,.timer.clock:not(.near):not(.overdue) strong{color:#171319}.timer.safe{background:#183c2b}.timer.near{background:#9b581b}.timer.near span,.timer.near strong,.timer.safe span,.timer.safe strong{color:#fff}.timer.overdue{background:#a61330}.timer.overdue span,.timer.overdue strong{color:#fff}.timer.flashing{animation:timer-pulse 1s ease-in-out infinite alternate}.timer.overdue.flashing{animation:timer-red-pulse .6s ease-in-out infinite alternate}@keyframes timer-pulse{to{background:#e76b27}}@keyframes timer-red-pulse{to{background:#ef304c}}@media(prefers-reduced-motion:reduce){.timer.flashing,.timer.overdue.flashing{animation:none}}
 @keyframes return-blink{0%,100%{opacity:1}50%{opacity:.15}}
 @media(prefers-reduced-motion:reduce){.timer strong.warning,.timer strong.critical{animation:none}}
 .rundown{background:#1b1921;border-radius:8px;padding:2%;display:flex;flex-direction:column;min-height:0;overflow:hidden}
@@ -901,10 +901,10 @@ RETURN_STYLE = r"""
 """
 RETURN_MARKUP = r"""
 <div class="plateau"><div class="announcement empty" id="announcement">Aucun message</div><div class="plateau-body"><div class="timers">
-<div class="timer clock"><span>Heure</span><strong id="wallClock">--:--:--</strong></div>
+<div class="timer"><span>Heure</span><strong id="wallClock">--:--:--</strong></div>
 <div class="timer"><span>Temps total écoulé</span><strong id="elapsedClock">00:00:00</strong></div>
 <div class="timer"><span>Temps total restant</span><strong id="totalClock">--:--:--</strong></div>
-<div class="timer"><span>Temps séquence</span><strong id="sequenceClock">--:--:--</strong></div>
+<div class="timer clock"><span>Temps séquence</span><strong id="sequenceClock">--:--:--</strong></div>
 </div><div class="rundown"><h1 id="showTitle">Retour plateau</h1><div id="rundown" class="rundown-list"></div><div class="connection" id="connection">Connexion à la régie…</div></div></div></div>
 """
 RETURN_RENDER = r"""
@@ -918,7 +918,7 @@ function sequenceActionState(index,current,count,remaining){
  if(current<0&&index===0)return 'ready';
  if(index<current)return 'done';
  if(index===current)return 'active';
- if(current>=0&&current<count&&index===current+1)return remaining<0?'late':remaining<=30?'soon':'next';
+ if(current>=0&&current<count&&index===current+1)return remaining<0?'late':'next';
  return 'waiting';
 }
 function updateSequenceActions(){
@@ -929,7 +929,7 @@ function updateSequenceActions(){
   const index=Number(line.dataset.sequenceIndex);
   const state=sequenceActionState(index,live.current,live.sequences.length,remaining);
   line.dataset.state=state;
-  line.dataset.alert=state==='active'&&remaining<=30?(remaining<=10?'red':'orange'):'';
+  line.dataset.alert=state==='active'&&remaining<=30?(remaining<0?'red':'orange'):'';
   const go=line.querySelector('.sequence-go');if(go){go.textContent=state==='done'?'Revenir':state==='active'?'En cours':'Aller';go.disabled=state==='active'||busy||!connected;}
   const badge=line.querySelector('.sequence-state');
   if(badge){
@@ -951,7 +951,7 @@ function tick(){
  const overrun=activeRow?Math.max(live.sequence_overruns?.[activeRow.id]||0,elapsed-live.sequence):0;
  const direct=q('sequenceActions');if(direct&&activeRow){const line=Array.from(direct.children).find(x=>x.dataset.sequenceId===activeRow.id);if(line){const badge=line.querySelector('.sequence-overrun');badge.textContent=overrun>0?'Dépassement +'+duration(Math.ceil(overrun)):'';badge.hidden=overrun<=0;}}
  updateSequenceActions();
- for(const cue of q('rundown').querySelectorAll('.cue[data-index]')){const i=Number(cue.dataset.index),row=live.sequences[i];cue.dataset.state=sequenceActionState(i,live.current,live.sequences.length,live.sequence-elapsed);cue.dataset.alert=i===live.current&&live.sequence-elapsed<=30?(live.sequence-elapsed<=10?'red':'orange'):'';const extra=cue.querySelector('.cue-overrun');const over=i===live.current?overrun:(live.sequence_overruns?.[row.id]||0);extra.hidden=over<=0;extra.textContent=over>0?'Dépassement +'+duration(Math.ceil(over)):'';}
+ for(const cue of q('rundown').querySelectorAll('.cue[data-index]')){const i=Number(cue.dataset.index),row=live.sequences[i];cue.dataset.state=sequenceActionState(i,live.current,live.sequences.length,live.sequence-elapsed);cue.dataset.alert=i===live.current&&live.sequence-elapsed<=30?(live.sequence-elapsed<0?'red':'orange'):'';const extra=cue.querySelector('.cue-overrun');const over=i===live.current?overrun:(live.sequence_overruns?.[row.id]||0);extra.hidden=over<=0;extra.textContent=over>0?'Dépassement +'+duration(Math.ceil(over)):'';}
  for(const [id,value] of [['totalClock',live.total-elapsed],['sequenceClock',live.sequence-elapsed]]){
   const node=q(id);node.textContent=value<0?'+'+duration(Math.ceil(-value)):duration(value);node.classList.toggle('long',node.textContent.length>8);
   const started=live.current>=0&&live.current<live.sequences.length;
