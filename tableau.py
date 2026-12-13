@@ -998,7 +998,7 @@ function render(data,latency=0){
    if(i<start)return;
    const box=document.createElement('div');box.className='cue';box.dataset.index=String(i);box.dataset.state=sequenceActionState(i,data.current,data.sequences.length,data.sequence);
    const title=document.createElement('div');title.className='headline';
-   const label=document.createElement('span');label.textContent=(data.current<0?'':i===data.current?'EN COURS · ':i===data.current+1?'SUIVANT · ':'')+(i+1)+'. '+row.title;
+   const label=document.createElement('span');label.textContent=(i+1)+'. '+row.title+(data.current<0?'':i<data.current?' · TERMINÉE':i===data.current?' · EN COURS':i===data.current+1?' · SUIVANT':'');
    const time=document.createElement('span');time.textContent=duration(row.duration);title.append(label,time);box.append(title);const extra=document.createElement('div');extra.className='cue-overrun';extra.hidden=true;box.append(extra);
    if(row.notes){const notes=document.createElement('div');notes.className='notes';notes.textContent=row.notes;box.append(notes);}
    list.append(box);
