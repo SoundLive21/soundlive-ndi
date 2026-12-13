@@ -933,7 +933,7 @@ function updateSequenceActions(){
   const go=line.querySelector('.sequence-go');if(go){go.textContent=state==='done'?'Revenir':state==='active'?'En cours':'Aller';go.disabled=state==='active'||busy||!connected;}
   const badge=line.querySelector('.sequence-state');
   if(badge){
-   const label=state==='done'?'Terminée':state==='active'?'En cours':state==='late'?'En retard +'+duration(Math.ceil(-remaining)):state==='ready'?'En attente de démarrage':state==='soon'||state==='next'?'Prochaine':'';
+   const label=state==='done'?'Terminée':state==='active'?'En cours':state==='late'?'En retard +'+duration(Math.ceil(-remaining)):state==='ready'?'':state==='soon'||state==='next'?'Prochaine':'';
    if(badge.textContent!==label)badge.textContent=label;
    badge.hidden=!label;
   }
@@ -946,7 +946,7 @@ function tick(){
  const totalElapsed=(live.elapsed_total||0)+elapsed,totalRemaining=live.total-elapsed;
  q('elapsedClock').textContent=duration(Math.floor(totalElapsed));
  const plannedTotal=live.sequences.reduce((sum,row)=>sum+row.duration,0);
- for(const [id,left] of [['elapsedClock',plannedTotal-totalElapsed],['totalClock',totalRemaining]]){const card=q(id).parentElement;card.classList.toggle('safe',left>600);card.classList.toggle('near',left>300&&left<=600);card.classList.toggle('overdue',left<=300);card.classList.toggle('flashing',left<0);}
+ for(const [id,left] of [['elapsedClock',plannedTotal-totalElapsed],['totalClock',totalRemaining]]){const card=q(id).parentElement;card.classList.toggle('safe',id==='totalClock'&&left>600);card.classList.toggle('near',left>300&&left<=600);card.classList.toggle('overdue',left<=300);card.classList.toggle('flashing',left<0);}
  const activeRow=live.sequences[live.current];
  const overrun=activeRow?Math.max(live.sequence_overruns?.[activeRow.id]||0,elapsed-live.sequence):0;
  const direct=q('sequenceActions');if(direct&&activeRow){const line=Array.from(direct.children).find(x=>x.dataset.sequenceId===activeRow.id);if(line){const badge=line.querySelector('.sequence-overrun');badge.textContent=overrun>0?'Dépassement +'+duration(Math.ceil(overrun)):'';badge.hidden=overrun<=0;}}
@@ -984,7 +984,7 @@ function render(data,latency=0){
    if(i<start)return;
    const box=document.createElement('div');box.className='cue';box.dataset.index=String(i);box.dataset.state=sequenceActionState(i,data.current,data.sequences.length,data.sequence);
    const title=document.createElement('div');title.className='headline';
-   const label=document.createElement('span');label.textContent=(data.current<0&&i===0?'EN ATTENTE DE DÉMARRAGE · ':i===data.current?'EN COURS · ':i===data.current+1?'SUIVANT · ':'')+(i+1)+'. '+row.title;
+   const label=document.createElement('span');label.textContent=(data.current<0?'':i===data.current?'EN COURS · ':i===data.current+1?'SUIVANT · ':'')+(i+1)+'. '+row.title;
    const time=document.createElement('span');time.textContent=duration(row.duration);title.append(label,time);box.append(title);const extra=document.createElement('div');extra.className='cue-overrun';extra.hidden=true;box.append(extra);
    if(row.notes){const notes=document.createElement('div');notes.className='notes';notes.textContent=row.notes;box.append(notes);}
    list.append(box);
