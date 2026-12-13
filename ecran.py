@@ -858,41 +858,45 @@ def image_fit_rect(source_width, source_height, width, height):
 
 
 def local_image_canvas(Gtk):
-    """Une surface sans taille minimale imposée par le média précédent."""
-    import gi
-    gi.require_foreign("cairo")
-    from gi.repository import Gdk, GdkPixbuf
-    area = Gtk.DrawingArea()
+    """Le média est une surcouche : sa taille naturelle ne contraint pas la fenêtre."""
+    from gi.repository import GdkPixbuf
+    area = Gtk.Overlay()
     area.set_hexpand(True)
     area.set_vexpand(True)
+    background = Gtk.DrawingArea()
+    background.get_style_context().add_class("local-image")
+    area.add(background)
+    image = Gtk.Image()
+    image.set_halign(Gtk.Align.CENTER)
+    image.set_valign(Gtk.Align.CENTER)
+    area.add_overlay(image)
+    area.set_overlay_pass_through(image, True)
     area.picture = None
-    area.fitted = None
     area.fitted_key = None
 
-    def draw(widget, cr):
-        width, height = widget.get_allocated_width(), widget.get_allocated_height()
-        cr.set_source_rgb(0, 0, 0)
-        cr.paint()
+    def resize(widget, allocation):
         picture = widget.picture
+        width, height = allocation.width, allocation.height
         if picture is None or min(width, height) <= 0:
-            return False
-        x, y, w, h = image_fit_rect(picture.get_width(), picture.get_height(), width, height)
+            return
+        _, _, w, h = image_fit_rect(picture.get_width(), picture.get_height(), width, height)
         key = (w, h)
         if key != widget.fitted_key:
-            widget.fitted = picture if key == (picture.get_width(), picture.get_height()) else picture.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
             widget.fitted_key = key
-        Gdk.cairo_set_source_pixbuf(cr, widget.fitted, x, y)
-        cr.paint()
-        return False
+            fitted = picture if key == (picture.get_width(), picture.get_height()) else picture.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+            image.set_from_pixbuf(fitted)
 
     def set_picture(picture):
         area.picture = picture
-        area.fitted = area.fitted_key = None
-        area.queue_draw()
+        area.fitted_key = None
+        if picture is None:
+            image.clear()
+        else:
+            resize(area, area.get_allocation())
+        area.queue_resize()
 
     area.set_picture = set_picture
-    area.connect("draw", draw)
-    area.connect("size-allocate", lambda widget, allocation: widget.queue_draw())
+    area.connect("size-allocate", resize)
     return area
 
 
