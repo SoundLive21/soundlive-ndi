@@ -59,9 +59,10 @@ class AudioTests(unittest.TestCase):
         self.assertFalse(scope["audio_capable"](dict(kind="android-tv",report=dict(audio_supported=True))))
         self.assertEqual(scope["audio_report"]({"position":-1})["position"],0)
     def test_javascript(self):
-        node=next(n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(x,ast.Name) and x.id=="AUDIO_PAGE" for x in n.targets))
-        script=re.search(r"<script>(.*?)</script>",ast.literal_eval(node.value),re.S).group(1)
-        subprocess.run(["node","--check"],input=script,text=True,check=True)
+        for name in ("AUDIO_PAGE","AUDIO_MODAL"):
+            node=next(n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(x,ast.Name) and x.id==name for x in n.targets))
+            script=re.search(r"<script>(.*?)</script>",ast.literal_eval(node.value),re.S).group(1)
+            subprocess.run(["node","--check"],input=script,text=True,check=True)
 
 if __name__=="__main__":
     unittest.main()
