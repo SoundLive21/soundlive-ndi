@@ -33,6 +33,9 @@ if ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.r
     sudo apt install -y python3-gi gir1.2-gtk-3.0
 fi
 packages=()
+for pkg in gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-alsa gstreamer1.0-pulseaudio pulseaudio-utils; do
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -Fxq 'install ok installed' || packages+=("$pkg")
+done
 command -v ffplay >/dev/null || packages+=(ffmpeg)
 command -v xtigervncviewer >/dev/null || packages+=(tigervnc-viewer)
 if apt-cache show gir1.2-gtklayershell-0.1 >/dev/null 2>&1 &&

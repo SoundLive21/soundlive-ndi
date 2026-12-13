@@ -199,6 +199,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .current-stream{display:grid;gap:4px;margin:0 0 14px;overflow-wrap:anywhere}
 .current-stream[hidden]{display:none}
 .current-stream strong{color:var(--text);font-weight:600}
+.reader-audio-status{margin:0 0 12px;padding:8px 10px;border:1px solid var(--edge);background:#ffffff05;border-radius:8px;display:grid;gap:4px;overflow-wrap:anywhere}
+.reader-audio-status[hidden]{display:none}.reader-audio-status[data-state="play"]{background:#183c2b;border-color:#76d49a}.reader-audio-status[data-state="play"] .audio-state{color:var(--green)}.reader-audio-status[data-state="pause"] .audio-state,.reader-audio-status[data-state="loading"] .audio-state,.reader-audio-status[data-state="muted"] .audio-state{color:#ffc078}.reader-audio-status[data-state="error"] .audio-state{color:#ff8fa0}.reader-audio-status .audio-state{font-weight:700}.reader-audio-status .audio-title{font-weight:600}
 .screen-controls{border-top:1px solid var(--edge);margin-top:12px;padding-top:10px}
 .screen-controls summary{cursor:pointer;color:#ffd0dc;font-size:.9rem;font-weight:600}
 .screen-controls summary:focus-visible{outline:2px solid #ff91a5;outline-offset:3px}
@@ -885,6 +887,7 @@ button[aria-pressed="true"].identify, #identify-all[aria-pressed="true"]{border-
       </p>
     </section>
     <p class="small current-stream" hidden><span></span><strong></strong></p>
+    <div class="small reader-audio-status" hidden><span class="audio-state"></span><strong class="audio-title"></strong><span class="audio-detail"></span></div>
     <div class="screen-preview" hidden></div>
     <p class="small os-health" hidden></p>
     <p class="small update-status reader-update-status" role="status" hidden></p>
@@ -3622,7 +3625,16 @@ function render(row) {
   const card = cardFor(row.id);
   const {el, ui, form} = card;
   card.data = row;
-  const audioButton=select(el,".manage-audio");audioButton.hidden=!(row.report.audio_supported||row.report.audio_headless);audioButton.onclick=()=>window.openAudioManager(row.id);audioButton.textContent="Audio"+(row.report.audio_headless?" · lecteur autonome":"");
+  const audioButton=select(el,".manage-audio"),audioBox=select(el,".reader-audio-status"),audio=row.report.audio_status||{};
+  const audioCapable=!!(row.report.audio_supported||row.report.audio_headless||row.report.audio_engine);
+  audioButton.hidden=!audioCapable;audioButton.onclick=()=>window.openAudioManager(row.id);audioButton.textContent="Audio"+(row.report.audio_headless?" · lecteur autonome":"");
+  audioBox.hidden=!audioCapable;
+  const audioState=!row.online?"offline":audio.state==="play"&&audio.muted?"muted":audio.state||"stop";
+  audioBox.dataset.state=audioState;
+  select(audioBox,".audio-state").textContent="Audio · "+({play:"En diffusion",muted:"En lecture · son coupé",pause:"En pause",stop:"Arrêté",loading:"Chargement",error:"Erreur",offline:"Hors ligne"}[audioState]||"En attente");
+  select(audioBox,".audio-title").textContent=row.online&&["play","muted","pause","loading"].includes(audioState)?audio.title||"":"";
+  const device=(row.report.music_audio_devices||row.report.audio_devices||[]).find(d=>d.id===audio.sink);
+  select(audioBox,".audio-detail").textContent=row.online?[audio.error||audio.device_error,device?.label||(!audio.sink&&audioState==="play"?"Sortie par défaut":"")].filter(Boolean).join(" · "):"";
   renderExtraOutputs(card, row);
   const primary = (row.report.outputs || []).find(o => o.id === "0");
   const primaryDisplay = (row.report.outputs || []).length <= 1 ? row.report.display : null;

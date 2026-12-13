@@ -15,7 +15,7 @@ from commun import audio_configuration,audio_settings,audio_item,audio_name,AUDI
 
 source=(root/"tableau.py").read_text(encoding="utf-8")
 tree=ast.parse(source)
-names={"audio_library_action","audio_control","audio_for_reader","audio_report","audio_capable"}
+names={"audio_library_action","audio_control","audio_for_reader","audio_report","audio_capable","music_devices","audio_device_list"}
 scope=dict(audio_configuration=audio_configuration,audio_settings=audio_settings,audio_item=audio_item,
            audio_name=audio_name,AUDIO_TRACK_LIMIT=AUDIO_TRACK_LIMIT,MEDIA_FOLDER_LIMIT=32,
            Path=Path,secrets=secrets)
@@ -58,6 +58,13 @@ class AudioTests(unittest.TestCase):
         self.assertTrue(scope["audio_capable"](dict(kind="pi",report=dict(audio_headless=True))))
         self.assertFalse(scope["audio_capable"](dict(kind="android-tv",report=dict(audio_supported=True))))
         self.assertEqual(scope["audio_report"]({"position":-1})["position"],0)
+    def test_music_outputs(self):
+        row={"report":{"audio_devices":[{"id":"video"}],"music_audio_devices":[{"id":"alsa:plughw:CARD=Headphones,DEV=0"}]}}
+        self.assertEqual(scope["music_devices"](row)[0]["id"],"alsa:plughw:CARD=Headphones,DEV=0")
+        self.assertEqual(scope["audio_device_list"]([{"id":"bad\nname"},{"id":"jack","label":"Jack"}]),[{"id":"jack","label":"Jack"}])
+        self.assertTrue(scope["audio_capable"]({"kind":"pi","report":{"audio_engine":True}}))
+        self.assertTrue(scope["audio_report"]({"state":"play","muted":True})["muted"])
+
     def test_javascript(self):
         for name in ("AUDIO_PAGE","AUDIO_MODAL"):
             node=next(n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(x,ast.Name) and x.id==name for x in n.targets))

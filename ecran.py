@@ -360,6 +360,47 @@ def audio_sinks():
         return []
 
 
+def music_audio_devices(pulse_available=True,alsa_available=True):
+    """Expose real playback endpoints; keep ALSA away from NDI's Pulse routing."""
+    devices=[]
+    if pulse_available:
+        devices=audio_sinks()
+        if not devices and shutil.which("pactl"):
+            try:
+                result=subprocess.run(["pactl","list","short","sinks"],capture_output=True,text=True,check=True,timeout=3)
+                for line in result.stdout.splitlines():
+                    fields=line.split("\t")
+                    if len(fields)>=2 and fields[1]:
+                        devices.append(dict(id=fields[1],label=fields[1],hdmi="hdmi" in fields[1].lower()))
+            except (OSError,ValueError,subprocess.SubprocessError):
+                pass
+        devices=[d for d in devices if d["id"]!="auto_null" and not d["id"].startswith("auto_null.") and "dummy output" not in d["label"].lower()]
+        if devices:
+            return devices,""
+    if alsa_available:
+        try:
+            lines=Path("/proc/asound/pcm").read_text().splitlines()
+        except OSError:
+            lines=[]
+        for line in lines:
+            match=re.match(r"^(\d+)-(\d+):\s*(.*?)\s*:\s*.*?\bplayback\s+([1-9]\d*)",line)
+            if not match:
+                continue
+            card,device,label,_=match.groups()
+            try:
+                card_id=Path(f"/proc/asound/card{int(card)}/id").read_text().strip()
+            except OSError:
+                card_id=""
+            if re.fullmatch(r"[A-Za-z0-9_]+",card_id):
+                address=f"plughw:CARD={card_id},DEV={int(device)}"
+            else:
+                address=f"plughw:{int(card)},{int(device)}"
+            devices.append(dict(id="alsa:"+address,label=f"ALSA · {label} (carte {int(card)}, sortie {int(device)})",hdmi="hdmi" in label.lower()))
+        if devices:
+            return devices,""
+    return [],"Aucune sortie réelle détectée. Vérifie PipeWire/PulseAudio, ALSA et la connexion de l’enceinte."
+
+
 def audio_target(output, routes, sinks):
     index = output.get("id", "0")
     chosen = routes.get(index)
@@ -2211,6 +2252,9 @@ class AudioPlayer:
         self.closed=threading.Event()
         self.wanted=set()
         self.devices=[]
+        self.device_error="Détection des sorties audio en cours…"
+        self.pulse_available=False
+        self.alsa_available=False
         self.device_at=0
         self.device_future=None
         self.device_worker=ThreadPoolExecutor(max_workers=1)
@@ -2223,6 +2267,12 @@ class AudioPlayer:
             Gst.init(None)
             self.gst=Gst
             self.supported=bool(Gst.ElementFactory.find("playbin") and Gst.ElementFactory.find("fakesink"))
+            self.pulse_available=bool(Gst.ElementFactory.find("pulsesink"))
+            self.alsa_available=bool(Gst.ElementFactory.find("alsasink"))
+            if not self.supported:
+                self.error="GStreamer : plugins playbin/fakesink manquants."
+            elif not (self.pulse_available or self.alsa_available):
+                self.device_error="Installe gstreamer1.0-pulseaudio ou gstreamer1.0-alsa sur le lecteur."
         except (ImportError,ValueError,RuntimeError) as error:
             self.error="GStreamer indisponible : "+str(error)
         try:
@@ -2407,7 +2457,7 @@ class AudioPlayer:
     def start_pipeline(self,item):
         Gst=self.gst
         if not self.devices:
-            raise RuntimeError("Aucune sortie audio PipeWire/PulseAudio disponible.")
+            raise RuntimeError(self.device_error or "Aucune sortie audio disponible.")
         if self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
             raise RuntimeError("Sortie audio sélectionnée indisponible.")
         pipeline=Gst.ElementFactory.make("playbin")
@@ -2415,12 +2465,18 @@ class AudioPlayer:
         if pipeline is None or fake is None:
             raise RuntimeError("Moteur GStreamer incomplet.")
         pipeline.set_property("video-sink",fake)
-        output=Gst.ElementFactory.make("pulsesink")
+        selected=self.config["sink"]
+        # The default uses the sound server if available, otherwise the first ALSA output.
+        if not selected and all(d["id"].startswith("alsa:") for d in self.devices):
+            selected=self.devices[0]["id"]
+        direct=selected.startswith("alsa:")
+        output=Gst.ElementFactory.make("alsasink" if direct else "pulsesink")
         if output is None:
-            raise RuntimeError("Plugin audio PulseAudio/PipeWire manquant.")
-        if self.config["sink"]:
-            output.set_property("device",self.config["sink"])
+            raise RuntimeError("Plugin de sortie audio GStreamer manquant.")
+        if selected:
+            output.set_property("device",selected.removeprefix("alsa:") if direct else selected)
         pipeline.set_property("audio-sink",output)
+        self.sink=selected
         pipeline.set_property("uri",self.path(item).resolve().as_uri())
         pipeline.set_property("volume",0.0 if self.config["muted"] else self.config["volume"]/100)
         self.pipeline=pipeline
@@ -2433,10 +2489,10 @@ class AudioPlayer:
             return
         now=time.monotonic()
         if self.device_future is not None and self.device_future.done():
-            self.devices=self.device_future.result()
+            self.devices,self.device_error=self.device_future.result()
             self.device_future=None
         if self.device_future is None and now>=self.device_at:
-            self.device_future=self.device_worker.submit(audio_sinks)
+            self.device_future=self.device_worker.submit(music_audio_devices,self.pulse_available,self.alsa_available)
             self.device_at=now+5
         if self.pending and self.pending.done():
             try:
@@ -2467,7 +2523,7 @@ class AudioPlayer:
         item=self.item()
         if item is None or not self.cached(item):
             return
-        if self.pipeline is not None and self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
+        if self.pipeline is not None and (not self.devices or self.sink and self.sink not in {d["id"] for d in self.devices}):
             self.seek_pending=self.position
             self.stop_pipeline()
             self.error="Sortie audio déconnectée."
@@ -2513,8 +2569,16 @@ class AudioPlayer:
 
     def report(self):
         item=self.item()
-        state=self.mode if self.pipeline is not None or self.mode=="stop" else "error" if self.error else "loading"
+        state="error" if not self.supported else "stop" if self.mode=="stop" else "error" if self.error and self.pipeline is None else "loading"
+        if self.pipeline is not None:
+            _,actual,_=self.pipeline.get_state(0)
+            if self.mode=="play" and actual==self.gst.State.PLAYING:
+                state="play"
+            elif self.mode=="pause" and actual==self.gst.State.PAUSED:
+                state="pause"
         return dict(state=state,track=self.track,title=item["name"] if item else "",position=self.position,duration=self.duration,
+                    muted=self.config["muted"] or self.config["volume"]==0,volume=self.config["volume"],sink=self.sink or self.config["sink"],
+                    device_error=self.device_error,
                     cached=sum(self.cached(i) for i in self.config["items"]),count=len(self.config["items"]),error=self.error)
 
     def close(self):
@@ -2569,7 +2633,8 @@ def headless_audio():
                     status=audio.report()
                     report=dict(id=identity["id"],boot=BOOT,state="Lecture" if status["state"]=="play" else "En attente" if status["state"]=="loading" else "Arrêté",
                                 sources=[],outputs=[],audio_supported=audio.supported,audio_headless=True,
-                                audio_status=status,audio_devices=audio.devices,can_poweroff=True,can_reboot=True)
+                                audio_status=status,audio_devices=[d for d in audio.devices if not d["id"].startswith("alsa:")],
+                                music_audio_devices=audio.devices,audio_engine=True,can_poweroff=True,can_reboot=True)
                     pending=worker.submit(client.poll,report)
                 stopping.wait(.15)
         finally:
@@ -3937,7 +4002,8 @@ def desktop():
                         error=self.error, can_poweroff=True, media_status=self.media.report(),
                         local_video=self.playing_local, identification=self.identification_state,
                         audio_devices=self.audio_devices,
-                        audio_supported=bool(self.audio and self.audio.supported),audio_headless=False,
+                        audio_supported=bool(self.audio and self.audio.supported),audio_headless=False,audio_engine=self.audio is not None,
+                        music_audio_devices=self.audio.devices if self.audio else [],
                         audio_status=self.audio.report() if self.audio else {},
                         outputs=self.returns.report(report_outputs(self.outputs, self.video_ready, self.playing_local,
                                                self.extra_players, self.extra_media_players)))

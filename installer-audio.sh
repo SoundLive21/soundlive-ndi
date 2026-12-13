@@ -21,7 +21,7 @@ fi
 sudo apt update
 sudo apt install -y python3 python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-tools \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-    gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio \
+    gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-alsa gstreamer1.0-pulseaudio \
     pipewire-audio wireplumber pulseaudio-utils libspa-0.2-bluetooth bluez openssh-client
 sudo loginctl enable-linger "$(id -un)"
 sudo usermod -aG audio "$(id -un)"
