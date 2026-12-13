@@ -847,6 +847,55 @@ def fit_local_image(pixbuf, width, height):
     return pixbuf.scale_simple(*size, GdkPixbuf.InterpType.BILINEAR)
 
 
+def image_fit_rect(source_width, source_height, width, height):
+    """Contain, sans recadrage, centré dans la surface réellement allouée."""
+    if min(source_width, source_height, width, height) <= 0:
+        return (0, 0, 0, 0)
+    scale = min(width / source_width, height / source_height)
+    w = max(1, min(width, round(source_width * scale)))
+    h = max(1, min(height, round(source_height * scale)))
+    return (width - w) // 2, (height - h) // 2, w, h
+
+
+def local_image_canvas(Gtk):
+    """Une surface sans taille minimale imposée par le média précédent."""
+    import gi
+    gi.require_foreign("cairo")
+    from gi.repository import Gdk, GdkPixbuf
+    area = Gtk.DrawingArea()
+    area.set_hexpand(True)
+    area.set_vexpand(True)
+    area.picture = None
+    area.fitted = None
+    area.fitted_key = None
+
+    def draw(widget, cr):
+        width, height = widget.get_allocated_width(), widget.get_allocated_height()
+        cr.set_source_rgb(0, 0, 0)
+        cr.paint()
+        picture = widget.picture
+        if picture is None or min(width, height) <= 0:
+            return False
+        x, y, w, h = image_fit_rect(picture.get_width(), picture.get_height(), width, height)
+        key = (w, h)
+        if key != widget.fitted_key:
+            widget.fitted = picture if key == (picture.get_width(), picture.get_height()) else picture.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+            widget.fitted_key = key
+        Gdk.cairo_set_source_pixbuf(cr, widget.fitted, x, y)
+        cr.paint()
+        return False
+
+    def set_picture(picture):
+        area.picture = picture
+        area.fitted = area.fitted_key = None
+        area.queue_draw()
+
+    area.set_picture = set_picture
+    area.connect("draw", draw)
+    area.connect("size-allocate", lambda widget, allocation: widget.queue_draw())
+    return area
+
+
 def local_image_preview(pixbuf, screen_size):
     from gi.repository import GdkPixbuf
 
@@ -1940,10 +1989,9 @@ class SecondaryMedia:
             _, _, width, height = self.signature[1]
             try:
                 picture = load_local_image(next_path, width, height)
-                fitted = fit_local_image(picture, width, height)
             except GLib.Error as error:
                 raise RuntimeError(error.message) from error
-            self.window.get_child().set_from_pixbuf(fitted)
+            self.window.get_child().set_picture(picture)
             self.index = next_index
             self.deadline = time.monotonic() + self.config.get("image_seconds", 10)
             return
@@ -2085,7 +2133,9 @@ class SecondaryMedia:
                 picture = load_local_image(path, width, height)
             except GLib.Error as error:
                 raise RuntimeError(error.message) from error
-            self.window.add(Gtk.Image.new_from_pixbuf(fit_local_image(picture, width, height)))
+            canvas = local_image_canvas(Gtk)
+            canvas.set_picture(picture)
+            self.window.add(canvas)
         else:
             try:
                 import gi
@@ -2449,6 +2499,7 @@ def desktop():
             box.set_valign(Gtk.Align.CENTER)
             box.set_border_width(16)
             self.pages = Gtk.Stack()
+            self.pages.set_homogeneous(False)
             self.waiting_box = box
             self.pages.add_named(box, "waiting")
             layer = Gtk.Overlay()
@@ -2480,10 +2531,8 @@ def desktop():
             IDENTIFICATION_TEXTURE.unlink(missing_ok=True)
             for path in STATE.glob("identification-sortie-*.rgba"):
                 path.unlink(missing_ok=True)
-            self.image_page = Gtk.Layout()
+            self.image_page = local_image_canvas(Gtk)
             self.image_page.get_style_context().add_class("local-image")
-            self.local_image = Gtk.Image()
-            self.image_page.put(self.local_image, 0, 0)
             self.image_page.connect("size-allocate", self.resize_local_image)
             self.pages.add_named(self.image_page, "image")
             brand = Gtk.Label()
@@ -2830,11 +2879,7 @@ def desktop():
             size = allocation.width, allocation.height
             if self.local_pixbuf is not None and min(size) > 1 and self.local_image_size != size:
                 self.local_image_size = size
-                self.image_page.set_size(*size)
-                fitted = fit_local_image(self.local_pixbuf, *size)
-                self.local_image.set_from_pixbuf(fitted)
-                self.image_page.move(self.local_image, (size[0] - fitted.get_width()) // 2,
-                                     (size[1] - fitted.get_height()) // 2)
+                self.image_page.queue_draw()
 
         def show_local_image(self, path, name):
             display = self.window.get_display()
@@ -2843,15 +2888,21 @@ def desktop():
             allocation = monitor.get_geometry() if monitor else self.window.get_allocation()
             self.local_pixbuf = load_local_image(path, allocation.width, allocation.height)
             self.local_image_size = None
-            self.resize_local_image(self.image_page, allocation)
+            self.image_page.set_picture(self.local_pixbuf)
             self.active_source = name
             self.playing_local = True
             self.video_ready = False
             self.local_map_deadline = time.monotonic() + 5
             self.media.play_error = self.error = ""
-            self.window.fullscreen()
+            primary = next((o for o in self.outputs if o["id"] == "0"), None)
+            index = self.output_monitor(primary) if primary else None
             self.pages.set_visible_child(self.image_page)
+            if index is not None:
+                self.window.fullscreen_on_monitor(self.window.get_screen(), index)
+            else:
+                self.window.fullscreen()
             self.window.present()
+            self.resize_local_image(self.image_page, self.image_page.get_allocation())
 
         def prepare_internal_preview(self):
             try:
@@ -3325,7 +3376,8 @@ def desktop():
         def terminate(self):
             if self.local_pixbuf is not None:
                 self.local_pixbuf = None
-                self.local_image.clear()
+                self.image_page.set_picture(None)
+                self.local_image_size = None
                 self.active_source = None
                 self.playing_local = self.video_ready = False
             if self.player is not None and self.player.poll() is None and self.stop_at is None:
@@ -3388,7 +3440,7 @@ def desktop():
                     self.terminate()
             if self.local_pixbuf is not None:
                 if not self.video_ready:
-                    if self.image_page.get_mapped() and self.local_image.get_mapped() and self.local_image_size:
+                    if self.image_page.get_mapped() and self.local_image_size:
                         self.video_ready = True
                         self.media.schedule_image()
                         print(f"Image locale affichée : {self.active_source}", file=self.log)
@@ -3986,6 +4038,11 @@ def run_windows_screen(tk, log):
                 next_displays = now + 10
                 try:
                     detected = detect_displays()
+                    old_primary = next((tuple(o[k] for k in ("x", "y", "width", "height")) for o in displays if o["id"] == "0"), None)
+                    new_primary = next((tuple(o[k] for k in ("x", "y", "width", "height")) for o in detected if o["id"] == "0"), None)
+                    if playing_local and player is not None and old_primary != new_primary:
+                        stop_player()
+                        retry_at = 0
                     displays = detected
                     suspended = not displays
                     if suspended != display_suspended:
@@ -4073,6 +4130,9 @@ def run_windows_screen(tk, log):
                 if media.enabled:
                     try:
                         command, local_name = media.command(settings)
+                        primary = next((o for o in displays if o["id"] == "0"), None)
+                        if primary:
+                            command[1:1] = ["-left", str(primary["x"]), "-top", str(primary["y"]), "-x", str(primary["width"]), "-y", str(primary["height"])]
                         player = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
                     except OSError as error:
                         print(error, file=log)

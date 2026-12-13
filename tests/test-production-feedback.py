@@ -74,6 +74,17 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(s["sequence"], 15)
         self.assertEqual(s["sequence_adjustments"]["0123456789abcdef"], 10)
 
+    def test_portrait_image_geometry(self):
+        reader = ast.parse((root / "ecran.py").read_text(encoding="utf-8"))
+        func = next(n for n in reader.body if isinstance(n, ast.FunctionDef) and n.name == "image_fit_rect")
+        scope = {}
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "ecran.py", "exec"), scope)
+        fit = scope["image_fit_rect"]
+        self.assertEqual(fit(1080, 1920, 1080, 1920), (0, 0, 1080, 1920))
+        self.assertEqual(fit(1920, 1080, 1080, 1920), (0, 656, 1080, 608))
+        self.assertEqual(fit(1080, 1920, 1920, 1080), (656, 0, 608, 1080))
+        self.assertEqual(fit(1080, 1920, 0, 1920), (0, 0, 0, 0))
+
     def test_javascript_syntax(self):
         for name in ("RETURN_MANAGER", "RETURN_SCREEN", "OVERLAY_MANAGER",
                      "OVERLAY_OUTPUT", "MONITOR_PAGE", "NDI_MONITOR_PAGE"):
