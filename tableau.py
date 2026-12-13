@@ -892,7 +892,7 @@ RETURN_STYLE = r"""
 .rundown-complete-subtitle{font-size:clamp(11px,min(1.9cqw,3.8cqh),38px);font-weight:500;line-height:1.25;color:#afe3c3;margin:0}
 @supports not (font-size:1cqw){.rundown-complete{width:94%;gap:2vw;padding:3vw;border-radius:12px}.rundown-complete-icon{width:8vw;height:8vw}.rundown-complete-title{font-size:5vw}.rundown-complete-subtitle{font-size:1.9vw}}
 .cue{background:#302d37;padding:1% 2%;border-left:.45cqw solid #77717d;border-radius:5px;flex-shrink:0;min-width:0}
-.cue.active{background:#154c32;border-color:#70e1a1}.cue.done{opacity:.42}.cue.next{border-color:#ffcd64}
+.cue[data-state="active"]{background:#233447;border-color:#81b9ee}.cue[data-state="done"]{background:#183c2b;border-color:#70e1a1}.cue[data-state="next"],.cue[data-state="soon"]{background:#57351d;border-color:#ffb13b}.cue[data-state="late"]{background:#641e2b;border-color:#ff5165}.cue[data-state="soon"]{animation:cue-pulse 1s ease-in-out infinite alternate}@keyframes cue-pulse{to{background:#9b581b;border-color:#ffd093}}@media(prefers-reduced-motion:reduce){.cue[data-state="soon"]{animation:none}}
 .cue .headline{display:flex;gap:2%;justify-content:space-between;font-size:2.3cqw;font-weight:700;line-height:1.18}
 .cue .headline span:first-child{min-width:0;overflow-wrap:anywhere}.cue .headline span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
 .cue .notes{font-size:1.6cqw;color:#e5e0e6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.5em;overflow:hidden}
@@ -946,6 +946,7 @@ function tick(){
  const overrun=activeRow?Math.max(live.sequence_overruns?.[activeRow.id]||0,elapsed-live.sequence):0;
  const direct=q('sequenceActions');if(direct&&activeRow){const line=Array.from(direct.children).find(x=>x.dataset.sequenceId===activeRow.id);if(line){const badge=line.querySelector('.sequence-overrun');badge.textContent=overrun>0?'Dépassement +'+duration(Math.ceil(overrun)):'';badge.hidden=overrun<=0;}}
  updateSequenceActions();
+ for(const cue of q("rundown").querySelectorAll(".cue[data-index]")){cue.dataset.state=sequenceActionState(Number(cue.dataset.index),live.current,live.sequences.length,live.sequence-elapsed);}
  for(const [id,value] of [['totalClock',live.total-elapsed],['sequenceClock',live.sequence-elapsed]]){
   const node=q(id);node.textContent=duration(value);node.classList.toggle('long',node.textContent.length>8);
   const started=live.current>=0&&live.current<live.sequences.length;
@@ -971,10 +972,10 @@ function render(data,latency=0){
    const subtitle=document.createElement('p');subtitle.className='rundown-complete-subtitle';subtitle.textContent='Toutes les séquences sont terminées.';
    panel.append(icon,title,subtitle);list.append(panel);
   }else{
-  const start=Math.max(0,Math.min(data.current<0?0:data.current,data.sequences.length-1));
+  const start=Math.max(0,Math.min(data.current<0?0:data.current-1,data.sequences.length-1));
   data.sequences.forEach((row,i)=>{
    if(i<start)return;
-   const box=document.createElement('div');box.className='cue '+(i===data.current?'active':i<data.current?'done':i===data.current+1?'next':'');
+   const box=document.createElement('div');box.className='cue';box.dataset.index=String(i);box.dataset.state=sequenceActionState(i,data.current,data.sequences.length,data.sequence);
    const title=document.createElement('div');title.className='headline';
    const label=document.createElement('span');label.textContent=(i===data.current?'EN COURS · ':i===data.current+1?'SUIVANT · ':'')+(i+1)+'. '+row.title;
    const time=document.createElement('span');time.textContent=duration(row.duration);title.append(label,time);box.append(title);
