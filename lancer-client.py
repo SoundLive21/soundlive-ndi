@@ -86,7 +86,8 @@ def main():
             entry = updater.select()
             print(f"Ouverture du client {entry}", flush=True)
             started = time.monotonic()
-            child = subprocess.Popen([sys.executable, "-B", str(entry)], env=env)
+            args = ["--audio"] if os.environ.get("SOUNDLIVE_AUDIO_ONLY")=="1" else []
+            child = subprocess.Popen([sys.executable, "-B", str(entry), *args], env=env)
             try:
                 code = child.wait(timeout=30) if updater.read().get("trial") == "starting" else child.wait()
             except subprocess.TimeoutExpired:

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SoundLive Audio — lecteur Raspberry Pi / Debian sans serveur graphique.
+set -euo pipefail
+if (( EUID == 0 )); then
+    echo "Exécute ce script avec le compte du lecteur, sans sudo devant bash."
+    exit 1
+fi
+if [[ $# -ne 2 && ! ( $# -eq 1 && $1 == --mettre-a-jour ) ]]; then
+    echo "Usage : bash installer-audio.sh http://IP_REGIE:8765 CODE"
+    echo "Mise à jour d’un lecteur associé : bash installer-audio.sh --mettre-a-jour"
+    exit 1
+fi
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+source "$here/installation-lecteur-linux.sh"
+app=$(player_directory "$HOME/.local/share")
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [[ $1 == --mettre-a-jour && ! -r "$config_dir/soundlive-ndi/association.json" ]]; then
+    echo "Association introuvable. Utilise un code d’association."
+    exit 1
+fi
+sudo apt update
+sudo apt install -y python3 python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-tools \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+    gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio \
+    pipewire-audio wireplumber pulseaudio-utils libspa-0.2-bluetooth bluez openssh-client
+sudo loginctl enable-linger "$(id -un)"
+sudo usermod -aG audio "$(id -un)"
+sudo systemctl enable --now bluetooth.service
+mkdir -p "$app" "$config_dir/systemd/user"
+systemctl --user stop soundlive-audio.service 2>/dev/null || true
+# Éviter la concurrence avec une session graphique : le lecteur devient audio seul.
+if [[ -f "$config_dir/autostart/ndi-ecran.desktop" ]]; then
+    mv "$config_dir/autostart/ndi-ecran.desktop" "$config_dir/autostart/ndi-ecran.desktop.audio-disabled"
+fi
+if [[ $1 != --mettre-a-jour ]]; then
+    /usr/bin/python3 "$here/ecran.py" associer "$1" "$2"
+fi
+install -m 644 "$here/commun.py" "$here/diagnostic.py" "$here/mise_a_jour.py" "$here/ecran.py" "$here/lancer-client.py" "$app/"
+if [[ -r "$here/regie-update.pub" ]]; then
+    install -m 644 "$here/regie-update.pub" "$app/"
+fi
+if [[ -d "$app/.versions" ]]; then
+    touch "$app/.versions/revenir-base"
+fi
+rule=$(mktemp)
+trap 'rm -f -- "$rule"' EXIT
+printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff\n' "$(id -un)" > "$rule"
+sudo visudo -cf "$rule"
+sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/soundlive-ecrans
+cat > "$config_dir/systemd/user/soundlive-audio.service" <<SERVICE
+[Unit]
+Description=SoundLive - Lecteur audio autonome
+After=pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
+
+[Service]
+Type=simple
+Environment=SOUNDLIVE_AUDIO_ONLY=1
+Environment=SOUNDLIVE_DEVICE_KIND=pi
+ExecStart=/usr/bin/python3 "$app/lancer-client.py"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+SERVICE
+systemctl --user daemon-reload
+systemctl --user enable soundlive-audio.service
+systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service
+echo "Installation terminée. Redémarre le Raspberry Pi pour appliquer les droits audio."
+echo "sudo reboot"

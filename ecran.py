@@ -15,6 +15,7 @@ import json
 import os
 import platform
 import re
+import random
 import secrets
 import shlex
 import shutil
@@ -37,6 +38,7 @@ from commun import (RegieTransport, APP_NAME, COPYRIGHT, DEFAULT_SOURCE, MEDIA_C
                     ORIENTATIONS, PREVIEW_LIMIT, PREVIEW_HD_LIMIT, PREVIEW_HD_WIDTH, PREVIEW_HD_HEIGHT, SOFTWARE_VERSION, SSH_PAIRING_PREFIX, client_lock,
                     media_available, media_config, media_disk, media_items, media_revision, options, release_number,
                     ssh_fingerprints, ssh_pairing_proof)
+from commun import audio_configuration
 from diagnostic import Diagnostic, OsUpdateCheck
 from mise_a_jour import (ClientUpdate, FULL_LIMIT, IDENTIFICATION_RENDER_SOURCE, IDENTIFICATION_RUNTIME,
                          MAINTENANCE_FILES, MAINTENANCE_KIT, OS_JOB_ID, OS_NAMESPACE, RESTART, SSH_ACCESS_KEY,
@@ -2184,9 +2186,385 @@ class SecondaryMedia:
             raise RuntimeError("Impossible de démarrer la vidéo locale.")
 
 
+class AudioPlayer:
+    """Moteur audio autonome. Aucun appel GTK/NDI ni fenêtre de rendu."""
+    def __init__(self, identity):
+        self.identity=identity
+        self.folder=STATE / "audio" / sha256(identity["id"].encode()).hexdigest()
+        self.manifest=self.folder / "lecture.json"
+        self.config=audio_configuration({})
+        self.track=""
+        self.command=""
+        self.mode="stop"
+        self.error=""
+        self.sink=""
+        self.pipeline=None
+        self.gst=None
+        self.seek_pending=None
+        self.position=0
+        self.duration=0
+        self.pending=None
+        self.retry=0
+        self.failed_tracks=set()
+        self.shuffle_remaining=[]
+        self.executor=ThreadPoolExecutor(max_workers=1)
+        self.closed=threading.Event()
+        self.wanted=set()
+        self.devices=[]
+        self.device_at=0
+        self.supported=False
+        try:
+            import gi
+            gi.require_version("Gst","1.0")
+            from gi.repository import Gst
+            Gst.init(None)
+            self.gst=Gst
+            self.supported=bool(Gst.ElementFactory.find("playbin") and Gst.ElementFactory.find("fakesink"))
+        except (ImportError,ValueError,RuntimeError) as error:
+            self.error="GStreamer indisponible : "+str(error)
+        try:
+            saved=read_json(self.manifest)
+            if isinstance(saved,dict):
+                self.config=audio_configuration(saved["config"])
+                self.track=saved.get("track","")
+                self.command=saved.get("command","")
+                self.mode=saved.get("mode","stop")
+                if self.mode not in ("play","pause","stop"):
+                    self.mode=self.config["state"]
+                self.wanted={i["id"] for i in self.config["items"]}
+                self.seek_pending=max(0,int(saved.get("position",0)))
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
+
+    def persist(self):
+        try:
+            write_json(self.manifest,dict(config=self.config,track=self.track,command=self.command,mode=self.mode,position=self.position))
+        except OSError as error:
+            print("Sauvegarde audio : "+str(error),flush=True)
+
+    def path(self,item):
+        return self.folder / (item["id"]+Path(item["name"]).suffix.lower())
+
+    def cached(self,item):
+        try:
+            return self.path(item).is_file() and self.path(item).stat().st_size==item["size"]
+        except OSError:
+            return False
+
+    def transfer(self,items):
+        self.folder.mkdir(parents=True,mode=0o700,exist_ok=True)
+        opener=reader_transport(self.identity["server"],self.identity["id"],self.identity["token"])
+        for item in items:
+            if self.closed.is_set() or item["id"] not in self.wanted:
+                continue
+            if self.cached(item):
+                continue
+            if item["size"]>media_available(media_disk(self.folder)):
+                raise ValueError("Espace disque audio insuffisant.")
+            dest=self.path(item)
+            temporary=dest.with_suffix(".part")
+            query=urlencode({"id":self.identity["id"],"file":item["id"]})
+            request=Request(self.identity["server"]+"/api/client-audio?"+query,headers={"Authorization":"Bearer "+self.identity["token"]})
+            try:
+                checksum=sha256()
+                remaining=item["size"]
+                with opener.open(request,timeout=8) as response, temporary.open("wb") as stream:
+                    while remaining and not self.closed.is_set() and item["id"] in self.wanted:
+                        chunk=response.read(min(MEDIA_CHUNK,remaining))
+                        if not chunk:
+                            break
+                        if len(chunk)>media_available(media_disk(self.folder)):
+                            raise ValueError("Disque audio plein.")
+                        stream.write(chunk)
+                        checksum.update(chunk)
+                        remaining-=len(chunk)
+                if self.closed.is_set() or item["id"] not in self.wanted:
+                    continue
+                if remaining or checksum.hexdigest()!=item["sha256"]:
+                    raise ValueError("Fichier audio incomplet ou empreinte invalide.")
+                temporary.replace(dest)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def item(self):
+        return next((i for i in self.config["items"] if i["id"]==self.track),None)
+
+    def stop_pipeline(self):
+        if self.pipeline is not None:
+            self.pipeline.set_state(self.gst.State.NULL)
+            self.pipeline=None
+
+    def select_track(self,track,position=0):
+        self.stop_pipeline()
+        self.track=track
+        self.position=position
+        self.duration=0
+        self.seek_pending=position if position else None
+        self.persist()
+
+    def move(self,direction=1,natural=False):
+        items=self.config["items"]
+        ids=[i["id"] for i in items]
+        if not ids:
+            self.mode="stop"
+            self.select_track("")
+            return
+        if natural and self.config["repeat"]=="one" and self.track not in self.failed_tracks:
+            self.select_track(self.track)
+            return
+        if self.config["shuffle"] and direction>0:
+            valid=[i for i in ids if i not in self.failed_tracks]
+            self.shuffle_remaining=[i for i in self.shuffle_remaining if i in valid and i!=self.track]
+            if not self.shuffle_remaining and (self.config["repeat"]=="all" or not natural):
+                self.shuffle_remaining=[i for i in valid if i!=self.track]
+                random.shuffle(self.shuffle_remaining)
+                if not self.shuffle_remaining and self.track in valid:
+                    self.shuffle_remaining=[self.track]
+            if self.shuffle_remaining:
+                self.select_track(self.shuffle_remaining.pop())
+                return
+            self.mode="stop"
+            self.stop_pipeline()
+            self.persist()
+            return
+        index=ids.index(self.track) if self.track in ids else (-1 if direction>0 else 0)
+        for offset in range(1,len(ids)+1):
+            next_index=index+direction*offset
+            if natural and self.config["repeat"]=="off" and not 0<=next_index<len(ids):
+                break
+            target=ids[next_index%len(ids)]
+            if target not in self.failed_tracks:
+                self.select_track(target)
+                return
+        self.mode="stop"
+        self.stop_pipeline()
+        self.persist()
+
+    def receive(self,value):
+        if value is None:
+            return
+        new=audio_configuration(value)
+        old=self.config
+        if new==old:
+            return
+        self.config=new
+        self.wanted={i["id"] for i in new["items"]}
+        if old["items"]!=new["items"]:
+            self.failed_tracks.clear()
+            self.shuffle_remaining=[i["id"] for i in new["items"] if i["id"]!=self.track]
+            random.shuffle(self.shuffle_remaining)
+            self.retry=0
+        if old["shuffle"]!=new["shuffle"]:
+            self.shuffle_remaining=[i["id"] for i in new["items"] if i["id"]!=self.track]
+            random.shuffle(self.shuffle_remaining)
+        changed_playlist=old["playlist"]!=new["playlist"]
+        fresh=new["command"]!=self.command
+        if changed_playlist or self.track not in self.wanted:
+            self.select_track(new["items"][0]["id"] if new["items"] else "")
+            self.mode=new["state"]
+        if fresh:
+            self.command=new["command"]
+            previous_mode=self.mode
+            self.mode=new["state"]
+            self.failed_tracks.clear()
+            self.error=""
+            self.retry=0
+            operation=new["operation"]
+            if operation=="restart":
+                self.shuffle_remaining=[i["id"] for i in new["items"]]
+                if new["shuffle"]:
+                    random.shuffle(self.shuffle_remaining)
+                self.select_track(self.shuffle_remaining.pop(0) if self.shuffle_remaining else "")
+            elif operation=="next":
+                self.move(1)
+            elif operation=="previous":
+                self.move(-1)
+            elif operation=="track":
+                self.select_track(new["track"])
+            elif operation=="seek":
+                self.seek_pending=new["position"]
+            elif self.mode=="play" and previous_mode=="stop" and self.pipeline is None:
+                self.position=0
+                self.seek_pending=None
+        if not new["items"]:
+            self.mode="stop"
+        if self.mode=="stop":
+            self.stop_pipeline()
+            self.position=self.duration=0
+            self.seek_pending=None
+        elif self.pipeline is not None:
+            if old["sink"]!=new["sink"]:
+                self.seek_pending=self.position
+                self.stop_pipeline()
+            else:
+                self.pipeline.set_property("volume",0.0 if new["muted"] else new["volume"]/100)
+                self.pipeline.set_state(self.gst.State.PAUSED if self.mode=="pause" else self.gst.State.PLAYING)
+        self.persist()
+
+    def start_pipeline(self,item):
+        Gst=self.gst
+        if self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
+            raise RuntimeError("Sortie audio sélectionnée indisponible.")
+        pipeline=Gst.ElementFactory.make("playbin")
+        fake=Gst.ElementFactory.make("fakesink")
+        if pipeline is None or fake is None:
+            raise RuntimeError("Moteur GStreamer incomplet.")
+        pipeline.set_property("video-sink",fake)
+        if self.config["sink"]:
+            output=Gst.ElementFactory.make("pulsesink")
+            if output is None:
+                raise RuntimeError("Plugin audio PulseAudio/PipeWire manquant.")
+            output.set_property("device",self.config["sink"])
+            pipeline.set_property("audio-sink",output)
+        pipeline.set_property("uri",self.path(item).resolve().as_uri())
+        pipeline.set_property("volume",0.0 if self.config["muted"] else self.config["volume"]/100)
+        self.pipeline=pipeline
+        if pipeline.set_state(Gst.State.PAUSED if self.mode=="pause" or self.seek_pending is not None else Gst.State.PLAYING)==Gst.StateChangeReturn.FAILURE:
+            self.stop_pipeline()
+            raise RuntimeError("Impossible d’ouvrir la sortie audio.")
+
+    def tick(self):
+        if not self.supported:
+            return
+        now=time.monotonic()
+        if now>=self.device_at:
+            self.devices=audio_sinks()
+            self.device_at=now+5
+        if self.pending and self.pending.done():
+            try:
+                self.pending.result()
+                if self.error.startswith("Transfert audio"):
+                    self.error=""
+            except (OSError,HTTPException,ValueError,RuntimeError) as error:
+                self.error="Transfert audio : "+str(error)
+                self.retry=now+5
+            self.pending=None
+        if self.pending is None and now>=self.retry:
+            missing=[i for i in self.config["items"] if not self.cached(i)]
+            if missing:
+                item=self.item()
+                if item in missing:
+                    missing.remove(item)
+                    missing.insert(0,item)
+                self.pending=self.executor.submit(self.transfer,missing)
+            else:
+                # The current playlist is the offline cache; do not retain deleted media.
+                if self.folder.is_dir():
+                    for path in self.folder.iterdir():
+                        if re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]+",path.name) and path.stem not in self.wanted:
+                            try: path.unlink()
+                            except OSError: pass
+        if self.mode=="stop":
+            return
+        item=self.item()
+        if item is None or not self.cached(item):
+            return
+        if self.pipeline is None:
+            if now<self.retry:
+                return
+            try:
+                self.start_pipeline(item)
+                self.error=""
+            except (RuntimeError,ValueError) as error:
+                self.error=str(error)
+                self.retry=now+5
+                return
+        Gst=self.gst
+        bus=self.pipeline.get_bus()
+        message=bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
+        if message:
+            if message.type==Gst.MessageType.EOS:
+                self.move(1,True)
+            else:
+                error,_=message.parse_error()
+                self.error=error.message
+                self.stop_pipeline()
+                # Output/transport errors must not cause a playlist to be skipped.
+                if self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
+                    self.retry=now+5
+                else:
+                    self.retry=now+5
+            return
+        if self.seek_pending is not None:
+            _,state,_=self.pipeline.get_state(0)
+            if state in (Gst.State.PAUSED,Gst.State.PLAYING):
+                ok,length=self.pipeline.query_duration(Gst.Format.TIME)
+                position=min(self.seek_pending,max(0,int(length/Gst.SECOND)-1)) if ok and length>0 else self.seek_pending
+                self.pipeline.seek_simple(Gst.Format.TIME,Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,position*Gst.SECOND)
+                self.seek_pending=None
+                self.pipeline.set_state(Gst.State.PAUSED if self.mode=="pause" else Gst.State.PLAYING)
+        for name,query in (("position",self.pipeline.query_position),("duration",self.pipeline.query_duration)):
+            ok,value=query(Gst.Format.TIME)
+            if ok and value>=0:
+                setattr(self,name,min(86400,int(value/Gst.SECOND)))
+
+    def report(self):
+        item=self.item()
+        state=self.mode if self.pipeline is not None or self.mode=="stop" else "error" if self.error else "loading"
+        return dict(state=state,track=self.track,title=item["name"] if item else "",position=self.position,duration=self.duration,
+                    cached=sum(self.cached(i) for i in self.config["items"]),count=len(self.config["items"]),error=self.error)
+
+    def close(self):
+        self.persist()
+        self.closed.set()
+        self.stop_pipeline()
+        self.executor.shutdown(wait=True,cancel_futures=True)
+
+
+def headless_audio():
+    """Service utilisateur systemd : aucune session graphique ni SDK NDI requis."""
+    identity=association()
+    STATE.mkdir(parents=True,exist_ok=True)
+    with client_lock(STATE / "ecran.lock") as acquired:
+        if not acquired:
+            return 0
+        audio=AudioPlayer(identity)
+        client=DashboardClient(identity,"landscape",headless=True)
+        stopping=threading.Event()
+        for sig in (signal.SIGINT,signal.SIGTERM):
+            signal.signal(sig,lambda *_:stopping.set())
+        worker=ThreadPoolExecutor(max_workers=1)
+        pending=None
+        next_poll=0
+        try:
+            if not audio.supported:
+                print(audio.error or "Moteur audio indisponible.",flush=True)
+            while not stopping.is_set():
+                now=time.monotonic()
+                audio.tick()
+                if pending is not None and pending.done():
+                    try:
+                        result=pending.result()
+                        audio.receive(result.get("audio"))
+                        if client.can_update:
+                            client.updater.ready()
+                        if result.get("restart_client"):
+                            return RESTART
+                        if result.get("reboot") or result.get("poweroff"):
+                            subprocess.run(["sudo","-n","/usr/bin/systemctl","reboot" if result.get("reboot") else "poweroff"],timeout=5,check=False)
+                    except (OSError,RuntimeError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
+                        print("Régie audio : "+str(error),flush=True)
+                        # Music continues from the cached playlist on LAN failure.
+                    pending=None
+                    next_poll=now+2
+                if pending is None and now>=next_poll:
+                    status=audio.report()
+                    report=dict(id=identity["id"],boot=BOOT,state="Lecture" if status["state"]=="play" else "En attente" if status["state"]=="loading" else "Arrêté",
+                                sources=[],outputs=[],audio_supported=audio.supported,audio_headless=True,
+                                audio_status=status,audio_devices=audio.devices,can_poweroff=True,can_reboot=True)
+                    pending=worker.submit(client.poll,report)
+                stopping.wait(.15)
+        finally:
+            audio.close()
+            worker.shutdown(wait=True,cancel_futures=True)
+            client.close()
+    return 0
+
+
 class DashboardClient:
-    def __init__(self, identity, orientation):
+    def __init__(self, identity, orientation, headless=False):
         self.identity = identity
+        self.headless = headless
         self.diagnostic = Diagnostic()
         self.os_update_check = OsUpdateCheck()
         self.latency_ms = None
@@ -2212,7 +2590,7 @@ class DashboardClient:
         self.display_check_at = 0
         self.orientation = orientation
         self.orientation_report = None
-        self.portal = PortalCapture() if not WINDOWS else None
+        self.portal = PortalCapture() if not WINDOWS and not headless else None
         self.internal_preview = None
         self.internal_preview_required = False
         self.local_screen_capture = None
@@ -2260,7 +2638,7 @@ class DashboardClient:
         token = self.identity["token"]
         uses_portal = not WINDOWS and self.portal is not None and "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() and os.environ.get("XDG_SESSION_TYPE") == "wayland"
         monitor_capture, monitor_error = self.local_screen_capture or (self.display_info.get("capture") is True, "")
-        physical_available = WINDOWS or uses_portal or monitor_capture or bool(shutil.which("grim"))
+        physical_available = not self.headless and (WINDOWS or uses_portal or monitor_capture or bool(shutil.which("grim")))
         try:
             diagnostic=self.diagnostic.sample(server)
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
@@ -2289,7 +2667,8 @@ class DashboardClient:
         except (OSError, RuntimeError, ValueError):
             self.latency_ms = None
             self.latency_test = None
-            self.refresh_display(display_pid, self.orientation)
+            if not self.headless:
+                self.refresh_display(display_pid, self.orientation)
             raise
         self.latency_ms = round((time.monotonic() - started) * 1000, 1)
         job = reply.pop("os_job", None)
@@ -2302,11 +2681,11 @@ class DashboardClient:
                 pass
             else:
                 reply["maintenance"] = job["id"]
-        if not (reply.get("reboot") or reply.get("poweroff")):
+        if not self.headless and not (reply.get("reboot") or reply.get("poweroff")):
             self.orientation = options(reply["options"])["orientation"]
             self.refresh_display(display_pid, self.orientation)
         preview = reply.get("preview_request")
-        if isinstance(preview, dict) and not (reply.get("reboot") or reply.get("poweroff")):
+        if not self.headless and isinstance(preview, dict) and not (reply.get("reboot") or reply.get("poweroff")):
             job, source = preview.get("id"), preview.get("source")
             screen = preview.get("screen") is True
             if isinstance(job, str) and (screen or isinstance(source, str)) and job != self.preview_job:
@@ -2431,6 +2810,7 @@ def desktop():
                 print(error, file=log)
             self.dashboard = DashboardClient(self.identity, self.settings["orientation"]) if self.identity else None
             self.media = LocalMedia(self.identity)
+            self.audio = AudioPlayer(self.identity) if self.identity else None
             self.returns = ReturnScreens(self.identity,log)
             self.connection_status = None
             self.regie_state = None
@@ -3389,6 +3769,8 @@ def desktop():
                 self.stop_at = GLib.get_monotonic_time() + 3 * GLib.USEC_PER_SEC
 
         def check(self):
+            if self.audio:
+                self.audio.tick()
             suspended = self.window.get_display().get_n_monitors() == 0
             if suspended != self.display_suspended:
                 self.display_suspended = suspended
@@ -3537,6 +3919,8 @@ def desktop():
                         error=self.error, can_poweroff=True, media_status=self.media.report(),
                         local_video=self.playing_local, identification=self.identification_state,
                         audio_devices=self.audio_devices,
+                        audio_supported=bool(self.audio and self.audio.supported),audio_headless=False,
+                        audio_status=self.audio.report() if self.audio else {},
                         outputs=self.returns.report(report_outputs(self.outputs, self.video_ready, self.playing_local,
                                                self.extra_players, self.extra_media_players)))
             display_pid = self.player.pid if state == "Lecture" and self.player else 0
@@ -3578,6 +3962,8 @@ def desktop():
             self.extra_settings = result.get("extra_outputs") or {}
             self.extra_media_settings = result.get("extra_media") or {}
             self.media.receive(result.get("media"), result.get("media_catalog"))
+            if self.audio:
+                self.audio.receive(result.get("audio"))
             message = waiting_update_message(result.get("reader_update"))
             self.update_label.set_text(message)
             self.update_label.set_visible(bool(message))
@@ -3658,6 +4044,8 @@ def desktop():
                 if screen.dashboard:
                     screen.dashboard.close()
                 screen.media.close()
+                if screen.audio:
+                    screen.audio.close()
                 IDENTIFICATION_TEXTURE.unlink(missing_ok=True)
                 IDENTIFICATION_TEXT.unlink(missing_ok=True)
             return RESTART if screen.restart_client else 0
@@ -4254,6 +4642,10 @@ if __name__ == "__main__":
             pair(sys.argv[2], sys.argv[3])
         elif len(sys.argv) in (2, 3) and sys.argv[1] == "verifier":
             check_connection(sys.argv[2] if len(sys.argv) == 3 else None)
+        elif sys.argv[1:] == ["--audio"] or len(sys.argv)==1 and os.environ.get("SOUNDLIVE_AUDIO_ONLY")=="1":
+            if WINDOWS:
+                raise ValueError("Mode audio autonome disponible sous Linux.")
+            sys.exit(headless_audio())
         elif len(sys.argv) == 1:
             prefer_hdmi_audio()
             sys.exit(windows_desktop() if WINDOWS else desktop())
