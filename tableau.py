@@ -946,7 +946,7 @@ function tick(){
  const totalElapsed=(live.elapsed_total||0)+elapsed,totalRemaining=live.total-elapsed;
  q('elapsedClock').textContent=duration(Math.floor(totalElapsed));
  const plannedTotal=live.sequences.reduce((sum,row)=>sum+row.duration,0);
- for(const [id,left] of [['elapsedClock',plannedTotal-totalElapsed],['totalClock',totalRemaining]]){const card=q(id).parentElement;card.classList.toggle('safe',left>600);card.classList.toggle('near',left>300&&left<=600);card.classList.toggle('overdue',left<=300);}
+ for(const [id,left] of [['elapsedClock',plannedTotal-totalElapsed],['totalClock',totalRemaining]]){const card=q(id).parentElement;card.classList.toggle('safe',left>600);card.classList.toggle('near',left>300&&left<=600);card.classList.toggle('overdue',left<=300);card.classList.toggle('flashing',left<0);}
  const activeRow=live.sequences[live.current];
  const overrun=activeRow?Math.max(live.sequence_overruns?.[activeRow.id]||0,elapsed-live.sequence):0;
  const direct=q('sequenceActions');if(direct&&activeRow){const line=Array.from(direct.children).find(x=>x.dataset.sequenceId===activeRow.id);if(line){const badge=line.querySelector('.sequence-overrun');badge.textContent=overrun>0?'Dépassement +'+duration(Math.ceil(overrun)):'';badge.hidden=overrun<=0;}}
@@ -959,7 +959,7 @@ function tick(){
   node.classList.toggle('critical',false);
   const card=node.parentElement;
   if(id==='sequenceClock'){card.classList.toggle('near',started&&value>10&&value<=30);card.classList.toggle('overdue',started&&value<=10);card.classList.toggle('flashing',started&&value<=30);}
-  else card.classList.remove('flashing');
+
  }
 }
 function render(data,latency=0){
