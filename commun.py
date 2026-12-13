@@ -49,8 +49,8 @@ def audio_name(name, file=False):
     return name.strip()
 
 def audio_item(item):
-    if (not isinstance(item, dict) or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id","")))
-            or not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256","")))
+    if (not isinstance(item, dict) or not isinstance(item.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}", item["id"])
+            or not isinstance(item.get("sha256"),str) or not re.fullmatch(r"[a-f0-9]{64}", item["sha256"])
             or type(item.get("size")) is not int or not 0 < item["size"] <= MEDIA_FILE_LIMIT):
         raise ValueError("Fichier audio invalide.")
     return dict(id=item["id"], sha256=item["sha256"], size=item["size"], name=audio_name(item.get("name"), True))

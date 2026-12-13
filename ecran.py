@@ -2212,6 +2212,7 @@ class AudioPlayer:
         self.wanted=set()
         self.devices=[]
         self.device_at=0
+        self.prune_at=0
         self.supported=False
         try:
             import gi
@@ -2439,6 +2440,13 @@ class AudioPlayer:
                 self.error="Transfert audio : "+str(error)
                 self.retry=now+5
             self.pending=None
+        if self.pending is None and now>=self.prune_at:
+            self.prune_at=now+5
+            if self.folder.is_dir():
+                for path in self.folder.iterdir():
+                    if re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]+",path.name) and path.stem not in self.wanted:
+                        try: path.unlink()
+                        except OSError: pass
         if self.pending is None and now>=self.retry:
             missing=[i for i in self.config["items"] if not self.cached(i)]
             if missing:
@@ -2447,18 +2455,16 @@ class AudioPlayer:
                     missing.remove(item)
                     missing.insert(0,item)
                 self.pending=self.executor.submit(self.transfer,missing)
-            else:
-                # The current playlist is the offline cache; do not retain deleted media.
-                if self.folder.is_dir():
-                    for path in self.folder.iterdir():
-                        if re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]+",path.name) and path.stem not in self.wanted:
-                            try: path.unlink()
-                            except OSError: pass
         if self.mode=="stop":
             return
         item=self.item()
         if item is None or not self.cached(item):
             return
+        if self.pipeline is not None and self.config["sink"] and self.config["sink"] not in {d["id"] for d in self.devices}:
+            self.seek_pending=self.position
+            self.stop_pipeline()
+            self.error="Sortie audio déconnectée."
+            self.retry=now+5
         if self.pipeline is None:
             if now<self.retry:
                 return
@@ -2544,6 +2550,10 @@ def headless_audio():
                             subprocess.run(["sudo","-n","/usr/bin/systemctl","reboot" if result.get("reboot") else "poweroff"],timeout=5,check=False)
                     except (OSError,RuntimeError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
                         print("Régie audio : "+str(error),flush=True)
+                        if isinstance(error,RegieResponseError) and error.reassociation_required:
+                            audio.mode="stop"
+                            audio.stop_pipeline()
+                            audio.persist()
                         # Music continues from the cached playlist on LAN failure.
                     pending=None
                     next_poll=now+2

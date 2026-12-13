@@ -3393,6 +3393,7 @@ function outputLegend(legend, number, output, name) {
 function physicalStatus(row, index) {
   if (!row.paired) return "À associer";
   if (!row.online) return "Hors ligne";
+  if(row.report.audio_headless&&index==="0")return row.report.state||"En attente";
   const output = (row.report.outputs || []).find(o => o.id === index);
   if (index === "0") {
     if (!output) return row.report.outputs_reported ? "Hors ligne" : row.report.state || "En attente";
@@ -3621,7 +3622,7 @@ function render(row) {
   const card = cardFor(row.id);
   const {el, ui, form} = card;
   card.data = row;
-  const audioButton=select(el,".manage-audio");audioButton.hidden=!row.report.audio_supported;audioButton.onclick=()=>location.href="/audio?reader="+encodeURIComponent(row.id);audioButton.textContent="Audio"+(row.report.audio_headless?" · lecteur autonome":"");
+  const audioButton=select(el,".manage-audio");audioButton.hidden=!(row.report.audio_supported||row.report.audio_headless);audioButton.onclick=()=>location.href="/audio?reader="+encodeURIComponent(row.id);audioButton.textContent="Audio"+(row.report.audio_headless?" · lecteur autonome":"");
   renderExtraOutputs(card, row);
   const primary = (row.report.outputs || []).find(o => o.id === "0");
   const primaryDisplay = (row.report.outputs || []).length <= 1 ? row.report.display : null;
@@ -3664,7 +3665,7 @@ function render(row) {
   ui.badge.hidden = multiHeader;
   headerStatuses.hidden = !multiHeader;
   paintPhysicalStatus(ui.badge,physicalStatus(row,"0"));
-  ui.badge.textContent="Écran 1 : "+physicalStatus(row,"0");
+  ui.badge.textContent=(row.report.audio_headless?"Audio : ":"Écran 1 : ")+physicalStatus(row,"0");
   if (multiHeader) {
     const signature = JSON.stringify(headerOutputs.map(o=>[o.output,physicalStatus(row,o.output)]));
     if (headerStatuses.dataset.signature !== signature) {
@@ -3680,7 +3681,7 @@ function render(row) {
       headerStatuses.dataset.signature = signature;
     }
   }
-  select(el, ".device-kind").textContent = deviceLabels[row.kind] || "";
+  select(el, ".device-kind").textContent = (deviceLabels[row.kind] || "")+(row.report.audio_headless?" · Audio seul":"");
   card.tvMode.hidden=row.kind!=="android-tv"||!row.paired;
   const tvLocked=row.tv_mode==="locked";
   card.tvMode.textContent=tvLocked?"Verrouillé par la régie":"Verrouiller par la régie";
@@ -3709,7 +3710,7 @@ function render(row) {
   overview.title = row.name;
   select(overview.element, "strong").textContent = row.report.display_preview_kind === "player" ?
     "Aperçu du rendu SoundLive‑NDI" : "Capture de l’écran";
-  overview.element.parentElement.hidden = !row.paired;
+  overview.element.parentElement.hidden = !row.paired||row.report.audio_headless===true;
   const hasNewClient = row.report.display_capture !== null && Object.hasOwn(row.report, "display_capture");
   const supported = row.report.display_capture === true;
   overview.available = row.online && supported;
@@ -3787,7 +3788,7 @@ function render(row) {
     row.kind === "android-tv" && availability === "package_missing" ? "APK TV compatible en attente de téléchargement par la régie" :
     availability === "offline" ? "" : (updateStates[availability] || "");
   updateStatus.hidden = !updateStatus.textContent || availability === "maintenance";
-  form.hidden = !row.options;
+  form.hidden = !row.options||row.report.audio_headless===true;
   ui.pending.hidden = row.paired;
   ui.reboot.parentElement.hidden = !row.paired;
   ui.reboot.hidden = ui.poweroff.hidden = !row.paired;
@@ -3822,6 +3823,7 @@ function render(row) {
   }
   ui.poweroff.disabled = !row.online || row.os_busy || !row.report.can_poweroff;
   ui.poweroff.title = row.online && !row.report.can_poweroff ? "Extinction distante indisponible sur ce lecteur." : "";
+  if(row.report.audio_headless){select(el,".manage-media").hidden=true;ui.identify.hidden=true;ui["return-ndi"].hidden=true;select(stream,"span").textContent="Titre audio";select(stream,"strong").textContent=row.report.audio_status?.title||"—";ui.error.textContent=row.report.audio_status?.error||"";ui.error.hidden=!ui.error.textContent;}
 }
 const screenNames = new Intl.Collator("fr",{numeric:true,sensitivity:"base"});
 function screenKeys(grid) {
@@ -3914,7 +3916,7 @@ function applyReaderColumns(){const value=readerColumns.value;if(value==="auto")
 try{const saved=localStorage.getItem("soundlive-regie-reader-columns");if(["auto","2","3","4","6"].includes(saved))readerColumns.value=saved}catch{}
 readerColumns.addEventListener("change",applyReaderColumns);readerStateFilter.addEventListener("change",filterReaderCards);applyReaderColumns();
 document.getElementById("reader-filter-reset").onclick=()=>{document.getElementById("reader-search").value="";readerStateFilter.value="all";readerColumns.value="auto";applyReaderColumns();filterReaderCards()};
-function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online)return "red";const missing=outputs.filter(o=>physicalStatus(row,o.output)==="Hors ligne").length;if(physicalRows([row]).every(o=>physicalStatus(row,o.output)==="Hors ligne"))return "red";if(outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return !!error&&status!=="Arrêté"&&status!=="Hors ligne"}))return "red";if(missing)return "orange";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
+function readerAlert(row,outputs){if(!row.paired||row.os_busy||["queued","installing"].includes(row.client_update?.state))return "";if(!row.online)return "red";if(row.report.audio_headless&&row.report.audio_status?.error)return "red";const missing=outputs.filter(o=>physicalStatus(row,o.output)==="Hors ligne").length;if(physicalRows([row]).every(o=>physicalStatus(row,o.output)==="Hors ligne"))return "red";if(outputs.some(o=>{const status=physicalStatus(row,o.output),report=(row.report.outputs||[]).find(x=>x.id===o.output),error=o.output==="0"?row.report.error:report?.media_error;return !!error&&status!=="Arrêté"&&status!=="Hors ligne"}))return "red";if(missing)return "orange";const d=row.report.diagnostic||{},ratio=(used,total)=>Number.isFinite(used)&&total>0?100*used/total:null;return [d.cpu_pct,ratio(d.ram_used,d.ram_total),ratio(d.disk_used,d.disk_total)].some(v=>Number.isFinite(v)&&v>=85)?"orange":"green"}
 function positionScreens(rows) {
   const physical=physicalRows(rows);
   const sections = orderedScreenGroups(physical.filter(o=>o.output==="0" || (o.group||"")!==(cards.get(o.readerId)?.data.group||"")));

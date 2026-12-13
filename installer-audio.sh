@@ -34,10 +34,13 @@ if [[ -f "$config_dir/autostart/ndi-ecran.desktop" ]]; then
 fi
 if [[ $1 != --mettre-a-jour ]]; then
     /usr/bin/python3 "$here/ecran.py" associer "$1" "$2"
+    configure_reader_time "$1" || echo "NTP à configurer si nécessaire." >&2
 fi
 install -m 644 "$here/commun.py" "$here/diagnostic.py" "$here/mise_a_jour.py" "$here/ecran.py" "$here/lancer-client.py" "$app/"
 if [[ -r "$here/regie-update.pub" ]]; then
     install -m 644 "$here/regie-update.pub" "$app/"
+elif [[ ! -r "$app/regie-update.pub" ]]; then
+    echo "Copie la clé publique regie-update.pub de TA régie dans ce kit pour les futures mises à jour signées." >&2
 fi
 if [[ -d "$app/.versions" ]]; then
     touch "$app/.versions/revenir-base"
