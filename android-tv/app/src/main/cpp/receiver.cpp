@@ -125,6 +125,7 @@ extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_tv_MainActivity_nativePump(J
     NDIlib_video_frame_v2_t video{};
     NDIlib_audio_frame_v2_t audio{};
     auto type=NDIlib_recv_capture_v2(r->ndi,&video,&audio,nullptr,50);
+    if(type==NDIlib_frame_type_error)return -1;
     if(type==NDIlib_frame_type_video){
         r->received++;
         r->width=video.xres;r->height=video.yres;r->rateN=video.frame_rate_N;r->rateD=video.frame_rate_D;

@@ -598,7 +598,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
     private void receive(long gen){
         long finder=0,recv=0,lastScan=0,lastStats=0,lastFrame=0,lastTry=0,epoch=-1;
-        int previousRendered=0;
+        long disconnectedSince=-1;
+        int previousRendered=0,reconnects=0;
         String finderIps=null,selected=null;
         boolean selectedLow=true;
         Surface selectedSurface=null;
@@ -613,7 +614,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     if(finder!=0){nativeCloseFinder(finder);finder=0;}
                     finder=nativeFinder(requestedIps);
                     if(finder==0){ui(gen,()->{status.setText("Initialisation NDI impossible");waiting.setText("NDI non compatible ou indisponible");waiting.setVisibility(View.VISIBLE);});return;}
-                    finderIps=requestedIps;lastScan=0;lastTry=0;
+                    finderIps=requestedIps;lastScan=0;lastTry=0;lastFrame=0;lastStats=0;disconnectedSince=-1;previousRendered=0;
                 }
                 if(now-lastScan>=1000||lastScan==0){
                     String[] names=nativeSources(finder);if(names!=null)list(gen,names);
@@ -625,22 +626,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     if(recv!=0){nativeClose(recv);recv=0;}
                     releaseAudio();
                     selected=requested;selectedLow=low;selectedSurface=target;epoch=currentEpoch;
-                    lastTry=0;lastFrame=0;lastStats=0;previousRendered=0;
+                    lastTry=0;lastFrame=0;lastStats=0;previousRendered=0;disconnectedSince=-1;reconnects=0;
                     final String name=selected;
                     ui(gen,()->{if(mediaMode||returnMode||RETURN_SOURCE.equals(source)||!(enabled?source:"").equals(name))return;playingNow=false;activeSource="";waiting.setText(waitingText());waiting.setVisibility(View.VISIBLE);});
                 }
                 if(recv==0&&!requested.isEmpty()&&target!=null&&target.isValid()&&(lastTry==0||now-lastTry>=1000)){
-                    lastTry=now;recv=nativeOpen(finder,requested,selectedLow,target);previousRendered=0;lastStats=0;
+                    lastTry=now;recv=nativeOpen(finder,requested,selectedLow,target);previousRendered=0;lastStats=0;disconnectedSince=-1;
                 }
                 if(recv!=0){
                     int result=nativePump(recv);
                     if(result==1)lastFrame=SystemClock.elapsedRealtime();
+                    if(result<0){
+                        android.util.Log.w("SoundLiveTV","Erreur transport NDI, nouvelle connexion : "+selected);
+                        nativeClose(recv);recv=0;releaseAudio();lastTry=SystemClock.elapsedRealtime();lastFrame=0;lastStats=0;disconnectedSince=-1;reconnects++;
+                    }
                 }else SystemClock.sleep(80);
                 now=SystemClock.elapsedRealtime();
                 if(lastStats==0||now-lastStats>=1000){
                     int[] s=recv==0?null:nativeStats(recv);
-                    // Screen Capture can send frames only when the image changes.
-                    final boolean playing=lastFrame>0&&(now-lastFrame<15000||(s!=null&&s.length>7&&s[7]>0));
+                    // Screen Capture may send frames only on a change: never reconnect merely because the image is static.
+                    final boolean hasConnection=s!=null&&s.length>7&&s[7]>0;
+                    if(recv!=0&&s!=null&&s.length>7&&!hasConnection){
+                        if(disconnectedSince<0)disconnectedSince=now;
+                        if(now-disconnectedSince>=5000){
+                            android.util.Log.w("SoundLiveTV","Transport NDI absent depuis 5 s, reconnexion : "+selected);
+                            nativeClose(recv);recv=0;releaseAudio();lastTry=now;lastFrame=0;lastStats=0;disconnectedSince=-1;reconnects++;continue;
+                        }
+                    }else disconnectedSince=-1;
+                    final boolean playing=lastFrame>0&&(hasConnection||now-lastFrame<5000);
+                    final int retries=reconnects;
                     final double fps=s!=null&&lastStats!=0?1000.0*(s[5]-previousRendered)/Math.max(1,now-lastStats):0;
                     previousRendered=s==null?0:s[5];lastStats=now;
                     final String name=selected,mode=selectedLow?"Low":"High";
@@ -654,8 +668,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         if(s!=null&&s[0]>0&&s[1]>0){
                             frameWidth=s[0];frameHeight=s[1];fitVideo();
                             status.setText(String.format(Locale.FRANCE,"%s · %s · %d × %d · %.1f FPS affichés · %d images non affichées · %d échantillons audio ignorés%s",
-                                playing?"Lecture":"Signal interrompu",mode,s[0],s[1],fps,s[6],lostAudio,soundError.isEmpty()?"":" · "+soundError));
-                        }else status.setText(name.isEmpty()?"Choisir une source NDI":("Recherche / connexion · "+name+" · "+mode));
+                                playing?"Lecture":"Signal interrompu",mode,s[0],s[1],fps,s[6],lostAudio,(soundError.isEmpty()?"":" · "+soundError)+(retries>0?" · Reconnexions : "+retries:"")));
+                        }else status.setText(name.isEmpty()?"Choisir une source NDI":("Recherche / connexion · "+name+" · "+mode+(retries>0?" · Reconnexions : "+retries:"")));
                     });
                 }
             }
