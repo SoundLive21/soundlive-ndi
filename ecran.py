@@ -2275,6 +2275,8 @@ class AudioPlayer:
                 self.device_error="Installe gstreamer1.0-pulseaudio ou gstreamer1.0-alsa sur le lecteur."
         except (ImportError,ValueError,RuntimeError) as error:
             self.error="GStreamer indisponible : "+str(error)
+        if not self.supported:
+            self.device_error="Installe les dépendances GStreamer du lecteur audio."
         try:
             saved=read_json(self.manifest)
             if isinstance(saved,dict):
@@ -2468,7 +2470,7 @@ class AudioPlayer:
         selected=self.config["sink"]
         # The default uses the sound server if available, otherwise the first ALSA output.
         if not selected and all(d["id"].startswith("alsa:") for d in self.devices):
-            selected=self.devices[0]["id"]
+            selected=next((d["id"] for d in self.devices if not d.get("hdmi")),self.devices[0]["id"])
         direct=selected.startswith("alsa:")
         output=Gst.ElementFactory.make("alsasink" if direct else "pulsesink")
         if output is None:
