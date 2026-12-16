@@ -24,6 +24,29 @@ public final class MainActivity extends Activity {
  private TextView presetLegend;
  private int pendingPreset=-1;
  private final Button[] cameraButtons=new Button[8];
+ private final ExecutorService cameraProbes=Executors.newFixedThreadPool(8);
+ private final boolean[] cameraOnline=new boolean[8],cameraProbeBusy=new boolean[8];
+ private final int[] cameraMisses=new int[8];
+ private final long[] cameraProbeRevision=new long[8];
+ private final Runnable cameraPoll=new Runnable(){public void run(){if(!foreground)return;probeCameras();ui.postDelayed(this,3000);}};
+ private void probeCameras(){
+  for(int i=0;i<8;i++){
+   final int slot=i;final String address=cameraAddress(i);
+   if(address.isEmpty()||cameraProbeBusy[i])continue;
+   cameraProbeBusy[i]=true;final long rev=cameraProbeRevision[i];
+   cameraProbes.execute(()->{
+    boolean online=ViscaClient.available(address);
+    ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
+     cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
+     if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
+     else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
+     refreshCameraButtons();
+    });
+   });
+  }
+ }
+ private void resetCameraProbe(int slot){cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
  private boolean connecting=false;
@@ -85,8 +108,10 @@ public final class MainActivity extends Activity {
  private String cameraName(int slot){return getPreferences(MODE_PRIVATE).getString("name"+slot,"Caméra "+(slot+1));}
  private void refreshCameraButtons(){
   for(int i=0;i<8;i++){Button b=cameraButtons[i];if(b==null)continue;String address=cameraAddress(i);
-   b.setText(cameraName(i)+"\n"+(i==connectedCamera?"● "+address:i==selectedCamera&&connecting?"Connexion…":address.isEmpty()?"+ Configurer":address));
-   b.setBackground(shape(i==connectedCamera?RED:i==selectedCamera&&connecting?0xff946123:address.isEmpty()?0xff26303e:BLUE,12));
+   boolean active=i==connectedCamera&&cameraOnline[i],busy=i==selectedCamera&&connecting;
+   b.setText(cameraName(i)+"\n"+(busy?"Connexion…":address.isEmpty()?"+ Configurer":active?"● Active":cameraOnline[i]?"Disponible":address));
+   b.setBackground(shape(busy?0xffb66a16:address.isEmpty()?0xff434b57:active?RED:cameraOnline[i]?0xff23794b:0xff2563b8,12));
+   b.setContentDescription(cameraName(i)+" • "+(busy?"connexion en cours":address.isEmpty()?"non configurée":active?"active":cameraOnline[i]?"disponible":"enregistrée, hors ligne ou non vérifiée"));
   }
  }
  private void editCamera(int slot){
@@ -98,10 +123,10 @@ public final class MainActivity extends Activity {
    if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")){address.setError("Adresse IPv4 requise");return;}
    String[] parts=ip.split("\\.");for(String p:parts)if(Integer.parseInt(p)>255){address.setError("Adresse IPv4 invalide");return;}
    int first=Integer.parseInt(parts[0]),second=Integer.parseInt(parts[1]);if(!(first==10||first==172&&second>=16&&second<=31||first==192&&second==168)){address.setError("Adresse privée requise");return;}
-   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();d.dismiss();connect(slot);
+   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();resetCameraProbe(slot);d.dismiss();connect(slot);
   }));d.show();
  }
- private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting)connect(slot);}
+ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting||!cameraOnline[slot])connect(slot);}
  private void connect(int slot){
   stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
@@ -115,8 +140,8 @@ public final class MainActivity extends Activity {
    ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
     int mask=-1;try{mask=fresh.presetMask();}catch(java.io.IOException ignored){}
     final int initialMask=mask;
-    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));queryFocus();});
-   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
+    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshPresets();refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));queryFocus();});
+   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;cameraOnline[slot]=false;refreshPresets();refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
   });
  }
  private int ps(){return Math.max(1,speed.getProgress());}
@@ -206,8 +231,8 @@ public final class MainActivity extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
-  LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS • toucher pour piloter, appui long pour configurer",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
-  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
+  LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS • appui long : configurer",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
+  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();add(root,label("Gris : libre  •  Bleu : enregistrée  •  Vert : disponible  •  Rouge : active",12));
   hdmiStatus=label("HDMI : aucun écran secondaire",12);add(root,hdmiStatus);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
@@ -231,7 +256,7 @@ public final class MainActivity extends Activity {
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
   @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
- @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);}
- @Override protected void onPause(){foreground=false;stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
- @Override protected void onDestroy(){foreground=false;stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+ @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);}
+ @Override protected void onPause(){foreground=false;stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
+ @Override protected void onDestroy(){foreground=false;stopCameraPoll();cameraProbes.shutdownNow();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }
