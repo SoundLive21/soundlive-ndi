@@ -1,5 +1,5 @@
 #define AppName "SoundLive Capture"
-#define AppVersion "0.3.0"
+#define AppVersion "0.3.1"
 [Setup]
 AppId=SoundLiveCapture
 AppName={#AppName}
@@ -15,6 +15,8 @@ OutputBaseFilename=SoundLiveCapture-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=soundlive.ico
+UninstallDisplayIcon={app}\SoundLiveCapture.exe
 CloseApplications=yes
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
