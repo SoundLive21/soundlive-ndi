@@ -416,7 +416,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 def capture_metrics():
-    """Read fresh local Capture telemetry; never accept remote commands."""
+    """Read fresh local Capture telemetry; never accept remote commands. Reports expire after 8 seconds."""
     if sys.platform != "win32" or not os.environ.get("LOCALAPPDATA"):
         return {}
     path = Path(os.environ["LOCALAPPDATA"]) / "SoundLiveCapture" / "capture-status.ini"
