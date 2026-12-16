@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
   selectedCamera=slot;connectedCamera=-1;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
-  status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
+  status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("");positionLabel.setVisibility(View.GONE);
   network.execute(()->{
    ViscaClient old=client;client=null;
    if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
@@ -195,7 +195,7 @@ public final class MainActivity extends Activity {
   }});
  }
  private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();clearActivePreset();run(c->c.absolute(a,b,s,v));}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
- private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
+ private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setVisibility(View.VISIBLE);positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
  private void refreshPresets(){
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
   for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
@@ -231,8 +231,8 @@ public final class MainActivity extends Activity {
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
-  LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS • appui long : configurer",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
-  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();add(root,label("Gris : libre  •  Bleu : enregistrée  •  Vert : disponible  •  Rouge : active",12));
+  LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
+  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   hdmiStatus=label("HDMI : aucun écran secondaire",12);add(root,hdmiStatus);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
@@ -240,13 +240,13 @@ public final class MainActivity extends Activity {
   speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
   LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
   add(left,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(left,coords);
-  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(left,positionLabel);
+  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("",12);positionLabel.setVisibility(View.GONE);add(left,positionLabel);
   add(right,label("ZOOM",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);add(right,zr);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
   LinearLayout mfr=row();focusNear=button("NETTETÉ PRÈS",BLUE,()->focusCommand(0x81,1,4,8,3,255));focusFar=button("NETTETÉ LOIN",BLUE,()->focusCommand(0x81,1,4,8,2,255));bindFocusHold(focusNear,3);bindFocusHold(focusFar,2);cell(mfr,focusNear);cell(mfr,focusManual);cell(mfr,focusFar);add(right,mfr);
   focusStatus=label("",12);add(right,focusStatus);refreshFocus();
-  add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));add(right,label("Gris : non enregistré  •  Bleu : disponible  •  Vert : actif  •  Orange : en cours  •  Rouge : problème",12));
+  add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   setContentView(root);displays=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);if(displays!=null)displays.registerDisplayListener(displayListener,ui);
  }
