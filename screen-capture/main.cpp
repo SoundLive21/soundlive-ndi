@@ -21,6 +21,7 @@
 using Microsoft::WRL::ComPtr;
 using namespace std::chrono;
 static HWND window, nameBox, screenBox, fpsBox, audioBox, statusBox, startBox, stopBox, resolutionBox, startupBox;
+static std::atomic<bool> running{false}, audioFailed{false};
 static std::wstring configPath;
 static HWND statsBox, headingBox, subtitleBox;
 static HFONT uiFont, headingFont, boldFont;
@@ -36,8 +37,9 @@ static void refreshStats(){
  auto now=steady_clock::now();auto frames=sentFrames.load();
  double elapsed=duration<double>(now-lastSample).count();
  if(elapsed>=0.5){measuredFps=frames>=lastFrames?(frames-lastFrames)/elapsed:0;lastFrames=frames;lastSample=now;}
- auto seconds=running?duration_cast<std::chrono::seconds>(now-startedAt).count():0;
- wchar_t buf[256];swprintf_s(buf,ARRAYSIZE(buf),L"%.1f FPS réels    |    %d récepteur(s)    |    %02lld:%02lld:%02lld",running?measuredFps:0.0,running?receivers.load():0,seconds/3600,(seconds/60)%60,seconds%60);
+ const bool active=running.load();
+ const long long seconds=active?static_cast<long long>(duration_cast<std::chrono::seconds>(now-startedAt).count()):0LL;
+ wchar_t buf[256];swprintf_s(buf,ARRAYSIZE(buf),L"%.1f FPS réels    |    %d récepteur(s)    |    %02lld:%02lld:%02lld",active?measuredFps:0.0,active?receivers.load():0,seconds/3600,(seconds/60)%60,seconds%60);
  SetWindowTextW(statsBox,buf);
 }
 static void drawAction(const DRAWITEMSTRUCT* d){
@@ -52,7 +54,6 @@ static void drawAction(const DRAWITEMSTRUCT* d){
 }
 static bool hiddenLaunch=false;
 static NOTIFYICONDATAW tray{};
-static std::atomic<bool> running{false}, audioFailed{false};
 static std::thread worker;
 static constexpr UINT STATUS=WM_APP+1, TRAY=WM_APP+2, FINISHED=WM_APP+3;
 struct Screen { UINT adapter, output; std::wstring name; };
