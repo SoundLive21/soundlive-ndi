@@ -243,6 +243,7 @@ public class MainActivity extends ComponentActivity {
  p.setColor(0xbb000000);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(8),dp(8),p);p.setColor(0xeeffffff);float left=dp(5),top=dp(7),bottom=getHeight()-dp(6),bar=(getWidth()-2*left)/64f;for(int i=0;i<64;i++){float h=(bottom-top)*histBins[i]/max;c.drawRect(left+i*bar,bottom-h,left+(i+1)*bar,bottom,p);}
  }};histogramView.setClickable(false);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(145),dp(72),Gravity.TOP|Gravity.LEFT);hp.setMargins(dp(10),dp(48),0,0);root.addView(histogramView,hp);histogramView.setVisibility(View.GONE);
  updateBattery();
+ Button ptzButton=new Button(this);ptzButton.setText("PTZ / VISCA");styleButton(ptzButton,0xff344256);ptzButton.setOnClickListener(v->showPtz());controls.addView(ptzButton,Math.max(0,controls.getChildCount()-2));
  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;lensId="";resetProValues();requestedMode=new VideoMode(1280,720,25);bind();});
@@ -361,12 +362,46 @@ public class MainActivity extends ComponentActivity {
  private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
  private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
  private void styleButton(Button b,int color){b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(14);b.setTypeface(null,android.graphics.Typeface.BOLD);b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setPadding(dp(10),dp(4),dp(10),dp(4));b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),round(color,12),null));}
+ private DockSerial ptzDock;
+ private ViscaServer visca;
+ private volatile int viscaZoomPosition=0;
+ private int zoomDirection=0;
+ private long zoomDeadline=0;
+ private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}applyZoom(requestedZoom*(zoomDirection>0?1.035f:1f/1.035f),false);ui.postDelayed(this,80);}};
+ private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}}
+ private void showPtz(){
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
+  TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : choisir le dock, autoriser Android, puis connecter à nouveau. ARM uniquement après calibration et alignement physique.");box.addView(info);
+  EditText local=new EditText(this),remote=new EditText(this);local.setSingleLine(true);remote.setSingleLine(true);local.setHint("IP locale du S21 (Ethernet)");remote.setHint("IP de la console / tablette");local.setText(getPreferences(MODE_PRIVATE).getString("viscaLocal",""));remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(local);box.addView(remote);
+  if(ptzDock==null)ptzDock=new DockSerial(this);
+  Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
+  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
+  connect.setOnClickListener(v->{if(list.isEmpty())return;try{info.setText(ptzDock.connect(list.get(devices.getSelectedItemPosition()))?"USB connecté : "+ptzDock.status():"Autoriser le périphérique USB puis réappuyer sur Connecter.");}catch(Exception e){info.setText(e.toString());}});
+  arm.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->{try{info.setText(ptzDock.arm()?"Moteurs armés":"Armement refusé par le firmware");}catch(Exception e){info.setText(e.toString());}}).show());
+  new android.app.AlertDialog.Builder(this).setTitle("Caméra PTZ / VISCA over IP").setView(box).setNeutralButton("Désactiver",(d,w)->stopVisca()).setNegativeButton("Fermer",null).setPositiveButton("Activer VISCA",(d,w)->{
+   try{String l=local.getText().toString().trim(),r=remote.getText().toString().trim();if(!l.matches("[0-9.]+")||!r.matches("[0-9.]+"))throw new IllegalArgumentException("Deux adresses IPv4 sont requises");
+    java.net.InetAddress bind=java.net.InetAddress.getByName(l),allowed=java.net.InetAddress.getByName(r);if(!(bind instanceof java.net.Inet4Address)||!(allowed instanceof java.net.Inet4Address)||bind.isAnyLocalAddress()||bind.isLoopbackAddress()||allowed.isAnyLocalAddress()||allowed.isMulticastAddress()||!bind.isSiteLocalAddress()||!allowed.isSiteLocalAddress())throw new IllegalArgumentException("Adresses privées IPv4 requises");
+    if(visca!=null){visca.close();visca=null;}
+    final DockSerial dock=ptzDock;
+    visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){
+     public boolean drive(int p,int t,int ps,int ts){return dock!=null&&dock.drive(p,t,ps,ts);}
+     public boolean home(){return dock!=null&&dock.home();}
+     public boolean zoom(int value){ui.post(()->{zoomDirection=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;ui.removeCallbacks(viscaZoomTick);if(zoomDirection!=0)ui.post(viscaZoomTick);});return true;}
+     public boolean zoomDirect(int value){ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)applyZoom(z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f,true);}});return true;}
+     public int zoomPosition(){return viscaZoomPosition;}
+     public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
+    });
+    getPreferences(MODE_PRIVATE).edit().putString("viscaLocal",l).putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif sur "+l+":52381",Toast.LENGTH_LONG).show();
+   }catch(Exception e){Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
+  }).show();
+ }
  private void changeZoom(int direction){applyZoom(requestedZoom*(direction>0?1.12f:1f/1.12f),true);}
  private void applyZoom(float ratio,boolean show){
  if(camera==null)return;
  ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z==null)return;
  requestedZoom=Math.max(z.getMinZoomRatio(),Math.min(z.getMaxZoomRatio(),ratio));
  camera.getCameraControl().setZoomRatio(requestedZoom);
+ viscaZoomPosition=z.getMaxZoomRatio()>z.getMinZoomRatio()?Math.round(16384*(requestedZoom-z.getMinZoomRatio())/(z.getMaxZoomRatio()-z.getMinZoomRatio())):0;
  if(show){zoomBadge.setText(String.format(java.util.Locale.FRANCE,"%.1f×",requestedZoom));zoomBadge.setVisibility(View.VISIBLE);ui.removeCallbacks(hideZoom);ui.postDelayed(hideZoom,1500);}
  }
  @Override public boolean onKeyDown(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN){changeZoom(key==KeyEvent.KEYCODE_VOLUME_UP?1:-1);return true;}return super.onKeyDown(key,event);}
@@ -598,6 +633,6 @@ public class MainActivity extends ComponentActivity {
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
- @Override protected void onStop(){stop();super.onStop();}
- @Override protected void onDestroy(){agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
+ @Override protected void onStop(){stopVisca();stop();super.onStop();}
+ @Override protected void onDestroy(){stopVisca();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }
