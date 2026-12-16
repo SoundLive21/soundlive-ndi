@@ -35,7 +35,9 @@ public final class MainActivity extends Activity {
  private Button focusOnce,focusAuto,focusManual,focusNear,focusFar;
  private int focusMode=0;
  private boolean focusBusy=false;
- private final Runnable focusPoll=new Runnable(){public void run(){if(foreground&&!connecting&&connectedCamera>=0&&!focusBusy)queryFocus();if(foreground)ui.postDelayed(this,1500);}};
+ private int focusHeld=0;
+ private final Runnable focusRepeat=new Runnable(){public void run(){if(focusHeld==0||!foreground||connecting||connectedCamera<0)return;if(!focusBusy)focusCommand(0x81,1,4,8,focusHeld,255);if(focusHeld!=0)ui.postDelayed(this,180);}};
+ private final Runnable focusPoll=new Runnable(){public void run(){if(foreground&&!connecting&&connectedCamera>=0&&!focusBusy&&focusHeld==0)queryFocus();if(foreground)ui.postDelayed(this,1500);}};
  private final android.hardware.display.DisplayManager.DisplayListener displayListener=new android.hardware.display.DisplayManager.DisplayListener(){public void onDisplayAdded(int id){refreshHdmi();}public void onDisplayRemoved(int id){refreshHdmi();}public void onDisplayChanged(int id){refreshHdmi();}};
  private int directionX,directionY;
  private boolean joystickBusy;
@@ -101,6 +103,7 @@ public final class MainActivity extends Activity {
  }
  private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting)connect(slot);}
  private void connect(int slot){
+  stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
   selectedCamera=slot;connectedCamera=-1;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
@@ -128,7 +131,8 @@ public final class MainActivity extends Activity {
  private void refreshFocus(){
   if(focusStatus==null)return;
   boolean enabled=connectedCamera>=0&&!connecting&&!focusBusy;
-  for(Button b:new Button[]{focusOnce,focusAuto,focusManual,focusNear,focusFar})if(b!=null)b.setEnabled(enabled);
+  for(Button b:new Button[]{focusOnce,focusAuto,focusManual})if(b!=null)b.setEnabled(enabled&&focusHeld==0);
+  for(Button b:new Button[]{focusNear,focusFar})if(b!=null)b.setEnabled(connectedCamera>=0&&!connecting);
   focusOnce.setBackground(shape(focusMode==1?0xff23794b:focusMode==4?0xffb66a16:BLUE,12));
   focusAuto.setBackground(shape(focusMode==2?0xff23794b:BLUE,12));
   focusManual.setBackground(shape(focusMode==3?0xff23794b:BLUE,12));
@@ -139,11 +143,24 @@ public final class MainActivity extends Activity {
   network.execute(()->{int mode=0;try{if(g==generation&&client!=null)mode=client.focusMode();}catch(Exception ignored){}final int m=mode;
    ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();});});
  }
+ private void stopFocusRepeat(){focusHeld=0;ui.removeCallbacks(focusRepeat);if(focusNear!=null)focusNear.setPressed(false);if(focusFar!=null)focusFar.setPressed(false);refreshFocus();}
+ private void bindFocusHold(Button b,int mode){
+  b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
+   case MotionEvent.ACTION_DOWN:
+    if(!foreground||connecting||connectedCamera<0)return true;
+    v.getParent().requestDisallowInterceptTouchEvent(true);stopFocusRepeat();focusHeld=mode;b.setPressed(true);ui.post(focusRepeat);return true;
+   case MotionEvent.ACTION_MOVE:
+    if(e.getX()<0||e.getY()<0||e.getX()>v.getWidth()||e.getY()>v.getHeight()){stopFocusRepeat();}return true;
+   case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:
+    stopFocusRepeat();v.getParent().requestDisallowInterceptTouchEvent(false);return true;
+   default:return true;
+  }});
+ }
  private void focusCommand(int... p){
   if(connecting||connectedCamera<0||focusBusy)return;final long g=generation;focusBusy=true;refreshFocus();
   network.execute(()->{String error=null;int mode=0;try{if(g!=generation||client==null)return;client.command(p);mode=client.focusMode();}catch(Exception e){error=e.getMessage();}
    final String failure=error;final int m=mode;
-   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();if(failure!=null)status.setText("AF • "+failure);});});
+   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();if(failure!=null){stopFocusRepeat();status.setText("AF • "+failure);}});});
  }
  private void zoomButton(Button b,int mode){
   b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
@@ -201,8 +218,8 @@ public final class MainActivity extends Activity {
   LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(left,positionLabel);
   add(right,label("ZOOM",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);add(right,zr);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
-  focusManual=button("Mise au point manuelle",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));add(right,focusManual);
-  LinearLayout mfr=row();focusNear=button("NETTETÉ PRÈS",BLUE,()->focusCommand(0x81,1,4,8,3,255));focusFar=button("NETTETÉ LOIN",BLUE,()->focusCommand(0x81,1,4,8,2,255));cell(mfr,focusNear);cell(mfr,focusFar);add(right,mfr);
+  focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
+  LinearLayout mfr=row();focusNear=button("NETTETÉ PRÈS",BLUE,()->focusCommand(0x81,1,4,8,3,255));focusFar=button("NETTETÉ LOIN",BLUE,()->focusCommand(0x81,1,4,8,2,255));bindFocusHold(focusNear,3);bindFocusHold(focusFar,2);cell(mfr,focusNear);cell(mfr,focusManual);cell(mfr,focusFar);add(right,mfr);
   focusStatus=label("",12);add(right,focusStatus);refreshFocus();
   add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));add(right,label("Gris : non enregistré  •  Bleu : disponible  •  Vert : actif  •  Orange : en cours  •  Rouge : problème",12));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
@@ -215,6 +232,6 @@ public final class MainActivity extends Activity {
   @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
  @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);}
- @Override protected void onPause(){foreground=false;ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
- @Override protected void onDestroy(){foreground=false;closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+ @Override protected void onPause(){foreground=false;stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
+ @Override protected void onDestroy(){foreground=false;stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }
