@@ -393,26 +393,53 @@ public class MainActivity extends ComponentActivity {
      public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
      public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
      public boolean preset(int operation,int number){
-      String key="preset_"+number;
-      android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
-      try{
-       if(operation==0)return prefs.edit().remove(key).commit();
-       if(dock==null)return false;
-       if(operation==1){
-        double[] pos=dock.position();
-        return prefs.edit().putString(key,pos[0]+","+pos[1]+","+viscaZoomPosition).commit();
-       }
-       if(operation==2){
-        String saved=prefs.getString(key,null);if(saved==null)return false;
-        String[] parts=saved.split(",");if(parts.length!=3)return false;
-        double pan=Double.parseDouble(parts[0]),tilt=Double.parseDouble(parts[1]);int z=Integer.parseInt(parts[2]);
-        if(z<0||z>16384||!dock.absolute(pan,tilt,12,10))return false;
-        return zoomDirect(z);
-       }
-      }catch(Exception e){return false;}
-      return false;
-     }
-     @Override public boolean focus(int mode){
+       String key="preset_"+number;
+       android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
+       try{
+        if(operation==0)return prefs.edit().remove(key).commit();
+        if(operation==1){
+         java.util.concurrent.FutureTask<Float> snapshot=new java.util.concurrent.FutureTask<>(()->{
+          zoomDirection=0;ui.removeCallbacks(viscaZoomTick);
+          if(camera==null)return null;
+          ZoomState z=camera.getCameraInfo().getZoomState().getValue();
+          if(z==null)return null;
+          return Math.max(z.getMinZoomRatio(),Math.min(z.getMaxZoomRatio(),requestedZoom));
+         });
+         ui.post(snapshot);Float ratio;
+         try{ratio=snapshot.get(1000,java.util.concurrent.TimeUnit.MILLISECONDS);}catch(Exception e){snapshot.cancel(false);return false;}
+         if(ratio==null)return false;
+         double[] pos=null;
+         if(dock!=null&&dock.connected()){try{pos=dock.position();}catch(Exception ignored){}}
+         return prefs.edit().putString(key,"v2,"+(pos==null?"none,none":pos[0]+","+pos[1])+","+ratio).commit();
+        }
+        if(operation==2){
+         String saved=prefs.getString(key,null);if(saved==null)return false;
+         String[] parts=saved.split(",");
+         boolean v2=parts.length==4&&parts[0].equals("v2");
+         if(!v2&&parts.length!=3)return false;
+         int offset=v2?1:0;
+         final float value=Float.parseFloat(parts[offset+2]);
+         if(!Float.isFinite(value)||value<0||(!v2&&value>16384))return false;
+         boolean motorOk=true;
+         if(!parts[offset].equals("none")&&dock!=null&&dock.connected()){
+          double pan=Double.parseDouble(parts[offset]),tilt=Double.parseDouble(parts[offset+1]);
+          motorOk=dock.absolute(pan,tilt,12,10);
+         }
+         java.util.concurrent.FutureTask<ListenableFuture<Void>> task=new java.util.concurrent.FutureTask<>(()->{
+          zoomDirection=0;ui.removeCallbacks(viscaZoomTick);
+          if(camera==null)return null;
+          ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z==null)return null;
+          float ratio=v2?value:z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f;
+          return applyZoom(ratio,true);
+         });
+         ui.post(task);
+         try{ListenableFuture<Void> future=task.get(800,java.util.concurrent.TimeUnit.MILLISECONDS);if(future==null)return false;future.get(500,java.util.concurrent.TimeUnit.MILLISECONDS);return motorOk;}
+         catch(Exception e){task.cancel(false);return false;}
+        }
+       }catch(Exception e){return false;}
+       return false;
+      }
+      @Override public boolean focus(int mode){
       if(mode!=1&&mode!=2)return false;
       java.util.concurrent.FutureTask<Boolean> task=new java.util.concurrent.FutureTask<>(()->{
        if(camera==null||view==null||view.getWidth()==0||view.getHeight()==0)return false;
@@ -435,13 +462,14 @@ public class MainActivity extends ComponentActivity {
   }).show();
  }
  private void changeZoom(int direction){applyZoom(requestedZoom*(direction>0?1.12f:1f/1.12f),true);}
- private void applyZoom(float ratio,boolean show){
- if(camera==null)return;
- ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z==null)return;
+ private ListenableFuture<Void> applyZoom(float ratio,boolean show){
+ if(camera==null)return null;
+ ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z==null)return null;
  requestedZoom=Math.max(z.getMinZoomRatio(),Math.min(z.getMaxZoomRatio(),ratio));
- camera.getCameraControl().setZoomRatio(requestedZoom);
+ ListenableFuture<Void> result=camera.getCameraControl().setZoomRatio(requestedZoom);
  viscaZoomPosition=z.getMaxZoomRatio()>z.getMinZoomRatio()?Math.round(16384*(requestedZoom-z.getMinZoomRatio())/(z.getMaxZoomRatio()-z.getMinZoomRatio())):0;
  if(show){zoomBadge.setText(String.format(java.util.Locale.FRANCE,"%.1f×",requestedZoom));zoomBadge.setVisibility(View.VISIBLE);ui.removeCallbacks(hideZoom);ui.postDelayed(hideZoom,1500);}
+  return result;
  }
  @Override public boolean onKeyDown(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN){changeZoom(key==KeyEvent.KEYCODE_VOLUME_UP?1:-1);return true;}return super.onKeyDown(key,event);}
  @Override public boolean onKeyUp(int key,KeyEvent event){if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN)return true;return super.onKeyUp(key,event);}
