@@ -31,7 +31,11 @@ public final class MainActivity extends Activity {
  private Multiview multiview;
  private android.net.wifi.WifiManager.MulticastLock ndiMulticast;
  private boolean foreground=false;
- private TextView hdmiStatus;
+ private TextView hdmiStatus,focusStatus;
+ private Button focusOnce,focusAuto,focusManual,focusNear,focusFar;
+ private int focusMode=0;
+ private boolean focusBusy=false;
+ private final Runnable focusPoll=new Runnable(){public void run(){if(foreground&&!connecting&&connectedCamera>=0&&!focusBusy)queryFocus();if(foreground)ui.postDelayed(this,1500);}};
  private final android.hardware.display.DisplayManager.DisplayListener displayListener=new android.hardware.display.DisplayManager.DisplayListener(){public void onDisplayAdded(int id){refreshHdmi();}public void onDisplayRemoved(int id){refreshHdmi();}public void onDisplayChanged(int id){refreshHdmi();}};
  private int directionX,directionY;
  private boolean joystickBusy;
@@ -99,7 +103,7 @@ public final class MainActivity extends Activity {
  private void connect(int slot){
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;connecting=true;lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
   status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
   network.execute(()->{
    ViscaClient old=client;client=null;
@@ -108,7 +112,7 @@ public final class MainActivity extends Activity {
    ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
     int mask=-1;try{mask=fresh.presetMask();}catch(java.io.IOException ignored){}
     final int initialMask=mask;
-    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));});
+    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));queryFocus();});
    }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
   });
  }
@@ -121,6 +125,26 @@ public final class MainActivity extends Activity {
  private void stopJoystick(){ui.removeCallbacks(repeat);directionX=directionY=0;run(c->c.drive(0,0,1,1));}
  private void setDirection(int x,int y){if(x==directionX&&y==directionY)return;directionX=x;directionY=y;ui.removeCallbacks(repeat);if(x==0&&y==0){stopJoystick();return;}sendDrive(x,y);ui.postDelayed(repeat,350);}
  private void stopAll(){stopJoystick();command(0x81,1,4,7,0,255);}
+ private void refreshFocus(){
+  if(focusStatus==null)return;
+  boolean enabled=connectedCamera>=0&&!connecting&&!focusBusy;
+  for(Button b:new Button[]{focusOnce,focusAuto,focusManual,focusNear,focusFar})if(b!=null)b.setEnabled(enabled);
+  focusOnce.setBackground(shape(focusMode==1?0xff23794b:focusMode==4?0xffb66a16:BLUE,12));
+  focusAuto.setBackground(shape(focusMode==2?0xff23794b:BLUE,12));
+  focusManual.setBackground(shape(focusMode==3?0xff23794b:BLUE,12));
+  focusStatus.setText(focusBusy?"Mise au point • commande en cours…":focusMode==1?"AF ponctuel • verrouillé":focusMode==2?"AF continu • actif":focusMode==3?"Mise au point manuelle • active":focusMode==4?"AF ponctuel • recherche…":"Mise au point • état non confirmé");
+ }
+ private void queryFocus(){
+  if(focusBusy||connecting||connectedCamera<0)return;final long g=generation;focusBusy=true;
+  network.execute(()->{int mode=0;try{if(g==generation&&client!=null)mode=client.focusMode();}catch(Exception ignored){}final int m=mode;
+   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();});});
+ }
+ private void focusCommand(int... p){
+  if(connecting||connectedCamera<0||focusBusy)return;final long g=generation;focusBusy=true;refreshFocus();
+  network.execute(()->{String error=null;int mode=0;try{if(g!=generation||client==null)return;client.command(p);mode=client.focusMode();}catch(Exception e){error=e.getMessage();}
+   final String failure=error;final int m=mode;
+   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();if(failure!=null)status.setText("AF • "+failure);});});
+ }
  private void zoomButton(Button b,int mode){
   b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
    case MotionEvent.ACTION_DOWN:command(0x81,1,4,7,mode,255);return true;
@@ -175,8 +199,11 @@ public final class MainActivity extends Activity {
   LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
   add(left,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(left,coords);
   LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(left,positionLabel);
-  add(right,label("ZOOM / AUTOFOCUS",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);cell(zr,button("AF",BLUE,()->command(0x81,1,4,0x18,1,255)));add(right,zr);
-  add(right,button("Autofocus automatique",BLUE,()->command(0x81,1,4,0x38,2,255)));
+  add(right,label("ZOOM",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);add(right,zr);
+  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
+  focusManual=button("Mise au point manuelle",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));add(right,focusManual);
+  LinearLayout mfr=row();focusNear=button("NETTETÉ PRÈS",BLUE,()->focusCommand(0x81,1,4,8,3,255));focusFar=button("NETTETÉ LOIN",BLUE,()->focusCommand(0x81,1,4,8,2,255));cell(mfr,focusNear);cell(mfr,focusFar);add(right,mfr);
+  focusStatus=label("",12);add(right,focusStatus);refreshFocus();
   add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));add(right,label("Gris : non enregistré  •  Bleu : disponible  •  Vert : actif  •  Orange : en cours  •  Rouge : problème",12));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   setContentView(root);displays=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);if(displays!=null)displays.registerDisplayListener(displayListener,ui);
@@ -187,7 +214,7 @@ public final class MainActivity extends Activity {
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
   @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
- @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();}
- @Override protected void onPause(){foreground=false;closeHdmi();stopAll();super.onPause();}
+ @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);}
+ @Override protected void onPause(){foreground=false;ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
  @Override protected void onDestroy(){foreground=false;closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }
