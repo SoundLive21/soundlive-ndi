@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
  private SeekBar speed;
  private final Button[] presetButtons=new Button[8];
  private int lastPreset=-1;
- private int savedPresetMask=0,knownPresetMask=0;
+ private int savedPresetMask=0,knownPresetMask=0,presetErrorMask=0;
  private TextView presetLegend;
  private int pendingPreset=-1;
  private final Button[] cameraButtons=new Button[8];
@@ -99,7 +99,7 @@ public final class MainActivity extends Activity {
  private void connect(int slot){
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;connecting=true;lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;connecting=true;lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
   status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
   network.execute(()->{
    ViscaClient old=client;client=null;
@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
  private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
  private void refreshPresets(){
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
-  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xff7455a4:i==lastPreset?RED:(savedPresetMask&(1<<i))!=0?0xff2563b8:(knownPresetMask&(1<<i))==0?0xffb66a16:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" enregistré":(knownPresetMask&(1<<i))==0?" état inconnu":" vide"));}
+  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
  }
  private void clearActivePreset(){if(lastPreset>=0){lastPreset=-1;refreshPresets();}}
  private void presetMenu(int slot){
@@ -155,9 +155,9 @@ public final class MainActivity extends Activity {
    try{if(c==null)throw new java.io.IOException("Caméra déconnectée");c.command(0x81,1,4,0x3f,op,slot,255);}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
    final String failure=error;
    ui.post(()->{if(g!=generation||isDestroyed())return;pendingPreset=-1;
-    if(failure==null){knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
+    if(failure==null){presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
      status.setText("Preset "+(slot+1)+" • "+(op==1?"Enregistré":op==2?"Rappelé":"Effacé"));Toast.makeText(this,status.getText(),Toast.LENGTH_SHORT).show();
-    }else{status.setText("Preset "+(slot+1)+" • "+failure);Toast.makeText(this,status.getText(),Toast.LENGTH_LONG).show();}
+    }else{presetErrorMask|=1<<slot;if(lastPreset==slot)lastPreset=-1;status.setText("Preset "+(slot+1)+" • "+failure);Toast.makeText(this,status.getText(),Toast.LENGTH_LONG).show();}
     refreshPresets();
    });
   });
@@ -175,7 +175,7 @@ public final class MainActivity extends Activity {
   LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
   add(right,label("ZOOM / AUTOFOCUS",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);cell(zr,button("AF",BLUE,()->command(0x81,1,4,0x18,1,255)));add(right,zr);
   add(right,button("Autofocus automatique",BLUE,()->command(0x81,1,4,0x38,2,255)));
-  add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));add(right,label("Gris : vide  •  Bleu : enregistré  •  Rouge : rappelé  •  Orange : inconnu  •  Violet : en cours",12));
+  add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));add(right,label("Gris : non enregistré  •  Bleu : disponible  •  Vert : actif  •  Orange : en cours  •  Rouge : problème",12));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   add(right,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(right,coords);
   LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(right,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(right,positionLabel);setContentView(root);displays=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);if(displays!=null)displays.registerDisplayListener(displayListener,ui);
