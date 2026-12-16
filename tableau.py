@@ -54,7 +54,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.264"
+SOFTWARE_VERSION = "1.4.265"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -1831,6 +1831,7 @@ function drawUSB(node,a,expanded=false){
 }
 function agentFacts(a){const m=a.metrics||{},t=thermalInfo(a),mobile=cameraAgent(a),rows=[];
 if(m.usb)rows.push(...usbFacts(m.usb));
+if(typeof m.capture_active==="boolean")rows.push(["SoundLive Capture",m.capture_active?"En diffusion":"Arrêté"],["Source écran NDI",m.capture_name],["Résolution capture",m.capture_width&&m.capture_height?m.capture_width+" × "+m.capture_height+" px":null],["Cadence capture",Number.isFinite(m.capture_fps)?m.capture_fps.toFixed(1)+" FPS":null],["Récepteurs capture",m.capture_receivers],["Son système",m.capture_audio?"Actif":"Coupé"],["Durée capture",Number.isFinite(m.capture_duration)?Math.floor(m.capture_duration/3600)+" h "+Math.floor(m.capture_duration%3600/60)+" min "+Math.floor(m.capture_duration%60)+" s":null]);
 if(mobile)rows.push(["Source NDI",m.camera_source],["Résolution",m.camera_width&&m.camera_height?m.camera_width+" × "+m.camera_height+" px":null],["Cadence",Number.isFinite(m.camera_fps)?m.camera_fps.toFixed(1)+" FPS":null],["Format vidéo",m.camera_format],["Tally",["Arrêt","Disponible","Preview","À l’antenne"][m.camera_tally]],["Récepteurs NDI",m.camera_receivers],["Microphone",typeof m.camera_audio==="boolean"?(m.camera_audio?"Actif":"Coupé"):null]);
 if(hasBattery(a))rows.push(["Batterie",Number.isFinite(m.battery_pct)?Math.round(m.battery_pct)+" %":null],["Alimentation",batteryState(m)]);
 if(mobile){if(Number.isFinite(m.battery_temp_c))rows.push(["Température batterie",m.battery_temp_c.toFixed(1)+" °C"]);rows.push(["État thermique",t.label])}
@@ -2087,6 +2088,13 @@ def emitter_poll(value,payload,signature,ip):
     def label(v):
         return v[:128] if isinstance(v,str) else ""
     d={k:number(raw.get(k),100 if k=="cpu_pct" else 10**16) for k in ("cpu_pct","ram_total","ram_used","disk_total","disk_used","disk_free")}
+    if type(raw.get("capture_active")) is bool:
+        d["capture_active"]=raw["capture_active"]
+        d["capture_name"]=label(raw.get("capture_name"))
+        for field, maximum in (("capture_fps",240),("capture_receivers",10000),("capture_width",16384),("capture_height",16384),("capture_duration",10**10)):
+            d[field]=number(raw.get(field),maximum)
+        if type(raw.get("capture_audio")) is bool:
+            d["capture_audio"]=raw["capture_audio"]
     # Mobile emitters use the same authenticated agent endpoint.
     for field, maximum in (("battery_pct",100),("thermal",10),("camera_width",8192),("camera_height",8192),("camera_fps",240),("camera_tally",3),("camera_receivers",10000)):
         if field in raw:
