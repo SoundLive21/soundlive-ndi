@@ -16,10 +16,13 @@ public final class MainActivity extends Activity {
  private volatile ViscaClient client;
  private volatile long generation;
  private TextView status,speedLabel,positionLabel;
- private EditText ip,pan,tilt;
+ private EditText pan,tilt;
  private SeekBar speed;
- private Spinner camera,preset;
- private boolean switching=false;
+ private Spinner preset;
+ private final Button[] cameraButtons=new Button[8];
+ private int selectedCamera=-1;
+ private volatile int connectedCamera=-1;
+ private boolean connecting=false;
  private int directionX,directionY;
  private boolean joystickBusy;
  private final Runnable repeat=new Runnable(){public void run(){if(directionX==0&&directionY==0)return;sendDrive(directionX,directionY);ui.postDelayed(this,350);}};
@@ -34,21 +37,47 @@ public final class MainActivity extends Activity {
  private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
  private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
  private void report(String text){ui.post(()->{if(!isDestroyed())status.setText(text);});}
- private void run(Job job){final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null){report("Connecter une caméra");return;}try{job.run(c);if(g==generation)report("VISCA • réponse reçue");}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
+ private void run(Job job){if(connecting||connectedCamera<0)return;final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null)return;try{job.run(c);if(g==generation)report("VISCA • réponse reçue");}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
  private void command(int... p){run(c->c.command(p));}
- private void connect(){
-  stopJoystick();final long g=++generation;final String address=ip.getText().toString().trim();final int slot=camera.getSelectedItemPosition();
-  getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,address).apply();
-  report("Connexion "+address+"…");
-  network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
+ private String cameraAddress(int slot){return getPreferences(MODE_PRIVATE).getString("ip"+slot,"");}
+ private String cameraName(int slot){return getPreferences(MODE_PRIVATE).getString("name"+slot,"Caméra "+(slot+1));}
+ private void refreshCameraButtons(){
+  for(int i=0;i<8;i++){Button b=cameraButtons[i];if(b==null)continue;String address=cameraAddress(i);
+   b.setText(cameraName(i)+"\n"+(i==connectedCamera?"● "+address:i==selectedCamera&&connecting?"Connexion…":address.isEmpty()?"+ Configurer":address));
+   b.setBackground(shape(i==connectedCamera?RED:i==selectedCamera&&connecting?0xff946123:address.isEmpty()?0xff26303e:BLUE,12));
+  }
+ }
+ private void editCamera(int slot){
+  LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(8));
+  EditText name=field("Nom de la caméra"),address=field("Adresse IPv4");name.setText(cameraName(slot));address.setText(cameraAddress(slot));address.setInputType(android.text.InputType.TYPE_CLASS_PHONE);add(fields,name);add(fields,address);
+  AlertDialog d=new AlertDialog.Builder(this).setTitle("Configurer caméra "+(slot+1)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+  d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
+   String ip=address.getText().toString().trim(),n=name.getText().toString().trim();
+   if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")){address.setError("Adresse IPv4 requise");return;}
+   String[] parts=ip.split("\\.");for(String p:parts)if(Integer.parseInt(p)>255){address.setError("Adresse IPv4 invalide");return;}
+   int first=Integer.parseInt(parts[0]),second=Integer.parseInt(parts[1]);if(!(first==10||first==172&&second>=16&&second<=31||first==192&&second==168)){address.setError("Adresse privée requise");return;}
+   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).apply();d.dismiss();connect(slot);
+  }));d.show();
+ }
+ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting)connect(slot);}
+ private void connect(int slot){
+  ui.removeCallbacks(repeat);directionX=directionY=0;
+  final long g=++generation;final String address=cameraAddress(slot);
+  selectedCamera=slot;connectedCamera=-1;connecting=true;refreshCameraButtons();
+  status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
+  network.execute(()->{
+   ViscaClient old=client;client=null;
+   if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
    if(g!=generation)return;
-   ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;report("Connecté • "+address+":52381");}catch(Exception e){if(fresh!=null)fresh.close();report("Connexion impossible • "+e.getMessage());}
+   ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
+    ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=slot;connecting=false;refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));});
+   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
   });
  }
  private int ps(){return Math.max(1,speed.getProgress());}
  private int ts(){return Math.max(1,Math.round(ps()*20f/24));}
  private void sendDrive(int x,int y){
-  if(joystickBusy)return;joystickBusy=true;final int p=ps(),t=ts();final long g=generation;
+  if(joystickBusy||connecting||connectedCamera<0)return;joystickBusy=true;final int p=ps(),t=ts();final long g=generation;
   network.execute(()->{try{ViscaClient c=client;if(c!=null&&g==generation)c.drive(x,y,p,t);}catch(Exception e){if(g==generation)report("Joystick • "+e.getMessage());}finally{ui.post(()->joystickBusy=false);}});
  }
  private void stopJoystick(){ui.removeCallbacks(repeat);directionX=directionY=0;run(c->c.drive(0,0,1,1));}
@@ -62,13 +91,13 @@ public final class MainActivity extends Activity {
   }});
  }
  private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();run(c->c.absolute(a,b,s,v));}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
- private void readPosition(){run(c->{int[] p=c.position();ui.post(()->{positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
+ private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
  private void memory(int op){int slot=preset.getSelectedItemPosition();command(0x81,1,4,0x3f,op,slot,255);}
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
-  LinearLayout connection=row();camera=new Spinner(this);String[] cameras=new String[8];for(int i=0;i<8;i++)cameras[i]="Caméra "+(i+1);camera.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cameras));connection.addView(camera,new LinearLayout.LayoutParams(dp(145),-2));ip=field("IP de la caméra");ip.setInputType(android.text.InputType.TYPE_CLASS_PHONE);connection.addView(ip,new LinearLayout.LayoutParams(0,-2,1));connection.addView(button("Connecter",RED,this::connect),new LinearLayout.LayoutParams(dp(135),dp(48)));add(root,connection);
-  camera.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> a){}public void onItemSelected(android.widget.AdapterView<?> a,View v,int i,long id){ip.setText(getPreferences(MODE_PRIVATE).getString("ip"+i,""));}}); 
+  LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS • toucher pour piloter, appui long pour configurer",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
+  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("PAN / TILT",19));Joystick stick=new Joystick();LinearLayout.LayoutParams jp=new LinearLayout.LayoutParams(-1,dp(220));left.addView(stick,jp);
@@ -85,7 +114,7 @@ public final class MainActivity extends Activity {
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float x=0,y=0;
   Joystick(){super(MainActivity.this);setContentDescription("Joystick panoramique et inclinaison");}
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
-  @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
+  @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
  @Override protected void onPause(){stopAll();super.onPause();}
  @Override protected void onDestroy(){ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
