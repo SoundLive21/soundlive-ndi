@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); boolean focus(int mode); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean focus(int mode); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -36,6 +36,8 @@ final class ViscaServer implements AutoCloseable {
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
+  // SoundLive private inquiry: 8 saved slots, encoded as two nibbles.
+  if(type==0x0110&&c==9&&a==0x7e&&b==0x51&&p.length==5){int m=control.presetMask();return bytes(0x90,0x50,(m>>4)&15,m&15,255);}
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
   if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
    int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
