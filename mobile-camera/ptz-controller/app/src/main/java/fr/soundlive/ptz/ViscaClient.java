@@ -25,7 +25,7 @@ final class ViscaClient implements AutoCloseable {
   for(int n=0;n<values.length;n++)out[8+n]=(byte)values[n];
   socket.send(new DatagramPacket(out,out.length,address,port));
   long deadline=System.nanoTime()+1600000000L;
-  byte[] buf=new byte[128];
+  byte[] buf=new byte[512];
   while(System.nanoTime()<deadline){
    DatagramPacket packet=new DatagramPacket(buf,buf.length);
    try{socket.receive(packet);}catch(SocketTimeoutException e){continue;}
@@ -58,6 +58,22 @@ final class ViscaClient implements AutoCloseable {
  int focusMode()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x52,255);
   if(p.length!=4||u(p[2])>4)throw new IOException("État AF invalide");return u(p[2]);
+ }
+ private static int imageInt(byte[] p,int offset)throws IOException{
+  int value=0;for(int i=0;i<8;i++){int n=u(p[offset+i]);if(n>15)throw new IOException("Réponse image invalide");value=(value<<4)|n;}return value;
+ }
+ int[][] imageSettings(int group)throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x53,group,255);
+  if(p.length<5||u(p[2])!=1||u(p[3])>12||p.length!=5+33*u(p[3]))throw new IOException("Extension image non compatible");
+  int[][] rows=new int[u(p[3])][5];
+  for(int i=0;i<rows.length;i++){int at=4+33*i;rows[i][0]=u(p[at]);for(int j=1;j<5;j++)rows[i][j]=imageInt(p,at+1+8*(j-1));}
+  return rows;
+ }
+ void imageSet(int group,int[][] pairs)throws IOException{
+  if(pairs.length==0||pairs.length>12)throw new IOException("Réglages image invalides");
+  int[] p=new int[7+9*pairs.length];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x53;p[4]=group;p[5]=pairs.length;
+  for(int i=0;i<pairs.length;i++){int at=6+9*i;p[at]=pairs[i][0];for(int j=0;j<8;j++)p[at+1+j]=(pairs[i][1]>>>(28-4*j))&15;}
+  p[p.length-1]=255;command(p);
  }
  int presetMask()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x51,255);
