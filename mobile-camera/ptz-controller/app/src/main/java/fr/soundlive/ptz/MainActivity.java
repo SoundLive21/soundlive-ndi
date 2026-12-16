@@ -88,6 +88,24 @@ public final class MainActivity extends Activity {
  private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
  private TextView label(String t,int size){TextView v=new TextView(this);v.setText(t);v.setTextColor(WHITE);v.setTextSize(size);return v;}
  private Button button(String t,int color,Runnable click){Button b=new Button(this);b.setText(t);b.setAllCaps(false);b.setTextColor(WHITE);b.setTypeface(null,Typeface.BOLD);b.setBackground(shape(color,12));b.setOnClickListener(v->click.run());return b;}
+ private Button imageMenuButton(String title,int kind,Runnable click){
+  Button b=button(title,BLUE,click);int size=dp(20);
+  android.graphics.drawable.Drawable glyph=new android.graphics.drawable.Drawable(){
+   private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+   @Override public void draw(Canvas canvas){
+    canvas.save();canvas.translate(getBounds().left,getBounds().top);canvas.scale(getBounds().width()/24f,getBounds().height()/24f);
+    p.setColor(WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+    if(kind==1){canvas.drawCircle(12,12,4,p);for(int i=0;i<8;i++){double a=i*Math.PI/4;canvas.drawLine(12+7*(float)Math.cos(a),12+7*(float)Math.sin(a),12+10*(float)Math.cos(a),12+10*(float)Math.sin(a),p);}}
+    else if(kind==2){Path path=new Path();path.moveTo(12,2);path.cubicTo(5,2,2,7,2,12);path.cubicTo(2,18,7,22,12,22);path.cubicTo(16,22,16,19,15,17);path.cubicTo(14,15,16,14,18,14);path.cubicTo(22,14,23,10,20,6);path.cubicTo(18,3,15,2,12,2);canvas.drawPath(path,p);p.setStyle(Paint.Style.FILL);for(float[] dot:new float[][]{{7,9},{12,6},{17,8},{6,14}})canvas.drawCircle(dot[0],dot[1],1.4f,p);}
+    else{for(int i=0;i<3;i++){float y=5+7*i,x=i==1?16:8;canvas.drawLine(3,y,x-3,y,p);canvas.drawLine(x+3,y,21,y,p);canvas.drawCircle(x,y,3,p);}}
+    canvas.restore();
+   }
+   @Override public void setAlpha(int a){p.setAlpha(a);}
+   @Override public void setColorFilter(ColorFilter f){p.setColorFilter(f);}
+   @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+  };
+  glyph.setBounds(0,0,size,size);b.setCompoundDrawables(glyph,null,null,null);b.setCompoundDrawablePadding(dp(6));b.setPadding(dp(10),dp(2),dp(10),dp(2));b.setTextSize(13);return b;
+ }
  private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
  private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
  private void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));l.addView(v,p);}
@@ -347,7 +365,7 @@ public final class MainActivity extends Activity {
   focusStatus=label("",12);refreshFocus();
   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
-  LinearLayout imageMenus=row();cell(imageMenus,button("Exposition",BLUE,()->openImageMenu(1)));cell(imageMenus,button("Balance blancs",BLUE,()->openImageMenu(2)));cell(imageMenus,button("Image",BLUE,()->openImageMenu(3)));add(right,imageMenus);
+  add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
   toastView=label("",15);toastView.setTypeface(null,Typeface.BOLD);toastView.setPadding(dp(18),dp(12),dp(18),dp(12));toastView.setMaxWidth(dp(440));toastView.setElevation(dp(8));toastView.setVisibility(View.GONE);toastView.setClickable(false);
   FrameLayout.LayoutParams toastParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);toastParams.setMargins(dp(12),dp(64),dp(20),0);toastHost.addView(toastView,toastParams);
