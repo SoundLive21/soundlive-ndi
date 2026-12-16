@@ -96,7 +96,7 @@ public class MainActivity extends ComponentActivity {
  private int tallyWidth=4, tallyState=0;
  private boolean tallyText=true;
  private boolean gridEnabled=false;
- private float requestedZoom=1f;
+ private volatile float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
  private Button machineButton,agentButton;
@@ -365,7 +365,7 @@ public class MainActivity extends ComponentActivity {
  private DockSerial ptzDock;
  private ViscaServer visca;
  private volatile int viscaZoomPosition=0;
- private int zoomDirection=0;
+ private volatile int zoomDirection=0;
  private long zoomDeadline=0;
  private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}applyZoom(requestedZoom*(zoomDirection>0?1.035f:1f/1.035f),false);ui.postDelayed(this,80);}};
  private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}}
@@ -398,22 +398,20 @@ public class MainActivity extends ComponentActivity {
        try{
         if(operation==0)return prefs.edit().remove(key).commit();
         if(operation==1){
-         java.util.concurrent.FutureTask<Float> snapshot=new java.util.concurrent.FutureTask<>(()->{
-          zoomDirection=0;ui.removeCallbacks(viscaZoomTick);
-          if(camera==null)return null;
-          ZoomState z=camera.getCameraInfo().getZoomState().getValue();
-          if(z==null)return null;
-          return Math.max(z.getMinZoomRatio(),Math.min(z.getMaxZoomRatio(),requestedZoom));
-         });
-         ui.post(snapshot);Float ratio;
-         try{ratio=snapshot.get(1000,java.util.concurrent.TimeUnit.MILLISECONDS);}catch(Exception e){snapshot.cancel(false);return false;}
-         if(ratio==null)return false;
+         // Zoom is a volatile camera command; saving must not wait on the UI or a USB device.
+         zoomDirection=0;
+         ui.removeCallbacks(viscaZoomTick);
+         float ratio=requestedZoom;
+         if(!Float.isFinite(ratio)||ratio<=0){android.util.Log.w("SoundLivePreset","Invalid zoom "+ratio);return false;}
          double[] pos=null;
-         if(dock!=null&&dock.connected()){try{pos=dock.position();}catch(Exception ignored){}}
-         return prefs.edit().putString(key,"v2,"+(pos==null?"none,none":pos[0]+","+pos[1])+","+ratio).commit();
+         if(dock!=null&&dock.connected()){try{pos=dock.position();}catch(Exception e){android.util.Log.w("SoundLivePreset","PAN/TILT unavailable; saving zoom only",e);}}
+         String data="v2,"+(pos==null?"none,none":pos[0]+","+pos[1])+","+ratio;
+         boolean saved=prefs.edit().putString(key,data).commit();
+         android.util.Log.i("SoundLivePreset","SAVE slot="+number+" data="+data+" committed="+saved);
+         return saved;
         }
         if(operation==2){
-         String saved=prefs.getString(key,null);if(saved==null)return false;
+         String saved=prefs.getString(key,null);if(saved==null){android.util.Log.w("SoundLivePreset","Empty preset "+number);return false;}
          String[] parts=saved.split(",");
          boolean v2=parts.length==4&&parts[0].equals("v2");
          if(!v2&&parts.length!=3)return false;
@@ -434,9 +432,9 @@ public class MainActivity extends ComponentActivity {
          });
          ui.post(task);
          try{ListenableFuture<Void> future=task.get(800,java.util.concurrent.TimeUnit.MILLISECONDS);if(future==null)return false;future.get(500,java.util.concurrent.TimeUnit.MILLISECONDS);return motorOk;}
-         catch(Exception e){task.cancel(false);return false;}
+         catch(Exception e){task.cancel(false);android.util.Log.e("SoundLivePreset","Recall failed slot="+number,e);return false;}
         }
-       }catch(Exception e){return false;}
+       }catch(Exception e){android.util.Log.e("SoundLivePreset","Preset operation="+operation+" slot="+number,e);return false;}
        return false;
       }
       @Override public boolean focus(int mode){
