@@ -73,6 +73,21 @@ final class DockSerial implements AutoCloseable {
   if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan< -90||pan>90||tilt< -10||tilt>50||ps<1||ps>24||ts<1||ts>20)return false;
   try{moving=false;return exchange(String.format(Locale.US,"MOVE %.4f %.4f %.4f %.4f",pan,tilt+10,ps*60.0/24,ts*45.0/20)).startsWith("OK ");}catch(IOException|RuntimeException e){return false;}
  }
+ // Positions are commanded angles, never measured encoder feedback.
+ synchronized double[] position() throws IOException {
+  String st=status();
+  if(st.contains("mode=DISARMED")||st.contains("mode=NOT_CONFIGURED"))throw new IOException("Dock non armé");
+  double pan=field(st,"pan_cmd"),tilt=field(st,"tilt_cmd");
+  if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60)throw new IOException("Position hors limites");
+  return new double[]{pan,tilt};
+ }
+ synchronized boolean absolute(double pan,double tilt,int ps,int ts){
+  if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60||ps<1||ps>24||ts<1||ts>20)return false;
+  try{
+   moving=false;
+   return exchange(String.format(Locale.US,"MOVE %.3f %.3f %.3f %.3f",pan,tilt,ps*60.0/24,ts*45.0/20)).startsWith("OK ");
+  }catch(IOException|RuntimeException e){return false;}
+ }
  synchronized boolean home(){try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
  synchronized void stop(){try{if(port!=null)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
  public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;if(connection!=null)connection.close();connection=null;}
