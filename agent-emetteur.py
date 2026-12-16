@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Agent de diagnostic en lecture seule SoundLive NDI, Windows/Linux."""
 import argparse
+import configparser
+import math
 import hashlib
 import hmac
 import json
@@ -22,7 +24,7 @@ from diagnostic import Diagnostic, battery_info, CpuTemperature
 from commun import RegieTransport, release_number
 from agent_update import checked_package, fetch_package, install_linux, stage_windows
 
-VERSION = "1.1.7"
+VERSION = "1.1.8"
 LOGGER = logging.getLogger("emetteur")
 
 def usbmon_header(packet):
@@ -413,6 +415,30 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+def capture_metrics():
+    """Read fresh local Capture telemetry; never accept remote commands."""
+    if sys.platform != "win32" or not os.environ.get("LOCALAPPDATA"):
+        return {}
+    path = Path(os.environ["LOCALAPPDATA"]) / "SoundLiveCapture" / "capture-status.ini"
+    try:
+        raw = path.read_bytes()
+        if len(raw) > 32768:
+            return {}
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "mbcs"))
+        c = parser["Capture"]
+        if abs(time.time() - c.getint("Heartbeat")) > 8:
+            return {}
+        fps = c.getfloat("FPS")
+        if not math.isfinite(fps):
+            return {}
+        return {"capture_active": c.getboolean("Active"), "capture_name": c.get("Name", "")[:128],
+                "capture_fps": max(0, min(240, fps)), "capture_receivers": max(0, min(10000, c.getint("Receivers"))),
+                "capture_width": max(0, min(16384, c.getint("Width"))), "capture_height": max(0, min(16384, c.getint("Height"))),
+                "capture_audio": c.getboolean("Audio"), "capture_duration": max(0, c.getint("Duration"))}
+    except (OSError, UnicodeError, ValueError, KeyError, configparser.Error):
+        return {}
+
 def run(config, status_path=None, cache_path=None):
     opener = None
     previous_transport = None
@@ -488,6 +514,7 @@ def run(config, status_path=None, cache_path=None):
             data.update(battery_info())
             data.update(temperature.sample())
             data.update(usb.sample())
+            data.update(capture_metrics())
             payload = json.dumps({"host":host,"version":VERSION,"timestamp":int(time.time()),"latency_ms":latency,"diagnostic":data,"update_capable":True,"update":update_snapshot()},allow_nan=False).encode()
             signature = hmac.new(bytes.fromhex(token),payload,hashlib.sha256).hexdigest()
             request = Request(server+"/api/emetteur/poll",data=payload,headers={"Content-Type":"application/json","X-SoundLive-Agent":signature})
