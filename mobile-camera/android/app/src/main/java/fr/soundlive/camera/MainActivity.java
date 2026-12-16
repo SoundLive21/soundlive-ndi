@@ -389,6 +389,44 @@ public class MainActivity extends ComponentActivity {
      public boolean zoom(int value){ui.post(()->{zoomDirection=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;ui.removeCallbacks(viscaZoomTick);if(zoomDirection!=0)ui.post(viscaZoomTick);});return true;}
      public boolean zoomDirect(int value){ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)applyZoom(z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f,true);}});return true;}
      public int zoomPosition(){return viscaZoomPosition;}
+     // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
+     public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
+     public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
+     public boolean preset(int operation,int number){
+      String key="preset_"+number;
+      android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
+      try{
+       if(operation==0)return prefs.edit().remove(key).commit();
+       if(dock==null)return false;
+       if(operation==1){
+        double[] pos=dock.position();
+        return prefs.edit().putString(key,pos[0]+","+pos[1]+","+viscaZoomPosition).commit();
+       }
+       if(operation==2){
+        String saved=prefs.getString(key,null);if(saved==null)return false;
+        String[] parts=saved.split(",");if(parts.length!=3)return false;
+        double pan=Double.parseDouble(parts[0]),tilt=Double.parseDouble(parts[1]);int z=Integer.parseInt(parts[2]);
+        if(z<0||z>16384||!dock.absolute(pan,tilt,12,10))return false;
+        return zoomDirect(z);
+       }
+      }catch(Exception e){return false;}
+      return false;
+     }
+     public boolean autofocus(int mode){
+      java.util.concurrent.FutureTask<Boolean> task=new java.util.concurrent.FutureTask<>(()->{
+       if(camera==null||view==null||view.getWidth()==0||view.getHeight()==0)return false;
+       Float minFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+       if(minFocus==null||minFocus<=0)return false;
+       manualFocus=false;afLock=false;camera.getCameraControl().cancelFocusAndMetering();applyPro();
+       if(mode==2)return true;
+       MeteringPoint point=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);
+       FocusMeteringAction action=new FocusMeteringAction.Builder(point,FocusMeteringAction.FLAG_AF).setAutoCancelDuration(3,TimeUnit.SECONDS).build();
+       if(!camera.getCameraInfo().isFocusMeteringSupported(action))return false;
+       camera.getCameraControl().startFocusAndMetering(action);return true;
+      });
+      ui.post(task);try{return task.get(1200,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return false;}
+     }
+
      public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
     });
     getPreferences(MODE_PRIVATE).edit().putString("viscaLocal",l).putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif sur "+l+":52381",Toast.LENGTH_LONG).show();
