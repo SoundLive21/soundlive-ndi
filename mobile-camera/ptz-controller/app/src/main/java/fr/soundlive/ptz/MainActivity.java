@@ -23,6 +23,12 @@ public final class MainActivity extends Activity {
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
  private boolean connecting=false;
+ private android.hardware.display.DisplayManager displays;
+ private Multiview multiview;
+ private android.net.wifi.WifiManager.MulticastLock ndiMulticast;
+ private boolean foreground=false;
+ private TextView hdmiStatus;
+ private final android.hardware.display.DisplayManager.DisplayListener displayListener=new android.hardware.display.DisplayManager.DisplayListener(){public void onDisplayAdded(int id){refreshHdmi();}public void onDisplayRemoved(int id){refreshHdmi();}public void onDisplayChanged(int id){refreshHdmi();}};
  private int directionX,directionY;
  private boolean joystickBusy;
  private final Runnable repeat=new Runnable(){public void run(){if(directionX==0&&directionY==0)return;sendDrive(directionX,directionY);ui.postDelayed(this,350);}};
@@ -39,6 +45,32 @@ public final class MainActivity extends Activity {
  private void report(String text){ui.post(()->{if(!isDestroyed())status.setText(text);});}
  private void run(Job job){if(connecting||connectedCamera<0)return;final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null)return;try{job.run(c);if(g==generation)report("VISCA • réponse reçue");}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
  private void command(int... p){run(c->c.command(p));}
+ private String cameraSource(int slot){return getPreferences(MODE_PRIVATE).getString("ndi"+slot,"");}
+ private void syncMultiview(){
+  if(multiview==null)return;
+  String[] addresses=new String[8],names=new String[8],ndi=new String[8];
+  for(int i=0;i<8;i++){addresses[i]=cameraAddress(i);names[i]=cameraName(i);ndi[i]=cameraSource(i);}
+  multiview.configure(addresses,names,ndi,selectedCamera);
+ }
+ private void closeHdmi(){
+  if(multiview!=null){Multiview old=multiview;multiview=null;old.dismiss();}
+  if(ndiMulticast!=null){if(ndiMulticast.isHeld())ndiMulticast.release();ndiMulticast=null;}
+ }
+ private void refreshHdmi(){
+  if(!foreground||displays==null)return;
+  Display[] candidates=displays.getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+  Display target=null;int local=getWindowManager().getDefaultDisplay().getDisplayId();
+  for(Display d:candidates)if(d.getDisplayId()!=local&&d.isValid()){target=d;break;}
+  if(target==null){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : aucun écran secondaire");return;}
+  if(multiview!=null&&multiview.isShowing()&&multiview.getDisplay().getDisplayId()==target.getDisplayId()){syncMultiview();return;}
+  closeHdmi();
+  try{
+   android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+   if(wifi!=null){ndiMulticast=wifi.createMulticastLock("SoundLivePTZ-NDI");ndiMulticast.setReferenceCounted(false);ndiMulticast.acquire();}
+   multiview=new Multiview(this,target);syncMultiview();multiview.show();
+   if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview actif");
+  }catch(RuntimeException e){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : "+e.getMessage());}
+ }
  private String cameraAddress(int slot){return getPreferences(MODE_PRIVATE).getString("ip"+slot,"");}
  private String cameraName(int slot){return getPreferences(MODE_PRIVATE).getString("name"+slot,"Caméra "+(slot+1));}
  private void refreshCameraButtons(){
@@ -49,21 +81,21 @@ public final class MainActivity extends Activity {
  }
  private void editCamera(int slot){
   LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(8));
-  EditText name=field("Nom de la caméra"),address=field("Adresse IPv4");name.setText(cameraName(slot));address.setText(cameraAddress(slot));address.setInputType(android.text.InputType.TYPE_CLASS_PHONE);add(fields,name);add(fields,address);
+  EditText name=field("Nom de la caméra"),address=field("Adresse IPv4"),ndiName=field("Nom NDI exact (facultatif)");ndiName.setText(cameraSource(slot));name.setText(cameraName(slot));address.setText(cameraAddress(slot));address.setInputType(android.text.InputType.TYPE_CLASS_PHONE);add(fields,name);add(fields,address);add(fields,ndiName);
   AlertDialog d=new AlertDialog.Builder(this).setTitle("Configurer caméra "+(slot+1)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
   d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
    String ip=address.getText().toString().trim(),n=name.getText().toString().trim();
    if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")){address.setError("Adresse IPv4 requise");return;}
    String[] parts=ip.split("\\.");for(String p:parts)if(Integer.parseInt(p)>255){address.setError("Adresse IPv4 invalide");return;}
    int first=Integer.parseInt(parts[0]),second=Integer.parseInt(parts[1]);if(!(first==10||first==172&&second>=16&&second<=31||first==192&&second==168)){address.setError("Adresse privée requise");return;}
-   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).apply();d.dismiss();connect(slot);
+   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();d.dismiss();connect(slot);
   }));d.show();
  }
  private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting)connect(slot);}
  private void connect(int slot){
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;connecting=true;refreshCameraButtons();
+  selectedCamera=slot;connectedCamera=-1;connecting=true;refreshCameraButtons();syncMultiview();
   status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
   network.execute(()->{
    ViscaClient old=client;client=null;
@@ -98,6 +130,7 @@ public final class MainActivity extends Activity {
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
   LinearLayout cameraHeader=row();TextView cameraTitle=label("CAMÉRAS • toucher pour piloter, appui long pour configurer",13);cameraHeader.addView(cameraTitle,new LinearLayout.LayoutParams(0,-2,1));add(root,cameraHeader);
   LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
+  hdmiStatus=label("HDMI : aucun écran secondaire",12);add(root,hdmiStatus);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("PAN / TILT",19));Joystick stick=new Joystick();LinearLayout.LayoutParams jp=new LinearLayout.LayoutParams(-1,dp(220));left.addView(stick,jp);
@@ -108,7 +141,7 @@ public final class MainActivity extends Activity {
   add(right,label("POSITIONS MÉMORISÉES",19));preset=new Spinner(this);String[] presets=new String[128];for(int i=0;i<128;i++)presets[i]="Preset "+i;preset.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,presets));add(right,preset);
   LinearLayout pr=row();cell(pr,button("Rappeler",RED,()->memory(2)));cell(pr,button("Enregistrer",BLUE,()->memory(1)));cell(pr,button("Effacer",BLUE,()->new AlertDialog.Builder(this).setTitle("Supprimer le preset ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(d,w)->memory(0)).show()));add(right,pr);
   add(right,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(right,coords);
-  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(right,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(right,positionLabel);setContentView(root);
+  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(right,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(right,positionLabel);setContentView(root);displays=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);if(displays!=null)displays.registerDisplayListener(displayListener,ui);
  }
  private final class Joystick extends View{
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float x=0,y=0;
@@ -116,6 +149,7 @@ public final class MainActivity extends Activity {
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
   @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
- @Override protected void onPause(){stopAll();super.onPause();}
- @Override protected void onDestroy(){ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+ @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();}
+ @Override protected void onPause(){foreground=false;closeHdmi();stopAll();super.onPause();}
+ @Override protected void onDestroy(){foreground=false;closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }
