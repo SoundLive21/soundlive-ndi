@@ -65,6 +65,9 @@ public class MainActivity extends ComponentActivity {
  private Camera camera;
  private boolean manualFocus, manualExposure, aeLock, awbLock, afLock;
  private float focusDistance;
+ private volatile float observedFocusDistance=Float.NaN;
+ private volatile int remoteFocusMode=0;
+ private long focusRevision=0;
  private int iso=100, wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO, flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;
  private long exposureNs=10000000L;
  private int exposureComp=0,noiseMode=-1,edgeMode=-1;
@@ -255,12 +258,12 @@ public class MainActivity extends ComponentActivity {
  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{Manifest.permission.CAMERA},1);else initCamera();
  ui.post(monitor);
  }
- private void resetProValues(){exposureComp=0;noiseMode=-1;edgeMode=-1;stabilization=false;manualFocus=false;manualExposure=false;aeLock=false;awbLock=false;afLock=false;focusDistance=0;iso=100;exposureNs=10000000L;wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO;flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;}
+ private void resetProValues(){remoteFocusMode=0;focusRevision++;exposureComp=0;noiseMode=-1;edgeMode=-1;stabilization=false;manualFocus=false;manualExposure=false;aeLock=false;awbLock=false;afLock=false;focusDistance=0;iso=100;exposureNs=10000000L;wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO;flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;}
  private <T> T characteristic(CameraCharacteristics.Key<T> key){return camera==null?null:Camera2CameraInfo.from(camera.getCameraInfo()).getCameraCharacteristic(key);}
  private boolean hasMode(int[] modes,int value){if(modes!=null)for(int mode:modes)if(mode==value)return true;return false;}
  private boolean manualSensor(){return hasMode(characteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES),CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);}
- private void applyPro(){
- if(camera==null)return;
+ private ListenableFuture<Void> applyPro(){
+ if(camera==null)return null;
  CaptureRequestOptions.Builder b=new CaptureRequestOptions.Builder();
  Float maxFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
  if(manualFocus&&maxFocus!=null&&maxFocus>0){b.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE,Math.max(0,Math.min(maxFocus,focusDistance)));}
@@ -277,9 +280,11 @@ public class MainActivity extends ComponentActivity {
  if(hasMode(characteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES),stab))b.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,stab);
  ListenableFuture<Void> f=Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(b.build());
  f.addListener(()->{try{f.get();}catch(java.util.concurrent.CancellationException ignored){}catch(Exception e){if(!(e.getCause() instanceof CameraControl.OperationCanceledException))Toast.makeText(this,"Réglage PRO non appliqué",Toast.LENGTH_SHORT).show();}},ContextCompat.getMainExecutor(this));
+ return f;
  }
  private void focusAt(float x,float y){
- if(camera==null||manualFocus||afLock)return;
+ if(camera==null||manualFocus||afLock||remoteFocusMode==4)return;
+ remoteFocusMode=0;focusRevision++;
  MeteringPoint p=view.getMeteringPointFactory().createPoint(x,y);
  FocusMeteringAction.Builder builder=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF);
  if(!aeLock&&!manualExposure)builder.addPoint(p,FocusMeteringAction.FLAG_AE);
@@ -331,7 +336,7 @@ public class MainActivity extends ComponentActivity {
  Switch stab=proSwitch(box,"Stabilisation vidéo",stabilization,hasMode(characteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES),CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON));
  new android.app.AlertDialog.Builder(this).setTitle("Réglages PRO").setView(scroll).setNeutralButton("Tout en auto",(d,w)->{resetProValues();camera.getCameraControl().cancelFocusAndMetering();applyPro();}).setNegativeButton("Annuler",null).setPositiveButton("Appliquer",(d,w)->{
  exposureComp=evLo+evSlider.getProgress();noiseMode=nr.get(noise.getSelectedItemPosition());edgeMode=ed.get(edge.getSelectedItemPosition());stabilization=stab.isChecked();
- manualFocus=focus.isChecked();focusDistance=mf*distance.getProgress()/100f;manualExposure=exposure.isChecked();iso=lo+sensitivity.getProgress();exposureNs=Math.round(minNs*Math.pow(maxNs/(double)minNs,shutter.getProgress()/100.0));aeLock=!manualExposure&&lockAE.isChecked();awbLock=lockWB.isChecked();wbMode=wbValues.get(wb.getSelectedItemPosition());flicker=flickerValues.get(anti.getSelectedItemPosition());afLock=!manualFocus&&lockAF.isChecked();
+ remoteFocusMode=0;focusRevision++;manualFocus=focus.isChecked();focusDistance=mf*distance.getProgress()/100f;manualExposure=exposure.isChecked();iso=lo+sensitivity.getProgress();exposureNs=Math.round(minNs*Math.pow(maxNs/(double)minNs,shutter.getProgress()/100.0));aeLock=!manualExposure&&lockAE.isChecked();awbLock=lockWB.isChecked();wbMode=wbValues.get(wb.getSelectedItemPosition());flicker=flickerValues.get(anti.getSelectedItemPosition());afLock=!manualFocus&&lockAF.isChecked();
  camera.getCameraControl().cancelFocusAndMetering();applyPro();
  if(afLock){MeteringPoint p=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);FocusMeteringAction a=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF).disableAutoCancel().build();if(camera.getCameraInfo().isFocusMeteringSupported(a))camera.getCameraControl().startFocusAndMetering(a);}
  }).show();
@@ -442,23 +447,55 @@ public class MainActivity extends ComponentActivity {
        }catch(Exception e){android.util.Log.e("SoundLivePreset","Preset operation="+operation+" slot="+number,e);return false;}
        return false;
       }
+      @Override public int focusMode(){return remoteFocusMode;}
       @Override public boolean focus(int mode){
-      if(mode!=1&&mode!=2)return false;
-      java.util.concurrent.FutureTask<Boolean> task=new java.util.concurrent.FutureTask<>(()->{
-       if(camera==null||view==null||view.getWidth()==0||view.getHeight()==0)return false;
-       Float minFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-       if(minFocus==null||minFocus<=0)return false;
-       manualFocus=false;afLock=false;camera.getCameraControl().cancelFocusAndMetering();applyPro();
-       if(mode==2)return true;
-       MeteringPoint point=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);
-       FocusMeteringAction action=new FocusMeteringAction.Builder(point,FocusMeteringAction.FLAG_AF).setAutoCancelDuration(3,TimeUnit.SECONDS).build();
-       if(!camera.getCameraInfo().isFocusMeteringSupported(action))return false;
-       camera.getCameraControl().startFocusAndMetering(action);return true;
-      });
-      ui.post(task);try{return task.get(1200,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return false;}
-     }
-
-     public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
+       if(mode<1||mode>5)return false;
+       java.util.concurrent.FutureTask<Boolean> task=new java.util.concurrent.FutureTask<>(()->{
+        if(camera==null||view==null)return false;
+        Float max=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+        if(max==null||max<=0||!hasMode(characteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),CaptureRequest.CONTROL_AF_MODE_OFF))return false;
+        final Camera current=camera;final long rev=++focusRevision;
+        if(mode==2){
+         manualFocus=false;afLock=false;remoteFocusMode=0;
+         current.getCameraControl().cancelFocusAndMetering();
+         ListenableFuture<Void> f=applyPro();
+         f.addListener(()->{if(rev!=focusRevision||camera!=current)return;try{f.get();remoteFocusMode=2;}catch(Exception e){remoteFocusMode=0;}},ContextCompat.getMainExecutor(MainActivity.this));
+         return true;
+        }
+        if(mode>=3){
+         float distance=manualFocus?focusDistance:observedFocusDistance;
+         if(!Float.isFinite(distance))return false;
+         if(mode==4)distance+=max/40f;else if(mode==5)distance-=max/40f;
+         focusDistance=Math.max(0,Math.min(max,distance));manualFocus=true;afLock=false;remoteFocusMode=0;
+         current.getCameraControl().cancelFocusAndMetering();
+         ListenableFuture<Void> f=applyPro();
+         f.addListener(()->{if(rev!=focusRevision||camera!=current)return;try{f.get();remoteFocusMode=3;}catch(Exception e){remoteFocusMode=0;}},ContextCompat.getMainExecutor(MainActivity.this));
+         return true;
+        }
+        if(view.getWidth()==0||view.getHeight()==0)return false;
+        MeteringPoint point=view.getMeteringPointFactory().createPoint(view.getWidth()/2f,view.getHeight()/2f);
+        FocusMeteringAction action=new FocusMeteringAction.Builder(point,FocusMeteringAction.FLAG_AF).disableAutoCancel().build();
+        if(!current.getCameraInfo().isFocusMeteringSupported(action))return false;
+        manualFocus=false;afLock=false;remoteFocusMode=4;
+        current.getCameraControl().cancelFocusAndMetering();
+        ListenableFuture<Void> ready=applyPro();
+        ready.addListener(()->{
+         if(rev!=focusRevision||camera!=current)return;
+         try{ready.get();ListenableFuture<FocusMeteringResult> f=current.getCameraControl().startFocusAndMetering(action);
+          f.addListener(()->{
+           if(rev!=focusRevision||camera!=current)return;
+           try{if(!f.get().isFocusSuccessful()){remoteFocusMode=0;return;}
+            afLock=true;remoteFocusMode=1;
+           }catch(Exception e){remoteFocusMode=0;}
+          },ContextCompat.getMainExecutor(MainActivity.this));
+         }catch(Exception e){remoteFocusMode=0;}
+        },ContextCompat.getMainExecutor(MainActivity.this));
+        return true;
+       });
+       ui.post(task);try{return task.get(1200,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return false;}
+      }
+      
+      public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
     });
     getPreferences(MODE_PRIVATE).edit().putString("viscaLocal",l).putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif sur "+l+":52381",Toast.LENGTH_LONG).show();
    }catch(Exception e){Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
@@ -655,7 +692,14 @@ public class MainActivity extends ComponentActivity {
  fps=requestedMode.fps;lastFrame=0;
  Size size=new Size(requestedMode.w,requestedMode.h);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
- preview=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector).build();preview.setSurfaceProvider(view.getSurfaceProvider());
+ observedFocusDistance=Float.NaN;remoteFocusMode=0;focusRevision++;afLock=false;
+ Preview.Builder previewBuilder=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector);
+ new androidx.camera.camera2.interop.Camera2Interop.Extender<>(previewBuilder).setSessionCaptureCallback(new android.hardware.camera2.CameraCaptureSession.CaptureCallback(){
+  @Override public void onCaptureCompleted(android.hardware.camera2.CameraCaptureSession session,android.hardware.camera2.CaptureRequest request,android.hardware.camera2.TotalCaptureResult result){
+   Float distance=result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE);if(distance!=null&&Float.isFinite(distance))observedFocusDistance=distance;
+  }
+ });
+ preview=previewBuilder.build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(fastYuv?ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888:ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
  analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
  if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];sent=videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
