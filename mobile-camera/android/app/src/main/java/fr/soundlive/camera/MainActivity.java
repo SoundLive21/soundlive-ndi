@@ -485,7 +485,14 @@ public class MainActivity extends ComponentActivity {
           f.addListener(()->{
            if(rev!=focusRevision||camera!=current)return;
            try{if(!f.get().isFocusSuccessful()){remoteFocusMode=0;return;}
-            afLock=true;remoteFocusMode=1;
+            afLock=true;
+            // Where the lens reports its distance, freeze that exact diopter setting.
+            float measured=observedFocusDistance;
+            if(Float.isFinite(measured)){
+             focusDistance=Math.max(0,Math.min(max,measured));manualFocus=true;
+             ListenableFuture<Void> locked=applyPro();
+             locked.addListener(()->{if(rev!=focusRevision||camera!=current)return;try{locked.get();remoteFocusMode=1;}catch(Exception e){remoteFocusMode=0;}},ContextCompat.getMainExecutor(MainActivity.this));
+            }else remoteFocusMode=1;
            }catch(Exception e){remoteFocusMode=0;}
           },ContextCompat.getMainExecutor(MainActivity.this));
          }catch(Exception e){remoteFocusMode=0;}
