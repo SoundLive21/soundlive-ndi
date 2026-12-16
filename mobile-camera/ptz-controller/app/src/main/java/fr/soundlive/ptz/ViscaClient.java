@@ -1,0 +1,58 @@
+package fr.soundlive.ptz;
+
+import java.net.*;
+import java.io.IOException;
+import java.util.Arrays;
+
+final class ViscaClient implements AutoCloseable {
+ private final DatagramSocket socket;
+ private final InetAddress address;
+ private final int port;
+ private int sequence=0;
+ ViscaClient(String ip,int port)throws IOException {
+  if(!ip.matches("[0-9.]+"))throw new IOException("Adresse IPv4 requise");
+  address=InetAddress.getByName(ip);
+  if(!(address instanceof Inet4Address)||!address.isSiteLocalAddress())throw new IOException("Adresse privée IPv4 requise");
+  this.port=port;socket=new DatagramSocket();
+  socket.connect(address,port);socket.setSoTimeout(200);
+ }
+ private static int u(byte b){return b&255;}
+ private byte[] transact(int type,int... values)throws IOException{
+  int seq=++sequence;
+  byte[] out=new byte[8+values.length];
+  out[0]=(byte)(type>>8);out[1]=(byte)type;out[2]=(byte)(values.length>>8);out[3]=(byte)values.length;
+  for(int n=0;n<4;n++)out[4+n]=(byte)(seq>>>(24-8*n));
+  for(int n=0;n<values.length;n++)out[8+n]=(byte)values[n];
+  socket.send(new DatagramPacket(out,out.length,address,port));
+  long deadline=System.nanoTime()+1600000000L;
+  byte[] buf=new byte[128];
+  while(System.nanoTime()<deadline){
+   DatagramPacket packet=new DatagramPacket(buf,buf.length);
+   try{socket.receive(packet);}catch(SocketTimeoutException e){continue;}
+   if(packet.getLength()<9)continue;
+   int received=(u(buf[4])<<24)|(u(buf[5])<<16)|(u(buf[6])<<8)|u(buf[7]);
+   int size=(u(buf[2])<<8)|u(buf[3]),kind=(u(buf[0])<<8)|u(buf[1]);
+   if(received!=seq||size!=packet.getLength()-8)continue;
+   byte[] p=Arrays.copyOfRange(buf,8,8+size);
+   if(type==0x0200&&kind==0x0201&&size==1&&u(p[0])==1)return p;
+   if(kind!=0x0111||size<3||u(p[0])!=0x90||u(p[size-1])!=255)continue;
+   int code=u(p[1])&0xf0;
+   if(code==0x40)continue;
+   if(code==0x60)throw new IOException("VISCA erreur "+Integer.toHexString(u(p[2])));
+   if(code==0x50)return p;
+  }
+  throw new SocketTimeoutException("Caméra sans réponse");
+ }
+ void reset()throws IOException{transact(0x0200,1);}
+ void command(int... p)throws IOException{transact(0x0100,p);}
+ int[] position()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,6,0x12,255);
+  if(p.length!=11)throw new IOException("Position invalide");
+  int[] v=new int[2];for(int j=0;j<2;j++){int n=0;for(int i=0;i<4;i++){int b=u(p[2+j*4+i]);if(b>15)throw new IOException("Position invalide");n=(n<<4)|b;}v[j]=(short)n;}return v;
+ }
+ void absolute(int pan,int tilt,int ps,int ts)throws IOException{
+  command(0x81,1,6,2,ps,ts,(pan>>12)&15,(pan>>8)&15,(pan>>4)&15,pan&15,(tilt>>12)&15,(tilt>>8)&15,(tilt>>4)&15,tilt&15,255);
+ }
+ void drive(int x,int y,int ps,int ts)throws IOException{command(0x81,1,6,1,ps,ts,x<0?1:x>0?2:3,y>0?1:y<0?2:3,255);}
+ public void close(){socket.close();}
+}
