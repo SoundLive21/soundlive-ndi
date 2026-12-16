@@ -18,7 +18,9 @@ public final class MainActivity extends Activity {
  private TextView status,speedLabel,positionLabel;
  private EditText pan,tilt;
  private SeekBar speed;
- private Spinner preset;
+ private final Button[] presetButtons=new Button[8];
+ private int lastPreset=-1;
+ private int pendingPreset=-1;
  private final Button[] cameraButtons=new Button[8];
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -95,15 +97,15 @@ public final class MainActivity extends Activity {
  private void connect(int slot){
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;connecting=true;refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;connecting=true;lastPreset=-1;pendingPreset=-1;refreshPresets();refreshCameraButtons();syncMultiview();
   status.setText("Connexion "+cameraName(slot)+"…");positionLabel.setText("Positions de consigne • pas de retour encodeur");
   network.execute(()->{
    ViscaClient old=client;client=null;
    if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
    if(g!=generation)return;
    ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
-    ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=slot;connecting=false;refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));});
-   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
+    ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=slot;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connecté • "+cameraName(slot));});
+   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;refreshPresets();refreshCameraButtons();status.setText("Connexion impossible • "+e.getMessage());});}
   });
  }
  private int ps(){return Math.max(1,speed.getProgress());}
@@ -124,7 +126,37 @@ public final class MainActivity extends Activity {
  }
  private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();run(c->c.absolute(a,b,s,v));}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
  private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
- private void memory(int op){int slot=preset.getSelectedItemPosition();command(0x81,1,4,0x3f,op,slot,255);}
+ private void refreshPresets(){
+  boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
+  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xff946123:i==lastPreset?RED:BLUE,12));}
+ }
+ private void presetMenu(int slot){
+  if(connectedCamera<0||connecting||pendingPreset>=0)return;
+  final long g=generation;
+  new AlertDialog.Builder(this).setTitle("Preset "+(slot+1)+" • "+cameraName(connectedCamera))
+   .setItems(new String[]{"Enregistrer la position actuelle","Effacer le preset"},(d,w)->{
+    if(g!=generation)return;
+    if(w==0)new AlertDialog.Builder(this).setTitle("Enregistrer le preset "+(slot+1)+" ?").setMessage("La position mémorisée sera remplacée par le zoom et, si disponibles, les angles PAN/TILT actuels.").setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(x,y)->{if(g==generation)memory(1,slot);}).show();
+    else new AlertDialog.Builder(this).setTitle("Effacer le preset "+(slot+1)+" ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(x,y)->{if(g==generation)memory(0,slot);}).show();
+   }).setNegativeButton("Annuler",null).show();
+ }
+ private void memory(int op,int slot){
+  if(connecting||connectedCamera<0||pendingPreset>=0)return;
+  final long g=generation;pendingPreset=slot;refreshPresets();
+  status.setText("Preset "+(slot+1)+" • "+(op==1?"Enregistrement":op==2?"Rappel":"Suppression")+"…");
+  network.execute(()->{
+   if(g!=generation)return;ViscaClient c=client;
+   String error=null;
+   try{if(c==null)throw new java.io.IOException("Caméra déconnectée");c.command(0x81,1,4,0x3f,op,slot,255);}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
+   final String failure=error;
+   ui.post(()->{if(g!=generation||isDestroyed())return;pendingPreset=-1;
+    if(failure==null){if(op==2)lastPreset=slot;else if(op==0&&lastPreset==slot)lastPreset=-1;
+     status.setText("Preset "+(slot+1)+" • "+(op==1?"Enregistré":op==2?"Rappelé":"Effacé"));Toast.makeText(this,status.getText(),Toast.LENGTH_SHORT).show();
+    }else{status.setText("Preset "+(slot+1)+" • "+failure);Toast.makeText(this,status.getText(),Toast.LENGTH_LONG).show();}
+    refreshPresets();
+   });
+  });
+ }
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
@@ -138,8 +170,8 @@ public final class MainActivity extends Activity {
   LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
   add(right,label("ZOOM / AUTOFOCUS",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);cell(zr,button("AF",BLUE,()->command(0x81,1,4,0x18,1,255)));add(right,zr);
   add(right,button("Autofocus automatique",BLUE,()->command(0x81,1,4,0x38,2,255)));
-  add(right,label("POSITIONS MÉMORISÉES",19));preset=new Spinner(this);String[] presets=new String[128];for(int i=0;i<128;i++)presets[i]="Preset "+i;preset.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,presets));add(right,preset);
-  LinearLayout pr=row();cell(pr,button("Rappeler",RED,()->memory(2)));cell(pr,button("Enregistrer",BLUE,()->memory(1)));cell(pr,button("Effacer",BLUE,()->new AlertDialog.Builder(this).setTitle("Supprimer le preset ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(d,w)->memory(0)).show()));add(right,pr);
+  add(right,label("POSITIONS MÉMORISÉES",19));add(right,label("Appui : rappeler  •  Appui long : enregistrer / effacer",12));
+  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   add(right,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(right,coords);
   LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(right,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(right,positionLabel);setContentView(root);displays=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);if(displays!=null)displays.registerDisplayListener(displayListener,ui);
  }
