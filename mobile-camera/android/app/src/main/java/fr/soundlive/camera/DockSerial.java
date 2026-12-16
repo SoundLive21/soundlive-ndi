@@ -64,6 +64,15 @@ final class DockSerial implements AutoCloseable {
    moving=ok;lastPan=pan;lastTilt=tilt;lastPs=ps;lastTs=ts;return ok;
   }catch(IOException|RuntimeException e){moving=false;return false;}
  }
+ // Camera tilt is plateau opening minus 10 degrees. Values are commanded, not measured.
+ synchronized double[] position()throws IOException{
+  String st=status();if(st.contains("mode=DISARMED")||st.contains("mode=NOT_CONFIGURED"))throw new IOException("Dock non armé");
+  return new double[]{field(st,"pan_cmd"),field(st,"tilt_cmd")-10};
+ }
+ synchronized boolean absolute(double pan,double tilt,int ps,int ts){
+  if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan< -90||pan>90||tilt< -10||tilt>50||ps<1||ps>24||ts<1||ts>20)return false;
+  try{moving=false;return exchange(String.format(Locale.US,"MOVE %.4f %.4f %.4f %.4f",pan,tilt+10,ps*60.0/24,ts*45.0/20)).startsWith("OK ");}catch(IOException|RuntimeException e){return false;}
+ }
  synchronized boolean home(){try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
  synchronized void stop(){try{if(port!=null)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
  public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;if(connection!=null)connection.close();connection=null;}
