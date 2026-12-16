@@ -1,0 +1,96 @@
+#include <jni.h>
+#include <android/native_window_jni.h>
+#include <Processing.NDI.Lib.h>
+#include <atomic>
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace {
+std::once_flag ndiOnce;
+bool ndiReady=false;
+using Clock=std::chrono::steady_clock;
+struct Receiver {
+ ANativeWindow* window;
+ std::string ip,name;
+ bool high;
+ std::atomic<bool> stop{false};
+ std::atomic<int> state{0};
+ std::thread worker;
+ Receiver(ANativeWindow* w,std::string a,std::string n,bool h):window(w),ip(std::move(a)),name(std::move(n)),high(h){}
+ ~Receiver(){stop=true;if(worker.joinable())worker.join();ANativeWindow_release(window);}
+ void draw(const NDIlib_video_frame_v2_t& f) {
+  if(!f.p_data||f.xres<=0||f.yres<=0||f.xres>8192||f.yres>8192||f.line_stride_in_bytes<f.xres*4)return;
+  if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
+  const int maxW=high?1280:320,maxH=high?720:180;
+  double ratio=std::min(double(maxW)/f.xres,double(maxH)/f.yres);
+  ratio=std::min(1.0,ratio);
+  int w=std::max(1,int(f.xres*ratio)),h=std::max(1,int(f.yres*ratio));
+  if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return;
+  ANativeWindow_Buffer buf{};
+  if(ANativeWindow_lock(window,&buf,nullptr)!=0)return;
+  if(buf.bits&&buf.width>=w&&buf.height>=h&&buf.stride>=w){
+   auto* dst=static_cast<uint8_t*>(buf.bits);
+   for(int y=0;y<h;y++){
+    const auto* src=f.p_data+size_t(y)*f.yres/h*f.line_stride_in_bytes;
+    auto* row=dst+size_t(y)*buf.stride*4;
+    for(int x=0;x<w;x++){
+     const auto* p=src+size_t(x)*f.xres/w*4;
+     row[x*4]=p[2];row[x*4+1]=p[1];row[x*4+2]=p[0];row[x*4+3]=255;
+    }
+   }
+  }
+  ANativeWindow_unlockAndPost(window);
+ }
+ void run(){
+  NDIlib_find_create_t fc{};fc.show_local_sources=true;fc.p_extra_ips=ip.c_str();
+  auto finder=NDIlib_find_create_v2(&fc);
+  if(!finder){state=-1;return;}
+  while(!stop){
+   uint32_t count=0;const auto* sources=NDIlib_find_get_current_sources(finder,&count);
+   const NDIlib_source_t* chosen=nullptr;unsigned matches=0;
+   for(uint32_t i=0;sources&&i<count;i++){
+    const auto& s=sources[i];std::string url=s.p_url_address?s.p_url_address:"";
+    bool sameIp=url==ip||url.rfind(ip+":",0)==0||url.rfind("ndi://"+ip+":",0)==0||url.rfind("ndi://"+ip+"/",0)==0;
+    bool match=sameIp&&(name.empty()||(s.p_ndi_name&&name==s.p_ndi_name));
+    if(match){chosen=&s;++matches;}
+   }
+   if(matches!=1){state=matches>1?-2:0;NDIlib_find_wait_for_sources(finder,250);continue;}
+   NDIlib_recv_create_v3_t rc{};rc.source_to_connect_to=*chosen;
+   rc.color_format=NDIlib_recv_color_format_BGRX_BGRA;rc.bandwidth=high?NDIlib_recv_bandwidth_highest:NDIlib_recv_bandwidth_lowest;rc.allow_video_fields=false;
+   auto recv=NDIlib_recv_create_v3(&rc);
+   if(!recv){state=-1;NDIlib_find_wait_for_sources(finder,250);continue;}
+   auto last=Clock::now(),lastDraw=Clock::time_point{};
+   while(!stop){
+    NDIlib_video_frame_v2_t video{};
+    auto type=NDIlib_recv_capture_v3(recv,&video,nullptr,nullptr,100);
+    auto now=Clock::now();
+    if(type==NDIlib_frame_type_video){
+     last=now;state=1;
+     if(now-lastDraw>=std::chrono::milliseconds(high?33:100)){draw(video);lastDraw=now;}
+     NDIlib_recv_free_video_v2(recv,&video);
+    }
+    if(type==NDIlib_frame_type_error||now-last>std::chrono::seconds(4))break;
+   }
+   NDIlib_recv_destroy(recv);state=0;
+  }
+  NDIlib_find_destroy(finder);
+ }
+};
+std::string str(JNIEnv* env,jstring s){if(!s)return {};const char* p=env->GetStringUTFChars(s,nullptr);if(!p)return {};std::string result(p);env->ReleaseStringUTFChars(s,p);return result;}
+}
+extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv* env,jclass,jobject surface,jstring ip,jstring name,jboolean high){
+ std::call_once(ndiOnce,[]{ndiReady=NDIlib_initialize();});
+ if(!ndiReady)return 0;
+ auto address=str(env,ip),source=str(env,name);
+ auto* window=ANativeWindow_fromSurface(env,surface);if(!window)return 0;
+ Receiver* r=nullptr;
+ try{r=new Receiver(window,std::move(address),std::move(source),high);r->worker=std::thread([r]{r->run();});return reinterpret_cast<jlong>(r);}
+ catch(...){if(r)delete r;else ANativeWindow_release(window);return 0;}
+}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?reinterpret_cast<Receiver*>(h)->state.load():-1;}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_close(JNIEnv*,jclass,jlong h){delete reinterpret_cast<Receiver*>(h);}
