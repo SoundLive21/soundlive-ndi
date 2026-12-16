@@ -412,7 +412,8 @@ public class MainActivity extends ComponentActivity {
       }catch(Exception e){return false;}
       return false;
      }
-     public boolean autofocus(int mode){
+     @Override public boolean focus(int mode){
+      if(mode!=1&&mode!=2)return false;
       java.util.concurrent.FutureTask<Boolean> task=new java.util.concurrent.FutureTask<>(()->{
        if(camera==null||view==null||view.getWidth()==0||view.getHeight()==0)return false;
        Float minFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
