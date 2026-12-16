@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); boolean focus(int mode); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -29,17 +29,33 @@ final class ViscaServer implements AutoCloseable {
   socket.send(new DatagramPacket(out,out.length,request.getAddress(),request.getPort()));
  }
  private static byte[] bytes(int... v){byte[] b=new byte[v.length];for(int i=0;i<v.length;i++)b[i]=(byte)v[i];return b;}
+ // Sony-style signed nibble-encoded coordinates; profile: 0.1 degree/unit.
+ private static int signedPosition(byte[] p,int offset){
+  int value=0;for(int i=offset;i<offset+4;i++){if(u(p[i])>15)throw new IllegalArgumentException("Invalid position nibble");value=(value<<4)|u(p[i]);}return (short)value;
+ }
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
+  if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
+   int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
+   int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
+  }
   if(type!=0x0100||c!=1)return bytes(0x90,0x60,0x41,255);
   boolean ok;
   if(a==6&&b==1&&p.length==9){
    int ps=u(p[4]),ts=u(p[5]),x=u(p[6]),y=u(p[7]);
    if(ps<1||ps>24||ts<1||ts>20||x<1||x>3||y<1||y>3)return bytes(0x90,0x60,2,255);
    ok=control.drive(x==1?-1:x==2?1:0,y==1?1:y==2?-1:0,ps,ts);
-  }else if(a==6&&b==4&&p.length==5)ok=control.home();
+  }else if(a==6&&b==2&&p.length==15){
+   int ps=u(p[4]),ts=u(p[5]);if(ps<1||ps>24||ts<1||ts>20)return bytes(0x90,0x60,2,255);
+   try{ok=control.absolute(signedPosition(p,6),signedPosition(p,10),ps,ts);}catch(IllegalArgumentException e){return bytes(0x90,0x60,2,255);}
+  }else if(a==4&&b==0x3f&&p.length==7){
+   int op=u(p[4]),slot=u(p[5]);if(op>2||slot>127)return bytes(0x90,0x60,2,255);ok=control.preset(op,slot);
+  }else if(a==4&&b==0x38&&p.length==6){
+   int mode=u(p[4]);if(mode!=2&&mode!=3)return bytes(0x90,0x60,2,255);ok=control.focus(mode);
+  }else if(a==4&&b==0x18&&p.length==6&&u(p[4])==1)ok=control.focus(1);
+  else if(a==6&&b==4&&p.length==5)ok=control.home();
   else if(a==4&&b==7&&p.length==6){int v=u(p[4]);if(v!=0&&v!=2&&v!=3&&(v<0x20||v>0x27)&&(v<0x30||v>0x37))return bytes(0x90,0x60,2,255);ok=control.zoom(v);}
   else if(a==4&&b==0x47&&p.length==9){int z=0;for(int i=4;i<8;i++){if(u(p[i])>15)return bytes(0x90,0x60,2,255);z=(z<<4)|u(p[i]);}ok=z<=0x4000&&control.zoomDirect(z);}
   else return bytes(0x90,0x60,0x41,255);
