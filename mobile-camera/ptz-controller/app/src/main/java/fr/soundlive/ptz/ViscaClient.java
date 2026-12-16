@@ -45,6 +45,11 @@ final class ViscaClient implements AutoCloseable {
  }
  void reset()throws IOException{transact(0x0200,1);}
  void command(int... p)throws IOException{transact(0x0100,p);}
+ int presetMask()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x51,255);
+  if(p.length!=5||u(p[2])>15||u(p[3])>15)throw new IOException("État presets invalide");
+  return (u(p[2])<<4)|u(p[3]);
+ }
  int[] position()throws IOException{
   byte[] p=transact(0x0110,0x81,9,6,0x12,255);
   if(p.length!=11)throw new IOException("Position invalide");
