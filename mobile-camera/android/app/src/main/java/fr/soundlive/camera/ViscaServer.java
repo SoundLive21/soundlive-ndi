@@ -33,10 +33,18 @@ final class ViscaServer implements AutoCloseable {
  private static int signedPosition(byte[] p,int offset){
   int value=0;for(int i=offset;i<offset+4;i++){if(u(p[i])>15)throw new IllegalArgumentException("Invalid position nibble");value=(value<<4)|u(p[i]);}return (short)value;
  }
+ // Signed 16-bit VISCA position encoded as four nibbles.
+ private static int signedPosition(byte[] p,int offset){
+  int value=0;for(int i=offset;i<offset+4;i++){if(u(p[i])>15)throw new IllegalArgumentException("Invalid nibble");value=(value<<4)|u(p[i]);}return (short)value;
+ }
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
+  if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
+   int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
+   int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
+  }
   if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
    int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
    int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
