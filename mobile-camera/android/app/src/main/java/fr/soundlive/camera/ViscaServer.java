@@ -29,10 +29,6 @@ final class ViscaServer implements AutoCloseable {
   socket.send(new DatagramPacket(out,out.length,request.getAddress(),request.getPort()));
  }
  private static byte[] bytes(int... v){byte[] b=new byte[v.length];for(int i=0;i<v.length;i++)b[i]=(byte)v[i];return b;}
- // Sony-style signed nibble-encoded coordinates; profile: 0.1 degree/unit.
- private static int signedPosition(byte[] p,int offset){
-  int value=0;for(int i=offset;i<offset+4;i++){if(u(p[i])>15)throw new IllegalArgumentException("Invalid position nibble");value=(value<<4)|u(p[i]);}return (short)value;
- }
  // Signed 16-bit VISCA position encoded as four nibbles.
  private static int signedPosition(byte[] p,int offset){
   int value=0;for(int i=offset;i<offset+4;i++){if(u(p[i])>15)throw new IllegalArgumentException("Invalid nibble");value=(value<<4)|u(p[i]);}return (short)value;
@@ -41,10 +37,6 @@ final class ViscaServer implements AutoCloseable {
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
-  if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
-   int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
-   int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
-  }
   if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
    int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
    int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
@@ -61,7 +53,7 @@ final class ViscaServer implements AutoCloseable {
   }else if(a==4&&b==0x3f&&p.length==7){
    int op=u(p[4]),slot=u(p[5]);if(op>2||slot>127)return bytes(0x90,0x60,2,255);ok=control.preset(op,slot);
   }else if(a==4&&b==0x38&&p.length==6){
-   int mode=u(p[4]);if(mode!=2&&mode!=3)return bytes(0x90,0x60,2,255);ok=control.focus(mode);
+   int mode=u(p[4]);if(mode!=2)return bytes(0x90,0x60,0x41,255);ok=control.focus(mode);
   }else if(a==4&&b==0x18&&p.length==6&&u(p[4])==1)ok=control.focus(1);
   else if(a==6&&b==4&&p.length==5)ok=control.home();
   else if(a==4&&b==7&&p.length==6){int v=u(p[4]);if(v!=0&&v!=2&&v!=3&&(v<0x20||v>0x27)&&(v<0x30||v>0x37))return bytes(0x90,0x60,2,255);ok=control.zoom(v);}
