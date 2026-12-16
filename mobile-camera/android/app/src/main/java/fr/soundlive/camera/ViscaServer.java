@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean focus(int mode); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean focus(int mode); int focusMode(); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -38,6 +38,7 @@ final class ViscaServer implements AutoCloseable {
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
   // SoundLive private inquiry: 8 saved slots, encoded as two nibbles.
   if(type==0x0110&&c==9&&a==0x7e&&b==0x51&&p.length==5){int m=control.presetMask();return bytes(0x90,0x50,(m>>4)&15,m&15,255);}
+  if(type==0x0110&&c==9&&a==0x7e&&b==0x52&&p.length==5)return bytes(0x90,0x50,control.focusMode(),255);
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
   if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
    int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
@@ -55,8 +56,9 @@ final class ViscaServer implements AutoCloseable {
   }else if(a==4&&b==0x3f&&p.length==7){
    int op=u(p[4]),slot=u(p[5]);if(op>2||slot>127)return bytes(0x90,0x60,2,255);ok=control.preset(op,slot);
   }else if(a==4&&b==0x38&&p.length==6){
-   int mode=u(p[4]);if(mode!=2)return bytes(0x90,0x60,0x41,255);ok=control.focus(mode);
+   int mode=u(p[4]);if(mode!=2&&mode!=3)return bytes(0x90,0x60,0x41,255);ok=control.focus(mode);
   }else if(a==4&&b==0x18&&p.length==6&&u(p[4])==1)ok=control.focus(1);
+  else if(a==4&&b==8&&p.length==6&&(u(p[4])==2||u(p[4])==3))ok=control.focus(u(p[4])==2?5:4);
   else if(a==6&&b==4&&p.length==5)ok=control.home();
   else if(a==4&&b==7&&p.length==6){int v=u(p[4]);if(v!=0&&v!=2&&v!=3&&(v<0x20||v>0x27)&&(v<0x30||v>0x37))return bytes(0x90,0x60,2,255);ok=control.zoom(v);}
   else if(a==4&&b==0x47&&p.length==9){int z=0;for(int i=4;i<8;i++){if(u(p[i])>15)return bytes(0x90,0x60,2,255);z=(z<<4)|u(p[i]);}ok=z<=0x4000&&control.zoomDirect(z);}
