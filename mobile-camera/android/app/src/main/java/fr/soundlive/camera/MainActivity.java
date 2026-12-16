@@ -282,6 +282,68 @@ public class MainActivity extends ComponentActivity {
  f.addListener(()->{try{f.get();}catch(java.util.concurrent.CancellationException ignored){}catch(Exception e){if(!(e.getCause() instanceof CameraControl.OperationCanceledException))Toast.makeText(this,"Réglage PRO non appliqué",Toast.LENGTH_SHORT).show();}},ContextCompat.getMainExecutor(this));
  return f;
  }
+ // SoundLive image controls: descriptors {id,min,max,value,allowedMask}; -1 mask means a range.
+ private volatile int measuredIso=0;
+ private volatile long measuredExposure=0;
+ private int modeMask(int[] modes,int max){int mask=0;if(modes!=null)for(int v:modes)if(v>=0&&v<=max)mask|=1<<v;return mask;}
+ private int[] imageRange(int id,int lo,int hi,int value){return new int[]{id,lo,hi,Math.max(lo,Math.min(hi,value)),-1};}
+ private int[] imageEnum(int id,int mask,int value){
+  if(mask==0)return null;
+  if(value<0||value>30||(mask&(1<<value))==0)value=Integer.numberOfTrailingZeros(mask);
+  return new int[]{id,0,30,value,mask};
+ }
+ private int[][] imageSettings(int group){
+  if(camera==null)return null;
+  java.util.ArrayList<int[]> list=new java.util.ArrayList<>();
+  if(group==1){
+   Range<Integer> ir=characteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+   Range<Long> er=characteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+   long top=er==null?0:Math.min(er.getUpper(),1000000000L/Math.max(1,fps));
+   if(manualSensor()&&ir!=null&&er!=null&&top>=er.getLower()&&top<=Integer.MAX_VALUE&&hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES),0)){
+    list.add(imageEnum(1,3,manualExposure?1:0));
+    list.add(imageRange(2,ir.getLower(),ir.getUpper(),manualExposure||measuredIso<=0?iso:measuredIso));
+    list.add(imageRange(3,(int)(long)er.getLower(),(int)top,(int)Math.min(Integer.MAX_VALUE,manualExposure||measuredExposure<=0?exposureNs:measuredExposure)));
+   }
+   if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)))list.add(imageEnum(4,3,aeLock?1:0));
+   Range<Integer> ev=characteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+   if(ev!=null&&ev.getUpper()>ev.getLower()){
+    list.add(imageRange(5,ev.getLower(),ev.getUpper(),exposureComp));
+    android.util.Rational step=characteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+    if(step!=null&&step.floatValue()>0)list.add(imageRange(12,0,10000,Math.round(step.floatValue()*1000)));
+   }
+  }else if(group==2){
+   list.add(imageEnum(6,modeMask(characteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),8)&0x1fe,wbMode));
+   if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)))list.add(imageEnum(7,3,awbLock?1:0));
+  }else if(group==3){
+   list.add(imageEnum(8,modeMask(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),3),flicker));
+   // 0=automatic default, 1..3=OFF/FAST/HIGH_QUALITY.
+   int noise=modeMask(characteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES),2);
+   int edge=modeMask(characteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES),2);
+   if(noise!=0)list.add(imageEnum(9,1|(noise<<1),noiseMode+1));
+   if(edge!=0)list.add(imageEnum(10,1|(edge<<1),edgeMode+1));
+   if(hasMode(characteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES),1))list.add(imageEnum(11,3,stabilization?1:0));
+  }else return null;
+  list.removeAll(java.util.Collections.singleton(null));
+  return list.toArray(new int[0][]);
+ }
+ private ListenableFuture<Void> changeImageSettings(int group,int[][] values){
+  int[][] descriptors=imageSettings(group);if(descriptors==null)return null;
+  java.util.HashSet<Integer> seen=new java.util.HashSet<>();
+  for(int[] pair:values){
+   if(pair.length!=2||pair[0]==12||!seen.add(pair[0]))return null;
+   int[] d=null;for(int[] candidate:descriptors)if(candidate[0]==pair[0]){d=candidate;break;}
+   int v=pair[1];if(d==null||v<d[1]||v>d[2]||(d[4]!=-1&&(v>30||(d[4]&(1<<v))==0)))return null;
+  }
+  for(int[] p:values){int v=p[1];switch(p[0]){
+   case 1:manualExposure=v==1;break;case 2:iso=v;break;case 3:exposureNs=v;break;
+   case 4:aeLock=v==1;break;case 5:exposureComp=v;break;case 6:wbMode=v;break;
+   case 7:awbLock=v==1;break;case 8:flicker=v;break;case 9:noiseMode=v-1;break;
+   case 10:edgeMode=v-1;break;case 11:stabilization=v==1;break;
+  }}
+  if(manualExposure)aeLock=false;
+  if(wbMode!=CaptureRequest.CONTROL_AWB_MODE_AUTO)awbLock=false;
+  return applyPro();
+ }
  private void focusAt(float x,float y){
  if(camera==null||manualFocus||afLock||remoteFocusMode==4)return;
  remoteFocusMode=0;focusRevision++;
@@ -446,6 +508,14 @@ public class MainActivity extends ComponentActivity {
         }
        }catch(Exception e){android.util.Log.e("SoundLivePreset","Preset operation="+operation+" slot="+number,e);return false;}
        return false;
+      }
+      @Override public int[][] imageSettings(int group){
+       java.util.concurrent.FutureTask<int[][]> task=new java.util.concurrent.FutureTask<>(()->MainActivity.this.imageSettings(group));
+       ui.post(task);try{return task.get(700,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return null;}
+      }
+      @Override public boolean imageSet(int group,int[][] values){
+       java.util.concurrent.FutureTask<ListenableFuture<Void>> task=new java.util.concurrent.FutureTask<>(()->changeImageSettings(group,values));
+       ui.post(task);try{ListenableFuture<Void> f=task.get(500,TimeUnit.MILLISECONDS);if(f==null)return false;f.get(850,TimeUnit.MILLISECONDS);return true;}catch(Exception e){task.cancel(false);android.util.Log.w("SoundLiveImage","Image settings not confirmed",e);return false;}
       }
       @Override public int focusMode(){return remoteFocusMode;}
       @Override public boolean focus(int mode){
@@ -699,10 +769,11 @@ public class MainActivity extends ComponentActivity {
  fps=requestedMode.fps;lastFrame=0;
  Size size=new Size(requestedMode.w,requestedMode.h);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
- observedFocusDistance=Float.NaN;remoteFocusMode=0;focusRevision++;afLock=false;
+ observedFocusDistance=Float.NaN;measuredIso=0;measuredExposure=0;remoteFocusMode=0;focusRevision++;afLock=false;
  Preview.Builder previewBuilder=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector);
  new androidx.camera.camera2.interop.Camera2Interop.Extender<>(previewBuilder).setSessionCaptureCallback(new android.hardware.camera2.CameraCaptureSession.CaptureCallback(){
   @Override public void onCaptureCompleted(android.hardware.camera2.CameraCaptureSession session,android.hardware.camera2.CaptureRequest request,android.hardware.camera2.TotalCaptureResult result){
+   Integer sensitivity=result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY);Long shutter=result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME);if(sensitivity!=null)measuredIso=sensitivity;if(shutter!=null)measuredExposure=shutter;
    Float distance=result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE);if(distance!=null&&Float.isFinite(distance))observedFocusDistance=distance;
   }
  });
