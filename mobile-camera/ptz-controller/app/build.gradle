@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'fr.soundlive.ptz'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'fr.soundlive.ptz'
+  minSdk 26
+  targetSdk 35
+  versionCode 1
+  versionName '0.1.0'
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+def logo = rootProject.file('../../logo-soundlive.txt')
+def icons = layout.buildDirectory.dir('generated/soundliveIcons')
+tasks.register('generateSoundLiveIcons') {
+ inputs.file(logo)
+ outputs.dir(icons)
+ doLast {
+  def target = new File(icons.get().asFile, 'mipmap-mdpi/ic_soundlive.png')
+  target.parentFile.mkdirs()
+  target.bytes = java.util.Base64.getDecoder().decode(logo.getText('UTF-8').trim())
+ }
+}
+android.sourceSets.main.res.srcDir(icons)
+tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
