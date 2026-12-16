@@ -227,6 +227,80 @@ public final class MainActivity extends Activity {
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
   for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
  }
+ private String imageTitle(int group){return group==1?"Exposition":group==2?"Balance des blancs":"Traitement image";}
+ private String imageName(int id){switch(id){
+  case 1:return "Exposition";case 2:return "ISO";case 3:return "Obturation";case 4:return "Verrouillage AE";case 5:return "Compensation EV";
+  case 6:return "Balance des blancs";case 7:return "Verrouillage AWB";case 8:return "Anti-scintillement";case 9:return "Réduction du bruit";case 10:return "Netteté";case 11:return "Stabilisation vidéo";default:return "Réglage";
+ }}
+ private String imageChoice(int id,int value){
+  if(id==1)return value==0?"Automatique":"Manuelle";
+  if(id==6)return new String[]{"Off","Auto","Incandescent","Fluorescent","Fluorescent chaud","Soleil","Nuageux","Crépuscule","Ombre"}[value];
+  if(id==8)return new String[]{"Désactivé","50 Hz","60 Hz","Auto"}[value];
+  if(id==9||id==10)return new String[]{"Auto","Désactivé","Rapide","Haute qualité"}[value];
+  return value==0?"Désactivé":"Activé";
+ }
+ private String imageValue(int id,int value,int evStep){
+  if(id==3)return String.format(Locale.FRANCE,"1/%.0f s • %.3f ms",1e9/Math.max(1,value),value/1e6);
+  if(id==5)return evStep>0?String.format(Locale.FRANCE,"%+.2f EV",value*evStep/1000.0):String.format(Locale.FRANCE,"%+d crans",value);
+  return String.valueOf(value);
+ }
+ private int sliderValue(int[] d,int pos){if(d[0]==3)return (int)Math.round(d[1]*Math.pow(d[2]/(double)Math.max(1,d[1]),pos/1000.0));return (int)Math.round(d[1]+(d[2]-(double)d[1])*pos/1000.0);}
+ private int sliderPosition(int[] d){if(d[2]==d[1])return 0;if(d[0]==3&&d[1]>0)return (int)Math.round(1000*Math.log(d[3]/(double)d[1])/Math.log(d[2]/(double)d[1]));return (int)Math.round(1000*(d[3]-(double)d[1])/(d[2]-(double)d[1]));}
+ private boolean imageMenuBusy=false;
+ private void openImageMenu(int group){
+  if(connecting||connectedCamera<0||!cameraOnline[connectedCamera]){notifyMessage("Sélectionne une caméra disponible",RED);return;}
+  if(imageMenuBusy)return;imageMenuBusy=true;final long g=generation;final String name=cameraName(connectedCamera);
+  notifyMessage(imageTitle(group)+" • lecture…",0xffb66a16);
+  network.execute(()->{
+   try{ViscaClient c=client;if(c==null||g!=generation)throw new java.io.IOException("Caméra déconnectée");int[][] rows=c.imageSettings(group);
+    ui.post(()->{imageMenuBusy=false;if(g!=generation||isDestroyed()||!foreground)return;hideToast.run();showImageDialog(group,name,g,rows);});
+   }catch(Exception e){ui.post(()->{imageMenuBusy=false;if(g==generation)notifyMessage("Réglages image • "+e.getMessage(),RED);});}
+  });
+ }
+ private void showImageDialog(int group,String name,long g,int[][] rows){
+  if(rows.length==0){notifyMessage("Aucun réglage compatible sur cet objectif",0xffb66a16);return;}
+  ScrollView scroll=new ScrollView(this);LinearLayout fields=column();fields.setPadding(dp(18),dp(10),dp(18),dp(10));fields.setBackgroundColor(PANEL);scroll.addView(fields);
+  java.util.LinkedHashMap<Integer,Integer> values=new java.util.LinkedHashMap<>();
+  java.util.HashMap<Integer,View> widgets=new java.util.HashMap<>();
+  int step=0;for(int[] d:rows)if(d[0]==12)step=d[3];final int evStep=step;
+  Runnable dependencies=()->{
+   boolean manual=values.getOrDefault(1,0)==1;
+   for(int id:new int[]{2,3,4,5,7}){View w=widgets.get(id);if(w!=null){boolean enabled=id==2||id==3?manual:id==7?values.getOrDefault(6,1)==1:!manual;w.setEnabled(enabled);w.setAlpha(enabled?1f:.45f);}}
+  };
+  for(int[] d:rows){final int id=d[0];if(id<1||id>11||d[1]>d[2])continue;values.put(id,d[3]);
+   if(d[4]!=-1){
+    add(fields,label(imageName(id),15));java.util.ArrayList<Integer> options=new java.util.ArrayList<>();java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+    int max=id==6?8:id==8||id==9||id==10?3:1;
+    for(int v=0;v<=max;v++)if((d[4]&(1<<v))!=0){options.add(v);labels.add(imageChoice(id,v));}
+    if(options.isEmpty()){values.remove(id);continue;}
+    Spinner selector=new Spinner(this,Spinner.MODE_DROPDOWN);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+     @Override public View getView(int p,View old,android.view.ViewGroup parent){View v=super.getView(p,old,parent);if(v instanceof TextView)((TextView)v).setTextColor(WHITE);return v;}
+    };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(adapter);selector.setSelection(Math.max(0,options.indexOf(d[3])));selector.setBackgroundTintList(android.content.res.ColorStateList.valueOf(WHITE));widgets.put(id,selector);add(fields,selector);
+    selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long item){values.put(id,options.get(i));dependencies.run();}});
+   }else{
+    TextView readout=label(imageName(id)+" : "+imageValue(id,d[3],evStep),15);add(fields,readout);
+    SeekBar bar=new SeekBar(this);bar.setMax(id==5?Math.max(1,d[2]-d[1]):1000);bar.setProgress(id==5?d[3]-d[1]:sliderPosition(d));widgets.put(id,bar);add(fields,bar);
+    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){if(!user)return;int n=id==5?d[1]+v:sliderValue(d,v);n=Math.max(d[1],Math.min(d[2],n));values.put(id,n);readout.setText(imageName(id)+" : "+imageValue(id,n,evStep));}});
+   }
+  }
+  dependencies.run();
+  AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(imageTitle(group)+" • "+name).setView(scroll).setNegativeButton("Fermer",null).setPositiveButton("Appliquer",null).create();
+  dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
+   if(g!=generation){dialog.dismiss();notifyMessage("La caméra a changé",RED);return;}
+   if(imageMenuBusy)return;
+   java.util.ArrayList<int[]> changes=new java.util.ArrayList<>();
+   for(int[] d:rows){int id=d[0];if(!values.containsKey(id))continue;int value=values.get(id);
+    boolean manual=values.getOrDefault(1,0)==1;
+    if((id==2||id==3)&&!manual|| (id==4||id==5)&&manual ||id==7&&values.getOrDefault(6,1)!=1)continue;
+    if(value!=d[3]||manual&&(id==2||id==3))changes.add(new int[]{id,value});
+   }
+   if(changes.isEmpty()){dialog.dismiss();notifyMessage("Aucune modification",0xff2563b8);return;}
+   final int[][] pairs=changes.toArray(new int[0][]);imageMenuBusy=true;dialog.dismiss();notifyMessage(imageTitle(group)+" • application…",0xffb66a16);
+   network.execute(()->{try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");c.imageSet(group,pairs);
+    ui.post(()->{imageMenuBusy=false;if(g==generation)notifyMessage(imageTitle(group)+" • réglages appliqués",0xff23794b);});
+   }catch(Exception e){ui.post(()->{imageMenuBusy=false;if(g==generation)notifyMessage(imageTitle(group)+" • application non confirmée : "+e.getMessage(),RED);});}});
+  }));dialog.show();
+ }
  private void clearActivePreset(){if(lastPreset>=0){lastPreset=-1;refreshPresets();}}
  private void presetMenu(int slot){
   if(connectedCamera<0||connecting||pendingPreset>=0)return;
@@ -273,6 +347,7 @@ public final class MainActivity extends Activity {
   focusStatus=label("",12);refreshFocus();
   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
+  LinearLayout imageMenus=row();cell(imageMenus,button("Exposition",BLUE,()->openImageMenu(1)));cell(imageMenus,button("Balance blancs",BLUE,()->openImageMenu(2)));cell(imageMenus,button("Image",BLUE,()->openImageMenu(3)));add(right,imageMenus);
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
   toastView=label("",15);toastView.setTypeface(null,Typeface.BOLD);toastView.setPadding(dp(18),dp(12),dp(18),dp(12));toastView.setMaxWidth(dp(440));toastView.setElevation(dp(8));toastView.setVisibility(View.GONE);toastView.setClickable(false);
   FrameLayout.LayoutParams toastParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);toastParams.setMargins(dp(12),dp(64),dp(20),0);toastHost.addView(toastView,toastParams);
