@@ -1,0 +1,64 @@
+package fr.soundlive.camera;
+
+import java.net.*;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.io.IOException;
+
+/** Sony framed UDP VISCA, explicit controller address allowlist. */
+final class ViscaServer implements AutoCloseable {
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); void stop(); }
+ private final Control control;
+ private final InetAddress allowed;
+ private final DatagramSocket socket;
+ private final Thread worker;
+ private volatile boolean closed;
+ private final LinkedHashMap<Integer,byte[]> cache=new LinkedHashMap<>();
+ ViscaServer(InetAddress local,InetAddress allowed,Control control)throws IOException {
+  this.allowed=allowed;this.control=control;
+  socket=new DatagramSocket(null);
+  try{socket.bind(new InetSocketAddress(local,52381));}catch(IOException e){socket.close();throw e;}
+  worker=new Thread(this::loop,"VISCA UDP");worker.start();
+ }
+ private static int u(byte b){return b&255;}
+ private static int word(byte[] p,int i){return (u(p[i])<<8)|u(p[i+1]);}
+ private static int number(byte[] p,int i){return (u(p[i])<<24)|(u(p[i+1])<<16)|(u(p[i+2])<<8)|u(p[i+3]);}
+ private void send(DatagramPacket request,byte[] raw,int type,byte[] payload)throws IOException{
+  byte[] out=new byte[8+payload.length];out[0]=(byte)(type>>8);out[1]=(byte)type;out[2]=(byte)(payload.length>>8);out[3]=(byte)payload.length;
+  System.arraycopy(raw,4,out,4,4);System.arraycopy(payload,0,out,8,payload.length);
+  socket.send(new DatagramPacket(out,out.length,request.getAddress(),request.getPort()));
+ }
+ private static byte[] bytes(int... v){byte[] b=new byte[v.length];for(int i=0;i<v.length;i++)b[i]=(byte)v[i];return b;}
+ private byte[] execute(byte[] p,int type){
+  if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
+  int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
+  if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
+  if(type!=0x0100||c!=1)return bytes(0x90,0x60,0x41,255);
+  boolean ok;
+  if(a==6&&b==1&&p.length==9){
+   int ps=u(p[4]),ts=u(p[5]),x=u(p[6]),y=u(p[7]);
+   if(ps<1||ps>24||ts<1||ts>20||x<1||x>3||y<1||y>3)return bytes(0x90,0x60,2,255);
+   ok=control.drive(x==1?-1:x==2?1:0,y==1?1:y==2?-1:0,ps,ts);
+  }else if(a==6&&b==4&&p.length==5)ok=control.home();
+  else if(a==4&&b==7&&p.length==6){int v=u(p[4]);if(v!=0&&v!=2&&v!=3&&(v<0x20||v>0x27)&&(v<0x30||v>0x37))return bytes(0x90,0x60,2,255);ok=control.zoom(v);}
+  else if(a==4&&b==0x47&&p.length==9){int z=0;for(int i=4;i<8;i++){if(u(p[i])>15)return bytes(0x90,0x60,2,255);z=(z<<4)|u(p[i]);}ok=z<=0x4000&&control.zoomDirect(z);}
+  else return bytes(0x90,0x60,0x41,255);
+  return ok?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+ }
+ private void loop(){
+  byte[] buf=new byte[128];
+  while(!closed){try{
+   DatagramPacket packet=new DatagramPacket(buf,buf.length);socket.receive(packet);
+   if(!packet.getAddress().equals(allowed)||packet.getLength()<9)continue;
+   byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
+   if(size<1||size>16||size!=raw.length-8)continue;
+   if(type==0x0200&&size==1&&u(raw[8])==1){cache.clear();send(packet,raw,0x0201,bytes(1));continue;}
+   if(type!=0x0100&&type!=0x0110)continue;
+   int seq=number(raw,4);byte[] result=cache.get(seq);
+   if(result==null){result=execute(Arrays.copyOfRange(raw,8,raw.length),type);cache.put(seq,result);if(cache.size()>64)cache.remove(cache.keySet().iterator().next());}
+   if(u(result[1])==0x51)send(packet,raw,0x0111,bytes(0x90,0x41,255));
+   send(packet,raw,0x0111,result);
+  }catch(IOException|RuntimeException e){if(closed)break;}}
+ }
+ public void close(){closed=true;socket.close();control.stop();}
+}
