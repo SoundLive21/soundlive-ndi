@@ -55,9 +55,10 @@ public final class MainActivity extends Activity {
     boolean online=ViscaClient.available(address);
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
+     boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
      else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
-     refreshCameraButtons();refreshConnectionStatus();
+     refreshCameraButtons();refreshConnectionStatus();if(slot==connectedCamera&&wasOnline!=cameraOnline[slot])notifyMessage(cameraName(slot)+(cameraOnline[slot]?" • de nouveau disponible":" • connexion perdue"),cameraOnline[slot]?0xff23794b:RED);
     });
    });
   }
@@ -93,8 +94,9 @@ public final class MainActivity extends Activity {
  private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
  private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
  private void report(String text){ui.post(()->{if(!isDestroyed())notifyMessage(text,RED);});}
- private void run(Job job){if(connecting||connectedCamera<0)return;final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null)return;try{job.run(c);}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
- private void command(int... p){if(p.length>=5&&((p[2]==4&&p[3]==7&&p[4]!=0)||(p[2]==6&&p[3]==4)))clearActivePreset();run(c->c.command(p));}
+ private void run(Job job){run(job,null);}
+ private void run(Job job,String success){if(connecting||connectedCamera<0)return;final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null)return;try{job.run(c);if(success!=null)ui.post(()->{if(g==generation)notifyMessage(success,0xff23794b);});}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
+ private void command(int... p){if(p.length>=5&&((p[2]==4&&p[3]==7&&p[4]!=0)||(p[2]==6&&p[3]==4)))clearActivePreset();run(c->c.command(p),p.length>=5&&p[2]==6&&p[3]==4?"HOME • commande acceptée":null);}
  private String cameraSource(int slot){return getPreferences(MODE_PRIVATE).getString("ndi"+slot,"");}
  private void syncMultiview(){
   if(multiview==null)return;
@@ -111,15 +113,15 @@ public final class MainActivity extends Activity {
   Display[] candidates=displays.getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
   Display target=null;int local=getWindowManager().getDefaultDisplay().getDisplayId();
   for(Display d:candidates)if(d.getDisplayId()!=local&&d.isValid()){target=d;break;}
-  if(target==null){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : aucun écran secondaire");return;}
+  if(target==null){boolean wasActive=multiview!=null;closeHdmi();if(wasActive)notifyMessage("HDMI • écran déconnecté",0xffb66a16);if(hdmiStatus!=null)hdmiStatus.setText("HDMI : aucun écran secondaire");return;}
   if(multiview!=null&&multiview.isShowing()&&multiview.getDisplay().getDisplayId()==target.getDisplayId()){syncMultiview();return;}
   closeHdmi();
   try{
    android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
    if(wifi!=null){ndiMulticast=wifi.createMulticastLock("SoundLivePTZ-NDI");ndiMulticast.setReferenceCounted(false);ndiMulticast.acquire();}
    multiview=new Multiview(this,target);syncMultiview();multiview.show();
-   if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview actif");
-  }catch(RuntimeException e){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : "+e.getMessage());}
+   if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview actif");notifyMessage("HDMI • multiview actif",0xff23794b);
+  }catch(RuntimeException e){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : erreur");notifyMessage("HDMI • "+e.getMessage(),RED);}
  }
  private String cameraAddress(int slot){return getPreferences(MODE_PRIVATE).getString("ip"+slot,"");}
  private String cameraName(int slot){return getPreferences(MODE_PRIVATE).getString("name"+slot,"Caméra "+(slot+1));}
@@ -180,10 +182,18 @@ public final class MainActivity extends Activity {
   focusManual.setBackground(shape(focusMode==3?0xff23794b:BLUE,12));
   focusStatus.setText(focusBusy?"Mise au point • commande en cours…":focusMode==1?"AF ponctuel • verrouillé":focusMode==2?"AF continu • actif":focusMode==3?"Mise au point manuelle • active":focusMode==4?"AF ponctuel • recherche…":"Mise au point • état non confirmé");
  }
+ private void applyFocusFeedback(int mode){
+  int previous=focusMode;focusMode=mode;if(previous==mode)return;
+  if(mode==1)notifyMessage("AF ponctuel • verrouillé",0xff23794b);
+  else if(mode==2)notifyMessage("AF continu • actif",0xff23794b);
+  else if(mode==3)notifyMessage("Mise au point manuelle • active",0xff23794b);
+  else if(mode==4)notifyMessage("AF ponctuel • recherche…",0xffb66a16);
+  else if(previous!=0)notifyMessage("Mise au point • état non confirmé",RED);
+ }
  private void queryFocus(){
   if(focusBusy||connecting||connectedCamera<0)return;final long g=generation;focusBusy=true;
   network.execute(()->{int mode=0;try{if(g==generation&&client!=null)mode=client.focusMode();}catch(Exception ignored){}final int m=mode;
-   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();});});
+   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;applyFocusFeedback(m);refreshFocus();});});
  }
  private void stopFocusRepeat(){focusHeld=0;ui.removeCallbacks(focusRepeat);if(focusNear!=null)focusNear.setPressed(false);if(focusFar!=null)focusFar.setPressed(false);refreshFocus();}
  private void bindFocusHold(Button b,int mode){
@@ -202,7 +212,7 @@ public final class MainActivity extends Activity {
   if(connecting||connectedCamera<0||focusBusy)return;final long g=generation;focusBusy=true;refreshFocus();
   network.execute(()->{String error=null;int mode=0;try{if(g!=generation||client==null)return;client.command(p);mode=client.focusMode();}catch(Exception e){error=e.getMessage();}
    final String failure=error;final int m=mode;
-   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;focusMode=m;refreshFocus();if(failure!=null){stopFocusRepeat();notifyMessage("AF • "+failure,RED);}});});
+   ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;if(failure==null)applyFocusFeedback(m);else focusMode=m;refreshFocus();if(failure!=null){stopFocusRepeat();notifyMessage("AF • "+failure,RED);}});});
  }
  private void zoomButton(Button b,int mode){
   b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
@@ -211,8 +221,8 @@ public final class MainActivity extends Activity {
    default:return true;
   }});
  }
- private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();clearActivePreset();run(c->c.absolute(a,b,s,v));}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
- private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;positionLabel.setVisibility(View.VISIBLE);positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
+ private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();clearActivePreset();run(c->c.absolute(a,b,s,v),"Position absolue • commande acceptée");}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
+ private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;notifyMessage(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0),0xff23794b);pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
  private void refreshPresets(){
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
   for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
@@ -254,14 +264,14 @@ public final class MainActivity extends Activity {
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("PAN / TILT",19));Joystick stick=new Joystick();LinearLayout.LayoutParams jp=new LinearLayout.LayoutParams(-1,dp(220));left.addView(stick,jp);
   speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
-  LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
+  LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,()->{ui.removeCallbacks(repeat);directionX=directionY=0;stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");}));add(left,actions);
   add(left,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(left,coords);
-  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("",12);positionLabel.setVisibility(View.GONE);add(left,positionLabel);
+  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("",12);positionLabel.setVisibility(View.GONE);
   add(right,label("ZOOM",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);add(right,zr);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
   LinearLayout mfr=row();focusNear=button("NETTETÉ PRÈS",BLUE,()->focusCommand(0x81,1,4,8,3,255));focusFar=button("NETTETÉ LOIN",BLUE,()->focusCommand(0x81,1,4,8,2,255));bindFocusHold(focusNear,3);bindFocusHold(focusFar,2);cell(mfr,focusNear);cell(mfr,focusManual);cell(mfr,focusFar);add(right,mfr);
-  focusStatus=label("",12);add(right,focusStatus);refreshFocus();
+  focusStatus=label("",12);refreshFocus();
   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
