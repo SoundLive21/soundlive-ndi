@@ -1,0 +1,92 @@
+package fr.soundlive.ptz;
+
+import android.app.*;
+import android.os.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+import java.util.concurrent.*;
+import java.util.Locale;
+
+public final class MainActivity extends Activity {
+ private final ExecutorService network=Executors.newSingleThreadExecutor();
+ private final Handler ui=new Handler(Looper.getMainLooper());
+ private final int BG=0xff151b25,PANEL=0xff232d3b,RED=0xffb72834,BLUE=0xff394b61,WHITE=0xfff0f3f8;
+ private volatile ViscaClient client;
+ private volatile long generation;
+ private TextView status,speedLabel,positionLabel;
+ private EditText ip,pan,tilt;
+ private SeekBar speed;
+ private Spinner camera,preset;
+ private boolean switching=false;
+ private int directionX,directionY;
+ private boolean joystickBusy;
+ private final Runnable repeat=new Runnable(){public void run(){if(directionX==0&&directionY==0)return;sendDrive(directionX,directionY);ui.postDelayed(this,350);}};
+ interface Job {void run(ViscaClient c)throws Exception;}
+ private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
+ private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+ private TextView label(String t,int size){TextView v=new TextView(this);v.setText(t);v.setTextColor(WHITE);v.setTextSize(size);return v;}
+ private Button button(String t,int color,Runnable click){Button b=new Button(this);b.setText(t);b.setAllCaps(false);b.setTextColor(WHITE);b.setTypeface(null,Typeface.BOLD);b.setBackground(shape(color,12));b.setOnClickListener(v->click.run());return b;}
+ private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+ private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+ private void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));l.addView(v,p);}
+ private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
+ private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
+ private void report(String text){ui.post(()->{if(!isDestroyed())status.setText(text);});}
+ private void run(Job job){final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null){report("Connecter une caméra");return;}try{job.run(c);if(g==generation)report("VISCA • réponse reçue");}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
+ private void command(int... p){run(c->c.command(p));}
+ private void connect(){
+  stopJoystick();final long g=++generation;final String address=ip.getText().toString().trim();final int slot=camera.getSelectedItemPosition();
+  getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,address).apply();
+  report("Connexion "+address+"…");
+  network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
+   if(g!=generation)return;
+   ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;report("Connecté • "+address+":52381");}catch(Exception e){if(fresh!=null)fresh.close();report("Connexion impossible • "+e.getMessage());}
+  });
+ }
+ private int ps(){return Math.max(1,speed.getProgress());}
+ private int ts(){return Math.max(1,Math.round(ps()*20f/24));}
+ private void sendDrive(int x,int y){
+  if(joystickBusy)return;joystickBusy=true;final int p=ps(),t=ts();final long g=generation;
+  network.execute(()->{try{ViscaClient c=client;if(c!=null&&g==generation)c.drive(x,y,p,t);}catch(Exception e){if(g==generation)report("Joystick • "+e.getMessage());}finally{ui.post(()->joystickBusy=false);}});
+ }
+ private void stopJoystick(){ui.removeCallbacks(repeat);directionX=directionY=0;run(c->c.drive(0,0,1,1));}
+ private void setDirection(int x,int y){if(x==directionX&&y==directionY)return;directionX=x;directionY=y;ui.removeCallbacks(repeat);if(x==0&&y==0){stopJoystick();return;}sendDrive(x,y);ui.postDelayed(repeat,350);}
+ private void stopAll(){stopJoystick();command(0x81,1,4,7,0,255);}
+ private void zoomButton(Button b,int mode){
+  b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
+   case MotionEvent.ACTION_DOWN:command(0x81,1,4,7,mode,255);return true;
+   case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:command(0x81,1,4,7,0,255);v.performClick();return true;
+   default:return true;
+  }});
+ }
+ private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();run(c->c.absolute(a,b,s,v));}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
+ private void readPosition(){run(c->{int[] p=c.position();ui.post(()->{positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
+ private void memory(int op){int slot=preset.getSelectedItemPosition();command(0x81,1,4,0x3f,op,slot,255);}
+ @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+  LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
+  LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));status=label("Hors connexion",14);header.addView(status);add(root,header);
+  LinearLayout connection=row();camera=new Spinner(this);String[] cameras=new String[8];for(int i=0;i<8;i++)cameras[i]="Caméra "+(i+1);camera.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cameras));connection.addView(camera,new LinearLayout.LayoutParams(dp(145),-2));ip=field("IP de la caméra");ip.setInputType(android.text.InputType.TYPE_CLASS_PHONE);connection.addView(ip,new LinearLayout.LayoutParams(0,-2,1));connection.addView(button("Connecter",RED,this::connect),new LinearLayout.LayoutParams(dp(135),dp(48)));add(root,connection);
+  camera.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> a){}public void onItemSelected(android.widget.AdapterView<?> a,View v,int i,long id){ip.setText(getPreferences(MODE_PRIVATE).getString("ip"+i,""));}}); 
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
+  LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
+  add(left,label("PAN / TILT",19));Joystick stick=new Joystick();LinearLayout.LayoutParams jp=new LinearLayout.LayoutParams(-1,dp(220));left.addView(stick,jp);
+  speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
+  LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,this::stopAll));add(left,actions);
+  add(right,label("ZOOM / AUTOFOCUS",19));LinearLayout zr=row();Button minus=button("ZOOM −",BLUE,()->{}),plus=button("ZOOM +",BLUE,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);cell(zr,button("AF",BLUE,()->command(0x81,1,4,0x18,1,255)));add(right,zr);
+  add(right,button("Autofocus automatique",BLUE,()->command(0x81,1,4,0x38,2,255)));
+  add(right,label("POSITIONS MÉMORISÉES",19));preset=new Spinner(this);String[] presets=new String[128];for(int i=0;i<128;i++)presets[i]="Preset "+i;preset.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,presets));add(right,preset);
+  LinearLayout pr=row();cell(pr,button("Rappeler",RED,()->memory(2)));cell(pr,button("Enregistrer",BLUE,()->memory(1)));cell(pr,button("Effacer",BLUE,()->new AlertDialog.Builder(this).setTitle("Supprimer le preset ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(d,w)->memory(0)).show()));add(right,pr);
+  add(right,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(right,coords);
+  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(right,ar);positionLabel=label("Positions de consigne • pas de retour encodeur",12);add(right,positionLabel);setContentView(root);
+ }
+ private final class Joystick extends View{
+  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float x=0,y=0;
+  Joystick(){super(MainActivity.this);setContentDescription("Joystick panoramique et inclinaison");}
+  @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
+  @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
+ }
+ @Override protected void onPause(){stopAll();super.onPause();}
+ @Override protected void onDestroy(){ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+}
