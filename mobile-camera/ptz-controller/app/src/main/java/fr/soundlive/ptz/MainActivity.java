@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
     boolean online=ViscaClient.available(address);
     int tally=online?ViscaClient.readTally(address):-1;
     int stream=online?ViscaClient.readStreamState(address):-1;
-     String source="";if(online)try(ViscaClient read=new ViscaClient(address,52381)){read.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);source=read.streamName();}catch(Exception ignored){}
+     String source=online?ViscaClient.readStreamName(address):"";
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
      if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(!source.isEmpty())saveCameraSource(slot,source);if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();
