@@ -98,6 +98,12 @@ final class ViscaClient implements AutoCloseable {
   try(ViscaClient probe=new ViscaClient(ip,52381)){probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);return probe.streamingState();}
   catch(Exception e){return -1;}
  }
+ static String readStreamName(String ip){
+  try(ViscaClient probe=new ViscaClient(ip,52381)){
+   probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
+   return probe.streamName();
+  }catch(Exception e){return "";}
+ }
  void renameStream(String name)throws IOException{
   byte[] bytes=name.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
   if(bytes.length<1||bytes.length>64)throw new IOException("Nom du flux : 1 à 64 octets UTF-8");
