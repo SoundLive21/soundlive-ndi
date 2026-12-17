@@ -99,7 +99,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;TextView placeholder,signal,identity,tallyLabel;TextView[] metrics;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -111,24 +111,17 @@ final class Multiview extends Presentation {
     videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
     standby=new LinearLayout(getContext());standby.setOrientation(VERTICAL);standby.setGravity(Gravity.CENTER);
     android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff10151d,0xff24364a,0xff10151d});standby.setBackground(bg);
-    View cameraOff=new View(getContext()){
-     final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-     @Override protected void onDraw(android.graphics.Canvas c){
-      super.onDraw(c);c.save();float scale=Math.min(getWidth(),getHeight())/100f;c.translate((getWidth()-100*scale)/2f,(getHeight()-100*scale)/2f);c.scale(scale,scale);
-      pen.setColor(0xff9caab9);pen.setStyle(android.graphics.Paint.Style.STROKE);pen.setStrokeWidth(4);pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-      c.drawRoundRect(12,28,63,72,7,7,pen);
-      android.graphics.Path lens=new android.graphics.Path();lens.moveTo(63,42);lens.lineTo(86,30);lens.lineTo(86,70);lens.lineTo(63,58);c.drawPath(lens,pen);
-      pen.setColor(0xff19232f);pen.setStrokeWidth(10);c.drawLine(13,13,87,87,pen);
-      pen.setColor(0xff9caab9);pen.setStrokeWidth(5);c.drawLine(13,13,87,87,pen);c.restore();
-     }
-    };standby.addView(cameraOff,new LinearLayout.LayoutParams(dp(120),dp(120)));
+    View cameraOff=cameraOffIcon();standby.addView(cameraOff,new LinearLayout.LayoutParams(dp(120),dp(120)));
     TextView waiting=text("Aucune caméra sélectionnée",20);waiting.setTypeface(null,android.graphics.Typeface.BOLD);standby.addView(waiting,new LinearLayout.LayoutParams(-1,dp(36)));
     videoPanel.addView(standby,new FrameLayout.LayoutParams(-1,-1));
     standby.setVisibility(View.GONE);
    }else frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
    video.getHolder().addCallback(this);
    if(!high){
-    placeholder=new TextView(getContext());placeholder.setTextColor(0xff9caab9);placeholder.setTextSize(12);placeholder.setGravity(Gravity.CENTER);placeholder.setText("Disponible");placeholder.setBackgroundColor(0xff19232f);frame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
+    placeholder=new LinearLayout(getContext());placeholder.setOrientation(VERTICAL);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(0xff19232f);
+    View emptyIcon=cameraOffIcon();placeholder.addView(emptyIcon,new LinearLayout.LayoutParams(-1,0,1));
+    TextView available=text("Emplacement disponible",10);available.setTextColor(0xff9caab9);available.setSingleLine(false);available.setMaxLines(2);available.setIncludeFontPadding(false);placeholder.addView(available,new LinearLayout.LayoutParams(-1,-2));
+    placeholder.setPadding(dp(3),dp(3),dp(3),dp(3));frame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
    }
    if(high){
     statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);
@@ -146,6 +139,19 @@ final class Multiview extends Presentation {
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
    if(!high){tallyLabel=text("",11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
+  }
+  View cameraOffIcon(){
+   return new View(getContext()){
+     final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+     @Override protected void onDraw(android.graphics.Canvas c){
+      super.onDraw(c);c.save();float scale=Math.min(getWidth(),getHeight())/100f;c.translate((getWidth()-100*scale)/2f,(getHeight()-100*scale)/2f);c.scale(scale,scale);
+      pen.setColor(0xff9caab9);pen.setStyle(android.graphics.Paint.Style.STROKE);pen.setStrokeWidth(4);pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+      c.drawRoundRect(12,28,63,72,7,7,pen);
+      android.graphics.Path lens=new android.graphics.Path();lens.moveTo(63,42);lens.lineTo(86,30);lens.lineTo(86,70);lens.lineTo(63,58);c.drawPath(lens,pen);
+      pen.setColor(0xff19232f);pen.setStrokeWidth(10);c.drawLine(13,13,87,87,pen);
+      pen.setColor(0xff9caab9);pen.setStrokeWidth(5);c.drawLine(13,13,87,87,pen);c.restore();
+     }
+    };
   }
   LinearLayout infoBox(String heading){
    LinearLayout box=new LinearLayout(getContext());box.setOrientation(VERTICAL);box.setPadding(dp(10),dp(5),dp(10),dp(5));box.setBackground(outline(0xff19232f));
