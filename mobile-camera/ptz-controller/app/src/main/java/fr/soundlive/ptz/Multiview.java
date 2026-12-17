@@ -23,7 +23,7 @@ final class Multiview extends Presentation {
  private final java.text.SimpleDateFormat clockFormat=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.FRANCE);
  private int selected=-1;
  private final int[] tallyStates={-1,-1,-1,-1,-1,-1,-1,-1};
- void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();}}
+ void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
  private boolean ended;
  private long lastCpu=-1,lastCpuTime=-1;
  private final String[] deviceStats={"—","—","—","—"};
@@ -180,8 +180,15 @@ final class Multiview extends Presentation {
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
-   caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
-   if(!high){tallyLabel=text("",11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
+   caption=text("",high?16:12);
+   tallyLabel=text("",high?14:11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);
+   if(high){
+    LinearLayout footer=new LinearLayout(getContext());footer.setOrientation(HORIZONTAL);footer.setGravity(Gravity.CENTER_VERTICAL);
+    caption.setTypeface(null,android.graphics.Typeface.BOLD);caption.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);caption.setPadding(dp(10),0,dp(8),0);
+    footer.addView(caption,new LinearLayout.LayoutParams(0,-1,1));
+    tallyLabel.setPadding(dp(12),0,dp(12),0);footer.addView(tallyLabel,new LinearLayout.LayoutParams(-2,-1));
+    addView(footer,new LinearLayout.LayoutParams(-1,dp(28)));
+   }else{addView(caption,new LinearLayout.LayoutParams(-1,dp(22)));addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
   }
   View cameraOffIcon(){
    return new View(getContext()){
@@ -265,11 +272,12 @@ final class Multiview extends Presentation {
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
-   caption.setText(label+info);
-   if(!high){tally=empty||slot<0?-1:tallyStates[slot];
+   caption.setText(high?(slot<0||empty?"Aucune caméra sélectionnée":label+info):label+info);
+   {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
+    if(high)tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
