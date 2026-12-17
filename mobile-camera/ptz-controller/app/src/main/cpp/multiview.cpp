@@ -20,13 +20,16 @@ struct Receiver {
  bool high;
  std::atomic<bool> stop{false};
  std::atomic<int> state{0};
+ std::atomic<uint64_t> dimensions{0};
  std::thread worker;
  Receiver(ANativeWindow* w,std::string a,std::string n,bool h):window(w),ip(std::move(a)),name(std::move(n)),high(h){}
  ~Receiver(){stop=true;if(worker.joinable())worker.join();ANativeWindow_release(window);}
  void draw(const NDIlib_video_frame_v2_t& f) {
   if(!f.p_data||f.xres<=0||f.yres<=0||f.xres>8192||f.yres>8192||f.line_stride_in_bytes<f.xres*4)return;
   if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
-  const int maxW=high?1280:320,maxH=high?720:180;
+  dimensions.store((uint64_t(uint32_t(f.xres))<<32)|uint32_t(f.yres));
+  const bool portrait=f.yres>f.xres;
+  const int maxW=portrait?(high?720:180):(high?1280:320),maxH=portrait?(high?1280:320):(high?720:180);
   double ratio=std::min(double(maxW)/f.xres,double(maxH)/f.yres);
   ratio=std::min(1.0,ratio);
   int w=std::max(1,int(f.xres*ratio)),h=std::max(1,int(f.yres*ratio));
@@ -93,4 +96,5 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
  catch(...){if(r)delete r;else ANativeWindow_release(window);return 0;}
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?reinterpret_cast<Receiver*>(h)->state.load():-1;}
+extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_dimensions(JNIEnv*,jclass,jlong h){return h?static_cast<jlong>(reinterpret_cast<Receiver*>(h)->dimensions.load()):0;}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_close(JNIEnv*,jclass,jlong h){delete reinterpret_cast<Receiver*>(h);}
