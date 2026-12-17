@@ -77,6 +77,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "soundlive.capture")
     private var sender: OpaquePointer?
+    private var remoteStreamName = "SoundLive Camera"
+    private var remoteMachineName = ""
+    private var remoteStreamAudio = false
     private var videoOutput = AVCaptureVideoDataOutput()
     private var audioOutput = AVCaptureAudioDataOutput()
     private var micInput: AVCaptureDeviceInput?
@@ -419,35 +422,45 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             }
         }
     }
-    func start(name: String, machineName: String, audio: Bool) {
+    func updateRemoteIdentity(name: String, machineName: String, audio: Bool) {
+        queue.async {
+            self.remoteStreamName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.remoteMachineName = machineName
+            self.remoteStreamAudio = audio
+            UserDefaults.standard.set(self.remoteStreamName, forKey: "ndiCameraName")
+        }
+    }
+    private func startOnQueue(name: String, machineName: String, audio: Bool) -> Bool {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { report("Nom requis"); return }
-        queue.async {
-            guard self.sender == nil, self.ready else { self.report("Caméra non prête"); return }
-            let configDir: URL
-            do {
-                configDir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NDI", isDirectory: true)
-                try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-                let config = try JSONSerialization.data(withJSONObject: ["ndi": ["machinename": machineName]])
-                try config.write(to: configDir.appendingPathComponent("ndi-config.v1.json"), options: .atomic)
-            } catch { self.report("Configuration NDI : " + error.localizedDescription); return }
-            self.sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
-            guard self.sender != nil else { self.report("Initialisation NDI impossible"); return }
-            self.applyImageOnQueue()
-            self.frameCount = 0; self.statsStart = ProcessInfo.processInfo.systemUptime; self.lastTime = .invalid
-            let actual = self.sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
-            DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
-            self.setMicrophone(audio)
-        }
+        guard !clean.isEmpty else { report("Nom requis"); return false }
+        if sender != nil { return true }
+        guard ready else { report("Caméra non prête"); return false }
+        let configDir: URL
+        do {
+            configDir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("NDI", isDirectory: true)
+            try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+            let config = try JSONSerialization.data(withJSONObject: ["ndi": ["machinename": machineName]])
+            try config.write(to: configDir.appendingPathComponent("ndi-config.v1.json"), options: .atomic)
+        } catch { report("Configuration NDI : " + error.localizedDescription); return false }
+        sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
+        guard sender != nil else { report("Initialisation NDI impossible"); return false }
+        applyImageOnQueue()
+        frameCount = 0; statsStart = ProcessInfo.processInfo.systemUptime; lastTime = .invalid
+        let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
+        DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
+        setMicrophone(audio)
+        return true
     }
-    func stop() {
-        queue.async {
-            self.removeMic()
-            if let s = self.sender { sl_close(s) }
-            self.sender = nil
-            DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
-        }
+    private func stopOnQueue() {
+        removeMic()
+        if let s = sender { sl_close(s) }
+        sender = nil
+        DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
     }
+    func start(name: String, machineName: String, audio: Bool) {
+        queue.async { _ = self.startOnQueue(name: name, machineName: machineName, audio: audio) }
+    }
+    func stop() { queue.async { self.stopOnQueue() } }
     func suspend() {
         stopVisca()
         stop()
