@@ -118,6 +118,12 @@ final class Multiview extends Presentation {
   for(Tile t:tiles)if(!t.high&&t.handle!=0&&NdiReceiver.status(t.handle)==1)online++;
   heading.setText("SoundLive | MULTIVIEW   •   "+online+"/8 flux actifs   •   "+configured+" configurés   •   "+clockFormat.format(new java.util.Date()));
  }
+ void captureSelected(int slot,java.util.function.Consumer<android.graphics.Bitmap> callback){
+  if(main==null||main.slot!=slot||main.handle==0||NdiReceiver.status(main.handle)!=1||!main.video.getHolder().getSurface().isValid()){callback.accept(null);return;}
+  int w=main.video.getWidth(),h=main.video.getHeight();if(w<=0||h<=0){callback.accept(null);return;}
+  double scale=Math.min(1,320.0/Math.max(w,h));android.graphics.Bitmap bmp=android.graphics.Bitmap.createBitmap(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),android.graphics.Bitmap.Config.ARGB_8888);
+  final long handle=main.handle;try{PixelCopy.request(main.video,bmp,result->{if(result==PixelCopy.SUCCESS&&main.slot==slot&&main.handle==handle)callback.accept(bmp);else{bmp.recycle();callback.accept(null);}},ui);}catch(Exception e){bmp.recycle();callback.accept(null);}
+ }
  private void select(){
   main.assign(selected);
   int count=0;for(int i=0;i<8;i++)if(!ips[i].isEmpty())count++;
