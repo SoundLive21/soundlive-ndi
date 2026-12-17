@@ -21,6 +21,7 @@ struct Receiver {
  std::atomic<bool> stop{false};
  std::atomic<int> state{0};
  std::atomic<uint64_t> dimensions{0};
+ std::atomic<uint64_t> viewport{0};
  std::thread worker;
  Receiver(ANativeWindow* w,std::string a,std::string n,bool h):window(w),ip(std::move(a)),name(std::move(n)),high(h){}
  ~Receiver(){stop=true;if(worker.joinable())worker.join();ANativeWindow_release(window);}
@@ -29,20 +30,24 @@ struct Receiver {
   if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
   dimensions.store((uint64_t(uint32_t(f.xres))<<32)|uint32_t(f.yres));
   const bool portrait=f.yres>f.xres;
-  const int maxW=portrait?(high?720:180):(high?1280:320),maxH=portrait?(high?1280:320):(high?720:180);
-  double ratio=std::min(double(maxW)/f.xres,double(maxH)/f.yres);
+  const int maxW=portrait?(high?720:270):(high?1280:480),maxH=portrait?(high?1280:480):(high?720:270);
+  int cropW=f.xres,cropH=f.yres;
+  const uint64_t vp=viewport.load();const int vw=int(vp>>32),vh=int(uint32_t(vp));
+  if(!portrait&&vw>0&&vh>0){const double target=double(vw)/vh;if(double(cropW)/cropH>target)cropW=std::max(1,int(cropH*target));else cropH=std::max(1,int(cropW/target));}
+  const int offsetX=(f.xres-cropW)/2,offsetY=(f.yres-cropH)/2;
+  double ratio=std::min(double(maxW)/cropW,double(maxH)/cropH);
   ratio=std::min(1.0,ratio);
-  int w=std::max(1,int(f.xres*ratio)),h=std::max(1,int(f.yres*ratio));
+  int w=std::max(1,int(cropW*ratio)),h=std::max(1,int(cropH*ratio));
   if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return;
   ANativeWindow_Buffer buf{};
   if(ANativeWindow_lock(window,&buf,nullptr)!=0)return;
   if(buf.bits&&buf.width>=w&&buf.height>=h&&buf.stride>=w){
    auto* dst=static_cast<uint8_t*>(buf.bits);
    for(int y=0;y<h;y++){
-    const auto* src=f.p_data+size_t(y)*f.yres/h*f.line_stride_in_bytes;
+    const auto* src=f.p_data+(size_t(offsetY)+size_t(y)*cropH/h)*f.line_stride_in_bytes;
     auto* row=dst+size_t(y)*buf.stride*4;
     for(int x=0;x<w;x++){
-     const auto* p=src+size_t(x)*f.xres/w*4;
+     const auto* p=src+(size_t(offsetX)+size_t(x)*cropW/w)*4;
      row[x*4]=p[2];row[x*4+1]=p[1];row[x*4+2]=p[0];row[x*4+3]=255;
     }
    }
@@ -97,4 +102,5 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?reinterpret_cast<Receiver*>(h)->state.load():-1;}
 extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_dimensions(JNIEnv*,jclass,jlong h){return h?static_cast<jlong>(reinterpret_cast<Receiver*>(h)->dimensions.load()):0;}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_viewport(JNIEnv*,jclass,jlong h,jint w,jint v){if(h&&w>0&&v>0)reinterpret_cast<Receiver*>(h)->viewport.store((uint64_t(uint32_t(w))<<32)|uint32_t(v));}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_close(JNIEnv*,jclass,jlong h){delete reinterpret_cast<Receiver*>(h);}
