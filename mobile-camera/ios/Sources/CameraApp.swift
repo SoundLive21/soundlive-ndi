@@ -295,6 +295,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 let mask = (0..<8).reduce(0) { $0 | (prefs.object(forKey:key($1)) == nil ? 0 : (1 << $1)) }
                 return [0x90,0x50]+nibbles(mask,2)+[0xff]
             }
+            if a == 0x7e && b == 0x54 && p.count == 5 {
+                guard let sender = sender else { return [0x90,0x50,0,0xff] }
+                let bits = sl_tally(sender)
+                let state: UInt8 = (bits & 2) != 0 ? 3 : (bits & 1) != 0 ? 2 : 1
+                return [0x90,0x50,state,0xff]
+            }
             if a == 0x7e && b == 0x52 && p.count == 5 { return [0x90,0x50,focusState(d),0xff] }
             if a == 0x7e && b == 0x53 && p.count == 6 {
                 let rows = imageRows(d,Int(p[4])); guard let rows = rows else { return error }
@@ -874,7 +880,7 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.12 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.13 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
@@ -994,7 +1000,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
-                    Text("SoundLive Camera 0.3.12").font(.caption)
+                    Text("SoundLive Camera 0.3.13").font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
