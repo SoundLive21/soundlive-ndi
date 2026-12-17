@@ -267,7 +267,7 @@ final class Multiview extends Presentation {
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(label+info);
    if(!high){tally=empty||slot<0?-1:tallyStates[slot];
-    String status=empty?"—":tally==3?"● PROGRAM":tally==2?"● PREVIEW":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
+    String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
    }
