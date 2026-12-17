@@ -35,6 +35,17 @@ public final class MainActivity extends Activity {
  }
  private EditText pan,tilt;
  private SeekBar speed;
+ private boolean slowMode=false,airLock=true;private float joystickPower=1f;
+ private Button slowButton,lockButton;
+ private final int[] cameraTally={-1,-1,-1,-1,-1,-1,-1,-1};
+ private volatile boolean motionLocked=false;
+ private boolean protectedCamera(){if(motionLocked){notifyMessage("Caméra protégée • verrouillage antenne",RED);return true;}return false;}
+ private void refreshAirLock(){boolean next=airLock&&connectedCamera>=0&&cameraTally[connectedCamera]==3;if(next&&!motionLocked){stopJoystick();stopFocusRepeat();run(c->c.command(0x81,1,4,7,0,255));}motionLocked=next;if(lockButton!=null){lockButton.setText(next?"ANTENNE VERROUILLÉE":airLock?"Protection antenne : ON":"Protection antenne : OFF");lockButton.setBackground(shape(next?RED:airLock?0xff23794b:BLUE,12));}refreshPresets();}
+ private String presetKey(int camera,int slot){return "preset_meta_"+cameraAddress(camera)+"_"+slot;}
+ private String presetName(int camera,int slot){return camera<0?"P"+(slot+1):getPreferences(MODE_PRIVATE).getString(presetKey(camera,slot)+"_name","P"+(slot+1));}
+ private void renamePreset(int slot){final int cam=connectedCamera;if(cam<0)return;EditText e=field("Nom du preset");e.setText(presetName(cam,slot));new AlertDialog.Builder(this).setTitle("Nom du preset P"+(slot+1)).setView(e).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=e.getText().toString().trim();getPreferences(MODE_PRIVATE).edit().putString(presetKey(cam,slot)+"_name",n.isEmpty()?"P"+(slot+1):n.substring(0,Math.min(32,n.length()))).apply();refreshPresets();}).show();}
+ private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=getPreferences(MODE_PRIVATE).getString(key+"_position","Angles indisponibles");LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
+ private void savePresetPreview(int cam,int slot){if(multiview==null)return;final String key=presetKey(cam,slot);multiview.captureSelected(cam,bitmap->{if(bitmap==null)return;try(java.io.FileOutputStream out=openFileOutput(key+".jpg",MODE_PRIVATE)){bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);}catch(Exception e){android.util.Log.w("SoundLivePTZ","Preset image",e);}finally{bitmap.recycle();}if(cam==connectedCamera)refreshPresets();});}
  private final Button[] presetButtons=new Button[8];
  private int lastPreset=-1;
  private int savedPresetMask=0,knownPresetMask=0,presetErrorMask=0;
@@ -56,7 +67,7 @@ public final class MainActivity extends Activity {
     int tally=online?ViscaClient.readTally(address):-1;
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
-     if(multiview!=null)multiview.setTally(slot,address,tally);
+     if(tally>=0||!online)cameraTally[slot]=tally;if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
      else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
@@ -65,7 +76,7 @@ public final class MainActivity extends Activity {
    });
   }
  }
- private void resetCameraProbe(int slot){cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void resetCameraProbe(int slot){cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
  private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -116,7 +127,7 @@ public final class MainActivity extends Activity {
  private void report(String text){ui.post(()->{if(!isDestroyed())notifyMessage(text,RED);});}
  private void run(Job job){run(job,null);}
  private void run(Job job,String success){if(connecting||connectedCamera<0)return;final long g=generation;network.execute(()->{ViscaClient c=client;if(g!=generation||c==null)return;try{job.run(c);if(success!=null)ui.post(()->{if(g==generation)notifyMessage(success,0xff23794b);});}catch(Exception e){if(g==generation)report("VISCA • "+e.getMessage());}});}
- private void command(int... p){if(p.length>=5&&((p[2]==4&&p[3]==7&&p[4]!=0)||(p[2]==6&&p[3]==4)))clearActivePreset();run(c->c.command(p),p.length>=5&&p[2]==6&&p[3]==4?"HOME • commande acceptée":null);}
+ private void command(int... p){if(!(p.length>=5&&p[2]==4&&p[3]==7&&p[4]==0)&&protectedCamera())return;if(p.length>=5&&((p[2]==4&&p[3]==7&&p[4]!=0)||(p[2]==6&&p[3]==4)))clearActivePreset();run(c->c.command(p),p.length>=5&&p[2]==6&&p[3]==4?"HOME • commande acceptée":null);}
  private String cameraSource(int slot){return getPreferences(MODE_PRIVATE).getString("ndi"+slot,"");}
  private void syncMultiview(){
   if(multiview==null)return;
@@ -173,8 +184,8 @@ public final class MainActivity extends Activity {
   stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
-  refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);positionLabel.setText("");positionLabel.setVisibility(View.GONE);
+  selectedCamera=slot;connectedCamera=-1;motionLocked=false;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);positionLabel.setText("Angles non lus");positionLabel.setVisibility(View.VISIBLE);
   network.execute(()->{
    ViscaClient old=client;client=null;
    if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
@@ -182,15 +193,15 @@ public final class MainActivity extends Activity {
    ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
     int mask=-1;try{mask=fresh.presetMask();}catch(java.io.IOException ignored){}
     final int initialMask=mask;
-    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connecté • "+cameraName(slot),0xff23794b);queryFocus();});
+    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshAirLock();refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connecté • "+cameraName(slot),0xff23794b);queryFocus();});
    }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;cameraOnline[slot]=false;cameraMisses[slot]=2;refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connexion impossible • "+e.getMessage(),RED);});}
   });
  }
- private int ps(){return Math.max(1,speed.getProgress());}
+ private int ps(){return Math.max(1,Math.min(slowMode?5:24,speed.getProgress()));}
  private int ts(){return Math.max(1,Math.round(ps()*20f/24));}
  private void sendDrive(int x,int y){
-  if(joystickBusy||connecting||connectedCamera<0)return;if(x!=0||y!=0)clearActivePreset();joystickBusy=true;final int p=ps(),t=ts();final long g=generation;
-  network.execute(()->{try{ViscaClient c=client;if(c!=null&&g==generation)c.drive(x,y,p,t);}catch(Exception e){if(g==generation)report("Joystick • "+e.getMessage());}finally{ui.post(()->joystickBusy=false);}});
+  if(joystickBusy||connecting||connectedCamera<0||motionLocked)return;if(x!=0||y!=0)clearActivePreset();joystickBusy=true;final int p=Math.max(1,Math.round(ps()*joystickPower)),t=Math.max(1,Math.round(ts()*joystickPower));final long g=generation;
+  network.execute(()->{try{ViscaClient c=client;if(c!=null&&g==generation&&!motionLocked)c.drive(x,y,p,t);}catch(Exception e){if(g==generation)report("Joystick • "+e.getMessage());}finally{ui.post(()->joystickBusy=false);}});
  }
  private void stopJoystick(){ui.removeCallbacks(repeat);directionX=directionY=0;run(c->c.drive(0,0,1,1));}
  private void setDirection(int x,int y){if(x==directionX&&y==directionY)return;directionX=x;directionY=y;ui.removeCallbacks(repeat);if(x==0&&y==0){stopJoystick();return;}sendDrive(x,y);ui.postDelayed(repeat,350);}
@@ -222,7 +233,7 @@ public final class MainActivity extends Activity {
  private void bindFocusHold(Button b,int mode){
   b.setOnTouchListener((v,e)->{switch(e.getActionMasked()){
    case MotionEvent.ACTION_DOWN:
-    if(!foreground||connecting||connectedCamera<0)return true;
+    if(!foreground||connecting||connectedCamera<0||protectedCamera())return true;
     v.getParent().requestDisallowInterceptTouchEvent(true);stopFocusRepeat();focusHeld=mode;b.setPressed(true);ui.post(focusRepeat);return true;
    case MotionEvent.ACTION_MOVE:
     if(e.getX()<0||e.getY()<0||e.getX()>v.getWidth()||e.getY()>v.getHeight()){stopFocusRepeat();}return true;
@@ -232,7 +243,7 @@ public final class MainActivity extends Activity {
   }});
  }
  private void focusCommand(int... p){
-  if(connecting||connectedCamera<0||focusBusy)return;final long g=generation;focusBusy=true;refreshFocus();
+  if(connecting||connectedCamera<0||focusBusy||protectedCamera())return;final long g=generation;focusBusy=true;refreshFocus();
   network.execute(()->{String error=null;int mode=0;try{if(g!=generation||client==null)return;client.command(p);mode=client.focusMode();}catch(Exception e){error=e.getMessage();}
    final String failure=error;final int m=mode;
    ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;if(failure==null)applyFocusFeedback(m);else focusMode=m;refreshFocus();if(failure!=null){stopFocusRepeat();notifyMessage("AF • "+failure,RED);}});});
@@ -244,11 +255,11 @@ public final class MainActivity extends Activity {
    default:return true;
   }});
  }
- private void absolute(){try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();clearActivePreset();run(c->c.absolute(a,b,s,v),"Position absolue • commande acceptée");}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
- private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;notifyMessage(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0),0xff23794b);pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
+ private void absolute(){if(protectedCamera())return;try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int a=(int)Math.round(p*16),b=(int)Math.round(t*16),s=ps(),v=ts();clearActivePreset();run(c->c.absolute(a,b,s,v),"Position absolue • commande acceptée");}catch(Exception e){report("PAN -90 à 90° • TILT -10 à 50°");}}
+ private void readPosition(){final long g=generation;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation)return;notifyMessage(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0),0xff23794b);positionLabel.setText(String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0));pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});}
  private void refreshPresets(){
-  boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0;
-  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
+  boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0&&!motionLocked;
+  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setText(presetName(connectedCamera,i));b.setTextSize(14);b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
  }
  private String imageTitle(int group){return group==1?"Exposition":group==2?"Balance des blancs":"Traitement image";}
  private String imageName(int id){switch(id){
@@ -310,7 +321,7 @@ public final class MainActivity extends Activity {
   AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(imageTitle(group)+" • "+name).setView(scroll).setNegativeButton("Fermer",null).setPositiveButton("Appliquer",null).create();
   dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
    if(g!=generation){dialog.dismiss();notifyMessage("La caméra a changé",RED);return;}
-   if(imageMenuBusy)return;
+   if(imageMenuBusy||protectedCamera())return;
    java.util.ArrayList<int[]> changes=new java.util.ArrayList<>();
    for(int[] d:rows){int id=d[0];if(!values.containsKey(id))continue;int value=values.get(id);
     boolean manual=values.getOrDefault(1,0)==1;
@@ -329,23 +340,23 @@ public final class MainActivity extends Activity {
   if(connectedCamera<0||connecting||pendingPreset>=0)return;
   final long g=generation;
   new AlertDialog.Builder(this).setTitle("Preset "+(slot+1)+" • "+cameraName(connectedCamera))
-   .setItems(new String[]{"Enregistrer la position actuelle","Effacer le preset"},(d,w)->{
+   .setItems(new String[]{"Enregistrer la position actuelle","Renommer","Voir position et aperçu","Effacer le preset"},(d,w)->{
     if(g!=generation)return;
     if(w==0)new AlertDialog.Builder(this).setTitle("Enregistrer le preset "+(slot+1)+" ?").setMessage("La position mémorisée sera remplacée par le zoom et, si disponibles, les angles PAN/TILT actuels.").setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(x,y)->{if(g==generation)memory(1,slot);}).show();
-    else new AlertDialog.Builder(this).setTitle("Effacer le preset "+(slot+1)+" ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(x,y)->{if(g==generation)memory(0,slot);}).show();
+    else if(w==1)renamePreset(slot);else if(w==2)showPresetDetails(slot);else new AlertDialog.Builder(this).setTitle("Effacer le preset "+(slot+1)+" ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(x,y)->{if(g==generation)memory(0,slot);}).show();
    }).setNegativeButton("Annuler",null).show();
  }
  private void memory(int op,int slot){
-  if(connecting||connectedCamera<0||pendingPreset>=0)return;
-  final long g=generation;pendingPreset=slot;refreshPresets();
+  if(connecting||connectedCamera<0||pendingPreset>=0||protectedCamera())return;
+  final int cam=connectedCamera;final String meta=presetKey(cam,slot);final int pSpeed=ps(),tSpeed=ts();final long g=generation;pendingPreset=slot;refreshPresets();
   notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistrement":op==2?"Rappel":"Suppression")+"…",0xffb66a16);
   network.execute(()->{
    if(g!=generation)return;ViscaClient c=client;
-   String error=null;
-   try{if(c==null)throw new java.io.IOException("Caméra déconnectée");c.command(0x81,1,4,0x3f,op,slot,255);}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
-   final String failure=error;
+   String error=null;String angles=null;
+   try{if(c==null||motionLocked)throw new java.io.IOException("Caméra indisponible ou protégée");if(op==2){try{c.presetSpeed(pSpeed,tSpeed);}catch(java.io.IOException unsupported){/* Older cameras retain their default recall speed. */}}c.command(0x81,1,4,0x3f,op,slot,255);if(op==1){try{int[] pos=c.position();angles=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",pos[0]/16.0,pos[1]/16.0);}catch(Exception ignored){angles="Angles indisponibles (zoom seul)";}}}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
+   final String failure=error;final String storedAngles=angles;
    ui.post(()->{if(g!=generation||isDestroyed())return;pendingPreset=-1;
-    if(failure==null){presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
+    if(failure==null){if(op==1){getPreferences(MODE_PRIVATE).edit().putString(meta+"_position",storedAngles).apply();deleteFile(meta+".jpg");savePresetPreview(cam,slot);}else if(op==0){getPreferences(MODE_PRIVATE).edit().remove(meta+"_position").remove(meta+"_name").apply();deleteFile(meta+".jpg");}presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
      notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistré":op==2?"Rappelé":"Effacé"),0xff23794b);
     }else{presetErrorMask|=1<<slot;if(lastPreset==slot)lastPreset=-1;notifyMessage("Preset "+(slot+1)+" • "+failure,RED);}
     refreshPresets();
@@ -360,9 +371,12 @@ public final class MainActivity extends Activity {
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("PAN / TILT",19));Joystick stick=new Joystick();LinearLayout.LayoutParams jp=new LinearLayout.LayoutParams(-1,dp(220));left.addView(stick,jp);
   speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
+  slowMode=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false);airLock=getPreferences(MODE_PRIVATE).getBoolean("air_lock",true);
+  LinearLayout modes=row();slowButton=button(slowMode?"LENT : ON":"LENT : OFF",slowMode?0xff23794b:BLUE,()->{slowMode=!slowMode;getPreferences(MODE_PRIVATE).edit().putBoolean("slow_mode",slowMode).apply();slowButton.setText(slowMode?"LENT : ON":"LENT : OFF");slowButton.setBackground(shape(slowMode?0xff23794b:BLUE,12));});cell(modes,slowButton);
+  lockButton=button("Protection antenne",BLUE,()->{airLock=!airLock;getPreferences(MODE_PRIVATE).edit().putBoolean("air_lock",airLock).apply();refreshAirLock();});cell(modes,lockButton);add(left,modes);refreshAirLock();
   LinearLayout actions=row();cell(actions,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(actions,button("STOP",RED,()->{ui.removeCallbacks(repeat);directionX=directionY=0;stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");}));add(left,actions);
   add(left,label("POSITION ABSOLUE",19));LinearLayout coords=row();pan=field("PAN °");tilt=field("TILT °");for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setText("0");coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}add(left,coords);
-  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("",12);positionLabel.setVisibility(View.GONE);
+  LinearLayout ar=row();cell(ar,button("Déplacer",RED,this::absolute));cell(ar,button("Lire position",BLUE,this::readPosition));add(left,ar);positionLabel=label("Angles non lus",12);add(left,positionLabel);
   add(right,label("ZOOM",19));LinearLayout zr=row();Button minus=button("ZOOM −",RED,()->{}),plus=button("ZOOM +",RED,()->{});zoomButton(minus,3);zoomButton(plus,2);cell(zr,minus);cell(zr,plus);add(right,zr);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
@@ -380,7 +394,7 @@ public final class MainActivity extends Activity {
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float x=0,y=0;
   Joystick(){super(MainActivity.this);setContentDescription("Joystick panoramique et inclinaison");}
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
-  @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0)return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
+  @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0||protectedCamera())return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}joystickPower=Math.max(.15f,Math.min(1,len));setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
  @Override protected void onResume(){super.onResume();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);}
  @Override protected void onPause(){foreground=false;ui.removeCallbacks(hideToast);hideToast.run();stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
