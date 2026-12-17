@@ -31,7 +31,7 @@ final class Multiview extends Presentation {
   root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff10151d);root.setPadding(dp(6),dp(4),dp(6),dp(4));
   heading=text("SoundLive | MULTIVIEW",18);root.addView(heading,new LinearLayout.LayoutParams(-1,dp(30)));
   main=new Tile(true);tiles.add(main);root.addView(main,new LinearLayout.LayoutParams(-1,0,4));
-  strip=new LinearLayout(getContext());strip.setOrientation(LinearLayout.HORIZONTAL);strip.setGravity(Gravity.LEFT|Gravity.TOP);strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);strip.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)layoutStrip();});root.addView(strip,new LinearLayout.LayoutParams(-1,0,1));
+  strip=new LinearLayout(getContext());strip.setOrientation(LinearLayout.HORIZONTAL);strip.setGravity(Gravity.LEFT|Gravity.TOP);strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);strip.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{if(right-left!=oldRight-oldLeft||bottom-top!=oldBottom-oldTop)layoutStrip();});root.addView(strip,new LinearLayout.LayoutParams(-1,0,1));
   setContentView(root);rebuild();ui.post(tick);
  }
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
