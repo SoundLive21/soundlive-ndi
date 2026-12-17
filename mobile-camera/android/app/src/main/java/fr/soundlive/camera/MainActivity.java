@@ -59,6 +59,8 @@ public class MainActivity extends ComponentActivity {
  private volatile boolean live=false,micLive=false;
  private Thread micThread;
  private AudioRecord recorder;
+ private final java.util.concurrent.atomic.AtomicInteger micPeak=new java.util.concurrent.atomic.AtomicInteger();
+ private View micMeter;private int displayedPeak=0;
  private ProcessCameraProvider provider;
  private ImageAnalysis analysis;
  private Preview preview;
@@ -138,6 +140,7 @@ public class MainActivity extends ComponentActivity {
  if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
  updateAgentBadge();
+ if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);micMeter.invalidate();}
  if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}updateBattery();
  ui.postDelayed(this,250);
  }};
@@ -819,10 +822,10 @@ public class MainActivity extends ComponentActivity {
  if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("Micro indisponible");
  recorder.startRecording();mute(false);micLive=true;
  final AudioRecord r=recorder;
- micThread=new Thread(()->{float[] a=new float[960];while(micLive){int n=r.read(a,0,a.length,AudioRecord.READ_BLOCKING);if(n>0&&micLive)audio(a,n);else if(n<0)break;}},"soundlive-mic");micThread.start();
+ micThread=new Thread(()->{float[] a=new float[960];while(micLive){int n=r.read(a,0,a.length,AudioRecord.READ_BLOCKING);if(n>0&&micLive){float peak=0;for(int i=0;i<n;i++)if(Float.isFinite(a[i]))peak=Math.max(peak,Math.abs(a[i]));micPeak.accumulateAndGet(Math.min(1000,Math.round(peak*1000)),Math::max);audio(a,n);}else if(n<0)break;}},"soundlive-mic");micThread.start();
  }catch(Exception e){stopMic();mic.setChecked(false);status.setText("Micro : "+e.getMessage());}
  }
- private void stopMic(){micLive=false;mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
+ private void stopMic(){micLive=false;micPeak.set(0);mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
