@@ -107,6 +107,168 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var receivers = 0
     @Published private(set) var audioActive = false
     @Published var status = "Hors diffusion"
+    private var visca: IOSViscaServer?
+    private var focusToken = 0
+    private var zoomToken = 0
+    @Published private(set) var viscaActive = false
+    @Published private(set) var remotePro = ProSettings()
+    func startVisca(_ controller: String) {
+        queue.async {
+            guard self.visca == nil else { return }
+            do {
+                self.visca = try IOSViscaServer(controller: controller) { [weak self] type, p in
+                    guard let self = self else { return [0x90,0x61,0x41,0xff] }
+                    return self.queue.sync { self.viscaCommand(type,p) }
+                }
+                DispatchQueue.main.async { self.viscaActive = true }
+                self.report("VISCA actif · UDP 52381")
+            } catch { self.report("VISCA : " + error.localizedDescription) }
+        }
+    }
+    func stopVisca() {
+        queue.async {
+            self.visca = nil; self.zoomToken += 1; self.focusToken += 1
+            if let d = self.device, (try? d.lockForConfiguration()) != nil { d.cancelVideoZoomRamp(); d.unlockForConfiguration() }
+            DispatchQueue.main.async { self.viscaActive = false }
+        }
+    }
+    private func viscaZoom(_ d: AVCaptureDevice, _ value: CGFloat) -> Bool {
+        do {
+            try d.lockForConfiguration(); defer { d.unlockForConfiguration() }
+            d.cancelVideoZoomRamp()
+            let z = min(d.maxAvailableVideoZoomFactor,max(d.minAvailableVideoZoomFactor,value))
+            d.videoZoomFactor = z
+            DispatchQueue.main.async { self.zoom = z }
+            return true
+        } catch { return false }
+    }
+    private func zoomRamp(_ d: AVCaptureDevice, _ v: Int) -> Bool {
+        zoomToken += 1; let token = zoomToken
+        do {
+            try d.lockForConfiguration(); defer { d.unlockForConfiguration() }
+            d.cancelVideoZoomRamp()
+            if v == 0 { let z = d.videoZoomFactor; DispatchQueue.main.async { self.zoom = z }; return true }
+            let inward = v == 2 || (0x20...0x27).contains(v)
+            let speed: Float = v < 16 ? 2 : Float((v & 7)+1)
+            d.ramp(toVideoZoomFactor: inward ? d.maxAvailableVideoZoomFactor : d.minAvailableVideoZoomFactor, withRate: speed)
+            queue.asyncAfter(deadline: .now()+1.5) { [weak self, weak d] in
+                guard let self = self, let d = d, self.zoomToken == token, self.device === d else { return }
+                if (try? d.lockForConfiguration()) != nil { d.cancelVideoZoomRamp(); d.unlockForConfiguration() }
+                let z = d.videoZoomFactor; DispatchQueue.main.async { self.zoom = z }
+            }
+            return true
+        } catch { return false }
+    }
+    private func focusState(_ d: AVCaptureDevice) -> UInt8 {
+        if d.isAdjustingFocus && activePro.afLock { return 4 }
+        if activePro.manualFocus && d.focusMode == .locked { return 3 }
+        if activePro.afLock && d.focusMode == .locked { return 1 }
+        if d.focusMode == .continuousAutoFocus { return 2 }
+        return 0
+    }
+    private func publishRemotePro() {
+        let p = activePro
+        DispatchQueue.main.async { self.remotePro = p }
+    }
+    private func remoteFocus(_ d: AVCaptureDevice, _ mode: Int) -> Bool {
+        focusToken += 1; let token = focusToken
+        do {
+            try d.lockForConfiguration(); defer { d.unlockForConfiguration() }
+            if mode == 2 {
+                guard d.isFocusModeSupported(.continuousAutoFocus) else { return false }
+                activePro.manualFocus = false; activePro.afLock = false; d.focusMode = .continuousAutoFocus
+            } else if mode == 1 {
+                guard d.isFocusModeSupported(.autoFocus), d.isFocusModeSupported(.locked) else { return false }
+                activePro.manualFocus = false; activePro.afLock = true
+                if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = CGPoint(x:0.5,y:0.5) }
+                d.focusMode = .autoFocus
+                // Wait for the one-shot autofocus to settle, then lock the lens.
+                finishFocus(d,token,0)
+            } else {
+                guard d.isLockingFocusWithCustomLensPositionSupported, d.isFocusModeSupported(.locked) else { return false }
+                let delta: Float = mode == 4 ? -0.025 : mode == 5 ? 0.025 : 0
+                let pos = min(1,max(0,d.lensPosition+delta))
+                d.setFocusModeLocked(lensPosition: pos,completionHandler:nil)
+                activePro.manualFocus = true; activePro.afLock = false; activePro.focus = Double(pos)
+            }
+            publishRemotePro(); return true
+        } catch { return false }
+    }
+    private func finishFocus(_ d: AVCaptureDevice,_ token: Int,_ attempt: Int) {
+        queue.asyncAfter(deadline:.now()+0.15) { [weak self, weak d] in
+            guard let self = self, let d = d, self.device === d, self.focusToken == token else { return }
+            if d.isAdjustingFocus || attempt < 2 {
+                if attempt < 20 { self.finishFocus(d,token,attempt+1) }
+                else { self.activePro.afLock = false; self.publishRemotePro() }
+                return
+            }
+            do { try d.lockForConfiguration(); d.focusMode = .locked; d.unlockForConfiguration(); self.publishRemotePro() }
+            catch { self.activePro.afLock = false; self.publishRemotePro() }
+        }
+    }
+    private func viscaCommand(_ type: UInt16,_ p: [UInt8]) -> [UInt8] {
+        let error: [UInt8] = [0x90,0x61,0x41,0xff], ok: [UInt8] = [0x90,0x51,0xff]
+        guard ready, let d = device, p.count >= 5,p.first == 0x81,p.last == 0xff else { return error }
+        func nibbles(_ v: Int,_ count: Int) -> [UInt8] { (0..<count).map { UInt8((v >> (4*(count-1-$0))) & 15) } }
+        let a = p[2], b = p[3]
+        let prefs = UserDefaults.standard
+        func key(_ slot: Int) -> String { "visca.zoom.\(slot)" }
+        if type == 0x0110 && p[1] == 9 {
+            if a == 4 && b == 0x47 && p.count == 5 {
+                let range = d.maxAvailableVideoZoomFactor-d.minAvailableVideoZoomFactor
+                let z = range > 0 ? Int(((d.videoZoomFactor-d.minAvailableVideoZoomFactor)/range*16384).rounded()) : 0
+                return [0x90,0x50]+nibbles(max(0,min(16384,z)),4)+[0xff]
+            }
+            if a == 0x7e && b == 0x51 && p.count == 5 {
+                let mask = (0..<8).reduce(0) { $0 | (prefs.object(forKey:key($1)) == nil ? 0 : (1 << $1)) }
+                return [0x90,0x50]+nibbles(mask,2)+[0xff]
+            }
+            if a == 0x7e && b == 0x52 && p.count == 5 { return [0x90,0x50,focusState(d),0xff] }
+            if a == 0x7e && b == 0x53 && p.count == 6 {
+                let rows = imageRows(d,Int(p[4])); guard let rows = rows else { return error }
+                var answer: [UInt8] = [0x90,0x50,1,UInt8(rows.count)]
+                for row in rows { answer.append(UInt8(row[0])); for v in row.dropFirst() { answer += nibbles(v,8) } }
+                return answer+[0xff]
+            }
+            return error
+        }
+        guard type == 0x0100 && p[1] == 1 else { return error }
+        if a == 4 && b == 7 && p.count == 6 {
+            let v = Int(p[4]); guard v == 0 || v == 2 || v == 3 || (0x20...0x27).contains(v) || (0x30...0x37).contains(v) else { return error }
+            return zoomRamp(d,v) ? ok : error
+        }
+        if a == 4 && b == 0x47 && p.count == 9 && p[4..<8].allSatisfy({$0<16}) {
+            let z = p[4..<8].reduce(0){($0<<4)|Int($1)}; guard z<=16384 else { return error }
+            zoomToken += 1
+            return viscaZoom(d,d.minAvailableVideoZoomFactor+(d.maxAvailableVideoZoomFactor-d.minAvailableVideoZoomFactor)*CGFloat(z)/16384) ? ok : error
+        }
+        if a == 4 && b == 0x3f && p.count == 7 && p[5] < 128 {
+            let k = key(Int(p[5]))
+            switch p[4] {
+            case 0: prefs.removeObject(forKey:k); return ok
+            case 1: prefs.set(Double(d.videoZoomFactor),forKey:k); return ok
+            case 2: guard let z = prefs.object(forKey:k) as? NSNumber else { return error }; zoomToken += 1; return viscaZoom(d,CGFloat(z.doubleValue)) ? ok : error
+            default: return error
+            }
+        }
+        if a == 4 && b == 0x38 && p.count == 6 && (p[4] == 2 || p[4] == 3) { return remoteFocus(d,Int(p[4])) ? ok : error }
+        if a == 4 && b == 0x18 && p.count == 6 && p[4] == 1 { return remoteFocus(d,1) ? ok : error }
+        if a == 4 && b == 8 && p.count == 6 && (p[4] == 2 || p[4] == 3) { return remoteFocus(d,p[4] == 3 ? 4 : 5) ? ok : error }
+        // Fixed camera: accept only the pan/tilt STOP command, never claim motor movement.
+        if a == 6 && b == 1 && p.count == 9 && p[6] == 3 && p[7] == 3 { return ok }
+        if a == 0x7e && b == 0x53 && p.count >= 7 {
+            let count = Int(p[5]); guard count > 0,count <= 12,p.count == 7+count*9 else { return error }
+            var pairs: [[Int]] = []
+            for i in 0..<count {
+                let at = 6+i*9, digits = p[(at+1)..<(at+9)]
+                guard digits.allSatisfy({$0<16}) else { return error }
+                let value = Int(Int32(bitPattern:digits.reduce(UInt32(0)){($0<<4)|UInt32($1)}))
+                pairs.append([Int(p[at]),value])
+            }
+            return setImageRows(d,Int(p[4]),pairs) ? ok : error
+        }
+        return error
+    }
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
     func configure(front: Bool, resolution: Int, rate: Int, fastYuv: Bool, lens: String) {
         AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -146,6 +308,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     c.videoOrientation = self.captureOrientation
                     if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = false }
                 }
+                self.focusToken += 1; self.zoomToken += 1
                 self.device = device
                 self.fps = rate
                 self.lastTime = .invalid
@@ -200,6 +363,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         }
     }
     func suspend() {
+        stopVisca()
         stop()
         queue.async { self.session.stopRunning(); self.ready = false }
     }
@@ -314,7 +478,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             } catch { self.report("Autofocus indisponible") }
         }
     }
-    func applyPro(_ settings: ProSettings) { queue.async { self.activePro = settings; self.applyProOnQueue(settings) } }
+    func applyPro(_ settings: ProSettings) { queue.async { self.focusToken += 1; self.activePro = settings; self.applyProOnQueue(settings) } }
     private func applyProOnQueue(_ p: ProSettings) {
         guard let d = device else { return }
         do {
