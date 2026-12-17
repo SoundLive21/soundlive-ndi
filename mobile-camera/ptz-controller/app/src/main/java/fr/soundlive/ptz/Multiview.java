@@ -204,7 +204,7 @@ final class Multiview extends Presentation {
    boolean active=slot>=0&&slot==selected;
    int state=handle==0?0:NdiReceiver.status(handle);
    int tally=slot>=0?tallyStates[slot]:-1;
-   setBackgroundColor(active?0xffb72834:!high&&state==1&&tally==1?0xff2563b8:0xff394b61);
+   setBackgroundColor(active?0xffb72834:!high&&state==1?(tally==2?0xff23794b:tally==3?0xffb72834:tally==1?0xff2563b8:0xff394b61):0xff394b61);
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
    boolean empty=slot>=0&&address.isEmpty();
    String label=slot<0?"Sélectionner une caméra":(empty||names[slot].isEmpty()?"Caméra "+(slot+1):names[slot]);
