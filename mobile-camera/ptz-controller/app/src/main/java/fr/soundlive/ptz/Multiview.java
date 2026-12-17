@@ -111,7 +111,17 @@ final class Multiview extends Presentation {
     videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
     standby=new LinearLayout(getContext());standby.setOrientation(VERTICAL);standby.setGravity(Gravity.CENTER);
     android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff10151d,0xff24364a,0xff10151d});standby.setBackground(bg);
-    ImageView logo=new ImageView(getContext());logo.setImageResource(R.mipmap.ic_soundlive);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);standby.addView(logo,new LinearLayout.LayoutParams(dp(140),dp(140)));
+    View cameraOff=new View(getContext()){
+     final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+     @Override protected void onDraw(android.graphics.Canvas c){
+      super.onDraw(c);c.save();float scale=Math.min(getWidth(),getHeight())/100f;c.translate((getWidth()-100*scale)/2f,(getHeight()-100*scale)/2f);c.scale(scale,scale);
+      pen.setColor(0xff9caab9);pen.setStyle(android.graphics.Paint.Style.STROKE);pen.setStrokeWidth(4);pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+      c.drawRoundRect(12,28,63,72,7,7,pen);
+      android.graphics.Path lens=new android.graphics.Path();lens.moveTo(63,42);lens.lineTo(86,30);lens.lineTo(86,70);lens.lineTo(63,58);c.drawPath(lens,pen);
+      pen.setColor(0xff19232f);pen.setStrokeWidth(10);c.drawLine(13,13,87,87,pen);
+      pen.setColor(0xff9caab9);pen.setStrokeWidth(5);c.drawLine(13,13,87,87,pen);c.restore();
+     }
+    };standby.addView(cameraOff,new LinearLayout.LayoutParams(dp(120),dp(120)));
     TextView waiting=text("Aucune caméra sélectionnée",20);waiting.setTypeface(null,android.graphics.Typeface.BOLD);standby.addView(waiting,new LinearLayout.LayoutParams(-1,dp(36)));
     videoPanel.addView(standby,new FrameLayout.LayoutParams(-1,-1));
     standby.setVisibility(View.GONE);
@@ -121,26 +131,37 @@ final class Multiview extends Presentation {
     placeholder=new TextView(getContext());placeholder.setTextColor(0xff9caab9);placeholder.setTextSize(12);placeholder.setGravity(Gravity.CENTER);placeholder.setText("Disponible");placeholder.setBackgroundColor(0xff19232f);frame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
    }
    if(high){
-    statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);statsPanel.setPadding(dp(10),dp(6),dp(10),dp(6));statsPanel.setBackground(outline(0xff19232f));
-    TextView title=detail("INFORMATIONS NDI",15,Color.WHITE,true);statsPanel.addView(title,new LinearLayout.LayoutParams(-1,-2));
-    identity=detail("",12,0xffaebdcc,false);statsPanel.addView(identity,new LinearLayout.LayoutParams(-1,-2));
-    signal=detail("",14,0xff4ade80,true);statsPanel.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    View line=new View(getContext());line.setBackgroundColor(0xff394b61);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,dp(1));lineParams.setMargins(0,dp(4),0,dp(4));statsPanel.addView(line,lineParams);
+    statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);
+    LinearLayout tablet=infoBox("TABLETTE"),ndi=infoBox("INFORMATIONS NDI");
+    statsPanel.addView(tablet,new LinearLayout.LayoutParams(-1,0,1f));
+    LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.15f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
+    identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
+    signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
     String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW"};
     metrics=new TextView[labels.length];
-    LinearLayout metricsRow=null;
-    for(int i=0;i<labels.length;i++){
-     if(i%2==0){metricsRow=new LinearLayout(getContext());metricsRow.setOrientation(HORIZONTAL);statsPanel.addView(metricsRow,new LinearLayout.LayoutParams(-1,0,1));}
-     LinearLayout item=new LinearLayout(getContext());item.setOrientation(VERTICAL);item.setGravity(Gravity.CENTER_VERTICAL);
-     item.addView(detail(labels[i],10,0xff9caab9,false),new LinearLayout.LayoutParams(-1,-2));
-     metrics[i]=detail("—",13,Color.WHITE,true);item.addView(metrics[i],new LinearLayout.LayoutParams(-1,-2));
-     item.setPadding(0,0,dp(3),0);metricsRow.addView(item,new LinearLayout.LayoutParams(0,-1,1));
-    }
+    addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12});
+    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5});
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
    if(!high){tallyLabel=text("",11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
+  }
+  LinearLayout infoBox(String heading){
+   LinearLayout box=new LinearLayout(getContext());box.setOrientation(VERTICAL);box.setPadding(dp(10),dp(5),dp(10),dp(5));box.setBackground(outline(0xff19232f));
+   box.addView(detail(heading,15,Color.WHITE,true),new LinearLayout.LayoutParams(-1,-2));
+   View line=new View(getContext());line.setBackgroundColor(0xff394b61);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(1));p.setMargins(0,dp(3),0,dp(3));box.addView(line,p);return box;
+  }
+  void addMetrics(LinearLayout panel,String[] labels,int[] indices){
+   LinearLayout row=null;
+   for(int n=0;n<indices.length;n++){
+    int i=indices[n];
+    if(n%2==0){row=new LinearLayout(getContext());row.setOrientation(HORIZONTAL);panel.addView(row,new LinearLayout.LayoutParams(-1,0,1));}
+    LinearLayout item=new LinearLayout(getContext());item.setOrientation(VERTICAL);item.setGravity(Gravity.CENTER_VERTICAL);item.setPadding(0,0,dp(3),0);
+    item.addView(detail(labels[i],10,0xff9caab9,false),new LinearLayout.LayoutParams(-1,-2));
+    metrics[i]=detail("—",13,Color.WHITE,true);item.addView(metrics[i],new LinearLayout.LayoutParams(-1,-2));row.addView(item,new LinearLayout.LayoutParams(0,-1,1));
+    if(n==indices.length-1&&n%2==0)row.addView(new View(getContext()),new LinearLayout.LayoutParams(0,-1,1));
+   }
   }
   android.graphics.drawable.GradientDrawable outline(int fill){
    android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
@@ -175,8 +196,9 @@ final class Multiview extends Presentation {
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void update(){
    boolean active=slot>=0&&slot==selected;
-   setBackgroundColor(active?0xffb72834:0xff394b61);
    int state=handle==0?0:NdiReceiver.status(handle);
+   int tally=slot>=0?tallyStates[slot]:-1;
+   setBackgroundColor(active?0xffb72834:!high&&state==1&&tally==1?0xff2563b8:0xff394b61);
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
    boolean empty=slot>=0&&address.isEmpty();
    String label=slot<0?"Sélectionner une caméra":(empty||names[slot].isEmpty()?"Caméra "+(slot+1):names[slot]);
@@ -185,7 +207,7 @@ final class Multiview extends Presentation {
 
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(label+info);
-   if(!high){int tally=empty||slot<0?-1:tallyStates[slot];
+   if(!high){tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● PROGRAM":tally==2?"● PREVIEW":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
