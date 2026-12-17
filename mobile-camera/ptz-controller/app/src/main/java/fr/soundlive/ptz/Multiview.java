@@ -231,17 +231,18 @@ final class Multiview extends Presentation {
   }
   void fit(){
    int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;
-   // Size the information column for a landscape 16:9 image at full height.
-   // Keep the column stable when switching to portrait sources.
-   int preferred=Math.max(dp(180),w/4);
-   int roomForInfo=w-dp(5)-dp(5)*2-(int)Math.ceil(Math.max(1,h-dp(5)*2)*16.0/9.0);
-   int panelWidth=high?Math.max(Math.min(dp(180),w/3),Math.min(preferred,roomForInfo)):0;
    int gap=high?dp(5):0;
-   int area=Math.max(1,w-panelWidth-gap);
    int inset=high?dp(5)*2:0;
-   area=Math.max(1,area-inset);h=Math.max(1,h-inset);
+   int contentHeight=Math.max(1,h-inset);
+   // Landscape: allocate exactly the remaining width to the information column.
+   // Portrait: keep a usable landscape-sized information column, without stretching the image.
+   double layoutAspect=aspect>=1.0?aspect:16.0/9.0;
+   int minInfo=Math.min(dp(180),w/3);
+   int roomForInfo=w-gap-inset-(int)Math.round(contentHeight*layoutAspect);
+   int panelWidth=high?Math.max(minInfo,Math.min(w-minInfo-gap,roomForInfo)):0;
+   int area=Math.max(1,w-panelWidth-gap-inset);
    if(high){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=panelWidth){sp.width=panelWidth;statsPanel.setLayoutParams(sp);}}
-   int vw=Math.max(1,Math.min(area,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(area/aspect)));
+   int vw=Math.max(1,Math.min(area,(int)Math.round(contentHeight*aspect))),vh=Math.max(1,Math.min(contentHeight,(int)Math.round(area/aspect)));
    if(high){FrameLayout.LayoutParams vp=(FrameLayout.LayoutParams)videoPanel.getLayoutParams();int bw=vw+inset,bh=vh+inset;int g=Gravity.LEFT|Gravity.CENTER_VERTICAL;int left=Math.max(0,(area-vw)/2);if(vp.width!=bw||vp.height!=bh||vp.gravity!=g||vp.leftMargin!=left){vp.width=bw;vp.height=bh;vp.gravity=g;vp.leftMargin=left;videoPanel.setLayoutParams(vp);}}
    FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();
    int gravity=Gravity.CENTER;
