@@ -73,11 +73,11 @@ public final class MainActivity extends Activity {
     int stream=online?ViscaClient.readStreamState(address):-1;
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
-     if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();refreshStreamControls();
+     if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
      else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
-     refreshCameraButtons();refreshConnectionStatus();if(slot==connectedCamera&&wasOnline!=cameraOnline[slot])notifyMessage(cameraName(slot)+(cameraOnline[slot]?" • de nouveau disponible":" • connexion perdue"),cameraOnline[slot]?0xff23794b:RED);
+     refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();if(slot==connectedCamera&&wasOnline!=cameraOnline[slot])notifyMessage(cameraName(slot)+(cameraOnline[slot]?" • de nouveau disponible":" • connexion perdue"),cameraOnline[slot]?0xff23794b:RED);
     });
    });
   }
@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
  }
  private void renameStream(){
   if(connectedCamera<0||connecting||streamBusy)return;final int cam=connectedCamera;int state=streamStates[cam];if(state==1){notifyMessage("Arrête la diffusion avant de renommer le flux NDI",RED);return;}
-  EditText input=field("Nom de la source NDI");input.setText(cameraName(cam));new AlertDialog.Builder(this).setTitle("Renommer le flux • "+cameraName(cam)).setView(input).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=input.getText().toString().trim();if(n.isEmpty()||n.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64){notifyMessage("Nom requis (64 octets UTF-8 maximum)",RED);return;}final long g=generation;streamBusy=true;refreshStreamControls();network.execute(()->{String error=null;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");if(c.streamingState()!=0)throw new java.io.IOException("La diffusion doit être arrêtée");c.renameStream(n);}catch(Exception e){error=e.getMessage()==null?"Renommage refusé":e.getMessage();}final String failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){getPreferences(MODE_PRIVATE).edit().putString("name"+cam,n).apply();syncMultiview();notifyMessage("Source NDI renommée : "+n,0xff23794b);}else notifyMessage("Renommage • "+failure,RED);refreshStreamControls();refreshCameraButtons();});});}).show();
+  EditText input=field("Nom de la source NDI");input.setText(cameraName(cam));new AlertDialog.Builder(this).setTitle("Renommer le flux • "+cameraName(cam)).setView(input).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=input.getText().toString().trim();if(n.isEmpty()||n.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64){notifyMessage("Nom requis (64 octets UTF-8 maximum)",RED);return;}final long g=generation;streamBusy=true;refreshStreamControls();network.execute(()->{String error=null;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");if(c.streamingState()!=0)throw new java.io.IOException("La diffusion doit être arrêtée");c.renameStream(n);}catch(Exception e){error=e.getMessage()==null?"Renommage refusé":e.getMessage();}final String failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){getPreferences(MODE_PRIVATE).edit().putString("name"+cam,n).putString("ndi"+cam,n).apply();syncMultiview();notifyMessage("Source NDI renommée : "+n,0xff23794b);}else notifyMessage("Renommage • "+failure,RED);refreshStreamControls();refreshCameraButtons();});});}).show();
  }
  private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting||!cameraOnline[slot])connect(slot);}
  private void connect(int slot){
