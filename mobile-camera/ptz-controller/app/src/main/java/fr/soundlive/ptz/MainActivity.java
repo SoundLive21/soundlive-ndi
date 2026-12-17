@@ -53,8 +53,10 @@ public final class MainActivity extends Activity {
    cameraProbeBusy[i]=true;final long rev=cameraProbeRevision[i];
    cameraProbes.execute(()->{
     boolean online=ViscaClient.available(address);
+    int tally=online?ViscaClient.readTally(address):-1;
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
+     if(multiview!=null)multiview.setTally(slot,address,tally);
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
      else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
