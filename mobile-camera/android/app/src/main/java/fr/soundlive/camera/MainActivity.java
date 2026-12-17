@@ -414,7 +414,7 @@ public class MainActivity extends ComponentActivity {
  private void renderTally(){
  if(tallyBorder==null)return;
  int[] colors={0xff454b55,0xff9ca3af,0xff19bd68,0xffec303d};
- String[] labels={"ARRÊT","DISPONIBLE","PREVIEW","À L’ANTENNE"};
+ String[] labels={"ARRÊT","DISPONIBLE","PRÉVISUALISATION","À L’ANTENNE"};
  int color=colors[tallyState];
  android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();border.setColor(Color.TRANSPARENT);border.setStroke(dp(tallyWidth),color);tallyBorder.setBackground(border);
  tallyBorder.setVisibility(tallyEnabled?View.VISIBLE:View.GONE);
