@@ -474,6 +474,9 @@ public class MainActivity extends ComponentActivity {
      public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
      public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
      public int tallyState(){return live?MainActivity.this.tallyState:0;}
+      public boolean streaming(boolean start){return remoteStream(start);}
+      public int streamingState(){return live?1:0;}
+      public boolean renameStream(String value){return remoteRename(value);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
      public int presetMask(){
@@ -816,7 +819,20 @@ public class MainActivity extends ComponentActivity {
  if(grid!=null)grid.postInvalidate();
  }
  @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(view!=null)view.post(this::syncCameraRotation);}
- private void begin(){
+ private boolean remoteStream(boolean enable){
+   if(Looper.myLooper()==Looper.getMainLooper()){if(enable){if(!live)begin();return live;}if(live)stop();return !live;}
+   CountDownLatch latch=new CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean result=new java.util.concurrent.atomic.AtomicBoolean(false);
+   ui.post(()->{try{if(enable){if(!live)begin();result.set(live);}else{if(live)stop();result.set(!live);}}catch(Exception e){android.util.Log.e("SoundLiveCamera","Remote stream command",e);}finally{latch.countDown();}});
+   try{return latch.await(6,TimeUnit.SECONDS)&&result.get();}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+  }
+  private boolean remoteRename(String value){
+   String clean=value==null?"":value.trim();if(clean.isEmpty()||clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64||live)return false;
+   if(Looper.myLooper()==Looper.getMainLooper()){if(name==null)return false;name.setText(clean);return true;}
+   CountDownLatch latch=new CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean result=new java.util.concurrent.atomic.AtomicBoolean(false);
+   ui.post(()->{try{if(!live&&name!=null){name.setText(clean);result.set(true);}}finally{latch.countDown();}});
+   try{return latch.await(3,TimeUnit.SECONDS)&&result.get();}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+  }
+  private void begin(){
  if(camera==null){status.setText("Caméra indisponible");return;}
  if(name.getText().toString().trim().isEmpty()){name.setError("Nom requis");return;}
  String configDir;try{configDir=writeNdiConfig();}catch(Exception e){status.setText("Configuration NDI : "+e.getMessage());return;}
