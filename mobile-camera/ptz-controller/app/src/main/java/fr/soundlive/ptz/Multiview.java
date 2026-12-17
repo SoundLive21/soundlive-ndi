@@ -60,7 +60,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;TextView statsPanel,placeholder;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;LinearLayout statsPanel;TextView placeholder,signal,identity;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -70,16 +70,40 @@ final class Multiview extends Presentation {
     placeholder=new TextView(getContext());placeholder.setTextColor(0xff9caab9);placeholder.setTextSize(12);placeholder.setGravity(Gravity.CENTER);placeholder.setText("Disponible");placeholder.setBackgroundColor(0xff19232f);frame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
    }
    if(high){
-    statsPanel=new TextView(getContext());statsPanel.setTextColor(Color.WHITE);statsPanel.setTextSize(14);statsPanel.setGravity(Gravity.TOP|Gravity.LEFT);statsPanel.setPadding(dp(12),dp(10),dp(8),dp(6));statsPanel.setBackgroundColor(0xff19232f);statsPanel.setVisibility(View.GONE);
+    statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);statsPanel.setPadding(dp(10),dp(6),dp(10),dp(6));statsPanel.setBackgroundColor(0xff19232f);
+    TextView title=detail("INFORMATIONS NDI",15,Color.WHITE,true);statsPanel.addView(title,new LinearLayout.LayoutParams(-1,-2));
+    identity=detail("",12,0xffaebdcc,false);statsPanel.addView(identity,new LinearLayout.LayoutParams(-1,-2));
+    signal=detail("",14,0xff4ade80,true);statsPanel.addView(signal,new LinearLayout.LayoutParams(-1,-2));
+    View line=new View(getContext());line.setBackgroundColor(0xff394b61);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,dp(1));lineParams.setMargins(0,dp(4),0,dp(4));statsPanel.addView(line,lineParams);
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Débit vidéo décodé","Images perdues (SDK)","Qualité"};
+    metrics=new TextView[labels.length];
+    for(int i=0;i<labels.length;i++){
+     LinearLayout item=new LinearLayout(getContext());item.setOrientation(VERTICAL);item.setGravity(Gravity.CENTER_VERTICAL);
+     item.addView(detail(labels[i],11,0xff9caab9,false),new LinearLayout.LayoutParams(-1,-2));
+     metrics[i]=detail("—",14,Color.WHITE,true);item.addView(metrics[i],new LinearLayout.LayoutParams(-1,-2));
+     statsPanel.addView(item,new LinearLayout.LayoutParams(-1,0,1));
+    }
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
   }
-  void fit(){int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;int vw=Math.max(1,Math.min(w,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(w/aspect)));
-   boolean showStats=high&&w-vw>=dp(145);
-   if(high){statsPanel.setVisibility(showStats?View.VISIBLE:View.GONE);if(showStats){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=w-vw){sp.width=w-vw;statsPanel.setLayoutParams(sp);}}}
-   FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();int gravity=showStats?Gravity.LEFT|Gravity.CENTER_VERTICAL:Gravity.CENTER;if(p.width!=vw||p.height!=vh||p.gravity!=gravity){p.width=vw;p.height=vh;p.gravity=gravity;video.setLayoutParams(p);}if(handle!=0)NdiReceiver.viewport(handle,vw,vh);}
+  TextView detail(String value,int size,int color,boolean bold){
+   TextView t=text(value,size);t.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);t.setTextColor(color);t.setIncludeFontPadding(false);if(bold)t.setTypeface(null,android.graphics.Typeface.BOLD);return t;
+  }
+  void fit(){
+   int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;
+   // Reserve a fixed fraction of the display for statistics, independent of source orientation.
+   int panelWidth=high?Math.min(w/2,Math.max(dp(160),w/4)):0;
+   int area=Math.max(1,w-panelWidth);
+   if(high){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=panelWidth){sp.width=panelWidth;statsPanel.setLayoutParams(sp);}}
+   int vw=Math.max(1,Math.min(area,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(area/aspect)));
+   FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();
+   int gravity=high?Gravity.LEFT|Gravity.CENTER_VERTICAL:Gravity.CENTER;
+   int margin=high?(area-vw)/2:0;
+   if(p.width!=vw||p.height!=vh||p.gravity!=gravity||p.leftMargin!=margin){p.width=vw;p.height=vh;p.gravity=gravity;p.leftMargin=margin;video.setLayoutParams(p);}
+   if(handle!=0)NdiReceiver.viewport(handle,vw,vh);
+  }
   void assign(int i){
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
@@ -99,18 +123,22 @@ final class Multiview extends Presentation {
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(label+info);
    if(high&&statsPanel!=null){
-    String stats="INFORMATIONS NDI\n\n"+label+"\n"+address+"\n\n"+(state==1?"Signal actif":"Signal indisponible");
+    identity.setText(label+(address.isEmpty()?"":"  •  "+address));
+    signal.setText(state==1?"●  Signal actif":slot<0||empty?"●  Aucune caméra":"●  Signal indisponible");
+    signal.setTextColor(state==1?0xff4ade80:slot<0||empty?0xff9caab9:0xfff87171);
+    String[] values={"—","—","—","—","—","—"};
     if(state==1&&handle!=0){
-     long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] values=NdiReceiver.stats(handle);
-     if(fw>0&&fh>0)stats+="\n\nRésolution reçue\n"+fw+" × "+fh+"\n"+(fw>=fh?"Paysage":"Portrait");
-     if(values!=null&&values.length==4){
-      stats+="\n\nFPS reçus / nominaux\n"+String.format(java.util.Locale.FRANCE,"%.1f / %.1f",values[0]/1000.0,values[1]/1000.0);
-      stats+="\n\nDébit vidéo décodé\n"+String.format(java.util.Locale.FRANCE,"%.1f Mbit/s",values[2]/1000000.0);
-      stats+="\n\nImages perdues (SDK)\n"+values[3];
+     long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] data=NdiReceiver.stats(handle);
+     if(fw>0&&fh>0){values[0]=fw+" × "+fh;values[1]=fw>=fh?"Paysage":"Portrait";}
+     if(data!=null&&data.length==4){
+      values[2]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f",data[0]/1000.0,data[1]/1000.0);
+      values[3]=String.format(java.util.Locale.FRANCE,"%.1f Mbit/s",data[2]/1000000.0);
+      values[4]=Long.toString(data[3]);
      }
-     stats+="\n\nQualité : NDI HD";
+     values[5]="NDI HD";
     }
-    statsPanel.setText(stats);
+    for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
+    metrics[4].setTextColor(state==1&&!values[4].equals("—")?(values[4].equals("0")?0xff4ade80:0xfffbbf24):Color.WHITE);
    }
   }
   @Override public void surfaceCreated(SurfaceHolder h){valid=true;start();}
