@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); int tallyState(); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -62,6 +62,7 @@ final class ViscaServer implements AutoCloseable {
   }
   if(type!=0x0100||c!=1)return bytes(0x90,0x60,0x41,255);
   boolean ok;
+  if(a==0x7e&&b==0x55&&p.length==7){int ps=u(p[4]),ts=u(p[5]);if(ps<1||ps>24||ts<1||ts>20)return bytes(0x90,0x60,2,255);return control.presetSpeed(ps,ts)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}
   if(a==6&&b==1&&p.length==9){
    int ps=u(p[4]),ts=u(p[5]),x=u(p[6]),y=u(p[7]);
    if(ps<1||ps>24||ts<1||ts>20||x<1||x>3||y<1||y>3)return bytes(0x90,0x60,2,255);
