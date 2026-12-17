@@ -86,7 +86,7 @@ final class ViscaClient implements AutoCloseable {
  String streamName()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x58,255);
   if(p.length<4||u(p[0])!=0x90||u(p[1])!=0x50||u(p[p.length-1])!=255)throw new IOException("Nom NDI non disponible");
-  try{String name=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(p,2,p.length-3)).toString().trim();if(name.isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64)throw new IOException("Nom NDI invalide");return name;}
+  try{String name=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(p,2,p.length-3)).toString().trim();if(name.isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>112)throw new IOException("Nom NDI invalide");return name;}
   catch(java.nio.charset.CharacterCodingException e){throw new IOException("Nom NDI UTF-8 invalide",e);}
  }
  int streamingState()throws IOException{
