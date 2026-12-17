@@ -23,6 +23,32 @@ final class Multiview extends Presentation {
  private final int[] tallyStates={-1,-1,-1,-1,-1,-1,-1,-1};
  void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();}}
  private boolean ended;
+ private long lastCpu=-1,lastCpuTime=-1;
+ private final String[] deviceStats={"—","—","—","—"};
+ private int lowFps=8;
+ private void sampleDevice(long now){
+  long cpu=android.os.Process.getElapsedCpuTime();
+  int cores=Math.max(1,Runtime.getRuntime().availableProcessors());
+  if(lastCpuTime>=0&&now>lastCpuTime&&cpu>=lastCpu){
+   double load=100.0*(cpu-lastCpu)/(now-lastCpuTime)/cores;
+   deviceStats[0]=String.format(java.util.Locale.FRANCE,"%.1f %%",Math.min(100.0,load));
+  }
+  lastCpu=cpu;lastCpuTime=now;
+  android.app.ActivityManager am=(android.app.ActivityManager)getContext().getSystemService(Context.ACTIVITY_SERVICE);
+  if(am!=null){
+   android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
+   if(mem.totalMem>0)deviceStats[1]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f Go",(mem.totalMem-mem.availMem)/1073741824.0,mem.totalMem/1073741824.0);
+  }
+  android.content.Intent battery=getContext().registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+  int temp=battery==null?Integer.MIN_VALUE:battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
+  deviceStats[2]=temp==Integer.MIN_VALUE?"—":String.format(java.util.Locale.FRANCE,"%.1f °C",temp/10.0);
+  int thermal=-1;
+  if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getContext().getSystemService(Context.POWER_SERVICE);if(pm!=null)thermal=pm.getCurrentThermalStatus();}
+  String[] levels={"Normal","Léger","Modéré","Sévère","Critique","Urgence","Arrêt"};
+  deviceStats[3]=thermal>=0&&thermal<levels.length?levels[thermal]:"—";
+  int next=thermal>=3?5:thermal==2?6:8;
+  if(next!=lowFps){lowFps=next;for(Tile t:tiles)if(!t.high&&t.handle!=0)NdiReceiver.previewFps(t.handle,lowFps);}
+ }
  private long networkTime=0;
  private long[] networkPrevious={-1,-1,-1,-1};
  private final String[] networkRates={"—","—","—","—"};
@@ -31,7 +57,7 @@ final class Multiview extends Presentation {
   int uid=android.os.Process.myUid();
   long[] current={android.net.TrafficStats.getUidRxBytes(uid),android.net.TrafficStats.getUidTxBytes(uid),android.net.TrafficStats.getTotalRxBytes(),android.net.TrafficStats.getTotalTxBytes()};
   for(int i=0;i<current.length;i++)networkRates[i]=networkTime>0&&networkPrevious[i]>=0&&current[i]>=networkPrevious[i]?String.format(java.util.Locale.FRANCE,"%.1f Mbit/s",(current[i]-networkPrevious[i])*0.008/(now-networkTime)):"—";
-  networkPrevious=current;networkTime=now;
+  networkPrevious=current;networkTime=now;sampleDevice(now);
  }
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;sampleNetwork();for(Tile t:tiles)t.update();ui.postDelayed(this,500);}};
  Multiview(Context context,Display display){super(context,display);java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
@@ -73,7 +99,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout statsPanel;TextView placeholder,signal,identity,tallyLabel;TextView[] metrics;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;TextView placeholder,signal,identity,tallyLabel;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -83,6 +109,12 @@ final class Multiview extends Presentation {
     videoPanel=new FrameLayout(getContext());videoPanel.setBackground(outline(Color.BLACK));videoPanel.setPadding(dp(2),dp(2),dp(2),dp(2));
     frame.addView(videoPanel,new FrameLayout.LayoutParams(-1,-1,Gravity.LEFT));
     videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+    standby=new LinearLayout(getContext());standby.setOrientation(VERTICAL);standby.setGravity(Gravity.CENTER);
+    android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff10151d,0xff24364a,0xff10151d});standby.setBackground(bg);
+    ImageView logo=new ImageView(getContext());logo.setImageResource(R.mipmap.ic_soundlive);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);standby.addView(logo,new LinearLayout.LayoutParams(dp(140),dp(140)));
+    TextView waiting=text("Aucune caméra sélectionnée",20);waiting.setTypeface(null,android.graphics.Typeface.BOLD);standby.addView(waiting,new LinearLayout.LayoutParams(-1,dp(36)));
+    videoPanel.addView(standby,new FrameLayout.LayoutParams(-1,-1));
+    standby.setVisibility(View.GONE);
    }else frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
    video.getHolder().addCallback(this);
    if(!high){
@@ -94,13 +126,15 @@ final class Multiview extends Presentation {
     identity=detail("",12,0xffaebdcc,false);statsPanel.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);statsPanel.addView(signal,new LinearLayout.LayoutParams(-1,-2));
     View line=new View(getContext());line.setBackgroundColor(0xff394b61);LinearLayout.LayoutParams lineParams=new LinearLayout.LayoutParams(-1,dp(1));lineParams.setMargins(0,dp(4),0,dp(4));statsPanel.addView(line,lineParams);
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW"};
     metrics=new TextView[labels.length];
+    LinearLayout metricsRow=null;
     for(int i=0;i<labels.length;i++){
+     if(i%2==0){metricsRow=new LinearLayout(getContext());metricsRow.setOrientation(HORIZONTAL);statsPanel.addView(metricsRow,new LinearLayout.LayoutParams(-1,0,1));}
      LinearLayout item=new LinearLayout(getContext());item.setOrientation(VERTICAL);item.setGravity(Gravity.CENTER_VERTICAL);
      item.addView(detail(labels[i],10,0xff9caab9,false),new LinearLayout.LayoutParams(-1,-2));
      metrics[i]=detail("—",13,Color.WHITE,true);item.addView(metrics[i],new LinearLayout.LayoutParams(-1,-2));
-     statsPanel.addView(item,new LinearLayout.LayoutParams(-1,0,1));
+     item.setPadding(0,0,dp(3),0);metricsRow.addView(item,new LinearLayout.LayoutParams(0,-1,1));
     }
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
@@ -118,7 +152,7 @@ final class Multiview extends Presentation {
   void fit(){
    int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;
    // Reserve a fixed fraction of the display for statistics, independent of source orientation.
-   int panelWidth=high?Math.min(w/2,Math.max(dp(160),w/4)):0;
+   int panelWidth=high?Math.min(w/2,Math.max(dp(250),w/3)):0;
    int gap=high?dp(5):0;
    int area=Math.max(1,w-panelWidth-gap);
    if(high){FrameLayout.LayoutParams vp=(FrameLayout.LayoutParams)videoPanel.getLayoutParams();if(vp.width!=area){vp.width=area;videoPanel.setLayoutParams(vp);}}
@@ -137,7 +171,7 @@ final class Multiview extends Presentation {
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
    release();aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
   }
-  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);fit();}}
+  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void update(){
    boolean active=slot>=0&&slot==selected;
@@ -146,6 +180,7 @@ final class Multiview extends Presentation {
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
    boolean empty=slot>=0&&address.isEmpty();
    String label=slot<0?"Sélectionner une caméra":(empty||names[slot].isEmpty()?"Caméra "+(slot+1):names[slot]);
+   if(high){boolean idle=slot<0||empty;standby.setVisibility(idle?View.VISIBLE:View.GONE);video.setVisibility(idle?View.INVISIBLE:View.VISIBLE);}
    if(!high){placeholder.setVisibility(empty?View.VISIBLE:View.GONE);video.setVisibility(empty?View.INVISIBLE:View.VISIBLE);if(empty)setBackgroundColor(0xff303a47);}
 
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
@@ -159,7 +194,7 @@ final class Multiview extends Presentation {
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
     signal.setText(state==1?"●  Signal actif":slot<0||empty?"●  Aucune caméra":"●  Signal indisponible");
     signal.setTextColor(state==1?0xff4ade80:slot<0||empty?0xff9caab9:0xfff87171);
-    String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3]};
+    String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max"};
     if(state==1&&handle!=0){
      long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] data=NdiReceiver.stats(handle);
      if(fw>0&&fh>0){values[0]=fw+" × "+fh;values[1]=fw>=fh?"Paysage":"Portrait";}
