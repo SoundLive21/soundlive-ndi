@@ -140,7 +140,7 @@ public class MainActivity extends ComponentActivity {
  if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
  updateAgentBadge();
- if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);micMeter.invalidate();}
+ if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);if(live&&micLive)micMeter.bringToFront();micMeter.invalidate();}
  if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}updateBattery();
  ui.postDelayed(this,250);
  }};
@@ -250,7 +250,17 @@ public class MainActivity extends ComponentActivity {
  }};histogramView.setClickable(false);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(145),dp(72),Gravity.TOP|Gravity.LEFT);hp.setMargins(dp(10),dp(48),0,0);root.addView(histogramView,hp);histogramView.setVisibility(View.GONE);
  updateBattery();
  Button ptzButton=new Button(this);ptzButton.setText("PTZ / VISCA");styleButton(ptzButton,0xff344256);ptzButton.setOnClickListener(v->showPtz());controls.addView(ptzButton,Math.max(0,controls.getChildCount()-2));
- setContentView(root);
+ micMeter=new View(this){
+   final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+   @Override protected void onDraw(android.graphics.Canvas c){
+    super.onDraw(c);float w=getWidth(),h=getHeight();pen.setColor(0xdd101820);c.drawRoundRect(0,0,w,h,dp(6),dp(6),pen);
+    float db=displayedPeak>0?(float)(20*Math.log10(displayedPeak/1000.0)):-60;
+    float level=Math.max(0,Math.min(1,(db+60)/60));float top=dp(5),height=h-dp(10);
+    for(int k=0;k<18;k++){pen.setColor(level>k/18f?(k>=16?0xffef4444:k>=13?0xfffbbf24:0xff22c55e):0xff303a47);c.drawRoundRect(dp(4),top+height-(k+1)*height/18,w-dp(4),top+height-k*height/18-1,dp(1),dp(1),pen);}
+   }
+  };
+  FrameLayout.LayoutParams audioLp=new FrameLayout.LayoutParams(dp(23),dp(105),Gravity.RIGHT|Gravity.CENTER_VERTICAL);audioLp.rightMargin=dp(10);root.addView(micMeter,audioLp);micMeter.setVisibility(View.GONE);
+  setContentView(root);
  start.setOnClickListener(v->{if(live)stop();else begin();});
  front.setOnCheckedChangeListener((v,c)->{requestedZoom=1f;lensId="";resetProValues();requestedMode=new VideoMode(1280,720,25);bind();});
  orientation.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View item,int position,long id){if(position==orientationMode)return;orientationMode=position;getPreferences(MODE_PRIVATE).edit().putInt("orientationMode",position).apply();applyScreenOrientation();}public void onNothingSelected(AdapterView<?> parent){}});
