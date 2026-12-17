@@ -191,7 +191,7 @@ public final class MainActivity extends Activity {
   if(streamButton==null)return;int cam=connectedCamera;boolean enabled=cam>=0&&!connecting&&cameraOnline[cam]&&!streamBusy;int state=cam>=0?streamStates[cam]:-1;
   streamButton.setEnabled(enabled&&state>=0);streamButton.setText(streamBusy?"COMMANDE EN COURS…":state==1?"ARRÊTER LA DIFFUSION":state==0?"DÉMARRER LA DIFFUSION":"ÉTAT INDISPONIBLE");streamButton.setBackground(shape(state==1?RED:0xff167d57,12));
   if(streamStatus!=null)streamStatus.setText(cam<0?"Sélectionne une caméra":cameraName(cam)+" · "+(state==1?"NDI en diffusion":state==0?"NDI à l’arrêt":"État non confirmé"));
-  if(streamRenameButton!=null)streamRenameButton.setEnabled(cam>=0&&!connecting&&!streamBusy&&cameraOnline[cam]);
+  if(streamRenameButton!=null)streamRenameButton.setEnabled(cam>=0&&!connecting&&!streamBusy&&cameraOnline[cam]&&state!=1);
  }
  private void toggleStream(){
   if(connectedCamera<0||connecting||streamBusy||!cameraOnline[connectedCamera])return;final int cam=connectedCamera;final long g=generation;streamBusy=true;refreshStreamControls();
