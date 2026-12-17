@@ -9,6 +9,7 @@ final class NdiReceiver {
  static native int status(long handle);
  static native long dimensions(long handle);
  static native long[] stats(long handle);
+ static native void previewFps(long handle,int fps);
  static native void viewport(long handle,int width,int height);
  static native void close(long handle);
 }
