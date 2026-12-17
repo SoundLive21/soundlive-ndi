@@ -53,7 +53,7 @@ final class ViscaServer implements AutoCloseable {
   }
   if(type==0x0110&&c==9&&a==0x7e&&b==0x54&&p.length==5)return bytes(0x90,0x50,control.tallyState(),255);
   if(type==0x0110&&c==9&&a==0x7e&&b==0x56&&p.length==5)return bytes(0x90,0x50,control.streamingState(),255);
-   if(type==0x0110&&c==9&&a==0x7e&&b==0x58&&p.length==5){String name=control.streamName();if(name==null||name.isEmpty())return bytes(0x90,0x60,0x41,255);byte[] value=name.getBytes(java.nio.charset.StandardCharsets.UTF_8);if(value.length>64)return bytes(0x90,0x60,0x41,255);byte[] out=new byte[value.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(value,0,out,2,value.length);out[out.length-1]=(byte)255;return out;}
+   if(type==0x0110&&c==9&&a==0x7e&&b==0x58&&p.length==5){String name=control.streamName();if(name==null||name.isEmpty())return bytes(0x90,0x60,0x41,255);byte[] value=name.getBytes(java.nio.charset.StandardCharsets.UTF_8);if(value.length>112)return bytes(0x90,0x60,0x41,255);byte[] out=new byte[value.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(value,0,out,2,value.length);out[out.length-1]=(byte)255;return out;}
   // SoundLive private inquiry: 8 saved slots, encoded as two nibbles.
   if(type==0x0110&&c==9&&a==0x7e&&b==0x51&&p.length==5){int m=control.presetMask();return bytes(0x90,0x50,(m>>4)&15,m&15,255);}
   if(type==0x0110&&c==9&&a==0x7e&&b==0x52&&p.length==5)return bytes(0x90,0x50,control.focusMode(),255);
