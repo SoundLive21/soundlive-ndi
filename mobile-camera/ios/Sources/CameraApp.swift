@@ -206,6 +206,78 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             catch { self.activePro.afLock = false; self.publishRemotePro() }
         }
     }
+    private func imageRows(_ d: AVCaptureDevice,_ group: Int) -> [[Int]]? {
+        func range(_ id:Int,_ lo:Int,_ hi:Int,_ v:Int)->[Int] { [id,lo,hi,min(hi,max(lo,v)),-1] }
+        func choice(_ id:Int,_ mask:Int,_ v:Int)->[Int] { [id,0,30,v,mask] }
+        switch group {
+        case 1:
+            var rows:[[Int]] = []
+            if d.isExposureModeSupported(.custom) && d.isExposureModeSupported(.continuousAutoExposure) {
+                let lo = Int(ceil(CMTimeGetSeconds(d.activeFormat.minExposureDuration)*1e9))
+                let hi = Int(floor(min(1/Double(max(1,fps)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration))*1e9))
+                let isoLo = Int(ceil(d.activeFormat.minISO)), isoHi = Int(floor(d.activeFormat.maxISO))
+                if hi >= lo && lo > 0 && isoHi >= isoLo {
+                    rows += [choice(1,3,activePro.manualExposure ? 1:0),range(2,isoLo,isoHi,Int(d.iso.rounded())),range(3,lo,hi,Int((CMTimeGetSeconds(d.exposureDuration)*1e9).rounded()))]
+                }
+            }
+            if d.isExposureModeSupported(.locked) && d.isExposureModeSupported(.continuousAutoExposure) { rows.append(choice(4,3,activePro.aeLock ? 1:0)) }
+            let low = Int(ceil(d.minExposureTargetBias*10)), high = Int(floor(d.maxExposureTargetBias*10))
+            if high > low { rows += [range(5,low,high,Int((d.exposureTargetBias*10).rounded())),range(12,0,10000,100)] }
+            return rows
+        case 2:
+            var rows:[[Int]] = []
+            if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                var mask = 2
+                if d.isLockingWhiteBalanceWithCustomDeviceGainsSupported && d.isWhiteBalanceModeSupported(.locked) { mask = 0x1fe }
+                let current = activePro.manualWB ? ([2:2800.0,3:4000,4:3200,5:5600,6:6500,7:3500,8:7500].min(by:{abs($0.value-activePro.kelvin)<abs($1.value-activePro.kelvin)})?.key ?? 5):1
+                rows.append(choice(6,mask,(mask & (1<<current)) != 0 ? current:1))
+            }
+            if d.isWhiteBalanceModeSupported(.locked) && d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { rows.append(choice(7,3,activePro.awbLock ? 1:0)) }
+            return rows
+        case 3:
+            return videoOutput.connection(with:.video)?.isVideoStabilizationSupported == true ? [choice(11,3,activePro.stabilize ? 1:0)]:[]
+        default: return nil
+        }
+    }
+    private func setImageRows(_ d:AVCaptureDevice,_ group:Int,_ pairs:[[Int]]) -> Bool {
+        guard let rows=imageRows(d,group) else {return false}
+        var next=activePro, seen=Set<Int>()
+        for pair in pairs {
+            let id=pair[0],v=pair[1]
+            guard id != 12,seen.insert(id).inserted,let row=rows.first(where:{$0[0]==id}),v>=row[1],v<=row[2],row[4] == -1 || (v<=30 && row[4] & (1<<v) != 0) else{return false}
+            switch id {
+            case 1: next.manualExposure=v==1
+            case 2: next.iso=Double(v)
+            case 3: next.shutter=Double(v)/1e9
+            case 4: next.aeLock=v==1
+            case 5: next.ev=Double(v)/10
+            case 6: next.manualWB=v != 1; if let k=[2:2800.0,3:4000,4:3200,5:5600,6:6500,7:3500,8:7500][v] {next.kelvin=k}
+            case 7: next.awbLock=v==1
+            case 11: next.stabilize=v==1
+            default:return false
+            }
+        }
+        if next.manualExposure {next.aeLock=false}
+        if next.manualWB {next.awbLock=false}
+        // Apply only the selected group; do not restart autofocus when adjusting exposure.
+        do {
+            try d.lockForConfiguration(); defer {d.unlockForConfiguration()}
+            if group==1 {
+                if next.manualExposure {
+                    let lo=CMTimeGetSeconds(d.activeFormat.minExposureDuration),hi=max(lo,min(1/Double(max(1,fps)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
+                    d.setExposureModeCustom(duration:CMTime(seconds:min(hi,max(lo,next.shutter)),preferredTimescale:1000000000),iso:min(d.activeFormat.maxISO,max(d.activeFormat.minISO,Float(next.iso))),completionHandler:nil)
+                } else if next.aeLock {d.exposureMode = .locked}
+                else if d.isExposureModeSupported(.continuousAutoExposure) {d.exposureMode = .continuousAutoExposure;d.setExposureTargetBias(min(d.maxExposureTargetBias,max(d.minExposureTargetBias,Float(next.ev))),completionHandler:nil)}
+            } else if group==2 {
+                if next.manualWB {
+                    let raw=d.deviceWhiteBalanceGains(for:AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature:Float(next.kelvin),tint:0)),limit=d.maxWhiteBalanceGain
+                    d.setWhiteBalanceModeLocked(with:AVCaptureDevice.WhiteBalanceGains(redGain:min(limit,max(1,raw.redGain)),greenGain:min(limit,max(1,raw.greenGain)),blueGain:min(limit,max(1,raw.blueGain))),completionHandler:nil)
+                } else if next.awbLock {d.whiteBalanceMode = .locked}
+                else if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {d.whiteBalanceMode = .continuousAutoWhiteBalance}
+            } else if group==3,let c=videoOutput.connection(with:.video),c.isVideoStabilizationSupported {c.preferredVideoStabilizationMode=next.stabilize ? .standard:.off}
+            activePro=next;publishRemotePro();return true
+        } catch {return false}
+    }
     private func viscaCommand(_ type: UInt16,_ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff], ok: [UInt8] = [0x90,0x51,0xff]
         guard ready, let d = device, p.count >= 5,p.first == 0x81,p.last == 0xff else { return error }
@@ -731,6 +803,8 @@ struct CameraScreen: View {
     @State private var rate = 25
     @State private var fullscreen = false
     @State private var showPro = false
+    @State private var showVisca = false
+    @AppStorage("viscaController") private var viscaController = ""
     @State private var showTally = false
     @State private var pro = ProSettings()
     @State private var zoomUntil = Date.distantPast
@@ -800,7 +874,7 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.6 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.12 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
@@ -831,6 +905,7 @@ struct CameraScreen: View {
             HStack {
                 Button("Tally") { showTally = true }
                 Button("PRO") { showPro = true }
+                Button(engine.viscaActive ? "PTZ actif" : "PTZ / VISCA") { showVisca = true }
                 Button("Image") { showImage = true }
                 Button("Agent") { showAgent = true }
             }.buttonStyle(.bordered).font(.caption.bold())
@@ -919,7 +994,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
-                    Text("SoundLive Camera 0.3.6").font(.caption)
+                    Text("SoundLive Camera 0.3.12").font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
@@ -974,6 +1049,17 @@ struct CameraScreen: View {
                     }
                 }.navigationTitle("Qualité d’image")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showImage = false } } }
+            }
+        }
+        .onReceive(engine.$remotePro) { value in pro = value }
+        .sheet(isPresented: $showVisca) {
+            NavigationStack {
+                Form {
+                    TextField("IPv4 tablette PTZ",text:$viscaController).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(engine.viscaActive)
+                    Text(engine.viscaActive ? "VISCA actif · UDP 52381" : "VISCA arrêté")
+                    if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {engine.stopVisca()} }
+                    else { Button("Activer VISCA") {engine.startVisca(viscaController.trimmingCharacters(in:.whitespacesAndNewlines));showVisca=false}.disabled(IOSViscaServer.privateIP(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
+                }.navigationTitle("PTZ / VISCA").toolbar {ToolbarItem(placement:.confirmationAction){Button("Fermer"){showVisca=false}}}
             }
         }
         .sheet(isPresented: $showPro) { ProPanel(settings: pro, cap: engine.capabilities) { settings in pro = settings; engine.applyPro(settings) } }
