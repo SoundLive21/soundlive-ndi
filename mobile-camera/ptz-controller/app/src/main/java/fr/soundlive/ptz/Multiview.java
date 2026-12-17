@@ -20,6 +20,8 @@ final class Multiview extends Presentation {
  private Tile main;
  private TextView heading;
  private int selected=-1;
+ private final int[] tallyStates={-1,-1,-1,-1,-1,-1,-1,-1};
+ void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();}}
  private boolean ended;
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;for(Tile t:tiles)t.update();ui.postDelayed(this,500);}};
  Multiview(Context context,Display display){super(context,display);java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
@@ -37,6 +39,7 @@ final class Multiview extends Presentation {
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
  void configure(String[] addresses,String[] labels,String[] ndiNames,int active){
   boolean changed=!java.util.Arrays.equals(ips,addresses)||!java.util.Arrays.equals(names,labels)||!java.util.Arrays.equals(sources,ndiNames);
+  for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i]))tallyStates[i]=-1;
   System.arraycopy(addresses,0,ips,0,8);System.arraycopy(labels,0,names,0,8);System.arraycopy(ndiNames,0,sources,0,8);
   int previous=selected;selected=active;
   if(root!=null){if(changed)rebuild();else if(previous!=active)select();}
@@ -60,7 +63,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout statsPanel;TextView placeholder,signal,identity;TextView[] metrics;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout statsPanel;TextView placeholder,signal,identity,tallyLabel;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -93,6 +96,7 @@ final class Multiview extends Presentation {
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
+   if(!high){tallyLabel=text("",11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
   }
   android.graphics.drawable.GradientDrawable outline(int fill){
    android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
@@ -136,6 +140,11 @@ final class Multiview extends Presentation {
 
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(label+info);
+   if(!high){int tally=empty||slot<0?-1:tallyStates[slot];
+    String status=empty?"—":tally==3?"● PROGRAM":tally==2?"● PREVIEW":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
+    int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff394b61:0xff303a47;
+    tallyLabel.setText(status);tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
+   }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
     signal.setText(state==1?"●  Signal actif":slot<0||empty?"●  Aucune caméra":"●  Signal indisponible");
