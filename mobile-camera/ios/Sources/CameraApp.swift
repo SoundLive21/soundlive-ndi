@@ -229,7 +229,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                 var mask = 2
                 if d.isLockingWhiteBalanceWithCustomDeviceGainsSupported && d.isWhiteBalanceModeSupported(.locked) { mask = 0x1fe }
-                let current = activePro.manualWB ? ([2:2800.0,3:4000,4:3200,5:5600,6:6500,7:3500,8:7500].min(by:{abs($0.value-activePro.kelvin)<abs($1.value-activePro.kelvin)})?.key ?? 5):1
+                let temperatures: [Int: Double] = [2:2800,3:4000,4:3200,5:5600,6:6500,7:3500,8:7500]
+                let nearest: Int = temperatures.min(by: { abs($0.value - activePro.kelvin) < abs($1.value - activePro.kelvin) })?.key ?? 5
+                let current: Int = activePro.manualWB ? nearest : 1
                 rows.append(choice(6,mask,(mask & (1<<current)) != 0 ? current:1))
             }
             if d.isWhiteBalanceModeSupported(.locked) && d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { rows.append(choice(7,3,activePro.awbLock ? 1:0)) }
