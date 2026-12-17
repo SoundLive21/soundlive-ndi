@@ -296,6 +296,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         if type == 0x0110 && p[1] == 9 && a == 0x7e && b == 0x56 && p.count == 5 {
             return [0x90,0x50,sender == nil ? 0 : 1,0xff]
         }
+        if type == 0x0110 && p[1] == 9 && a == 0x7e && b == 0x58 && p.count == 5 {
+            let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? remoteStreamName
+            let name = actual.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty && name.utf8.count <= 64 else { return error }
+            return [0x90,0x50] + Array(name.utf8) + [0xff]
+        }
         if type == 0x0100 && p[1] == 1 && a == 0x7e && b == 0x56 && p.count == 6 {
             guard p[4] <= 1 else { return error }
             let success: Bool
