@@ -477,6 +477,9 @@ public class MainActivity extends ComponentActivity {
       public boolean streaming(boolean start){return remoteStream(start);}
       public int streamingState(){return live?1:0;}
       public boolean renameStream(String value){return remoteRename(value);}
+      public boolean streaming(boolean start){return remoteStream(start);}
+      public int streamingState(){return live?1:0;}
+      public boolean renameStream(String value){return remoteRename(value);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
      public int presetMask(){
