@@ -447,7 +447,8 @@ public class MainActivity extends ComponentActivity {
  private volatile int viscaZoomPosition=0;
  private volatile int zoomDirection=0;
  private long zoomDeadline=0;
- private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}applyZoom(requestedZoom*(zoomDirection>0?1.035f:1f/1.035f),false);ui.postDelayed(this,80);}};
+ private int zoomSpeed=3;
+ private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}float factor=(float)Math.exp(0.005+0.009*zoomSpeed);applyZoom(requestedZoom*(zoomDirection>0?factor:1f/factor),false);ui.postDelayed(this,80);}};
  private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}}
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
@@ -466,7 +467,7 @@ public class MainActivity extends ComponentActivity {
     visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){
      public boolean drive(int p,int t,int ps,int ts){return dock!=null&&dock.drive(p,t,ps,ts);}
      public boolean home(){return dock!=null&&dock.home();}
-     public boolean zoom(int value){ui.post(()->{zoomDirection=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;ui.removeCallbacks(viscaZoomTick);if(zoomDirection!=0)ui.post(viscaZoomTick);});return true;}
+     public boolean zoom(int value){ui.post(()->{int direction=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;int rate=value<16?3:value&7;boolean running=zoomDirection!=0;zoomDirection=direction;zoomSpeed=rate;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;if(direction==0){ui.removeCallbacks(viscaZoomTick);}else if(!running){ui.removeCallbacks(viscaZoomTick);ui.post(viscaZoomTick);}});return true;}
      public boolean zoomDirect(int value){ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)applyZoom(z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f,true);}});return true;}
      public int zoomPosition(){return viscaZoomPosition;}
      // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
