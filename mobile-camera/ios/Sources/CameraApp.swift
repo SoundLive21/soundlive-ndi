@@ -298,9 +298,13 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         }
         if type == 0x0100 && p[1] == 1 && a == 0x7e && b == 0x56 && p.count == 6 {
             guard p[4] <= 1 else { return error }
-            let success = p[4] == 1
-                ? startOnQueue(name: remoteStreamName, machineName: remoteMachineName, audio: remoteStreamAudio)
-                : (stopOnQueue(); true)
+            let success: Bool
+            if p[4] == 1 {
+                success = startOnQueue(name: remoteStreamName, machineName: remoteMachineName, audio: remoteStreamAudio)
+            } else {
+                stopOnQueue()
+                success = true
+            }
             return success ? ok : error
         }
         if type == 0x0100 && p[1] == 1 && a == 0x7e && b == 0x57 && p.count >= 6 && p.count <= 69 {
