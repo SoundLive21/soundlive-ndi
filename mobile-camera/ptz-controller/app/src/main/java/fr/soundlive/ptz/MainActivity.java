@@ -198,8 +198,8 @@ public final class MainActivity extends Activity {
  }
  private void toggleStream(){
   if(connectedCamera<0||connecting||streamBusy||!cameraOnline[connectedCamera])return;final int cam=connectedCamera;final long g=generation;streamBusy=true;refreshStreamControls();
-  network.execute(()->{String error=null;int next=-1;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");int current=c.streamingState();if(current<0)throw new java.io.IOException("État NDI inconnu");c.setStreaming(current==0);next=c.streamingState();if(next!=(current==0?1:0))throw new java.io.IOException("Changement d'état non confirmé");}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
-   final int result=next;final String failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){streamStates[cam]=result;notifyMessage(cameraName(cam)+(result==1?" • diffusion démarrée":" • diffusion arrêtée"),0xff23794b);}else notifyMessage("Diffusion • "+failure,RED);refreshStreamControls();});
+  network.execute(()->{String error=null,source="";int next=-1;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");int current=c.streamingState();if(current<0)throw new java.io.IOException("État NDI inconnu");c.setStreaming(current==0);next=c.streamingState();if(next!=(current==0?1:0))throw new java.io.IOException("Changement d'état non confirmé");source=c.streamName();}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
+   final int result=next;final String actual=source,failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){streamStates[cam]=result;saveCameraSource(cam,actual);notifyMessage(cameraName(cam)+(result==1?" • diffusion démarrée":" • diffusion arrêtée"),0xff23794b);}else notifyMessage("Diffusion • "+failure,RED);refreshStreamControls();});
   });
  }
  private void renameStream(){
