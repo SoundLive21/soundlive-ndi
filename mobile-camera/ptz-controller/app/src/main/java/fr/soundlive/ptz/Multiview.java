@@ -285,7 +285,7 @@ final class Multiview extends Presentation {
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);if(high)tallyLabel.setBackground(overlayBadge(color));else tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
-    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:0xfffacc15;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(5),border);videoPanel.setBackground(outline);videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));}
+    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:color;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(5),border);videoPanel.setBackground(outline);videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));}
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
