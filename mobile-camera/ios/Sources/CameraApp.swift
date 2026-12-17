@@ -291,9 +291,28 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     }
     private func viscaCommand(_ type: UInt16,_ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff], ok: [UInt8] = [0x90,0x51,0xff]
-        guard ready, let d = device, p.count >= 5,p.first == 0x81,p.last == 0xff else { return error }
-        func nibbles(_ v: Int,_ count: Int) -> [UInt8] { (0..<count).map { UInt8((v >> (4*(count-1-$0))) & 15) } }
+        guard p.count >= 5,p.first == 0x81,p.last == 0xff else { return error }
         let a = p[2], b = p[3]
+        if type == 0x0110 && p[1] == 9 && a == 0x7e && b == 0x56 && p.count == 5 {
+            return [0x90,0x50,sender == nil ? 0 : 1,0xff]
+        }
+        if type == 0x0100 && p[1] == 1 && a == 0x7e && b == 0x56 && p.count == 6 {
+            guard p[4] <= 1 else { return error }
+            let success = p[4] == 1
+                ? startOnQueue(name: remoteStreamName, machineName: remoteMachineName, audio: remoteStreamAudio)
+                : (stopOnQueue(); true)
+            return success ? ok : error
+        }
+        if type == 0x0100 && p[1] == 1 && a == 0x7e && b == 0x57 && p.count >= 6 && p.count <= 69 {
+            guard sender == nil, let raw = String(bytes: p[4..<(p.count-1)], encoding: .utf8) else { return error }
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty && clean.utf8.count <= 64 else { return error }
+            remoteStreamName = clean
+            UserDefaults.standard.set(clean, forKey: "ndiCameraName")
+            return ok
+        }
+        guard ready, let d = device else { return error }
+        func nibbles(_ v: Int,_ count: Int) -> [UInt8] { (0..<count).map { UInt8((v >> (4*(count-1-$0))) & 15) } }
         let prefs = UserDefaults.standard
         func key(_ slot: Int) -> String { "visca.zoom.\(slot)" }
         if type == 0x0110 && p[1] == 9 {
