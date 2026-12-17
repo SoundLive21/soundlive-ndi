@@ -82,6 +82,7 @@ final class ViscaClient implements AutoCloseable {
   for(int i=0;i<pairs.length;i++){int at=6+9*i;p[at]=pairs[i][0];for(int j=0;j<8;j++)p[at+1+j]=(pairs[i][1]>>>(28-4*j))&15;}
   p[p.length-1]=255;command(p);
  }
+ void presetSpeed(int pan,int tilt)throws IOException{command(0x81,1,0x7e,0x55,pan,tilt,255);}
  int presetMask()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x51,255);
   if(p.length!=5||u(p[2])>15||u(p[3])>15)throw new IOException("État presets invalide");
