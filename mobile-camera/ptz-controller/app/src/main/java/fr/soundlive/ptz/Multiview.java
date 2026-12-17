@@ -126,7 +126,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter;TextView warning;int audioL=-1,audioR=-1;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter;TextView warning;int audioL=-1,audioR=-1;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -136,6 +136,7 @@ final class Multiview extends Presentation {
     videoPanel=new FrameLayout(getContext());videoPanel.setBackground(outline(Color.BLACK));videoPanel.setPadding(dp(2),dp(2),dp(2),dp(2));
     frame.addView(videoPanel,new FrameLayout.LayoutParams(-1,-1,Gravity.LEFT));
     videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+    videoOverlay=new FrameLayout(getContext());videoPanel.addView(videoOverlay,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
     standby=new LinearLayout(getContext());standby.setOrientation(VERTICAL);standby.setGravity(Gravity.CENTER);
     android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff10151d,0xff24364a,0xff10151d});standby.setBackground(bg);
     View cameraOff=cameraOffIcon();standby.addView(cameraOff,new LinearLayout.LayoutParams(dp(120),dp(120)));
@@ -144,20 +145,20 @@ final class Multiview extends Presentation {
     standby.setVisibility(View.GONE);
    }else frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
    video.getHolder().addCallback(this);
-   FrameLayout overlay=high?videoPanel:frame;
+   FrameLayout overlay=high?videoOverlay:frame;
    audioMeter=new View(getContext()){
     final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     @Override protected void onDraw(android.graphics.Canvas c){
-     super.onDraw(c);float w=getWidth(),h=getHeight();paint.setColor(0xbb10151d);c.drawRect(0,0,w,h,paint);
+     super.onDraw(c);float w=getWidth(),h=getHeight();paint.setColor(0xdd101820);c.drawRoundRect(0,0,w,h,dp(5),dp(5),paint);
      for(int ch=0;ch<2;ch++){
       int raw=ch==0?audioL:audioR;
       float db=raw>0?(float)(20*Math.log10(raw/1000.0)):-60;
       float level=Math.max(0,Math.min(1,(db+60)/60));
       for(int k=0;k<15;k++){paint.setColor(raw>=0&&level>k/15f?(k>=13?0xffef4444:k>=11?0xfffbbf24:0xff22c55e):0xff303a47);
-       float left=ch*w/2+1,top=h-(k+1)*h/15;c.drawRect(left,top+1,(ch+1)*w/2-1,top+h/15-1,paint);}
+       float pad=dp(high?4:1),usable=h-2*pad,cell=(w-2*pad)/2,step=usable/15;float left=pad+ch*cell,top=h-pad-(k+1)*step;c.drawRoundRect(left+1,top+1,left+cell-1,top+step-1,1,1,paint);}
      }
     }
-   };FrameLayout.LayoutParams meterParams=new FrameLayout.LayoutParams(dp(high?18:12),-1,Gravity.RIGHT);meterParams.setMargins(0,dp(3),dp(3),dp(3));overlay.addView(audioMeter,meterParams);audioMeter.setVisibility(View.GONE);
+   };FrameLayout.LayoutParams meterParams=new FrameLayout.LayoutParams(dp(high?30:12),high?dp(112):-1,high?Gravity.RIGHT|Gravity.CENTER_VERTICAL:Gravity.RIGHT);meterParams.setMargins(0,dp(3),dp(high?10:3),dp(3));overlay.addView(audioMeter,meterParams);audioMeter.setVisibility(View.GONE);
    warning=text("",high?14:10);warning.setTypeface(null,android.graphics.Typeface.BOLD);warning.setBackgroundColor(0xdd7c2d12);FrameLayout.LayoutParams warningParams=new FrameLayout.LayoutParams(-1,dp(high?24:18),Gravity.TOP);overlay.addView(warning,warningParams);warning.setVisibility(View.GONE);
    if(!high){
     placeholder=new LinearLayout(getContext());placeholder.setOrientation(VERTICAL);placeholder.setGravity(Gravity.CENTER);placeholder.setBackgroundColor(0xff19232f);
@@ -183,13 +184,15 @@ final class Multiview extends Presentation {
    caption=text("",high?16:12);
    tallyLabel=text("",high?14:11);tallyLabel.setTypeface(null,android.graphics.Typeface.BOLD);
    if(high){
-    LinearLayout footer=new LinearLayout(getContext());footer.setOrientation(HORIZONTAL);footer.setGravity(Gravity.CENTER_VERTICAL);
-    caption.setTypeface(null,android.graphics.Typeface.BOLD);caption.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);caption.setPadding(dp(10),0,dp(8),0);
-    footer.addView(caption,new LinearLayout.LayoutParams(0,-1,1));
-    tallyLabel.setPadding(dp(12),0,dp(12),0);footer.addView(tallyLabel,new LinearLayout.LayoutParams(-2,-1));
-    addView(footer,new LinearLayout.LayoutParams(-1,dp(28)));
+    caption.setTypeface(null,android.graphics.Typeface.BOLD);caption.setPadding(dp(12),0,dp(12),0);caption.setBackground(overlayBadge(0xdd101820));
+    FrameLayout.LayoutParams nameParams=new FrameLayout.LayoutParams(-2,dp(30),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);nameParams.setMargins(dp(10),0,dp(10),dp(10));videoOverlay.addView(caption,nameParams);
+    tallyLabel.setPadding(dp(12),0,dp(12),0);
+    FrameLayout.LayoutParams tallyParams=new FrameLayout.LayoutParams(-2,dp(30),Gravity.TOP|Gravity.LEFT);tallyParams.setMargins(dp(10),dp(10),dp(10),0);videoOverlay.addView(tallyLabel,tallyParams);
+    warning.bringToFront();
+    FrameLayout.LayoutParams alertParams=(FrameLayout.LayoutParams)warning.getLayoutParams();alertParams.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;alertParams.topMargin=dp(45);warning.setLayoutParams(alertParams);
    }else{addView(caption,new LinearLayout.LayoutParams(-1,dp(22)));addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
   }
+  android.graphics.drawable.GradientDrawable overlayBadge(int color){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(6));return d;}
   View cameraOffIcon(){
    return new View(getContext()){
      final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -241,6 +244,7 @@ final class Multiview extends Presentation {
    int gravity=Gravity.CENTER;
    int margin=0;
    if(p.width!=vw||p.height!=vh||p.gravity!=gravity||p.leftMargin!=margin){p.width=vw;p.height=vh;p.gravity=gravity;p.leftMargin=margin;video.setLayoutParams(p);}
+   if(high){FrameLayout.LayoutParams op=(FrameLayout.LayoutParams)videoOverlay.getLayoutParams();if(op.width!=vw||op.height!=vh){op.width=vw;op.height=vh;videoOverlay.setLayoutParams(op);}caption.setMaxWidth(Math.max(1,vw-dp(20)));FrameLayout.LayoutParams mp=(FrameLayout.LayoutParams)audioMeter.getLayoutParams();int mh=Math.min(dp(112),Math.max(dp(20),vh*3/5));if(mp.height!=mh){mp.height=mh;audioMeter.setLayoutParams(mp);}}
    if(handle!=0)NdiReceiver.viewport(handle,vw,vh);
   }
   void assign(int i){
@@ -258,7 +262,7 @@ final class Multiview extends Presentation {
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
    boolean empty=slot>=0&&address.isEmpty();
    String label=slot<0?"Sélectionner une caméra":(empty||names[slot].isEmpty()?"Caméra "+(slot+1):names[slot]);
-   if(high){boolean idle=slot<0||empty;standby.setVisibility(idle?View.VISIBLE:View.GONE);video.setVisibility(idle?View.INVISIBLE:View.VISIBLE);}
+   if(high){boolean idle=slot<0||empty;standby.setVisibility(idle?View.VISIBLE:View.GONE);videoOverlay.setVisibility(idle?View.GONE:View.VISIBLE);video.setVisibility(idle?View.INVISIBLE:View.VISIBLE);}
    if(!high){placeholder.setVisibility(empty?View.VISIBLE:View.GONE);video.setVisibility(empty?View.INVISIBLE:View.VISIBLE);if(empty)setBackgroundColor(0xff303a47);}
 
    int[] monitor=handle==0?null:NdiReceiver.monitor(handle);
@@ -272,12 +276,12 @@ final class Multiview extends Presentation {
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
-   caption.setText(high?(slot<0||empty?"Aucune caméra sélectionnée":label+info):label+info);
+   caption.setText(high?label:label+info);
    {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
-    tallyLabel.setText(status);tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
-    if(high)tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);
+    tallyLabel.setText(status);if(high)tallyLabel.setBackground(overlayBadge(color));else tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
+    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:color;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(2),border);videoPanel.setBackground(outline);}
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
