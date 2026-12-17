@@ -476,6 +476,7 @@ public class MainActivity extends ComponentActivity {
      public int tallyState(){return live?MainActivity.this.tallyState:0;}
       public boolean streaming(boolean start){return remoteStream(start);}
       public int streamingState(){return live?1:0;}
+      public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
@@ -825,7 +826,13 @@ public class MainActivity extends ComponentActivity {
    ui.post(()->{try{if(enable){if(!live)begin();result.set(live);}else{if(live)stop();result.set(!live);}}catch(Exception e){android.util.Log.e("SoundLiveCamera","Remote stream command",e);}finally{latch.countDown();}});
    try{return latch.await(6,TimeUnit.SECONDS)&&result.get();}catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
   }
-  private boolean remoteRename(String value){
+  private String remoteStreamName(){
+    if(Looper.myLooper()==Looper.getMainLooper()){String actual=live?activeSource:(name==null?"":name.getText().toString().trim());return actual==null?"":actual.trim();}
+    CountDownLatch latch=new CountDownLatch(1);java.util.concurrent.atomic.AtomicReference<String> result=new java.util.concurrent.atomic.AtomicReference<>("");
+    ui.post(()->{try{String actual=live?activeSource:(name==null?"":name.getText().toString().trim());result.set(actual==null?"":actual.trim());}finally{latch.countDown();}});
+    try{return latch.await(3,TimeUnit.SECONDS)?result.get():"";}catch(InterruptedException e){Thread.currentThread().interrupt();return "";}
+   }
+   private boolean remoteRename(String value){
    String clean=value==null?"":value.trim();if(clean.isEmpty()||clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64||live)return false;
    if(Looper.myLooper()==Looper.getMainLooper()){if(name==null)return false;name.setText(clean);return true;}
    CountDownLatch latch=new CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean result=new java.util.concurrent.atomic.AtomicBoolean(false);
