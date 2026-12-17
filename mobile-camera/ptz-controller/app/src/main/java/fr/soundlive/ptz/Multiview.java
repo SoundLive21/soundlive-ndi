@@ -30,8 +30,8 @@ final class Multiview extends Presentation {
   getWindow().getDecorView().setSystemUiVisibility(5894);
   root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff10151d);root.setPadding(dp(6),dp(4),dp(6),dp(4));
   heading=text("SoundLive | MULTIVIEW",18);root.addView(heading,new LinearLayout.LayoutParams(-1,dp(30)));
-  main=new Tile(true);tiles.add(main);root.addView(main,new LinearLayout.LayoutParams(-1,0,4));
-  strip=new LinearLayout(getContext());strip.setOrientation(LinearLayout.HORIZONTAL);strip.setGravity(Gravity.LEFT|Gravity.TOP);strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);strip.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{if(right-left!=oldRight-oldLeft||bottom-top!=oldBottom-oldTop)layoutStrip();});root.addView(strip,new LinearLayout.LayoutParams(-1,0,1));
+  main=new Tile(true);tiles.add(main);root.addView(main,new LinearLayout.LayoutParams(-1,0,3));
+  strip=new LinearLayout(getContext());strip.setOrientation(LinearLayout.HORIZONTAL);strip.setGravity(Gravity.LEFT|Gravity.TOP);strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);strip.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{if(right-left!=oldRight-oldLeft||bottom-top!=oldBottom-oldTop)layoutStrip();});root.addView(strip,new LinearLayout.LayoutParams(-1,0,1.5f));
   setContentView(root);rebuild();ui.post(tick);
  }
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
@@ -78,13 +78,13 @@ final class Multiview extends Presentation {
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
   }
-  void fit(){int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;int vw=Math.max(1,Math.min(w,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(w/aspect)));FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();if(p.width!=vw||p.height!=vh){p.width=vw;p.height=vh;video.setLayoutParams(p);}}
+  void fit(){int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;int vw=Math.max(1,Math.min(w,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(w/aspect)));if(aspect>=1.0){vw=w;vh=h;}FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();if(p.width!=vw||p.height!=vh){p.width=vw;p.height=vh;video.setLayoutParams(p);}if(handle!=0)NdiReceiver.viewport(handle,vw,vh);}
   void assign(int i){
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
    release();aspect=16.0/9.0;slot=i;address=ip;source=n;fit();if(!high)layoutStrip();start();update();
   }
-  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE)handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);}
+  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void update(){
    boolean active=slot>=0&&slot==selected;
