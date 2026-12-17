@@ -888,7 +888,7 @@ struct CameraScreen: View {
     @State private var thermalState = ProcessInfo.processInfo.thermalState
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
-    private func refresh() { engine.configure(front: front, resolution: resolution, rate: rate, fastYuv: fastYuv, lens: lens) }
+    private func refresh() { engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic); engine.configure(front: front, resolution: resolution, rate: rate, fastYuv: fastYuv, lens: lens) }
     private func revealZoom() { zoomUntil = Date().addingTimeInterval(1.5); now = Date() }
     private func compactToggle(_ title: String, _ value: Binding<Bool>) -> some View {
         HStack(spacing: 5) { Text(title); Toggle(title, isOn: value).labelsHidden().fixedSize() }.font(.caption)
@@ -1033,7 +1033,9 @@ struct CameraScreen: View {
         .onChange(of: fastYuv) { _ in refresh() }
         .onChange(of: correction) { value in engine.applyImage(value) }
         .onChange(of: rate) { _ in refresh() }
-        .onChange(of: mic) { engine.setMicrophone($0) }
+        .onChange(of: name) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
+        .onChange(of: machineName) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
+        .onChange(of: mic) { engine.setMicrophone($0); engine.updateRemoteIdentity(name: name, machineName: machineName, audio: $0) }
         .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
         .onChange(of: debugEnabled) { value in agent.setDebug(value) }
