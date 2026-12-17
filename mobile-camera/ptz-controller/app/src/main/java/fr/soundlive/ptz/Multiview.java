@@ -60,17 +60,23 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;LinearLayout statsPanel;TextView placeholder,signal,identity;TextView[] metrics;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout statsPanel;TextView placeholder,signal,identity;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
    frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);addView(frame,new LinearLayout.LayoutParams(-1,0,1));
-   video=new SurfaceView(getContext());frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));video.getHolder().addCallback(this);
+   video=new SurfaceView(getContext());
+   if(high){
+    videoPanel=new FrameLayout(getContext());videoPanel.setBackground(outline(Color.BLACK));videoPanel.setPadding(dp(2),dp(2),dp(2),dp(2));
+    frame.addView(videoPanel,new FrameLayout.LayoutParams(-1,-1,Gravity.LEFT));
+    videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+   }else frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+   video.getHolder().addCallback(this);
    if(!high){
     placeholder=new TextView(getContext());placeholder.setTextColor(0xff9caab9);placeholder.setTextSize(12);placeholder.setGravity(Gravity.CENTER);placeholder.setText("Disponible");placeholder.setBackgroundColor(0xff19232f);frame.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));placeholder.setVisibility(View.GONE);
    }
    if(high){
-    statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);statsPanel.setPadding(dp(10),dp(6),dp(10),dp(6));statsPanel.setBackgroundColor(0xff19232f);
+    statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);statsPanel.setPadding(dp(10),dp(6),dp(10),dp(6));statsPanel.setBackground(outline(0xff19232f));
     TextView title=detail("INFORMATIONS NDI",15,Color.WHITE,true);statsPanel.addView(title,new LinearLayout.LayoutParams(-1,-2));
     identity=detail("",12,0xffaebdcc,false);statsPanel.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);statsPanel.addView(signal,new LinearLayout.LayoutParams(-1,-2));
@@ -88,6 +94,10 @@ final class Multiview extends Presentation {
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
   }
+  android.graphics.drawable.GradientDrawable outline(int fill){
+   android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+   d.setColor(fill);d.setCornerRadius(dp(5));d.setStroke(dp(2),0xff52647a);return d;
+  }
   TextView detail(String value,int size,int color,boolean bold){
    TextView t=text(value,size);t.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);t.setTextColor(color);t.setIncludeFontPadding(false);if(bold)t.setTypeface(null,android.graphics.Typeface.BOLD);return t;
   }
@@ -95,12 +105,16 @@ final class Multiview extends Presentation {
    int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;
    // Reserve a fixed fraction of the display for statistics, independent of source orientation.
    int panelWidth=high?Math.min(w/2,Math.max(dp(160),w/4)):0;
-   int area=Math.max(1,w-panelWidth);
+   int gap=high?dp(5):0;
+   int area=Math.max(1,w-panelWidth-gap);
+   if(high){FrameLayout.LayoutParams vp=(FrameLayout.LayoutParams)videoPanel.getLayoutParams();if(vp.width!=area){vp.width=area;videoPanel.setLayoutParams(vp);}}
+   int inset=high?dp(2)*2:0;
+   area=Math.max(1,area-inset);h=Math.max(1,h-inset);
    if(high){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=panelWidth){sp.width=panelWidth;statsPanel.setLayoutParams(sp);}}
    int vw=Math.max(1,Math.min(area,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(area/aspect)));
    FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();
-   int gravity=high?Gravity.LEFT|Gravity.CENTER_VERTICAL:Gravity.CENTER;
-   int margin=high?(area-vw)/2:0;
+   int gravity=Gravity.CENTER;
+   int margin=0;
    if(p.width!=vw||p.height!=vh||p.gravity!=gravity||p.leftMargin!=margin){p.width=vw;p.height=vh;p.gravity=gravity;p.leftMargin=margin;video.setLayoutParams(p);}
    if(handle!=0)NdiReceiver.viewport(handle,vw,vh);
   }
