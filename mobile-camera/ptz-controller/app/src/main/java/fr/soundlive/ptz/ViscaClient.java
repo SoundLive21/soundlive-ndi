@@ -44,6 +44,13 @@ final class ViscaClient implements AutoCloseable {
   throw new SocketTimeoutException("Caméra sans réponse");
  }
  // Non-mutating standard VISCA zoom inquiry; never reset the camera's sequence cache during discovery.
+ static int readTally(String ip){
+  try(ViscaClient probe=new ViscaClient(ip,52381)){
+   probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
+   byte[] p=probe.transact(0x0110,0x81,9,0x7e,0x54,255);
+   return p.length==4&&u(p[2])<=3?u(p[2]):-1;
+  }catch(Exception e){return -1;}
+ }
  static boolean available(String ip){
   try(ViscaClient probe=new ViscaClient(ip,52381)){
    probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
