@@ -453,15 +453,15 @@ public class MainActivity extends ComponentActivity {
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
   TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : choisir le dock, autoriser Android, puis connecter à nouveau. ARM uniquement après calibration et alignement physique.");box.addView(info);
-  EditText local=new EditText(this),remote=new EditText(this);local.setSingleLine(true);remote.setSingleLine(true);local.setHint("IP locale du S21 (Ethernet)");remote.setHint("IP de la console / tablette");local.setText(getPreferences(MODE_PRIVATE).getString("viscaLocal",""));remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(local);box.addView(remote);
+  EditText remote=new EditText(this);remote.setSingleLine(true);remote.setHint("IP de la console / tablette");remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(remote);
   if(ptzDock==null)ptzDock=new DockSerial(this);
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
   connect.setOnClickListener(v->{if(list.isEmpty())return;try{info.setText(ptzDock.connect(list.get(devices.getSelectedItemPosition()))?"USB connecté : "+ptzDock.status():"Autoriser le périphérique USB puis réappuyer sur Connecter.");}catch(Exception e){info.setText(e.toString());}});
   arm.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->{try{info.setText(ptzDock.arm()?"Moteurs armés":"Armement refusé par le firmware");}catch(Exception e){info.setText(e.toString());}}).show());
   new android.app.AlertDialog.Builder(this).setTitle("Caméra PTZ / VISCA over IP").setView(box).setNeutralButton("Désactiver",(d,w)->stopVisca()).setNegativeButton("Fermer",null).setPositiveButton("Activer VISCA",(d,w)->{
-   try{String l=local.getText().toString().trim(),r=remote.getText().toString().trim();if(!l.matches("[0-9.]+")||!r.matches("[0-9.]+"))throw new IllegalArgumentException("Deux adresses IPv4 sont requises");
-    java.net.InetAddress bind=java.net.InetAddress.getByName(l),allowed=java.net.InetAddress.getByName(r);if(!(bind instanceof java.net.Inet4Address)||!(allowed instanceof java.net.Inet4Address)||bind.isAnyLocalAddress()||bind.isLoopbackAddress()||allowed.isAnyLocalAddress()||allowed.isMulticastAddress()||!bind.isSiteLocalAddress()||!allowed.isSiteLocalAddress())throw new IllegalArgumentException("Adresses privées IPv4 requises");
+   try{String r=remote.getText().toString().trim();if(!r.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IllegalArgumentException("Adresse IPv4 de la console requise");
+    java.net.InetAddress bind=java.net.InetAddress.getByName("0.0.0.0"),allowed=java.net.InetAddress.getByName(r);if(!(allowed instanceof java.net.Inet4Address)||allowed.isAnyLocalAddress()||allowed.isLoopbackAddress()||allowed.isMulticastAddress()||!allowed.isSiteLocalAddress())throw new IllegalArgumentException("Adresse privée IPv4 de la console requise");
     if(visca!=null){visca.close();visca=null;}
     final DockSerial dock=ptzDock;
     visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){
@@ -591,7 +591,7 @@ public class MainActivity extends ComponentActivity {
       
       public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
     });
-    getPreferences(MODE_PRIVATE).edit().putString("viscaLocal",l).putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif sur "+l+":52381",Toast.LENGTH_LONG).show();
+    getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
    }catch(Exception e){Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
   }).show();
  }
