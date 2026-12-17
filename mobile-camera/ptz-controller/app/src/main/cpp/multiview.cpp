@@ -20,10 +20,12 @@ struct Receiver {
  bool high;
  std::atomic<bool> stop{false};
  std::atomic<int> state{0};
+ std::atomic<int> previewFps{8};
  std::atomic<uint64_t> dimensions{0};
  std::atomic<uint64_t> viewport{0};
  std::atomic<int> fpsMilli{0},nominalMilli{0};
  std::atomic<uint64_t> decodedBps{0},dropped{0};
+ int bufferW=0,bufferH=0;
  std::thread worker;
  Receiver(ANativeWindow* w,std::string a,std::string n,bool h):window(w),ip(std::move(a)),name(std::move(n)),high(h){}
  ~Receiver(){stop=true;if(worker.joinable())worker.join();ANativeWindow_release(window);}
@@ -32,7 +34,7 @@ struct Receiver {
   if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
   dimensions.store((uint64_t(uint32_t(f.xres))<<32)|uint32_t(f.yres));
   const bool portrait=f.yres>f.xres;
-  const int maxW=portrait?(high?720:270):(high?1280:480),maxH=portrait?(high?1280:480):(high?720:270);
+  const int maxW=portrait?(high?720:180):(high?1280:320),maxH=portrait?(high?1280:320):(high?720:180);
   int cropW=f.xres,cropH=f.yres;
   const uint64_t vp=viewport.load();const int vw=int(vp>>32),vh=int(uint32_t(vp));
   if(!high&&!portrait&&vw>0&&vh>0){const double target=double(vw)/vh;if(double(cropW)/cropH>target)cropW=std::max(1,int(cropH*target));else cropH=std::max(1,int(cropW/target));}
@@ -40,7 +42,7 @@ struct Receiver {
   double ratio=std::min(double(maxW)/cropW,double(maxH)/cropH);
   ratio=std::min(1.0,ratio);
   int w=std::max(1,int(cropW*ratio)),h=std::max(1,int(cropH*ratio));
-  if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return;
+  if(w!=bufferW||h!=bufferH){if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return;bufferW=w;bufferH=h;}
   ANativeWindow_Buffer buf{};
   if(ANativeWindow_lock(window,&buf,nullptr)!=0)return;
   if(buf.bits&&buf.width>=w&&buf.height>=h&&buf.stride>=w){
@@ -87,7 +89,7 @@ struct Receiver {
      if(video.frame_rate_D>0)nominalMilli=int(1000.0*video.frame_rate_N/video.frame_rate_D);
      const double seconds=std::chrono::duration<double>(now-sampleStart).count();
      if(seconds>=1.0){fpsMilli=int(frames*1000.0/seconds);decodedBps=uint64_t(bytes*8.0/seconds);NDIlib_recv_performance_t total{},lost{};NDIlib_recv_get_performance(recv,&total,&lost);dropped=uint64_t(std::max<int64_t>(0,lost.video_frames));frames=0;bytes=0;sampleStart=now;}
-     if(now-lastDraw>=std::chrono::milliseconds(high?33:100)){draw(video);lastDraw=now;}
+     if(now-lastDraw>=std::chrono::milliseconds(high?33:1000/std::max(1,previewFps.load()))){draw(video);lastDraw=now;}
      NDIlib_recv_free_video_v2(recv,&video);
     }
     if(type==NDIlib_frame_type_error||now-last>std::chrono::seconds(4))break;
@@ -110,6 +112,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?reinterpret_cast<Receiver*>(h)->state.load():-1;}
 extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_dimensions(JNIEnv*,jclass,jlong h){return h?static_cast<jlong>(reinterpret_cast<Receiver*>(h)->dimensions.load()):0;}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_previewFps(JNIEnv*,jclass,jlong h,jint fps){if(h)reinterpret_cast<Receiver*>(h)->previewFps.store(std::max(1,std::min(10,int(fps))));}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_viewport(JNIEnv*,jclass,jlong h,jint w,jint v){if(h&&w>0&&v>0)reinterpret_cast<Receiver*>(h)->viewport.store((uint64_t(uint32_t(w))<<32)|uint32_t(v));}
 extern "C" JNIEXPORT jlongArray JNICALL Java_fr_soundlive_ptz_NdiReceiver_stats(JNIEnv* env,jclass,jlong h){
  if(!h)return nullptr;auto* r=reinterpret_cast<Receiver*>(h);
