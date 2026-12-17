@@ -106,6 +106,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var sourceName = ""
     @Published private(set) var receivers = 0
     @Published private(set) var audioActive = false
+    @Published private(set) var audioPeaks: [Float] = [0,0]
+    private var peakWindow: [Float] = [0,0]
+    private var peakAt: TimeInterval = 0
     @Published var status = "Hors diffusion"
     private var visca: IOSViscaServer?
     private var focusToken = 0
@@ -474,7 +477,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     }
     private func removeMic() {
         microphone = false
-        DispatchQueue.main.async { self.audioActive = false }
+        peakWindow = [0,0]; peakAt = 0
+        DispatchQueue.main.async { self.audioActive = false; self.audioPeaks = [0,0] }
         if let s = sender { sl_mute(s, 1) }
         session.beginConfiguration()
         if let i = micInput { session.removeInput(i); micInput = nil }
@@ -627,8 +631,35 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 else if let p = pcm.int32ChannelData { data[i*channels+c] = Float(p[plane][index]) / 2147483648 }
                 else { return }
             }}
+            for i in 0..<frames { for c in 0..<2 {
+                let v = abs(data[i*channels+min(c,channels-1)])
+                if v.isFinite { peakWindow[c] = max(peakWindow[c],min(1,v)) }
+            }}
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - peakAt >= 0.15 {
+                let peaks = peakWindow; peakWindow = [0,0]; peakAt = now
+                DispatchQueue.main.async { if self.audioActive { self.audioPeaks = peaks } }
+            }
             data.withUnsafeBufferPointer { _ = sl_audio(s, $0.baseAddress, Int32(frames), Int32(channels), Int32(format.sampleRate)) }
         }
+    }
+}
+
+struct CameraAudioMeter: View {
+    let peaks: [Float]
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<2) { ch in
+                let peak = ch < peaks.count ? peaks[ch] : 0
+                let db = peak > 0 ? 20 * log10(Double(peak)) : -60
+                let level = max(0,min(1,(db+60)/60))
+                VStack(spacing: 2) {
+                    ForEach((0..<18).reversed(), id: \.self) { k in
+                        RoundedRectangle(cornerRadius: 1).fill(level > Double(k)/18 ? (k >= 16 ? Color.red : k >= 13 ? Color.yellow : Color.green) : Color.gray.opacity(0.25)).frame(width: 6,height: 4)
+                    }
+                }
+            }
+        }.padding(5).background(.black.opacity(0.7),in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -930,6 +961,7 @@ struct CameraScreen: View {
             ZStack {
                 CameraPreview(engine: engine, orientation: orientation, toggleFullscreen: { fullscreen.toggle() }, showZoom: revealZoom)
                 if grid { CameraGrid(aspect: engine.videoAspect) }
+                if engine.live && engine.audioActive { HStack { Spacer(); CameraAudioMeter(peaks: engine.audioPeaks) }.padding(.trailing,10).allowsHitTesting(false) }
                 if tallyEnabled { Rectangle().strokeBorder(engine.tally.color, lineWidth: CGFloat(tallyWidth)).allowsHitTesting(false) }
                 VStack {
                     ViewThatFits(in:.horizontal) {
