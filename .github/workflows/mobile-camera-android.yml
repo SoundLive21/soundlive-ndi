@@ -5,6 +5,7 @@ on:
     branches: [feature/mobile-camera]
     paths:
       - 'mobile-camera/android/**'
+      - 'mobile-camera/ptz-controller/**'
       - 'mobile-camera/native/**'
       - '.github/workflows/mobile-camera-android.yml'
 permissions:
@@ -59,8 +60,22 @@ jobs:
           unzip -l "$apk" | grep 'lib/arm64-v8a/libndi.so'
           unzip -l "$apk" | grep 'lib/arm64-v8a/libsoundlive_jni.so'
           cp "$apk" "$RUNNER_TEMP/SoundLive-Camera.apk"
+      - name: Build PTZ controller debug APK
+        working-directory: mobile-camera/ptz-controller
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify PTZ native libraries
+        run: |
+          apk=mobile-camera/ptz-controller/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libndi.so'
+          unzip -l "$apk" | grep 'lib/arm64-v8a/libptz_multiview.so'
+          cp "$apk" "$RUNNER_TEMP/SoundLive-PTZ.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: SoundLive-Camera-Android
           path: ${{ runner.temp }}/SoundLive-Camera.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-PTZ-Android
+          path: ${{ runner.temp }}/SoundLive-PTZ.apk
           if-no-files-found: error
