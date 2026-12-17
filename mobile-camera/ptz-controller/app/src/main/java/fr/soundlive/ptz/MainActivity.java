@@ -147,10 +147,13 @@ public final class MainActivity extends Activity {
  private String cameraName(int slot){return getPreferences(MODE_PRIVATE).getString("name"+slot,"Caméra "+(slot+1));}
  private void refreshCameraButtons(){
   for(int i=0;i<8;i++){Button b=cameraButtons[i];if(b==null)continue;String address=cameraAddress(i);
-   boolean active=i==connectedCamera&&cameraOnline[i],busy=i==selectedCamera&&connecting;
-   b.setText(cameraName(i)+"\n"+(busy?"Connexion…":address.isEmpty()?"+ Configurer":active?"● Active":cameraOnline[i]?"Disponible":address));
-   b.setBackground(shape(busy?0xffb66a16:address.isEmpty()?0xff434b57:active?RED:cameraOnline[i]?0xff23794b:0xff2563b8,12));
-   b.setContentDescription(cameraName(i)+" • "+(busy?"connexion en cours":address.isEmpty()?"non configurée":active?"active":cameraOnline[i]?"disponible":"enregistrée, hors ligne ou non vérifiée"));
+   boolean active=i==selectedCamera&&cameraOnline[i],busy=i==selectedCamera&&connecting;
+   boolean offline=!cameraOnline[i]&&cameraMisses[i]>=2;
+   String label=busy?"Connexion…":address.isEmpty()?"+ Configurer":offline?"Hors connexion":active?"● Active":cameraOnline[i]?"Disponible":"Vérification…";
+   int color=busy?0xffb66a16:address.isEmpty()?0xff434b57:offline?RED:active?0xfffacc15:cameraOnline[i]?0xff2563b8:0xff434b57;
+   b.setText(cameraName(i)+"\n"+label);
+   b.setBackground(shape(color,12));b.setTextColor(active&&!busy&&!offline?0xff151b25:WHITE);
+   b.setContentDescription(cameraName(i)+" • "+label);
   }
  }
  private void editCamera(int slot){
@@ -180,7 +183,7 @@ public final class MainActivity extends Activity {
     int mask=-1;try{mask=fresh.presetMask();}catch(java.io.IOException ignored){}
     final int initialMask=mask;
     ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connecté • "+cameraName(slot),0xff23794b);queryFocus();});
-   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;cameraOnline[slot]=false;refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connexion impossible • "+e.getMessage(),RED);});}
+   }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;cameraOnline[slot]=false;cameraMisses[slot]=2;refreshPresets();refreshCameraButtons();refreshConnectionStatus();notifyMessage("Connexion impossible • "+e.getMessage(),RED);});}
   });
  }
  private int ps(){return Math.max(1,speed.getProgress());}
