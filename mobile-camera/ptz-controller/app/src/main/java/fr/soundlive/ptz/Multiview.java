@@ -69,16 +69,23 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;TextView statsPanel;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
    frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);addView(frame,new LinearLayout.LayoutParams(-1,0,1));
    video=new SurfaceView(getContext());frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));video.getHolder().addCallback(this);
+   if(high){
+    statsPanel=new TextView(getContext());statsPanel.setTextColor(Color.WHITE);statsPanel.setTextSize(14);statsPanel.setGravity(Gravity.TOP|Gravity.LEFT);statsPanel.setPadding(dp(12),dp(10),dp(8),dp(6));statsPanel.setBackgroundColor(0xff19232f);statsPanel.setVisibility(View.GONE);
+    frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
+   }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
    caption=text("",high?16:12);addView(caption,new LinearLayout.LayoutParams(-1,dp(high?28:22)));
   }
-  void fit(){int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;int vw=Math.max(1,Math.min(w,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(w/aspect)));if(aspect>=1.0){vw=w;vh=h;}FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();if(p.width!=vw||p.height!=vh){p.width=vw;p.height=vh;video.setLayoutParams(p);}if(handle!=0)NdiReceiver.viewport(handle,vw,vh);}
+  void fit(){int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;int vw=Math.max(1,Math.min(w,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(w/aspect)));if(!high&&aspect>=1.0){vw=w;vh=h;}
+   boolean showStats=high&&w-vw>=dp(145);
+   if(high){statsPanel.setVisibility(showStats?View.VISIBLE:View.GONE);if(showStats){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=w-vw){sp.width=w-vw;statsPanel.setLayoutParams(sp);}}}
+   FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();int gravity=showStats?Gravity.LEFT|Gravity.CENTER_VERTICAL:Gravity.CENTER;if(p.width!=vw||p.height!=vh||p.gravity!=gravity){p.width=vw;p.height=vh;p.gravity=gravity;video.setLayoutParams(p);}if(handle!=0)NdiReceiver.viewport(handle,vw,vh);}
   void assign(int i){
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
@@ -94,6 +101,20 @@ final class Multiview extends Presentation {
    String label=slot<0?"Sélectionner une caméra":names[slot];
    String info=slot<0?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(label+info);
+   if(high&&statsPanel!=null){
+    String stats="INFORMATIONS NDI\n\n"+label+"\n"+address+"\n\n"+(state==1?"Signal actif":"Signal indisponible");
+    if(state==1&&handle!=0){
+     long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] values=NdiReceiver.stats(handle);
+     if(fw>0&&fh>0)stats+="\n\nRésolution reçue\n"+fw+" × "+fh+"\n"+(fw>=fh?"Paysage":"Portrait");
+     if(values!=null&&values.length==4){
+      stats+="\n\nFPS reçus / nominaux\n"+String.format(java.util.Locale.FRANCE,"%.1f / %.1f",values[0]/1000.0,values[1]/1000.0);
+      stats+="\n\nDébit vidéo décodé\n"+String.format(java.util.Locale.FRANCE,"%.1f Mbit/s",values[2]/1000000.0);
+      stats+="\n\nImages perdues (SDK)\n"+values[3];
+     }
+     stats+="\n\nQualité : NDI HD";
+    }
+    statsPanel.setText(stats);
+   }
   }
   @Override public void surfaceCreated(SurfaceHolder h){valid=true;start();}
   @Override public void surfaceChanged(SurfaceHolder h,int format,int w,int height){}
