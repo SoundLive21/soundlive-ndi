@@ -207,7 +207,7 @@ final class Multiview extends Presentation {
     };
   }
   LinearLayout infoBox(String heading){
-   LinearLayout box=new LinearLayout(getContext());box.setOrientation(VERTICAL);box.setPadding(dp(10),dp(5),dp(10),dp(5));box.setBackground(outline(0xff19232f));
+   LinearLayout box=new LinearLayout(getContext());box.setOrientation(VERTICAL);box.setPadding(dp(6),dp(5),dp(6),dp(5));box.setBackground(outline(0xff19232f));
    box.addView(detail(heading,15,Color.WHITE,true),new LinearLayout.LayoutParams(-1,-2));
    View line=new View(getContext());line.setBackgroundColor(0xff394b61);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(1));p.setMargins(0,dp(3),0,dp(3));box.addView(line,p);return box;
   }
@@ -231,8 +231,11 @@ final class Multiview extends Presentation {
   }
   void fit(){
    int w=frame.getWidth(),h=frame.getHeight();if(w<=0||h<=0)return;
-   // Reserve a fixed fraction of the display for statistics, independent of source orientation.
-   int panelWidth=high?Math.min(w/2,Math.max(dp(250),w/3)):0;
+   // Size the information column for a landscape 16:9 image at full height.
+   // Keep the column stable when switching to portrait sources.
+   int preferred=Math.max(dp(180),w/4);
+   int roomForInfo=w-dp(5)-dp(5)*2-(int)Math.ceil(Math.max(1,h-dp(5)*2)*16.0/9.0);
+   int panelWidth=high?Math.max(Math.min(dp(180),w/3),Math.min(preferred,roomForInfo)):0;
    int gap=high?dp(5):0;
    int area=Math.max(1,w-panelWidth-gap);
    int inset=high?dp(5)*2:0;
@@ -258,7 +261,7 @@ final class Multiview extends Presentation {
    boolean active=slot>=0&&slot==selected;
    int state=handle==0?0:NdiReceiver.status(handle);
    int tally=slot>=0?tallyStates[slot]:-1;
-   setBackgroundColor(active?0xffb72834:!high&&state==1?(tally==2?0xff23794b:tally==3?0xffb72834:tally==1?0xff2563b8:0xff394b61):0xff394b61);
+   setBackgroundColor(active&&!high?0xfffacc15:!high&&state==1?(tally==2?0xff23794b:tally==3?0xffb72834:tally==1?0xff2563b8:0xff394b61):0xff394b61);
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
    boolean empty=slot>=0&&address.isEmpty();
    String label=slot<0?"Sélectionner une caméra":(empty||names[slot].isEmpty()?"Caméra "+(slot+1):names[slot]);
@@ -281,7 +284,7 @@ final class Multiview extends Presentation {
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);if(high)tallyLabel.setBackground(overlayBadge(color));else tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
-    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:color;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(5),border);videoPanel.setBackground(outline);videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));}
+    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:0xfffacc15;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(5),border);videoPanel.setBackground(outline);videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));}
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
