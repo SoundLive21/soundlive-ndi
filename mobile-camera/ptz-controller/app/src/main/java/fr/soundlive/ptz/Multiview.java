@@ -130,10 +130,10 @@ final class Multiview extends Presentation {
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
-   frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);addView(frame,new LinearLayout.LayoutParams(-1,0,1));
+   frame=new FrameLayout(getContext());frame.setBackgroundColor(high?0xff10151d:Color.BLACK);addView(frame,new LinearLayout.LayoutParams(-1,0,1));
    video=new SurfaceView(getContext());
    if(high){
-    videoPanel=new FrameLayout(getContext());videoPanel.setBackground(outline(Color.BLACK));videoPanel.setPadding(dp(2),dp(2),dp(2),dp(2));
+    videoPanel=new FrameLayout(getContext());videoPanel.setBackground(outline(Color.BLACK));videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));
     frame.addView(videoPanel,new FrameLayout.LayoutParams(-1,-1,Gravity.LEFT));
     videoPanel.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
     videoOverlay=new FrameLayout(getContext());videoPanel.addView(videoOverlay,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
@@ -235,11 +235,11 @@ final class Multiview extends Presentation {
    int panelWidth=high?Math.min(w/2,Math.max(dp(250),w/3)):0;
    int gap=high?dp(5):0;
    int area=Math.max(1,w-panelWidth-gap);
-   if(high){FrameLayout.LayoutParams vp=(FrameLayout.LayoutParams)videoPanel.getLayoutParams();if(vp.width!=area){vp.width=area;videoPanel.setLayoutParams(vp);}}
-   int inset=high?dp(2)*2:0;
+   int inset=high?dp(5)*2:0;
    area=Math.max(1,area-inset);h=Math.max(1,h-inset);
    if(high){FrameLayout.LayoutParams sp=(FrameLayout.LayoutParams)statsPanel.getLayoutParams();if(sp.width!=panelWidth){sp.width=panelWidth;statsPanel.setLayoutParams(sp);}}
    int vw=Math.max(1,Math.min(area,(int)Math.round(h*aspect))),vh=Math.max(1,Math.min(h,(int)Math.round(area/aspect)));
+   if(high){FrameLayout.LayoutParams vp=(FrameLayout.LayoutParams)videoPanel.getLayoutParams();int bw=vw+inset,bh=vh+inset;int g=Gravity.LEFT|Gravity.CENTER_VERTICAL;int left=Math.max(0,(area-vw)/2);if(vp.width!=bw||vp.height!=bh||vp.gravity!=g||vp.leftMargin!=left){vp.width=bw;vp.height=bh;vp.gravity=g;vp.leftMargin=left;videoPanel.setLayoutParams(vp);}}
    FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();
    int gravity=Gravity.CENTER;
    int margin=0;
@@ -281,7 +281,7 @@ final class Multiview extends Presentation {
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;
     tallyLabel.setText(status);if(high)tallyLabel.setBackground(overlayBadge(color));else tallyLabel.setBackgroundColor(color);tallyLabel.setTextColor(empty?0xff9caab9:Color.WHITE);
-    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:color;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(2),border);videoPanel.setBackground(outline);}
+    if(high){tallyLabel.setVisibility(slot<0||empty?View.GONE:View.VISIBLE);int border=slot<0||empty?0xff52647a:color;android.graphics.drawable.GradientDrawable outline=outline(Color.BLACK);outline.setStroke(dp(5),border);videoPanel.setBackground(outline);videoPanel.setPadding(dp(5),dp(5),dp(5),dp(5));}
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
