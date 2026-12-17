@@ -17,14 +17,15 @@ final class ViscaClient implements AutoCloseable {
   socket.connect(address,port);socket.setSoTimeout(200);
  }
  private static int u(byte b){return b&255;}
- private byte[] transact(int type,int... values)throws IOException{
+ private byte[] transact(int type,int... values)throws IOException{return transactWithTimeout(type,1600,values);}
+ private byte[] transactWithTimeout(int type,int timeoutMs,int... values)throws IOException{
   int seq=++sequence;
   byte[] out=new byte[8+values.length];
   out[0]=(byte)(type>>8);out[1]=(byte)type;out[2]=(byte)(values.length>>8);out[3]=(byte)values.length;
   for(int n=0;n<4;n++)out[4+n]=(byte)(seq>>>(24-8*n));
   for(int n=0;n<values.length;n++)out[8+n]=(byte)values[n];
   socket.send(new DatagramPacket(out,out.length,address,port));
-  long deadline=System.nanoTime()+1600000000L;
+  long deadline=System.nanoTime()+timeoutMs*1000000L;
   byte[] buf=new byte[512];
   while(System.nanoTime()<deadline){
    DatagramPacket packet=new DatagramPacket(buf,buf.length);
@@ -86,7 +87,7 @@ final class ViscaClient implements AutoCloseable {
   byte[] p=transact(0x0110,0x81,9,0x7e,0x56,255);
   if(p.length!=4||u(p[2])>1)throw new IOException("État de diffusion invalide");return u(p[2]);
  }
- void setStreaming(boolean start)throws IOException{command(0x81,1,0x7e,0x56,start?1:0,255);}
+ void setStreaming(boolean start)throws IOException{transactWithTimeout(0x0100,8000,0x81,1,0x7e,0x56,start?1:0,255);}
  static int readStreamState(String ip){
   try(ViscaClient probe=new ViscaClient(ip,52381)){probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);return probe.streamingState();}
   catch(Exception e){return -1;}
