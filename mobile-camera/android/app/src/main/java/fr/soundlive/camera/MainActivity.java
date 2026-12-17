@@ -96,7 +96,7 @@ public class MainActivity extends ComponentActivity {
  private View tallyBorder;
  private TextView tallyBadge;
  private boolean tallyEnabled=true, tallyVibrate=false;
- private int tallyWidth=4, tallyState=0;
+ private int tallyWidth=4; private volatile int tallyState=0;
  private boolean tallyText=true;
  private boolean gridEnabled=false;
  private volatile float requestedZoom=1f;
@@ -459,6 +459,7 @@ public class MainActivity extends ComponentActivity {
      // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
      public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
      public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
+     public int tallyState(){return live?MainActivity.this.tallyState:0;}
      public int presetMask(){
        android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
        int mask=0;for(int i=0;i<8;i++)if(prefs.contains("preset_"+i))mask|=1<<i;
