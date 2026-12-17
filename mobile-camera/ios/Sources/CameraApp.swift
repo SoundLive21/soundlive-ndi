@@ -152,7 +152,10 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             d.cancelVideoZoomRamp()
             if v == 0 { let z = d.videoZoomFactor; DispatchQueue.main.async { self.zoom = z }; return true }
             let inward = v == 2 || (0x20...0x27).contains(v)
-            let speed: Float = v < 16 ? 2 : Float((v & 7)+1)
+            // Match Android's exponential zoom progression (one step every 80 ms).
+            // AVCaptureDevice ramp rate is expressed in zoom doublings per second.
+            let level = v < 16 ? 3 : (v & 7)
+            let speed = Float((0.005 + 0.009 * Double(level)) / (0.080 * log(2.0)))
             d.ramp(toVideoZoomFactor: inward ? d.maxAvailableVideoZoomFactor : d.minAvailableVideoZoomFactor, withRate: speed)
             queue.asyncAfter(deadline: .now()+1.5) { [weak self, weak d] in
                 guard let self = self, let d = d, self.zoomToken == token, self.device === d else { return }
