@@ -958,11 +958,11 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.13 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera 0.3.19 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
-            Text("SOUNDLIVE / CAMERA · 0.3.6").font(.caption.bold())
+            Text("SOUNDLIVE / CAMERA · 0.3.19").font(.caption.bold())
             HStack(spacing: 6) {
                 TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
                 Button { machineDraft = machineName; showIdentity = true } label: {
@@ -989,10 +989,15 @@ struct CameraScreen: View {
             HStack {
                 Button("Tally") { showTally = true }
                 Button("PRO") { showPro = true }
-                Button(engine.viscaActive ? "PTZ actif" : "PTZ / VISCA") { showVisca = true }
                 Button("Image") { showImage = true }
                 Button("Agent") { showAgent = true }
             }.buttonStyle(.bordered).font(.caption.bold())
+            Button { showVisca = true } label: {
+                Label(engine.viscaActive ? "PTZ / VISCA ACTIF" : "CONFIGURER PTZ / VISCA", systemImage: "dot.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(engine.viscaActive ? .green : .blue)
             Text(engine.status).font(.caption)
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
             Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
