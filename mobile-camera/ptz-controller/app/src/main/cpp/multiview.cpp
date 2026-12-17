@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,7 +26,20 @@ struct Receiver {
  std::atomic<uint64_t> viewport{0};
  std::atomic<int> fpsMilli{0},nominalMilli{0};
  std::atomic<uint64_t> decodedBps{0},dropped{0};
+ std::atomic<int> leftMilli{0},rightMilli{0};
+ std::atomic<int64_t> audioAt{0},frameAt{0};
+ std::atomic<bool> staticImage{false};
  int bufferW=0,bufferH=0;
+ static int64_t millis(){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();}
+ void measureAudio(const NDIlib_audio_frame_v3_t& a){
+  if(!a.p_data||a.FourCC!=NDIlib_FourCC_audio_type_FLTP||a.no_channels<1||a.no_samples<1||a.channel_stride_in_bytes<a.no_samples*int(sizeof(float)))return;
+  float peaks[2]={0,0};
+  for(int ch=0;ch<2;ch++){
+   const auto* samples=reinterpret_cast<const float*>(a.p_data+size_t(std::min(ch,a.no_channels-1))*a.channel_stride_in_bytes);
+   for(int i=0;i<a.no_samples;i++)if(std::isfinite(samples[i]))peaks[ch]=std::max(peaks[ch],std::abs(samples[i]));
+  }
+  leftMilli=int(std::min(1.0f,peaks[0])*1000);rightMilli=int(std::min(1.0f,peaks[1])*1000);audioAt=millis();
+ }
  std::thread worker;
  Receiver(ANativeWindow* w,std::string a,std::string n,bool h):window(w),ip(std::move(a)),name(std::move(n)),high(h){}
  ~Receiver(){stop=true;if(worker.joinable())worker.join();ANativeWindow_release(window);}
@@ -77,14 +91,23 @@ struct Receiver {
    auto recv=NDIlib_recv_create_v3(&rc);
    if(!recv){state=-1;NDIlib_find_wait_for_sources(finder,250);continue;}
    auto last=Clock::now(),lastDraw=Clock::time_point{},sampleStart=Clock::now();
-   uint64_t frames=0,bytes=0;
+   uint64_t frames=0,bytes=0,lastHash=0;bool haveHash=false;auto changed=Clock::now(),lastHashCheck=Clock::time_point{};
+   audioAt=0;frameAt=0;staticImage=false;
    fpsMilli=0;nominalMilli=0;decodedBps=0;dropped=0;
    while(!stop){
     NDIlib_video_frame_v2_t video{};
-    auto type=NDIlib_recv_capture_v3(recv,&video,nullptr,nullptr,100);
+    NDIlib_audio_frame_v3_t audio{};
+    auto type=NDIlib_recv_capture_v3(recv,&video,&audio,nullptr,100);
+    if(type==NDIlib_frame_type_audio){measureAudio(audio);NDIlib_recv_free_audio_v3(recv,&audio);}
     auto now=Clock::now();
     if(type==NDIlib_frame_type_video){
-     last=now;state=1;
+     last=now;state=1;frameAt=millis();
+     if(now-lastHashCheck>=std::chrono::milliseconds(500)&&video.p_data&&video.xres>0&&video.yres>0&&video.line_stride_in_bytes>=video.xres*4&&(video.FourCC==NDIlib_FourCC_video_type_BGRX||video.FourCC==NDIlib_FourCC_video_type_BGRA)){
+      uint64_t hash=1469598103934665603ULL;
+      for(int y=0;y<16;y++)for(int x=0;x<16;x++){const auto* p=video.p_data+size_t(y)*video.yres/16*video.line_stride_in_bytes+size_t(x)*video.xres/16*4;for(int k=0;k<3;k++){hash^=p[k];hash*=1099511628211ULL;}}
+      if(!haveHash||hash!=lastHash){changed=now;lastHash=hash;haveHash=true;}
+      staticImage=now-changed>=std::chrono::seconds(8);lastHashCheck=now;
+     }
      ++frames;if(video.line_stride_in_bytes>0&&video.yres>0)bytes+=uint64_t(video.line_stride_in_bytes)*uint64_t(video.yres);
      if(video.frame_rate_D>0)nominalMilli=int(1000.0*video.frame_rate_N/video.frame_rate_D);
      const double seconds=std::chrono::duration<double>(now-sampleStart).count();
@@ -94,7 +117,7 @@ struct Receiver {
     }
     if(type==NDIlib_frame_type_error||now-last>std::chrono::seconds(4))break;
    }
-   NDIlib_recv_destroy(recv);state=0;
+   NDIlib_recv_destroy(recv);state=0;audioAt=0;frameAt=0;staticImage=false;
   }
   NDIlib_find_destroy(finder);
  }
@@ -118,5 +141,10 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_fr_soundlive_ptz_NdiReceiver_stats(
  if(!h)return nullptr;auto* r=reinterpret_cast<Receiver*>(h);
  jlong data[]={r->fpsMilli.load(),r->nominalMilli.load(),static_cast<jlong>(r->decodedBps.load()),static_cast<jlong>(r->dropped.load())};
  auto out=env->NewLongArray(4);if(out)env->SetLongArrayRegion(out,0,4,data);return out;
+}
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_ptz_NdiReceiver_monitor(JNIEnv* env,jclass,jlong h){
+ if(!h)return nullptr;auto* r=reinterpret_cast<Receiver*>(h);auto now=Receiver::millis();auto audio=r->audioAt.load(),frame=r->frameAt.load();
+ jint data[]={audio>0&&now-audio<1500?r->leftMilli.load():-1,audio>0&&now-audio<1500?r->rightMilli.load():-1,frame>0?int(std::min<int64_t>(60000,std::max<int64_t>(0,now-frame))):-1,r->staticImage.load()?1:0};
+ auto out=env->NewIntArray(4);if(out)env->SetIntArrayRegion(out,0,4,data);return out;
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_close(JNIEnv*,jclass,jlong h){delete reinterpret_cast<Receiver*>(h);}
