@@ -50,6 +50,8 @@ public final class MainActivity extends Activity {
  private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=getPreferences(MODE_PRIVATE).getString(key+"_position","Angles indisponibles");LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
  private void savePresetPreview(int cam,int slot){if(multiview==null)return;final String key=presetKey(cam,slot);multiview.captureSelected(cam,bitmap->{if(bitmap==null)return;try(java.io.FileOutputStream out=openFileOutput(key+".jpg",MODE_PRIVATE)){bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);}catch(Exception e){android.util.Log.w("SoundLivePTZ","Preset image",e);}finally{bitmap.recycle();}if(cam==connectedCamera)refreshPresets();});}
  private final Button[] presetButtons=new Button[8];
+ private final int[] streamStates={-1,-1,-1,-1,-1,-1,-1,-1};
+ private Button streamButton,streamRenameButton;private TextView streamStatus;private boolean streamBusy=false;
  private int lastPreset=-1;
  private int savedPresetMask=0,knownPresetMask=0,presetErrorMask=0;
  private TextView presetLegend;
@@ -68,9 +70,10 @@ public final class MainActivity extends Activity {
    cameraProbes.execute(()->{
     boolean online=ViscaClient.available(address);
     int tally=online?ViscaClient.readTally(address):-1;
+    int stream=online?ViscaClient.readStreamState(address):-1;
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
-     if(tally>=0||!online)cameraTally[slot]=tally;if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();
+     if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(multiview!=null)multiview.setTally(slot,address,tally);refreshAirLock();refreshStreamControls();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
      else if(++cameraMisses[slot]>=2)cameraOnline[slot]=false;
@@ -79,7 +82,7 @@ public final class MainActivity extends Activity {
    });
   }
  }
- private void resetCameraProbe(int slot){cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void resetCameraProbe(int slot){streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
  private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -184,13 +187,29 @@ public final class MainActivity extends Activity {
    getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();resetCameraProbe(slot);d.dismiss();connect(slot);
   }));d.show();
  }
+ private void refreshStreamControls(){
+  if(streamButton==null)return;int cam=connectedCamera;boolean enabled=cam>=0&&!connecting&&cameraOnline[cam]&&!streamBusy;int state=cam>=0?streamStates[cam]:-1;
+  streamButton.setEnabled(enabled&&state>=0);streamButton.setText(streamBusy?"COMMANDE EN COURS…":state==1?"ARRÊTER LA DIFFUSION":state==0?"DÉMARRER LA DIFFUSION":"ÉTAT INDISPONIBLE");streamButton.setBackground(shape(state==1?RED:0xff167d57,12));
+  if(streamStatus!=null)streamStatus.setText(cam<0?"Sélectionne une caméra":cameraName(cam)+" · "+(state==1?"NDI en diffusion":state==0?"NDI à l’arrêt":"État non confirmé"));
+  if(streamRenameButton!=null)streamRenameButton.setEnabled(cam>=0&&!connecting&&!streamBusy&&cameraOnline[cam]);
+ }
+ private void toggleStream(){
+  if(connectedCamera<0||connecting||streamBusy||!cameraOnline[connectedCamera])return;final int cam=connectedCamera;final long g=generation;streamBusy=true;refreshStreamControls();
+  network.execute(()->{String error=null;int next=-1;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");int current=c.streamingState();if(current<0)throw new java.io.IOException("État NDI inconnu");c.setStreaming(current==0);next=c.streamingState();if(next!=(current==0?1:0))throw new java.io.IOException("Changement d'état non confirmé");}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
+   final int result=next;final String failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){streamStates[cam]=result;notifyMessage(cameraName(cam)+(result==1?" • diffusion démarrée":" • diffusion arrêtée"),0xff23794b);}else notifyMessage("Diffusion • "+failure,RED);refreshStreamControls();});
+  });
+ }
+ private void renameStream(){
+  if(connectedCamera<0||connecting||streamBusy)return;final int cam=connectedCamera;int state=streamStates[cam];if(state==1){notifyMessage("Arrête la diffusion avant de renommer le flux NDI",RED);return;}
+  EditText input=field("Nom de la source NDI");input.setText(cameraName(cam));new AlertDialog.Builder(this).setTitle("Renommer le flux • "+cameraName(cam)).setView(input).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=input.getText().toString().trim();if(n.isEmpty()||n.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64){notifyMessage("Nom requis (64 octets UTF-8 maximum)",RED);return;}final long g=generation;streamBusy=true;refreshStreamControls();network.execute(()->{String error=null;try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");if(c.streamingState()!=0)throw new java.io.IOException("La diffusion doit être arrêtée");c.renameStream(n);}catch(Exception e){error=e.getMessage()==null?"Renommage refusé":e.getMessage();}final String failure=error;ui.post(()->{if(g!=generation||isDestroyed())return;streamBusy=false;if(failure==null){getPreferences(MODE_PRIVATE).edit().putString("name"+cam,n).apply();syncMultiview();notifyMessage("Source NDI renommée : "+n,0xff23794b);}else notifyMessage("Renommage • "+failure,RED);refreshStreamControls();refreshCameraButtons();});});}).show();
+ }
  private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(slot);else if(slot!=connectedCamera||connecting||!cameraOnline[slot])connect(slot);}
  private void connect(int slot){
   resetZoomControl();
   stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;motionLocked=false;connecting=true;focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;motionLocked=false;connecting=true;streamBusy=false;refreshStreamControls();focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
   refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);positionLabel.setText("Angles non lus");positionLabel.setVisibility(View.VISIBLE);
   network.execute(()->{
    ViscaClient old=client;client=null;
@@ -462,7 +481,8 @@ public final class MainActivity extends Activity {
   safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(64)));
   Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(56));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
   joyRow.addView(safety,new LinearLayout.LayoutParams(dp(132),dp(220)));add(left,joyRow);refreshAirLock();
-  add(right,label("POSITIONS MÉMORISÉES",19));
+  add(right,label("DIFFUSION CAMÉRA",19));LinearLayout streamRow=row();streamButton=button("ÉTAT INDISPONIBLE",0xff167d57,this::toggleStream);streamButton.setTextSize(12);LinearLayout.LayoutParams streamLp=new LinearLayout.LayoutParams(0,dp(52),2.2f);streamLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamButton,streamLp);streamRenameButton=button("Renommer",BLUE,this::renameStream);streamRenameButton.setTextSize(12);LinearLayout.LayoutParams renameLp=new LinearLayout.LayoutParams(0,dp(52),1);renameLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamRenameButton,renameLp);add(right,streamRow);streamStatus=label("Sélectionne une caméra",12);add(right,streamStatus);refreshStreamControls();
+   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
