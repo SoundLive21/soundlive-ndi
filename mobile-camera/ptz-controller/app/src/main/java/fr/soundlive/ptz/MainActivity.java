@@ -236,7 +236,7 @@ public final class MainActivity extends Activity {
    ui.post(()->{if(g!=generation||isDestroyed())return;focusBusy=false;applyFocusFeedback(m);refreshFocus();});});
  }
  private void stopFocusRepeat(){focusHeld=0;ui.removeCallbacks(focusRepeat);if(focusSlider!=null)focusSlider.reset();refreshFocus();}
- private void requestFocus(int direction,int level){
+ private void requestManualFocus(int direction,int level){
   if(direction!=0&&(connecting||connectedCamera<0||motionLocked))return;
   boolean changed=direction!=focusHeld||level!=focusLevel;focusHeld=direction;focusLevel=level;
   if(!changed)return;ui.removeCallbacks(focusRepeat);if(direction!=0)ui.post(focusRepeat);refreshFocus();
@@ -265,9 +265,9 @@ public final class MainActivity extends Activity {
      if(!held)return true;float l=left(),r=right();position=Math.max(-1,Math.min(1,2*(e.getX()-l)/(r-l)-1));
      if(Math.abs(position)<=.12f)position=0;
      int level=Math.max(0,Math.min(7,(int)((Math.abs(position)-.12f)/.88f*8)));
-     requestFocus(position==0?0:position<0?3:2,level);invalidate();return true;
+     requestManualFocus(position==0?0:position<0?3:2,level);invalidate();return true;
     case MotionEvent.ACTION_UP:case MotionEvent.ACTION_CANCEL:
-     reset();requestFocus(0,0);getParent().requestDisallowInterceptTouchEvent(false);return true;
+     reset();requestManualFocus(0,0);getParent().requestDisallowInterceptTouchEvent(false);return true;
     default:return true;
    }
   }
