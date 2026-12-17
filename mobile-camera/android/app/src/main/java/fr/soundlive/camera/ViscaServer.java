@@ -62,10 +62,10 @@ final class ViscaServer implements AutoCloseable {
    int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
   }
   if(type!=0x0100||c!=1)return bytes(0x90,0x60,0x41,255);
+  if(a==0x7e&&b==0x56&&p.length==6){int state=u(p[4]);if(state>1)return bytes(0x90,0x60,2,255);return control.streaming(state==1)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}
+  if(a==0x7e&&b==0x57&&p.length>=6&&p.length<=69){String name;try{name=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(p,4,p.length-5)).toString().trim();}catch(Exception e){return bytes(0x90,0x60,2,255);}if(name.isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64)return bytes(0x90,0x60,2,255);return control.renameStream(name)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}
+  if(a==0x7e&&b==0x55&&p.length==7){int ps=u(p[4]),ts=u(p[5]);if(ps<1||ps>24||ts<1||ts>20)return bytes(0x90,0x60,2,255);return control.presetSpeed(ps,ts)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}
   boolean ok;
-  if(a==0x7e&&b==0x56&&p.length==6){int state=u(p[4]);if(state>1)return bytes(0x90,0x60,2,255);ok=control.streaming(state==1);}
-  else if(a==0x7e&&b==0x57&&p.length>=6&&p.length<=69){String name;try{name=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(p,4,p.length-5)).toString().trim();}catch(Exception e){return bytes(0x90,0x60,2,255);}if(name.isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>64)return bytes(0x90,0x60,2,255);ok=control.renameStream(name);}
-  else if(a==0x7e&&b==0x55&&p.length==7){int ps=u(p[4]),ts=u(p[5]);if(ps<1||ps>24||ts<1||ts>20)return bytes(0x90,0x60,2,255);return control.presetSpeed(ps,ts)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}
   if(a==6&&b==1&&p.length==9){
    int ps=u(p[4]),ts=u(p[5]),x=u(p[6]),y=u(p[7]);
    if(ps<1||ps>24||ts<1||ts>20||x<1||x>3||y<1||y>3)return bytes(0x90,0x60,2,255);
