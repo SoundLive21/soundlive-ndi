@@ -69,7 +69,7 @@ struct ProSettings {
 }
 enum CameraTally: Int {
     case off, available, preview, program
-    var text: String { switch self { case .off: return "ARRÊT"; case .available: return "DISPONIBLE"; case .preview: return "PREVIEW"; case .program: return "À L’ANTENNE" } }
+    var text: String { switch self { case .off: return "ARRÊT"; case .available: return "DISPONIBLE"; case .preview: return "PRÉVISUALISATION"; case .program: return "À L’ANTENNE" } }
     var color: Color { switch self { case .off: return Color(white: 0.30); case .available: return Color(white: 0.65); case .preview: return .green; case .program: return .red } }
 }
 
