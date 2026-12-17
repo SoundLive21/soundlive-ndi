@@ -26,18 +26,33 @@ final class Multiview extends Presentation {
  private long lastCpu=-1,lastCpuTime=-1;
  private final String[] deviceStats={"—","—","—","—"};
  private int lowFps=8;
+ private double cpuPercent=-1,ramPercent=-1;
+ private int thermalLevel=-1;
+ private boolean lowMemory=false;
+ private int healthLevel=-1,healthRecovery=0;
+ private int loadLevel(double percent){return percent<0?-1:percent>=90?2:percent>=75?1:0;}
+ private int thermalSeverity(){return thermalLevel<0?-1:thermalLevel>=3?2:thermalLevel>=2?1:0;}
+ private int healthColor(int level){return level==2?0xfff87171:level==1?0xfffbbf24:level==0?0xff4ade80:0xff9caab9;}
+ private void updateHealth(){
+  int next=Math.max(Math.max(loadLevel(cpuPercent),loadLevel(ramPercent)),Math.max(thermalSeverity(),lowMemory?2:-1));
+  if(next==0&&(cpuPercent<0||ramPercent<0))next=-1;
+  if(next>=healthLevel||healthLevel<0){healthLevel=next;healthRecovery=0;}
+  else if(++healthRecovery>=3){healthLevel=next;healthRecovery=0;}
+ }
  private void sampleDevice(long now){
   long cpu=android.os.Process.getElapsedCpuTime();
   int cores=Math.max(1,Runtime.getRuntime().availableProcessors());
   if(lastCpuTime>=0&&now>lastCpuTime&&cpu>=lastCpu){
    double load=100.0*(cpu-lastCpu)/(now-lastCpuTime)/cores;
-   deviceStats[0]=String.format(java.util.Locale.FRANCE,"%.1f %%",Math.min(100.0,load));
+   cpuPercent=Math.max(0,Math.min(100.0,load));
+   deviceStats[0]=String.format(java.util.Locale.FRANCE,"%.1f %%",cpuPercent);
   }
   lastCpu=cpu;lastCpuTime=now;
   android.app.ActivityManager am=(android.app.ActivityManager)getContext().getSystemService(Context.ACTIVITY_SERVICE);
   if(am!=null){
    android.app.ActivityManager.MemoryInfo mem=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem);
-   if(mem.totalMem>0)deviceStats[1]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f Go",(mem.totalMem-mem.availMem)/1073741824.0,mem.totalMem/1073741824.0);
+   lowMemory=mem.lowMemory;
+   if(mem.totalMem>0){ramPercent=Math.max(0,Math.min(100,100.0*(mem.totalMem-mem.availMem)/mem.totalMem));deviceStats[1]=String.format(java.util.Locale.FRANCE,"%.0f %% · %.1f/%.1f Go",ramPercent,(mem.totalMem-mem.availMem)/1073741824.0,mem.totalMem/1073741824.0);}
   }
   android.content.Intent battery=getContext().registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
   int temp=battery==null?Integer.MIN_VALUE:battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
@@ -46,6 +61,7 @@ final class Multiview extends Presentation {
   if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getContext().getSystemService(Context.POWER_SERVICE);if(pm!=null)thermal=pm.getCurrentThermalStatus();}
   String[] levels={"Normal","Léger","Modéré","Sévère","Critique","Urgence","Arrêt"};
   deviceStats[3]=thermal>=0&&thermal<levels.length?levels[thermal]:"—";
+  thermalLevel=thermal;updateHealth();
   int next=thermal>=3?5:thermal==2?6:8;
   if(next!=lowFps){lowFps=next;for(Tile t:tiles)if(!t.high&&t.handle!=0)NdiReceiver.previewFps(t.handle,lowFps);}
  }
@@ -99,7 +115,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel;TextView[] metrics;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -132,6 +148,7 @@ final class Multiview extends Presentation {
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
     String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW"};
     metrics=new TextView[labels.length];
+    tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12});
     addMetrics(ndi,labels,new int[]{0,1,2,3,4,5});
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
@@ -233,6 +250,11 @@ final class Multiview extends Presentation {
      values[5]="NDI HD";
     }
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
+    tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");
+    tabletStatus.setTextColor(healthColor(healthLevel));
+    metrics[8].setTextColor(healthColor(loadLevel(cpuPercent)));
+    metrics[9].setTextColor(healthColor(lowMemory?2:loadLevel(ramPercent)));
+    metrics[11].setTextColor(healthColor(thermalSeverity()));
     metrics[4].setTextColor(state==1&&!values[4].equals("—")?(values[4].equals("0")?0xff4ade80:0xfffbbf24):Color.WHITE);
    }
   }
