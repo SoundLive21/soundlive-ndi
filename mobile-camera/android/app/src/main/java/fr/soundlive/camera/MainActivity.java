@@ -101,6 +101,7 @@ public class MainActivity extends ComponentActivity {
  private int tallyWidth=4; private volatile int tallyState=0;
  private boolean tallyText=true;
  private boolean gridEnabled=false;
+ private Button gridButton;
  private volatile float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
@@ -188,7 +189,7 @@ public class MainActivity extends ComponentActivity {
  TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
  full=new Button(this);full.setText("⛶");full.setContentDescription("Plein écran");styleButton(full,0xdd263345);full.setTextSize(17);full.setMinWidth(dp(36));full.setMinimumWidth(dp(36));
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
- LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}Button gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->{gridEnabled=!gridEnabled;grid.invalidate();styleButton(gridButton,gridEnabled?0xff167d57:0xff344256);});controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
+ LinearLayout zoomRow=new LinearLayout(this);Button minus=new Button(this),plus=new Button(this),reset=new Button(this);minus.setText("−");plus.setText("+");reset.setText("1×");for(Button b:new Button[]{minus,reset,plus}){styleButton(b,0xff344256);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(b,lp);}gridButton=new Button(this);gridButton.setText("Grille");styleButton(gridButton,0xff344256);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(0,dp(42),1);gp.setMargins(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(gridButton,gp);gridButton.setOnClickListener(v->setGridEnabled(!gridEnabled));controls.addView(zoomRow,Math.max(0,controls.getChildCount()-2));minus.setOnClickListener(v->changeZoom(-1));plus.setOnClickListener(v->changeZoom(1));reset.setOnClickListener(v->applyZoom(1f,true));
  full.setOnClickListener(v->setCameraFullscreen(!immersive));gestures=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
  @Override public boolean onDown(MotionEvent e){return true;}
  @Override public boolean onSingleTapConfirmed(MotionEvent e){focusAt(e.getX(),e.getY());return true;}
@@ -478,6 +479,8 @@ public class MainActivity extends ComponentActivity {
       public int streamingState(){return live?1:0;}
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
+      public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
+      public boolean cameraOption(int id,int value,int extra){return cameraUi(()->applyCameraOption(id,value,extra),false);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
      public int presetMask(){
@@ -820,6 +823,39 @@ public class MainActivity extends ComponentActivity {
  if(grid!=null)grid.postInvalidate();
  }
  @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(view!=null)view.post(this::syncCameraRotation);}
+ private static final int[] OPTION_HEIGHTS={720,1080,1440,2160},OPTION_RATES={25,30,50,60};
+ private static int optionIndex(int[] values,int value){for(int i=0;i<values.length;i++)if(values[i]==value)return i;return -1;}
+ private <T> T cameraUi(java.util.concurrent.Callable<T> action,T fallback){
+  if(Looper.myLooper()==Looper.getMainLooper()){try{return action.call();}catch(Exception e){return fallback;}}
+  FutureTask<T> task=new FutureTask<>(()->visca==null||isFinishing()||isDestroyed()?fallback:action.call());
+  if(!ui.post(task))return fallback;
+  try{return task.get(5,TimeUnit.SECONDS);}catch(InterruptedException e){task.cancel(false);Thread.currentThread().interrupt();return fallback;}catch(Exception e){task.cancel(false);return fallback;}
+ }
+ private void setGridEnabled(boolean enabled){gridEnabled=enabled;if(grid!=null)grid.invalidate();if(gridButton!=null)styleButton(gridButton,enabled?0xff167d57:0xff344256);}
+ private int[] readCameraOptions(){
+  if(mic==null||front==null||quality==null)return null;
+  int res=optionIndex(OPTION_HEIGHTS,requestedMode.h),rate=optionIndex(OPTION_RATES,requestedMode.fps),mask=0;
+  if(res<0||rate<0)return null;
+  for(VideoMode m:videoModes){int h=optionIndex(OPTION_HEIGHTS,m.h),f=optionIndex(OPTION_RATES,m.fps);if(h>=0&&f>=0)mask|=1<<(h*4+f);}
+  return new int[]{mic.isChecked()?1:0,gridEnabled?1:0,res,rate,orientationMode,front.isChecked()?1:0,agentEnabled?1:0,(mask>>12)&15,(mask>>8)&15,(mask>>4)&15,mask&15};
+ }
+ private boolean applyCameraOption(int id,int value,int extra){
+  if(mic==null||front==null||quality==null||visca==null)return false;
+  if(id==1){if(value>1)return false;if(value==1&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return false;mic.setChecked(value==1);return mic.isChecked()==(value==1)&&(!live||micLive==(value==1));}
+  if(id==2){if(value>1)return false;setGridEnabled(value==1);return true;}
+  if(id==6){if(value>1)return false;if(value==1&&(!MobileAgent.validServer(agentServer)||!agentToken.matches("[0-9a-f]{64}")))return false;agentEnabled=value==1;getPreferences(MODE_PRIVATE).edit().putBoolean("agentEnabled",agentEnabled).apply();agentTick=0;if(!agentEnabled)agent.stop();updateAgentBadge();return true;}
+  // Video reconfiguration can interrupt a program feed. Never change it while on air.
+  if(live&&(tally()&2)!=0)return false;
+  if(id==3){
+   if(value<0||value>=4||extra<0||extra>=4||provider==null)return false;
+   VideoMode next=null;for(VideoMode m:videoModes)if(m.h==OPTION_HEIGHTS[value]&&m.fps==OPTION_RATES[extra]){next=m;break;}
+   if(next==null)return false;if(requestedMode.h==next.h&&requestedMode.fps==next.fps)return true;
+   requestedMode=next;bind();return camera!=null&&requestedMode.h==OPTION_HEIGHTS[value]&&requestedMode.fps==OPTION_RATES[extra];
+  }
+  if(id==4){if(value>2)return false;orientationMode=value;getPreferences(MODE_PRIVATE).edit().putInt("orientationMode",value).apply();orientation.setSelection(value);applyScreenOrientation();return true;}
+  if(id==5){if(value>1||provider==null)return false;front.setChecked(value==1);return camera!=null&&front.isChecked()==(value==1);}
+  return false;
+ }
  private boolean remoteStream(boolean enable){
    if(Looper.myLooper()==Looper.getMainLooper()){if(enable){if(!live)begin();return live;}if(live)stop();return !live;}
    CountDownLatch latch=new CountDownLatch(1);java.util.concurrent.atomic.AtomicBoolean result=new java.util.concurrent.atomic.AtomicBoolean(false);
