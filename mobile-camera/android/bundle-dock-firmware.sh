@@ -13,3 +13,6 @@ arduino-cli compile --fqbn 'esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,Flas
 mkdir -p app/src/main/assets
 install -m 644 "$tmp/build/dock_s21fe.ino.bin" app/src/main/assets/dock_s21fe.ino.bin
 echo "Firmware réel intégré aux assets Android"
+version=$(sed -n 's/.*reply("VERSION \([0-9][0-9]*\) USB_OTA").*/\1/p' "$tmp/source/arduino/dock_s21fe/dock_s21fe.ino")
+test -n "$version"
+printf '%s\n%s\n%s\n' "$version" "$(md5sum app/src/main/assets/dock_s21fe.ino.bin | cut -d' ' -f1)" "$(git -C "$tmp/source" rev-parse HEAD)" > app/src/main/assets/dock-firmware.txt
