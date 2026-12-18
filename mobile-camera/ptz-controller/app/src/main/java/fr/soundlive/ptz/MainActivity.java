@@ -275,7 +275,9 @@ public final class MainActivity extends Activity {
  private void editCamera(int slot){
   LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(8));
   EditText name=field("Nom de la caméra"),address=field("Adresse IPv4"),ndiName=field("Nom NDI exact (facultatif)");ndiName.setText(cameraSource(slot));name.setText(cameraName(slot));address.setText(cameraAddress(slot));address.setInputType(android.text.InputType.TYPE_CLASS_PHONE);add(fields,name);add(fields,address);add(fields,ndiName);
-  AlertDialog d=new AlertDialog.Builder(this).setTitle("Configurer caméra "+(slot+1)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+  AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Configurer caméra "+(slot+1)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null);
+  if(!cameraAddress(slot).isEmpty())builder.setNeutralButton("Supprimer",(dialog,which)->new AlertDialog.Builder(this).setTitle("Supprimer "+cameraName(slot)+" ?").setMessage("La caméra sera retirée du PTZ et du multiview. Sa diffusion NDI et ses presets sur la caméra seront conservés.").setNegativeButton("Annuler",null).setPositiveButton("Supprimer",(x,y)->removeCamera(slot)).show());
+  AlertDialog d=builder.create();
   d.setOnShowListener(v->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
    String ip=address.getText().toString().trim(),n=name.getText().toString().trim();
    if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")){address.setError("Adresse IPv4 requise");return;}
@@ -283,6 +285,20 @@ public final class MainActivity extends Activity {
    int first=Integer.parseInt(parts[0]),second=Integer.parseInt(parts[1]);if(!(first==10||first==172&&second>=16&&second<=31||first==192&&second==168)){address.setError("Adresse privée requise");return;}
    getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();resetCameraProbe(slot);d.dismiss();connect(slot);
   }));d.show();
+ }
+ private void removeCamera(int slot){
+  String name=cameraName(slot);
+  if(slot==selectedCamera||slot==connectedCamera){
+   resetZoomControl();stopFocusRepeat();ui.removeCallbacks(repeat);directionX=directionY=0;
+   ++generation;selectedCamera=-1;connectedCamera=-1;connecting=false;streamBusy=false;motionLocked=false;focusMode=0;focusBusy=false;
+   lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;
+   if(absoluteDialog!=null)absoluteDialog.dismiss();
+   network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}});
+  }
+  getPreferences(MODE_PRIVATE).edit().remove("ip"+slot).remove("name"+slot).remove("ndi"+slot).apply();
+  streamNames[slot]="";resetCameraProbe(slot);
+  refreshAirLock();refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();refreshFocus();refreshPresets();syncMultiview();
+  notifyMessage(name+" • supprimée",0xff23794b);
  }
  private void refreshStreamControls(){
   if(streamButton==null)return;int cam=connectedCamera;boolean enabled=cam>=0&&!connecting&&cameraOnline[cam]&&!streamBusy;int state=cam>=0?streamStates[cam]:-1;
