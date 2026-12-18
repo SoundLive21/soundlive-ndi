@@ -52,15 +52,37 @@ final class DockSerial implements AutoCloseable {
   // Drain previous unsolicited messages, then wait for the command-specific reply.
   byte[] buffer=new byte[512];for(int i=0;i<3;i++){if(port.read(buffer,15)==0)break;}
   port.write((command+"\n").getBytes(StandardCharsets.US_ASCII),300);
-  StringBuilder line=new StringBuilder();long end=android.os.SystemClock.elapsedRealtime()+800;
+  StringBuilder line=new StringBuilder();long end=android.os.SystemClock.elapsedRealtime()+(command.startsWith("OTA_")?10000:800);
   while(android.os.SystemClock.elapsedRealtime()<end){
    int n=port.read(buffer,100);
    for(int i=0;i<n;i++){char ch=(char)(buffer[i]&255);if(ch=='\n'){
     String r=line.toString().trim();line.setLength(0);
-    if(command.equals("STATUS")?r.startsWith("STATUS "):r.startsWith("OK ")||r.startsWith("ERR "))return r;
+    if(command.equals("STATUS")?r.startsWith("STATUS "):command.equals("VERSION")?r.startsWith("VERSION ")||r.startsWith("ERR "):r.startsWith("OK ")||r.startsWith("ERR "))return r;
    }else if(ch!='\r'&&line.length()<512)line.append(ch);}
   }
   throw new IOException("Pas de réponse du dock");
+ }
+ synchronized void updateFirmware(byte[] image, java.util.function.IntConsumer progress)throws Exception{
+  if(!verifiedDock||image.length<1024||image.length>8*1024*1024||(image[0]&255)!=0xe9)throw new IOException("Image ou dock invalide");
+  if(!exchange("VERSION").equals("VERSION 3 USB_OTA"))throw new IOException("Premier flash USB manuel requis");
+  if(!status().matches(".* simulation=1( |$).*"))throw new IOException("Mise à jour réservée à la simulation");
+  if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");
+  motionAuthorized=false;moving=false;
+  StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest(image))hash.append(String.format(Locale.US,"%02x",b&255));
+  boolean done=false;
+  try{
+   if(!exchange("OTA_BEGIN "+image.length+" "+hash).equals("OK OTA_BEGIN"))throw new IOException("Partition OTA indisponible");
+   int last=-1;
+   for(int offset=0;offset<image.length;offset+=48){
+    StringBuilder line=new StringBuilder("OTA_DATA ");
+    int end=Math.min(offset+48,image.length);
+    for(int i=offset;i<end;i++){int b=image[i]&255;line.append(Character.forDigit(b>>>4,16)).append(Character.forDigit(b&15,16));}
+    if(!exchange(line.toString()).equals("OK OTA_DATA"))throw new IOException("Échec transfert à "+offset);
+    int percent=end*100/image.length;if(percent!=last){progress.accept(percent);last=percent;}
+   }
+   if(!exchange("OTA_END").equals("OK OTA_END"))throw new IOException("Activation non confirmée");
+   done=true;
+  }finally{if(!done)try{exchange("OTA_ABORT");}catch(Exception ignored){}close();}
  }
  private double field(String status,String key)throws IOException{
   Matcher m=Pattern.compile("(?:^| )"+key+"=(-?[0-9]+(?:\\.[0-9]+)?)").matcher(status);
