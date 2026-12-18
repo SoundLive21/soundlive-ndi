@@ -529,7 +529,7 @@ public class MainActivity extends ComponentActivity {
   dockIo.execute(()->{try{
    int target=Integer.parseInt(new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n")[0]);
    int installed=ptzDock.firmwareVersion();int sv=installed>=target?ptzDock.softVersion():-1;
-   ui.post(()->{state.setText("FIRM : V"+installed+" / V"+target+"\nSOFT : "+(sv<0?"en attente de MAJ FIRM":"V"+sv+" / V2")+(installed<target?"\nMAJ FIRM prioritaire":""));firm.setEnabled(installed<target&&!live);soft.setEnabled(installed>=target&&sv<2&&!live);});
+   ui.post(()->{state.setText("FIRM : V"+installed+" / V"+target+"\nSOFT : "+(sv<0?"en attente de MAJ FIRM":"V"+sv+" / V3")+(installed<target?"\nMAJ FIRM prioritaire":""));firm.setEnabled(installed<target&&!live);soft.setEnabled(installed>=target&&sv<3&&!live);});
   }catch(Exception e){ui.post(()->state.setText("Vérification impossible : "+e.getMessage()));}});
  }
  private void showSoftUpdates(){
@@ -540,10 +540,10 @@ public class MainActivity extends ComponentActivity {
   Button update=new Button(this);update.setText("MAJ SOFT");update.setEnabled(false);box.addView(update);
   ScrollView scroll=new ScrollView(this);scroll.addView(box);
   android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Mise à jour SOFT ESP32").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
-  dockIo.execute(()->{try{int target=Integer.parseInt(new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n")[0]);if(ptzDock.firmwareVersion()<target)throw new java.io.IOException("MAJ FIRM prioritaire");int installed=ptzDock.softVersion();ui.post(()->{version.setText("Installée : V"+installed+"\nDisponible : V2");update.setEnabled(installed<2&&!live);if(installed>=2)log.setText("Logiciel à jour.");});}catch(Exception e){ui.post(()->log.setText("Firmware V6 requis : "+e.getMessage()));}});
+  dockIo.execute(()->{try{int target=Integer.parseInt(new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n")[0]);if(ptzDock.firmwareVersion()<target)throw new java.io.IOException("MAJ FIRM prioritaire");int installed=ptzDock.softVersion();ui.post(()->{version.setText("Installée : V"+installed+"\nDisponible : V3");update.setEnabled(installed<3&&!live);if(installed>=3)log.setText("Logiciel à jour.");});}catch(Exception e){ui.post(()->log.setText("Firmware V6 requis : "+e.getMessage()));}});
   update.setOnClickListener(v->{if(firmwareBusy||live||!dockForeground||!ptzDock.connected())return;firmwareBusy=true;update.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
    dockIo.execute(()->{String result;boolean ok=false;try{ptzDock.updateSoft(s->ui.post(()->log.append(s+"\n")),p->ui.post(()->bar.setProgress(p)));ok=true;result="Mise à jour SOFT réussie";}catch(Exception e){result="Échec : "+e.getMessage();}
-    final boolean success=ok;final String message=result;ui.post(()->{firmwareBusy=false;log.append(message);if(success)version.setText("Installée : V2\nDisponible : V2");dialog.setCancelable(true);dialog.getButton(-2).setEnabled(true);});});
+    final boolean success=ok;final String message=result;ui.post(()->{firmwareBusy=false;log.append(message);if(success)version.setText("Installée : V3\nDisponible : V3");dialog.setCancelable(true);dialog.getButton(-2).setEnabled(true);});});
   });
  }
  private void showUpdates(){
