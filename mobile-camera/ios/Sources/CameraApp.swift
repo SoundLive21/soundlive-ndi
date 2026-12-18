@@ -1,7 +1,4 @@
 import SwiftUI
-import CryptoKit
-import UniformTypeIdentifiers
-import Darwin
 import AVFoundation
 import UIKit
 import AVKit
@@ -1271,134 +1268,21 @@ struct CameraScreen: View {
 
  
 
-private final class ESPUpdateSocket {
-    private var fd: Int32 = -1
-    init() throws {
-        fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw failure("Socket indisponible") }
-        var timeout = timeval(tv_sec: 8, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        var noSignal: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = UInt16(8767).bigEndian
-        addr.sin_addr.s_addr = inet_addr("192.168.4.1")
-        let result = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        guard result == 0 else { Darwin.close(fd); fd = -1; throw failure("Connexion ESP32 impossible") }
-    }
-    deinit { if fd >= 0 { Darwin.close(fd) } }
-    private func failure(_ message: String) -> NSError { NSError(domain:"ESP32",code:1,userInfo:[NSLocalizedDescriptionKey:message]) }
-    func command(_ line: String) throws -> String {
-        let bytes = Array((line + "\n").utf8)
-        var offset = 0
-        while offset < bytes.count {
-            let n = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!.advanced(by:offset), bytes.count-offset, 0) }
-            guard n > 0 else { throw failure("Envoi interrompu") }; offset += n
-        }
-        var response = [UInt8]()
-        while response.count < 512 {
-            var byte: UInt8 = 0
-            guard Darwin.recv(fd,&byte,1,0) == 1 else { throw failure("Réponse ESP32 absente") }
-            if byte == 10 { return String(decoding:response,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) }
-            response.append(byte)
-        }
-        throw failure("Réponse invalide")
-    }
-    func expect(_ line:String,_ expected:String) throws {
-        let response = try command(line)
-        guard response == expected else { throw failure(response) }
-    }
-}
 private struct ESP32ManagementView: View {
-    @State private var firm = 0
-    @State private var soft = 0
-    @State private var busy = false
-    @State private var progress = 0.0
-    @State private var log = ""
-    @State private var importing = false
-    @State private var image: Data?
-    @State private var target = "9"
-    private let softTarget = 3
-    private var targetVersion: Int { Int(target) ?? 0 }
-    private func append(_ s:String,_ p:Double) { DispatchQueue.main.async { log += s+"\n"; progress=p } }
-    private func refresh() {
-        busy=true
-        DispatchQueue.global(qos:.userInitiated).async {
-            do {
-                let socket=try ESPUpdateSocket()
-                let parts=try socket.command("VERSION").split(separator:" ")
-                let f=parts.count>1 ? Int(parts[1]) ?? 0 : 0
-                let s=Int(try socket.command("SOFT_VERSION").split(separator:" ").last ?? "") ?? 0
-                DispatchQueue.main.async { firm=f;soft=s;busy=false }
-            } catch { DispatchQueue.main.async { firm=0;soft=0;log=error.localizedDescription;busy=false } }
-        }
-    }
-    private func update(_ firmware:Bool) {
-        let data=image, expected=targetVersion
-        busy=true;progress=0;log=""
-        DispatchQueue.global(qos:.userInitiated).async {
-            do {
-                let socket=try ESPUpdateSocket()
-                let versionParts=try socket.command("VERSION").split(separator:" ")
-                guard versionParts.count>=2, let current=Int(versionParts[1]) else { throw NSError(domain:"ESP32",code:2) }
-                append("1. Version vérifiée",0.05)
-                if firmware {
-                    guard let data=data, data.first==0xe9, expected>current else { throw NSError(domain:"ESP32",code:3) }
-                    let md5=Insecure.MD5.hash(data:data).map{String(format:"%02x",$0)}.joined()
-                    append("2. MD5 : "+md5,0.1)
-                    try socket.expect("OTA_BEGIN \(data.count) \(md5)","OK OTA_BEGIN")
-                    append("3. Partition prête",0.15)
-                    do {
-                        for offset in stride(from:0,to:data.count,by:48) {
-                            let hex=data[offset..<min(offset+48,data.count)].map{String(format:"%02x",$0)}.joined()
-                            try socket.expect("OTA_DATA "+hex,"OK OTA_DATA")
-                            if offset%4800==0 { let p=0.15+0.75*Double(offset)/Double(data.count);DispatchQueue.main.async{progress=p} }
-                        }
-                        try socket.expect("OTA_END","OK OTA_END")
-                    } catch { _ = try? socket.command("OTA_ABORT");throw error }
-                    append("4. MD5 accepté. Redémarrage : réactiver le Wi-Fi test par USB puis vérifier la version.",0.95)
-                    DispatchQueue.main.async { firm=0;soft=0;busy=false }
-                } else {
-                    guard current>=expected,expected>0 else { throw NSError(domain:"ESP32",code:4) }
-                    let md5=Insecure.MD5.hash(data:Data("3:PTZ_DIAGNOSTICS_V3".utf8)).map{String(format:"%02x",$0)}.joined()
-                    append("2. MD5 : "+md5,0.3)
-                    try socket.expect("SOFT_UPDATE 3 "+md5,"OK SOFT_MD5_WRITE")
-                    append("3. Profil enregistré",0.8)
-                    try socket.expect("SOFT_VERSION","OK SOFT_VERSION 3")
-                    try socket.expect("SOFT_INFO","OK SOFT V3 PTZ_DIAGNOSTICS_V3")
-                    append("4. Version confirmée",1)
-                    DispatchQueue.main.async { soft=3;busy=false }
-                }
-            } catch { DispatchQueue.main.async { log += "Échec : "+error.localizedDescription;busy=false } }
-        }
-    }
     var body: some View {
         Form {
-            Section("Connexion") {
-                Text("Connecter l’iPhone ou l’iPad au Wi-Fi SoundLive-ESP32. Arrêter la diffusion et débrancher les servos.")
-                Button("Lire les versions",action:refresh).disabled(busy)
+            Section("Connexion USB") {
+                Label("ESP32 non connecté", systemImage: "cable.connector")
+                Text("Le transport USB compatible iOS reste à implémenter. VISCA et les commandes optiques restent disponibles sans ESP32.").font(.footnote)
             }
             Section("FIRM — Firmware") {
-                LabeledContent("Version actuelle",value:firm==0 ? "Non détectée":"V\(firm)")
-                TextField("Version cible du fichier",text:$target).keyboardType(.numberPad).disabled(busy)
-                Button(image==nil ? "Choisir le fichier .bin":"Fichier sélectionné"){importing=true}.disabled(busy)
-                Button("MAJ FIRM"){update(true)}.disabled(busy || firm==0 || targetVersion<=firm || image==nil)
+                LabeledContent("Version actuelle", value: "Non détectée")
+                Button("MAJ FIRM") {}.disabled(true)
             }
             Section("SOFT — Logiciel embarqué") {
-                LabeledContent("Version actuelle",value:soft==0 ? "Non détectée":"V\(soft)")
-                LabeledContent("Version disponible",value:"V\(softTarget)")
-                Button("MAJ SOFT"){update(false)}.disabled(busy || firm==0 || targetVersion<=0 || firm<targetVersion || soft==0 || soft>=softTarget)
+                LabeledContent("Version actuelle", value: "Non détectée")
+                Button("MAJ SOFT") {}.disabled(true)
             }
-            Section("Suivi"){ProgressView(value:progress);Text(log).font(.footnote).textSelection(.enabled)}
-        }.navigationTitle("Gestion ESP32").navigationBarBackButtonHidden(busy).interactiveDismissDisabled(busy)
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
-            do { let url=try result.get();let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}};image=try Data(contentsOf:url) }
-            catch { log=error.localizedDescription }
-        }
+        }.navigationTitle("Gestion ESP32")
     }
 }
