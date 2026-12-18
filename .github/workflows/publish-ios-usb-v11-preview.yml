@@ -1,4 +1,4 @@
-name: Publication iOS USB V11
+name: Publication iOS USB 0.3.22
 on:
   push:
     branches: [publish/ios-usb-v11-preview]
@@ -17,17 +17,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=ios-usb-v11-test
+          tag=ios-usb-v11-detection-test
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release view "$tag"
             exit 0
           fi
-          gh run download 50318976757 --name SoundLive-Camera-iOS-encrypted --dir "$RUNNER_TEMP/ipa"
+          gh run download 50321456476 --name SoundLive-Camera-iOS-encrypted --dir "$RUNNER_TEMP/ipa"
           cd "$RUNNER_TEMP/ipa"
-          printf '%s\n' '30368bdae6701690f53dbd4e6412766b67c58c2b5b0df2f0ad5e26f6d3e416a2  SoundLiveCamera.ipa.enc' | sha256sum --check
-          cp SoundLiveCamera.ipa.enc SoundLive-Camera-iOS-USB.ipa.enc
-          gh release create "$tag" SoundLive-Camera-iOS-USB.ipa.enc \
-            --target e99331051b100dc18dcee3e1552adae9d52427ca \
-            --prerelease --latest=false \
-            --title "SoundLive Camera iOS — test USB ESP32 V11" \
-            --notes "IPA de test iPhone et iPad. Déverrouiller avec le mot de passe habituel. Dans VISCA, ouvrir Gestion ESP32 puis Détecter ESP32. Android a été validé avec le firmware V11. Le test USB sur appareil Apple reste à effectuer."
+          printf '%s\n' '0fb6c32f0463044868764fd19d82963d95053292fd432d9bd81bebb1c49cdf7a  SoundLiveCamera.ipa.enc' | sha256sum --check
+          cp SoundLiveCamera.ipa.enc SoundLive-Camera-iOS-USB-0.3.22.ipa.enc
+          gh release create "$tag" SoundLive-Camera-iOS-USB-0.3.22.ipa.enc \
+            --target 6652d78883fb64c3d66a85c69fd72a80832ae7ed --prerelease --latest=false \
+            --title "SoundLive Camera iOS 0.3.22 — détection du dock USB" \
+            --notes "Détection du dock USB MIDI et diagnostic Core MIDI. Dans VISCA, ouvrir Gestion ESP32 puis Détecter ESP32. Utiliser le mot de passe habituel. Le test iPhone/iPad reste à confirmer."
