@@ -1295,7 +1295,7 @@ private final class DockMIDI: ObservableObject {
         MIDIInputPortCreateWithBlock(client,"Dock input" as CFString,&input) { [weak self] list,_ in
             var data: [UInt8] = []
             do {
-                let offset = MemoryLayout<MIDIPacketList>.offset(of: \\.packet)!
+                guard let offset = MemoryLayout<MIDIPacketList>.offset(of: \.packet) else { return }
                 var packet = UnsafeRawPointer(list).advanced(by:offset).assumingMemoryBound(to:MIDIPacket.self)
                 for _ in 0..<list.pointee.numPackets {
                     let count=Int(packet.pointee.length)
