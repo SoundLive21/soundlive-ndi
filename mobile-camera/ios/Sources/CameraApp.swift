@@ -1277,22 +1277,35 @@ struct CameraScreen: View {
  
 
 private final class DockMIDI: ObservableObject {
+    private struct Pair: Equatable {
+        let source: MIDIEndpointRef
+        let destination: MIDIEndpointRef
+        let name: String
+        let isDock: Bool
+    }
+
     @Published var status = "Non connecté"
     @Published var firmware = "—"
     @Published var soft = "—"
     @Published var response = ""
+    @Published private(set) var inventory = ""
+    @Published private(set) var connected = false
     private var client: MIDIClientRef = 0
     private var input: MIDIPortRef = 0
     private var output: MIDIPortRef = 0
     private var destination: MIDIEndpointRef = 0
     private var source: MIDIEndpointRef = 0
     private var buffer: [UInt8] = []
+    private var lastPairs: [Pair]?
+    private var candidates: [Pair] = []
+    private var scanID = 0
+
     init() {
         MIDIClientCreateWithBlock("SoundLive Dock" as CFString, &client) { [weak self] _ in
-            DispatchQueue.main.async { self?.scan() }
+            DispatchQueue.main.async { self?.refresh(force: false) }
         }
         MIDIOutputPortCreate(client,"Dock output" as CFString,&output)
-        MIDIInputPortCreateWithBlock(client,"Dock input" as CFString,&input) { [weak self] list,_ in
+        MIDIInputPortCreateWithBlock(client,"Dock input" as CFString,&input) { [weak self] list, context in
             var data: [UInt8] = []
             do {
                 guard let offset = MemoryLayout<MIDIPacketList>.offset(of: \.packet) else { return }
@@ -1303,29 +1316,101 @@ private final class DockMIDI: ObservableObject {
                     packet=UnsafePointer(MIDIPacketNext(packet))
                 }
             }
-            DispatchQueue.main.async { self?.receive(data) }
+            let endpoint = context.map { MIDIEndpointRef(truncatingIfNeeded: UInt(bitPattern: $0)) } ?? 0
+            DispatchQueue.main.async {
+                guard let self, self.source == endpoint else { return }
+                self.receive(data)
+            }
         }
     }
     deinit { if input != 0 { MIDIPortDispose(input) }; if output != 0 { MIDIPortDispose(output) }; if client != 0 { MIDIClientDispose(client) } }
-    private func name(_ endpoint: MIDIEndpointRef) -> String {
+    private func property(_ object: MIDIObjectRef, _ key: CFString) -> String {
         var value: Unmanaged<CFString>?
-        MIDIObjectGetStringProperty(endpoint,kMIDIPropertyDisplayName,&value)
+        MIDIObjectGetStringProperty(object,key,&value)
         return value?.takeRetainedValue() as String? ?? ""
     }
-    func scan() {
-        if source != 0 { MIDIPortDisconnectSource(input,source) }
-        source=0; destination=0; firmware="—"; soft="—"
-        for i in 0..<MIDIGetNumberOfSources() {
-            let e=MIDIGetSource(i)
-            if name(e).localizedCaseInsensitiveContains("SoundLive Dock") { source=e; break }
+    private func devicePairs() -> [Pair] {
+        var pairs: [Pair] = []
+        for index in 0..<MIDIGetNumberOfDevices() {
+            let device = MIDIGetDevice(index)
+            guard device != 0 else { continue }
+            var offline: Int32 = 0
+            MIDIObjectGetIntegerProperty(device, kMIDIPropertyOffline, &offline)
+            guard offline == 0 else { continue }
+            let identity = [kMIDIPropertyDisplayName, kMIDIPropertyName, kMIDIPropertyModel, kMIDIPropertyManufacturer]
+                .map { property(device, $0) }
+            for index in 0..<MIDIDeviceGetNumberOfEntities(device) {
+                let entity = MIDIDeviceGetEntity(device, index)
+                guard MIDIEntityGetNumberOfSources(entity) > 0, MIDIEntityGetNumberOfDestinations(entity) > 0 else { continue }
+                let incoming = MIDIEntityGetSource(entity, 0)
+                let outgoing = MIDIEntityGetDestination(entity, 0)
+                guard incoming != 0, outgoing != 0 else { continue }
+                let names = identity + [entity, incoming, outgoing].flatMap {
+                    [property($0, kMIDIPropertyDisplayName), property($0, kMIDIPropertyName)]
+                }
+                let isDock = names.contains { value in
+                    ["SoundLive", "Espressif", "ESP32", "TinyUSB"].contains {
+                        value.localizedCaseInsensitiveContains($0)
+                    }
+                }
+                pairs.append(Pair(source: incoming, destination: outgoing,
+                                  name: names.first { !$0.isEmpty } ?? "Périphérique MIDI", isDock: isDock))
+            }
         }
-        for i in 0..<MIDIGetNumberOfDestinations() {
-            let e=MIDIGetDestination(i)
-            if name(e).localizedCaseInsensitiveContains("SoundLive Dock") { destination=e; break }
+        return pairs
+    }
+    func scan() { refresh(force: true) }
+
+    private func refresh(force: Bool) {
+        guard input != 0, output != 0 else {
+            status = "Impossible d’ouvrir les ports Core MIDI"
+            return
         }
-        guard source != 0, destination != 0, MIDIPortConnectSource(input,source,nil)==0 else { status="Dock USB MIDI non détecté"; return }
-        status="USB MIDI détecté — vérification"
-        send("VERSION")
+        let pairs = devicePairs()
+        let names = Array(Set(pairs.map(\.name))).sorted()
+        inventory = names.isEmpty
+            ? "Core MIDI : \(MIDIGetNumberOfSources()) entrée(s), \(MIDIGetNumberOfDestinations()) sortie(s)"
+            : "Core MIDI : " + names.joined(separator: ", ")
+        guard force || lastPairs != pairs else { return }
+        lastPairs = pairs
+        scanID += 1
+        connected = false
+        firmware = "—"; soft = "—"; response = ""
+        disconnect()
+        guard !pairs.isEmpty else {
+            status = "Aucun périphérique MIDI bidirectionnel détecté par iOS"
+            return
+        }
+        let known = pairs.filter(\.isDock)
+        candidates = known.isEmpty && pairs.count == 1 ? pairs : known
+        guard !candidates.isEmpty else {
+            status = "Plusieurs interfaces MIDI détectées. Garde uniquement l’ESP32 sur le dock et relance la détection."
+            return
+        }
+        probeNext(scan: scanID)
+    }
+
+    private func disconnect() {
+        if source != 0 { MIDIPortDisconnectSource(input, source) }
+        source = 0; destination = 0; buffer = []
+    }
+
+    private func probeNext(scan: Int) {
+        disconnect()
+        while !candidates.isEmpty {
+            let pair = candidates.removeFirst()
+            let context = UnsafeMutableRawPointer(bitPattern: Int(pair.source))
+            guard MIDIPortConnectSource(input, pair.source, context) == noErr else { continue }
+            source = pair.source; destination = pair.destination
+            status = "Interface MIDI détectée · vérification du dock…"
+            send("VERSION")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.scanID == scan, !self.connected else { return }
+                self.probeNext(scan: scan)
+            }
+            return
+        }
+        status = "Interface MIDI détectée · aucune réponse VERSION de l’ESP32"
     }
     func send(_ command: String) {
         guard destination != 0 else { return }
@@ -1349,8 +1434,16 @@ private final class DockMIDI: ObservableObject {
                     if buffer.count>3,buffer[1]==0x7d {
                         let line=String(decoding:buffer.dropFirst(2).dropLast(),as:UTF8.self)
                         response=line
-                        if line.hasPrefix("VERSION ") { firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
-                        if line.hasPrefix("OK SOFT_VERSION ") { soft=line }
+                        let fields = line.split(separator: " ")
+                        if fields.count == 3, fields[0] == "VERSION", fields[2] == "USB_OTA",
+                           let version = Int(fields[1]), version > 0 {
+                            firmware = "V\(version)"
+                            connected = true
+                            status = "ESP32 connecté par USB"
+                            send("SOFT_VERSION")
+                        }
+                        if connected, fields.count == 3, fields[0] == "OK", fields[1] == "SOFT_VERSION",
+                           let version = Int(fields[2]), version > 0 { soft = "V\(version)" }
                     }
                     buffer=[]
                 } else if buffer.count>512 { buffer=[] }
@@ -1364,14 +1457,15 @@ private struct ESP32ManagementView: View {
         Form {
             Section("Connexion USB MIDI") {
                 Text(dock.status)
+                Text(dock.inventory).font(.caption)
                 Button("Détecter ESP32") { dock.scan() }
-                Button("Lire STATUS") { dock.send("STATUS") }
+                Button("Lire STATUS") { dock.send("STATUS") }.disabled(!dock.connected)
                 Text(dock.response).font(.caption)
             }
             Section("FIRM — Firmware") { LabeledContent("Version actuelle",value:dock.firmware) }
             Section("SOFT — Logiciel embarqué") { LabeledContent("Version actuelle",value:dock.soft) }
             Section("Diagnostic") {
-                Button("Désarmer") { dock.send("DISARM") }
+                Button("Désarmer") { dock.send("DISARM") }.disabled(!dock.connected)
                 Text("Validation du transport USB avant activation des moteurs et mises à jour iOS.").font(.footnote)
             }
         }.navigationTitle("Gestion ESP32").onAppear { dock.scan() }
