@@ -98,6 +98,21 @@ final class ViscaClient implements AutoCloseable {
   for(int i=7;i<11;i++)if(a[i]>15)throw new IOException("Modes vidéo invalides");
   return a;
  }
+ int overlayFlags()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x59,7,255);
+  if(p.length!=4||u(p[2])>3)throw new IOException("Overlays non compatibles");return u(p[2]);
+ }
+ int[] cameraOptionsWithOverlays()throws IOException{
+  int[] a=java.util.Arrays.copyOf(cameraOptions(),12);a[11]=-1;
+  try{int flags=overlayFlags();a[1]=flags&1;a[11]=(flags>>1)&1;}catch(IOException ignored){}
+  return a;
+ }
+ static int readOverlayFlags(String ip){
+  try(ViscaClient probe=new ViscaClient(ip,52381)){
+   probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
+   try{return probe.overlayFlags();}catch(IOException ignored){return probe.cameraOptions()[1];}
+  }catch(Exception e){return -1;}
+ }
  void setCameraOption(int id,int value,int extra)throws IOException{
   if(id==3)transactWithTimeout(0x0100,8000,0x81,1,0x7e,0x59,id,value,extra,255);
   else transactWithTimeout(0x0100,8000,0x81,1,0x7e,0x59,id,value,255);

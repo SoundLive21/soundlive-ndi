@@ -22,6 +22,8 @@ final class Multiview extends Presentation {
  private String batteryStatus="—";
  private final java.text.SimpleDateFormat clockFormat=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.FRANCE);
  private int selected=-1;
+ private final int[] overlays=new int[8];
+ void setOverlays(int slot,String address,int flags){if(slot>=0&&slot<8&&ips[slot].equals(address)&&overlays[slot]!=flags){overlays[slot]=flags;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
  private final int[] tallyStates={-1,-1,-1,-1,-1,-1,-1,-1};
  void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
  private boolean ended;
@@ -97,7 +99,7 @@ final class Multiview extends Presentation {
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
  void configure(String[] addresses,String[] labels,String[] ndiNames,int active){
   boolean changed=!java.util.Arrays.equals(ips,addresses)||!java.util.Arrays.equals(names,labels)||!java.util.Arrays.equals(sources,ndiNames);
-  for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i]))tallyStates[i]=-1;
+  for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i])){tallyStates[i]=-1;overlays[i]=0;}
   System.arraycopy(addresses,0,ips,0,8);System.arraycopy(labels,0,names,0,8);System.arraycopy(ndiNames,0,sources,0,8);
   int previous=selected;selected=active;
   if(root!=null){if(changed)rebuild();else if(previous!=active)select();}
@@ -132,7 +134,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter;TextView warning;int audioL=-1,audioR=-1;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;int audioL=-1,audioR=-1;
   long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -152,6 +154,16 @@ final class Multiview extends Presentation {
    }else frame.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
    video.getHolder().addCallback(this);
    FrameLayout overlay=high?videoOverlay:frame;
+   gridView=new View(getContext()){
+    final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+    @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);float w=getWidth(),h=getHeight();paint.setColor(0xaaffffff);paint.setStrokeWidth(Math.max(1,dp(1)));for(int i=1;i<3;i++){c.drawLine(w*i/3f,0,w*i/3f,h,paint);c.drawLine(0,h*i/3f,w,h*i/3f,paint);}}
+   };gridView.setClickable(false);overlay.addView(gridView,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));gridView.setVisibility(View.GONE);
+   if(high){
+    histogramView=new View(getContext()){
+     final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+     @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);if(histogramBins==null||histogramBins.length!=64)return;int max=1;for(int n:histogramBins)max=Math.max(max,n);paint.setColor(0xbb000000);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(8),dp(8),paint);paint.setColor(0xeeffffff);float left=dp(5),top=dp(7),bottom=getHeight()-dp(6),bar=(getWidth()-2*left)/64f;for(int i=0;i<64;i++){float h=(bottom-top)*histogramBins[i]/max;c.drawRect(left+i*bar,bottom-h,left+(i+1)*bar,bottom,paint);}}
+    };histogramView.setClickable(false);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(145),dp(72),Gravity.BOTTOM|Gravity.LEFT);hp.setMargins(dp(10),0,0,dp(48));overlay.addView(histogramView,hp);histogramView.setVisibility(View.GONE);
+   }
    audioMeter=new View(getContext()){
     final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     @Override protected void onDraw(android.graphics.Canvas c){
@@ -255,12 +267,13 @@ final class Multiview extends Presentation {
    int margin=0;
    if(p.width!=vw||p.height!=vh||p.gravity!=gravity||p.leftMargin!=margin){p.width=vw;p.height=vh;p.gravity=gravity;p.leftMargin=margin;video.setLayoutParams(p);}
    if(high){FrameLayout.LayoutParams op=(FrameLayout.LayoutParams)videoOverlay.getLayoutParams();if(op.width!=vw||op.height!=vh){op.width=vw;op.height=vh;videoOverlay.setLayoutParams(op);}caption.setMaxWidth(Math.max(1,vw-dp(20)));FrameLayout.LayoutParams mp=(FrameLayout.LayoutParams)audioMeter.getLayoutParams();int mh=Math.min(dp(112),Math.max(dp(20),vh*3/5));if(mp.height!=mh){mp.height=mh;audioMeter.setLayoutParams(mp);}}
+   FrameLayout.LayoutParams gp=(FrameLayout.LayoutParams)gridView.getLayoutParams();if(gp.width!=vw||gp.height!=vh){gp.width=vw;gp.height=vh;gridView.setLayoutParams(gp);}
    if(handle!=0)NdiReceiver.viewport(handle,vw,vh);
   }
   void assign(int i){
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
-   release();aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
+   release();histogramBins=null;aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
   }
   void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
@@ -275,6 +288,10 @@ final class Multiview extends Presentation {
    if(high){boolean idle=slot<0||empty;standby.setVisibility(idle?View.VISIBLE:View.GONE);videoOverlay.setVisibility(idle?View.GONE:View.VISIBLE);video.setVisibility(idle?View.INVISIBLE:View.VISIBLE);}
    if(!high){placeholder.setVisibility(empty?View.VISIBLE:View.GONE);video.setVisibility(empty?View.INVISIBLE:View.VISIBLE);if(empty)setBackgroundColor(0xff303a47);}
 
+   int flags=slot>=0?overlays[slot]:0;
+   boolean showGrid=!empty&&slot>=0&&state==1&&(flags&1)!=0;
+   gridView.setVisibility(showGrid?View.VISIBLE:View.GONE);
+   if(high){boolean showHistogram=!empty&&slot>=0&&state==1&&(flags&2)!=0;if(handle!=0)NdiReceiver.histogramEnabled(handle,showHistogram);histogramBins=showHistogram?NdiReceiver.histogram(handle):null;histogramView.setVisibility(histogramBins!=null?View.VISIBLE:View.GONE);if(histogramBins!=null)histogramView.invalidate();}
    int[] monitor=handle==0?null:NdiReceiver.monitor(handle);
    audioL=monitor!=null&&monitor.length==4?monitor[0]:-1;audioR=monitor!=null&&monitor.length==4?monitor[1]:-1;
    audioMeter.setVisibility(!empty&&slot>=0&&state==1&&audioL>=0?View.VISIBLE:View.GONE);audioMeter.invalidate();

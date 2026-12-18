@@ -2,6 +2,7 @@
 #include <android/native_window_jni.h>
 #include <Processing.NDI.Lib.h>
 #include <atomic>
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -29,6 +30,16 @@ struct Receiver {
  std::atomic<int> leftMilli{0},rightMilli{0};
  std::atomic<int64_t> audioAt{0},frameAt{0};
  std::atomic<bool> staticImage{false};
+ std::atomic<bool> histogramEnabled{false};
+ std::mutex histogramMutex;
+ std::array<jint,64> histogramBins{};
+ bool histogramValid=false;
+ void measureHistogram(const NDIlib_video_frame_v2_t& f){
+  if(!histogramEnabled.load()||!f.p_data||f.xres<=0||f.yres<=0||f.line_stride_in_bytes<f.xres*4||(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA))return;
+  std::array<jint,64> bins{};
+  for(int y=0;y<f.yres;y+=std::max(1,f.yres/90)){const auto* row=f.p_data+size_t(y)*f.line_stride_in_bytes;for(int x=0;x<f.xres;x+=std::max(1,f.xres/160)){const auto* p=row+x*4;int luma=(19*p[0]+183*p[1]+54*p[2])>>8;++bins[luma>>2];}}
+  std::lock_guard<std::mutex> lock(histogramMutex);if(histogramEnabled.load()){histogramBins=bins;histogramValid=true;}
+ }
  int bufferW=0,bufferH=0;
  static int64_t millis(){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();}
  void measureAudio(const NDIlib_audio_frame_v3_t& a){
@@ -106,7 +117,7 @@ struct Receiver {
       uint64_t hash=1469598103934665603ULL;
       for(int y=0;y<16;y++)for(int x=0;x<16;x++){const auto* p=video.p_data+size_t(y)*video.yres/16*video.line_stride_in_bytes+size_t(x)*video.xres/16*4;for(int k=0;k<3;k++){hash^=p[k];hash*=1099511628211ULL;}}
       if(!haveHash||hash!=lastHash){changed=now;lastHash=hash;haveHash=true;}
-      staticImage=now-changed>=std::chrono::seconds(8);lastHashCheck=now;
+      staticImage=now-changed>=std::chrono::seconds(8);measureHistogram(video);lastHashCheck=now;
      }
      ++frames;if(video.line_stride_in_bytes>0&&video.yres>0)bytes+=uint64_t(video.line_stride_in_bytes)*uint64_t(video.yres);
      if(video.frame_rate_D>0)nominalMilli=int(1000.0*video.frame_rate_N/video.frame_rate_D);
@@ -146,5 +157,11 @@ extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_ptz_NdiReceiver_monitor
  if(!h)return nullptr;auto* r=reinterpret_cast<Receiver*>(h);auto now=Receiver::millis();auto audio=r->audioAt.load(),frame=r->frameAt.load();
  jint data[]={audio>0&&now-audio<1500?r->leftMilli.load():-1,audio>0&&now-audio<1500?r->rightMilli.load():-1,frame>0?int(std::min<int64_t>(60000,std::max<int64_t>(0,now-frame))):-1,r->staticImage.load()?1:0};
  auto out=env->NewIntArray(4);if(out)env->SetIntArrayRegion(out,0,4,data);return out;
+}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_histogramEnabled(JNIEnv*,jclass,jlong h,jboolean enabled){
+ if(!h)return;auto* r=reinterpret_cast<Receiver*>(h);bool previous=r->histogramEnabled.exchange(enabled);if(previous&&!enabled){std::lock_guard<std::mutex> lock(r->histogramMutex);r->histogramValid=false;}
+}
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_ptz_NdiReceiver_histogram(JNIEnv* env,jclass,jlong h){
+ if(!h)return nullptr;auto* r=reinterpret_cast<Receiver*>(h);std::lock_guard<std::mutex> lock(r->histogramMutex);if(!r->histogramValid||!r->histogramEnabled.load())return nullptr;auto out=env->NewIntArray(64);if(out)env->SetIntArrayRegion(out,0,64,r->histogramBins.data());return out;
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_close(JNIEnv*,jclass,jlong h){delete reinterpret_cast<Receiver*>(h);}

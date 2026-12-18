@@ -505,6 +505,7 @@ public class MainActivity extends ComponentActivity {
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
       public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
+      public int overlayFlags(){return cameraUi(()->(gridEnabled?1:0)|(histogramEnabled?2:0),-1);}
       public boolean cameraOption(int id,int value,int extra){return cameraUi(()->applyCameraOption(id,value,extra),false);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
@@ -888,6 +889,7 @@ public class MainActivity extends ComponentActivity {
   if(mic==null||front==null||quality==null||visca==null)return false;
   if(id==1){if(value>1)return false;if(value==1&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return false;mic.setChecked(value==1);return mic.isChecked()==(value==1)&&(!live||micLive==(value==1));}
   if(id==2){if(value>1)return false;setGridEnabled(value==1);return true;}
+  if(id==7){if(value>1)return false;histogramEnabled=value==1;getPreferences(MODE_PRIVATE).edit().putBoolean("imageHistogram",histogramEnabled).apply();applyImageControls();return true;}
   if(id==6){if(value>1)return false;if(value==1&&(!MobileAgent.validServer(agentServer)||!agentToken.matches("[0-9a-f]{64}")))return false;agentEnabled=value==1;getPreferences(MODE_PRIVATE).edit().putBoolean("agentEnabled",agentEnabled).apply();agentTick=0;if(!agentEnabled)agent.stop();updateAgentBadge();return true;}
   // Video reconfiguration can interrupt a program feed. Never change it while on air.
   if(live&&(tally()&2)!=0)return false;

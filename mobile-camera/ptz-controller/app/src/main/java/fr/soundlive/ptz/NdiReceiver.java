@@ -12,5 +12,7 @@ final class NdiReceiver {
  static native long[] stats(long handle);
  static native void previewFps(long handle,int fps);
  static native void viewport(long handle,int width,int height);
+ static native void histogramEnabled(long handle,boolean enabled);
+ static native int[] histogram(long handle);
  static native void close(long handle);
 }

@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -54,6 +54,7 @@ final class ViscaServer implements AutoCloseable {
   if(type==0x0110&&c==9&&a==0x7e&&b==0x54&&p.length==5)return bytes(0x90,0x50,control.tallyState(),255);
   if(type==0x0110&&c==9&&a==0x7e&&b==0x56&&p.length==5)return bytes(0x90,0x50,control.streamingState(),255);
    if(type==0x0110&&c==9&&a==0x7e&&b==0x58&&p.length==5){String name=control.streamName();if(name==null||name.isEmpty())return bytes(0x90,0x60,0x41,255);byte[] value=name.getBytes(java.nio.charset.StandardCharsets.UTF_8);if(value.length>112)return bytes(0x90,0x60,0x41,255);byte[] out=new byte[value.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(value,0,out,2,value.length);out[out.length-1]=(byte)255;return out;}
+  if(type==0x0110&&c==9&&a==0x7e&&b==0x59&&p.length==6&&u(p[4])==7){int flags=control.overlayFlags();return flags<0?bytes(0x90,0x60,0x41,255):bytes(0x90,0x50,flags,255);}
   if(type==0x0110&&c==9&&a==0x7e&&b==0x59&&p.length==5){
    int[] v=control.cameraOptions();if(v==null||v.length!=11)return bytes(0x90,0x60,0x41,255);
    byte[] out=new byte[15];out[0]=(byte)0x90;out[1]=0x50;out[2]=1;for(int i=0;i<11;i++)out[3+i]=(byte)v[i];out[14]=(byte)255;return out;
@@ -69,7 +70,7 @@ final class ViscaServer implements AutoCloseable {
   if(type!=0x0100||c!=1)return bytes(0x90,0x60,0x41,255);
   if(a==0x7e&&b==0x59&&(p.length==7||p.length==8)){
    int id=u(p[4]),value=u(p[5]),extra=p.length==8?u(p[6]):-1;
-   if(id<1||id>6||(id==3)!=(p.length==8))return bytes(0x90,0x60,2,255);
+   if(id<1||id>7||(id==3)!=(p.length==8))return bytes(0x90,0x60,2,255);
    return control.cameraOption(id,value,extra)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
   }
   if(a==0x7e&&b==0x56&&p.length==6){int state=u(p[4]);if(state>1)return bytes(0x90,0x60,2,255);return control.streaming(state==1)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}

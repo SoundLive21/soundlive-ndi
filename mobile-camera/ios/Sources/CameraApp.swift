@@ -120,19 +120,21 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var remotePro = ProSettings()
     // These callbacks are installed and accessed only on the main thread.
     var readCameraOptions: (() -> [UInt8])?
+    var readOverlayFlags: (() -> UInt8)?
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
     private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
         guard p.count >= 5, p.first == 0x81, p.last == 0xff else { return error }
         return DispatchQueue.main.sync {
             guard self.viscaActive else { return error }
+            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] == 7, let flags = self.readOverlayFlags?() { return [0x90,0x50,flags,0xff] }
             if type == 0x0110 && p[1] == 9 && p.count == 5,
                let values = self.readCameraOptions?(), values.count == 11 {
                 return [0x90,0x50,1] + values + [0xff]
             }
             if type == 0x0100 && p[1] == 1 && (p.count == 7 || p.count == 8) {
                 let id = Int(p[4])
-                guard (1...6).contains(id), (id == 3) == (p.count == 8) else { return error }
+                guard (1...7).contains(id), (id == 3) == (p.count == 8) else { return error }
                 if self.applyCameraOption?(id, Int(p[5]), p.count == 8 ? Int(p[6]) : -1) == true {
                     return [0x90,0x51,0xff]
                 }
@@ -949,6 +951,10 @@ struct CameraScreen: View {
         case 2:
             guard (0...1).contains(value) else { return false }
             grid = value == 1
+        case 7:
+            guard (0...1).contains(value) else { return false }
+            histogram = value == 1
+            engine.applyImage(correction)
         case 3:
             guard engine.tally != .program, (0...3).contains(value), (0...3).contains(extra) else { return false }
             let heights = [720,1080,1440,2160], rates = [25,30,50,60]
@@ -1114,8 +1120,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.readCameraOptions = { cameraOptions() }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.readCameraOptions = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
