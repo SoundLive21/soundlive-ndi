@@ -118,12 +118,35 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var zoomToken = 0
     @Published private(set) var viscaActive = false
     @Published private(set) var remotePro = ProSettings()
+    // These callbacks are installed and accessed only on the main thread.
+    var readCameraOptions: (() -> [UInt8])?
+    var applyCameraOption: ((Int, Int, Int) -> Bool)?
+    private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
+        let error: [UInt8] = [0x90,0x61,0x41,0xff]
+        guard p.count >= 5, p.first == 0x81, p.last == 0xff else { return error }
+        return DispatchQueue.main.sync {
+            guard self.viscaActive else { return error }
+            if type == 0x0110 && p[1] == 9 && p.count == 5,
+               let values = self.readCameraOptions?(), values.count == 11 {
+                return [0x90,0x50,1] + values + [0xff]
+            }
+            if type == 0x0100 && p[1] == 1 && (p.count == 7 || p.count == 8) {
+                let id = Int(p[4])
+                guard (1...6).contains(id), (id == 3) == (p.count == 8) else { return error }
+                if self.applyCameraOption?(id, Int(p[5]), p.count == 8 ? Int(p[6]) : -1) == true {
+                    return [0x90,0x51,0xff]
+                }
+            }
+            return error
+        }
+    }
     func startVisca(_ controller: String) {
         queue.async {
             guard self.visca == nil else { return }
             do {
                 self.visca = try IOSViscaServer(controller: controller) { [weak self] type, p in
                     guard let self = self else { return [0x90,0x61,0x41,0xff] }
+                    if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
                 DispatchQueue.main.async { self.viscaActive = true }
@@ -899,6 +922,50 @@ struct CameraScreen: View {
     private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     private var orientation: CameraOrientation { CameraOrientation(rawValue: orientationRaw) ?? .auto }
     private func refresh() { engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic); engine.configure(front: front, resolution: resolution, rate: rate, fastYuv: fastYuv, lens: lens) }
+    private func cameraOptions() -> [UInt8] {
+        let heights = [720,1080,1440,2160], rates = [25,30,50,60]
+        let h = heights.firstIndex(of: resolution) ?? 0, f = rates.firstIndex(of: rate) ?? 0
+        var mask = 0
+        for ri in (engine.supports4K ? [0,1,3] : [0,1]) {
+            for (fi, fps) in rates.enumerated() where engine.supportedRates.contains(fps) {
+                mask |= 1 << (ri * 4 + fi)
+            }
+        }
+        mask |= 1 << (h * 4 + f)
+        return [mic ? 1 : 0, grid ? 1 : 0, UInt8(h), UInt8(f), UInt8(orientationRaw), front ? 1 : 0, agentEnabled ? 1 : 0, UInt8((mask >> 12) & 15), UInt8((mask >> 8) & 15), UInt8((mask >> 4) & 15), UInt8(mask & 15)]
+    }
+    private func setCameraOption(_ id: Int, _ value: Int, _ extra: Int) -> Bool {
+        guard phase == .active else { return false }
+        switch id {
+        case 1:
+            guard (0...1).contains(value) else { return false }
+            if value == 1 && AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { return false }
+            mic = value == 1
+        case 2:
+            guard (0...1).contains(value) else { return false }
+            grid = value == 1
+        case 3:
+            guard engine.tally != .program, (0...3).contains(value), (0...3).contains(extra) else { return false }
+            let heights = [720,1080,1440,2160], rates = [25,30,50,60]
+            guard value != 2, value != 3 || engine.supports4K, engine.supportedRates.contains(rates[extra]) else { return false }
+            resolution = heights[value]; rate = rates[extra]
+        case 4:
+            guard engine.tally != .program, (0...2).contains(value) else { return false }
+            orientationRaw = value
+        case 5:
+            guard engine.tally != .program, (0...1).contains(value) else { return false }
+            front = value == 1
+        case 6:
+            guard (0...1).contains(value) else { return false }
+            if value == 1 {
+                guard MobileAgent.validServer(agentServer), agentToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return false }
+            }
+            agentEnabled = value == 1
+            if !agentEnabled { agent.stop() }; lastAgent = .distantPast
+        default: return false
+        }
+        return true
+    }
     private func revealZoom() { zoomUntil = Date().addingTimeInterval(1.5); now = Date() }
     private func compactToggle(_ title: String, _ value: Binding<Bool>) -> some View {
         HStack(spacing: 5) { Text(title); Toggle(title, isOn: value).labelsHidden().fixedSize() }.font(.caption)
@@ -958,11 +1025,11 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera 0.3.19 · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {
-            Text("SOUNDLIVE / CAMERA · 0.3.19").font(.caption.bold())
+            Text("SOUNDLIVE / CAMERA · " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")).font(.caption.bold())
             HStack(spacing: 6) {
                 TextField("Nom de la caméra", text: $name).textFieldStyle(.roundedBorder).disabled(engine.live)
                 Button { machineDraft = machineName; showIdentity = true } label: {
@@ -1037,8 +1104,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { engine.readCameraOptions = { cameraOptions() }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { engine.readCameraOptions = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
