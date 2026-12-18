@@ -886,6 +886,7 @@ struct ProPanel: View {
 struct CameraScreen: View {
     @StateObject private var engine = CameraEngine()
     @StateObject private var agent = MobileAgent()
+    @StateObject private var dock = DockMIDI()
     @AppStorage("agentEnabled") private var agentEnabled = false
     @AppStorage("agentDebug") private var debugEnabled = false
     @State private var showDebug = false
@@ -1247,12 +1248,12 @@ struct CameraScreen: View {
                     Text(engine.viscaActive ? "VISCA actif · UDP 52381" : "VISCA arrêté")
                     Text("VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.").font(.footnote).foregroundStyle(.secondary)
                     NavigationLink {
-                        ESP32ManagementView()
+                        ESP32ManagementView(dock: dock)
                     } label: {
                         HStack {
                             Text("Gestion ESP32").fontWeight(.semibold)
                             Spacer()
-                            Text("USB MIDI").font(.caption).foregroundStyle(.secondary)
+                            Text(dock.status).font(.caption).foregroundStyle(dock.firmware.hasPrefix("VERSION ") ? Color.green : Color.secondary)
                         }
                     }
                     if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {engine.stopVisca()} }
@@ -1287,6 +1288,8 @@ private final class DockMIDI: ObservableObject {
     @Published var sources: [MIDIEndpointRef] = []
     @Published var destinations: [MIDIEndpointRef] = []
     private var scanGeneration = 0
+    private var candidates: [(MIDIEndpointRef,MIDIEndpointRef)] = []
+    private var retry: Timer?
     private var client: MIDIClientRef = 0
     private var input: MIDIPortRef = 0
     private var output: MIDIPortRef = 0
@@ -1295,7 +1298,7 @@ private final class DockMIDI: ObservableObject {
     private var buffer: [UInt8] = []
     init() {
         MIDIClientCreateWithBlock("SoundLive Dock" as CFString, &client) { [weak self] _ in
-            DispatchQueue.main.async { self?.scan() }
+            DispatchQueue.main.async { self?.refresh() }
         }
         MIDIOutputPortCreate(client,"Dock output" as CFString,&output)
         MIDIInputPortCreateWithBlock(client,"Dock input" as CFString,&input) { [weak self] list,_ in
@@ -1311,38 +1314,70 @@ private final class DockMIDI: ObservableObject {
             }
             DispatchQueue.main.async { self?.receive(data) }
         }
+        DispatchQueue.main.async { [weak self] in self?.scan() }
+        retry = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
     }
-    deinit { if input != 0 { MIDIPortDispose(input) }; if output != 0 { MIDIPortDispose(output) }; if client != 0 { MIDIClientDispose(client) } }
+    deinit { retry?.invalidate(); if input != 0 { MIDIPortDispose(input) }; if output != 0 { MIDIPortDispose(output) }; if client != 0 { MIDIClientDispose(client) } }
     func name(_ endpoint: MIDIEndpointRef) -> String {
         var value: Unmanaged<CFString>?
         MIDIObjectGetStringProperty(endpoint,kMIDIPropertyDisplayName,&value)
         return value?.takeRetainedValue() as String? ?? ""
     }
+    func refresh() {
+        let ins=(0..<MIDIGetNumberOfSources()).map { MIDIGetSource($0) }
+        let outs=(0..<MIDIGetNumberOfDestinations()).map { MIDIGetDestination($0) }
+        if ins != sources || outs != destinations || (firmware == "—" && candidates.isEmpty && !status.contains("vérification")) { scan() }
+    }
     func scan() {
         sources=(0..<MIDIGetNumberOfSources()).map { MIDIGetSource($0) }
         destinations=(0..<MIDIGetNumberOfDestinations()).map { MIDIGetDestination($0) }
         endpoints=sources.map { "IN: "+name($0) } + destinations.map { "OUT: "+name($0) }
-        let match: (MIDIEndpointRef)->Bool = { e in
-            let n=self.name(e).lowercased()
-            return n.contains("soundlive") || n.contains("espressif") || n.contains("esp32") || n.contains("tinyusb")
+        candidates=[]
+        for i in sources {
+            var entity: MIDIEntityRef=0
+            guard MIDIEndpointGetEntity(i,&entity)==0, entity != 0 else { continue }
+            for o in destinations {
+                var other: MIDIEntityRef=0
+                if MIDIEndpointGetEntity(o,&other)==0 && other==entity { candidates.append((i,o)) }
+            }
         }
-        selectedSource=sources.first(where:match) ?? 0
-        selectedDestination=destinations.first(where:match) ?? 0
-        connectSelected()
+        candidates.sort { a,b in
+            func score(_ pair:(MIDIEndpointRef,MIDIEndpointRef))->Int {
+                let n=(name(pair.0)+" "+name(pair.1)).lowercased()
+                return ["soundlive","espressif","esp32","tinyusb"].contains(where:{n.contains($0)}) ? 1 : 0
+            }
+            return score(a)>score(b)
+        }
+        nextCandidate()
     }
-    func connectSelected() {
+    private func nextCandidate() {
+        if candidates.isEmpty {
+            scanGeneration += 1
+            if source != 0 { MIDIPortDisconnectSource(input,source) }
+            source=0; destination=0; firmware="—"; soft="—"
+            status=sources.isEmpty || destinations.isEmpty ? "ESP32 non détecté" : "Aucune réponse ESP32"
+            return
+        }
+        let pair=candidates.removeFirst()
+        selectedSource=pair.0; selectedDestination=pair.1
+        probe(automatic:true)
+    }
+    func connectSelected() { candidates=[]; probe(automatic:false) }
+    private func probe(automatic:Bool) {
         scanGeneration += 1
         let generation=scanGeneration
         if source != 0 { MIDIPortDisconnectSource(input,source) }
         source=0; destination=0; firmware="—"; soft="—"; buffer=[]
-        guard selectedSource != 0, selectedDestination != 0 else { status="Choisir les interfaces MIDI USB"; return }
-        guard MIDIPortConnectSource(input,selectedSource,nil)==0 else { status="Erreur connexion MIDI IN"; return }
+        guard selectedSource != 0, selectedDestination != 0, MIDIPortConnectSource(input,selectedSource,nil)==0 else {
+            if automatic { nextCandidate() } else { status="Erreur connexion MIDI" }
+            return
+        }
         source=selectedSource; destination=selectedDestination
-        status="USB MIDI détecté — vérification"
+        status="USB MIDI — vérification"
         send("VERSION")
-        DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline:.now()+2) { [weak self] in
             guard let self=self, self.scanGeneration==generation, self.firmware=="—" else { return }
-            self.status="Interface MIDI présente — aucune réponse ESP32"
+            if automatic { self.nextCandidate() } else { self.status="Interface MIDI présente — aucune réponse ESP32" }
         }
     }
     func send(_ command: String) {
@@ -1367,7 +1402,7 @@ private final class DockMIDI: ObservableObject {
                     if buffer.count>3,buffer[1]==0x7d {
                         let line=String(decoding:buffer.dropFirst(2).dropLast(),as:UTF8.self)
                         response=line
-                        if line.hasPrefix("VERSION ") { firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
+                        if line.range(of: "^VERSION [0-9]+ USB_OTA$", options:.regularExpression) != nil { candidates=[]; firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
                         if line.hasPrefix("OK SOFT_VERSION ") { soft=line }
                     }
                     buffer=[]
@@ -1377,7 +1412,7 @@ private final class DockMIDI: ObservableObject {
     }
 }
 private struct ESP32ManagementView: View {
-    @StateObject private var dock=DockMIDI()
+    @ObservedObject var dock: DockMIDI
     var body: some View {
         Form {
             Section("Connexion USB MIDI") {
@@ -1405,6 +1440,6 @@ private struct ESP32ManagementView: View {
                 Button("Désarmer") { dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Text("Validation du transport USB avant activation des moteurs et mises à jour iOS.").font(.footnote)
             }
-        }.navigationTitle("Gestion ESP32").onAppear { dock.scan() }
+        }.navigationTitle("Gestion ESP32").onAppear { dock.refresh() }
     }
 }
