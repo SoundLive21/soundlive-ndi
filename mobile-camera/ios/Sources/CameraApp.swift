@@ -1237,6 +1237,15 @@ struct CameraScreen: View {
                 Form {
                     TextField("IPv4 tablette PTZ",text:$viscaController).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(engine.viscaActive)
                     Text(engine.viscaActive ? "VISCA actif · UDP 52381" : "VISCA arrêté")
+                    NavigationLink {
+                        ESP32ManagementView()
+                    } label: {
+                        HStack {
+                            Text("Gestion ESP32").fontWeight(.semibold)
+                            Spacer()
+                            Text("Non connecté").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {engine.stopVisca()} }
                     else { Button("Activer VISCA") {engine.startVisca(viscaController.trimmingCharacters(in:.whitespacesAndNewlines));showVisca=false}.disabled(IOSViscaServer.privateIP(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
                 }.navigationTitle("PTZ / VISCA").toolbar {ToolbarItem(placement:.confirmationAction){Button("Fermer"){showVisca=false}}}
@@ -1253,5 +1262,35 @@ struct CameraScreen: View {
                 }.navigationTitle("Tally NDI").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showTally = false } } }
             }
         }
+    }
+}
+
+ 
+// iOS has no Android USB serial driver. Do not report versions or enable
+// destructive updates until a supported accessory transport is implemented.
+private struct ESP32ManagementView: View {
+    var body: some View {
+        Form {
+            Section("Connexion ESP32") {
+                Label("Transport USB série indisponible", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Text("La lecture des versions et les mises à jour nécessitent une liaison ESP32 compatible iOS.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("FIRM — Firmware") {
+                LabeledContent("Version actuelle", value: "Non détectée")
+                LabeledContent("Version de référence", value: "V7")
+                Text("Disponibilité de mise à jour non vérifiable").font(.footnote)
+                Button("MAJ FIRM") {}.disabled(true)
+            }
+            Section("SOFT — Logiciel embarqué") {
+                LabeledContent("Version actuelle", value: "Non détectée")
+                LabeledContent("Version de référence", value: "V3")
+                Text("Vérification FIRM requise avant la MAJ SOFT").font(.footnote)
+                Button("MAJ SOFT") {}.disabled(true)
+            }
+        }
+        .navigationTitle("Gestion ESP32")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
