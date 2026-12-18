@@ -678,7 +678,7 @@ public class MainActivity extends ComponentActivity {
  private void layoutTopStatus(){
     if(topStatus==null||tallyBadge==null)return;
     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)topStatus.getLayoutParams();
-    int top=immersive?dp(6):safeTopInset+dp(12),right=safeRightInset+dp(8),left=safeLeftInset+dp(8);
+    int top=dp(12)+(immersive?0:safeTopInset),right=safeRightInset+dp(8),left=safeLeftInset+dp(8);
     if(lp.topMargin!=top||lp.rightMargin!=right||lp.leftMargin!=left){lp.topMargin=top;lp.rightMargin=right;lp.leftMargin=left;topStatus.setLayoutParams(lp);}
     fitStatusBadges();
  }
@@ -687,7 +687,7 @@ public class MainActivity extends ComponentActivity {
     if(cameraRoot.getWidth()==0||topStatus.getWidth()==0)return;
     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)tallyBadge.getLayoutParams();
     int available=cameraRoot.getWidth()-topStatus.getWidth()-safeLeftInset-safeRightInset-dp(20);
-    int base=immersive?dp(10):safeTopInset+dp(12);
+    int base=dp(12)+(immersive?0:safeTopInset);
     int statusBottom=((FrameLayout.LayoutParams)topStatus.getLayoutParams()).topMargin+topStatus.getMeasuredHeight();
     int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?statusBottom+dp(4):base;
     int left=safeLeftInset+dp(10);
