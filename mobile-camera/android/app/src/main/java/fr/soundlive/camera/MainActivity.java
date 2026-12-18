@@ -68,6 +68,7 @@ public class MainActivity extends ComponentActivity {
  private boolean manualFocus, manualExposure, aeLock, awbLock, afLock;
  private float focusDistance;
  private volatile float observedFocusDistance=Float.NaN;
+ private volatile int observedAfState=-1,observedAfMode=-1;
  private volatile int remoteFocusMode=0;
  private long focusRevision=0;
  private int iso=100, wbMode=CaptureRequest.CONTROL_AWB_MODE_AUTO, flicker=CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO;
@@ -498,7 +499,8 @@ public class MainActivity extends ComponentActivity {
      public int zoomPosition(){return viscaZoomPosition;}
      // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
      public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
-     public String motorStatus(){try{return dock!=null&&dock.connected()?dock.status():null;}catch(Exception e){return null;}}
+     public String opticsStatus(){return cameraUi(()->readOpticsStatus(),null);}
+      public String motorStatus(){try{return dock!=null&&dock.connected()?dock.status():null;}catch(Exception e){return null;}}
       public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
      public int tallyState(){return live?MainActivity.this.tallyState:0;}
       public boolean streaming(boolean start){return remoteStream(start);}
@@ -628,6 +630,18 @@ public class MainActivity extends ComponentActivity {
     refreshViscaButton();getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
    }catch(Exception e){refreshViscaButton();Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
   }).show();
+ }
+ private String readOpticsStatus(){
+  if(camera==null)return null;
+  ZoomState z=camera.getCameraInfo().getZoomState().getValue();
+  float distance=observedFocusDistance;
+  Integer calibration=characteristic(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION);
+  String unit=calibration!=null&&calibration==CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_CALIBRATED?"D":"relative";
+  String mode=manualFocus?(afLock?"AF_LOCK":"MANUAL"):observedAfMode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE||observedAfMode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO?"AF_CONTINUOUS":observedAfMode==CaptureRequest.CONTROL_AF_MODE_AUTO?"AF_AUTO":observedAfMode==CaptureRequest.CONTROL_AF_MODE_OFF?"OFF":"UNKNOWN";
+  String[] states={"INACTIVE","PASSIVE_SCAN","PASSIVE_FOCUSED","ACTIVE_SCAN","FOCUSED_LOCKED","NOT_FOCUSED_LOCKED","PASSIVE_UNFOCUSED"};
+  String state=observedAfState>=0&&observedAfState<states.length?states[observedAfState]:"UNKNOWN";
+  return String.format(java.util.Locale.US,"OPTICS zoom=%s target=%.3f min=%s max=%s focus=%s focus_target=%s unit=%s mode=%s af=%s",
+   z==null?"NA":String.format(java.util.Locale.US,"%.3f",z.getZoomRatio()),requestedZoom,z==null?"NA":String.format(java.util.Locale.US,"%.3f",z.getMinZoomRatio()),z==null?"NA":String.format(java.util.Locale.US,"%.3f",z.getMaxZoomRatio()),Float.isFinite(distance)?String.format(java.util.Locale.US,"%.4f",distance):"NA",manualFocus?String.format(java.util.Locale.US,"%.4f",focusDistance):"NA",unit,mode,state);
  }
  private void changeZoom(int direction){applyZoom(requestedZoom*(direction>0?1.12f:1f/1.12f),true);}
  private ListenableFuture<Void> applyZoom(float ratio,boolean show){
@@ -840,12 +854,13 @@ public class MainActivity extends ComponentActivity {
  fps=requestedMode.fps;lastFrame=0;
  Size size=new Size(requestedMode.w,requestedMode.h);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
- observedFocusDistance=Float.NaN;measuredIso=0;measuredExposure=0;remoteFocusMode=0;focusRevision++;afLock=false;
+ observedFocusDistance=Float.NaN;observedAfState=observedAfMode=-1;measuredIso=0;measuredExposure=0;remoteFocusMode=0;focusRevision++;afLock=false;
  Preview.Builder previewBuilder=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector);
  new androidx.camera.camera2.interop.Camera2Interop.Extender<>(previewBuilder).setSessionCaptureCallback(new android.hardware.camera2.CameraCaptureSession.CaptureCallback(){
   @Override public void onCaptureCompleted(android.hardware.camera2.CameraCaptureSession session,android.hardware.camera2.CaptureRequest request,android.hardware.camera2.TotalCaptureResult result){
    Integer sensitivity=result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY);Long shutter=result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME);if(sensitivity!=null)measuredIso=sensitivity;if(shutter!=null)measuredExposure=shutter;
-   Float distance=result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE);if(distance!=null&&Float.isFinite(distance))observedFocusDistance=distance;
+   Float distance=result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE);observedFocusDistance=distance!=null&&Float.isFinite(distance)?distance:Float.NaN;
+   Integer af=result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE),mode=result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_MODE);observedAfState=af==null?-1:af;observedAfMode=mode==null?-1:mode;
   }
  });
  preview=previewBuilder.build();preview.setSurfaceProvider(view.getSurfaceProvider());

@@ -351,6 +351,11 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         let prefs = UserDefaults.standard
         func key(_ slot: Int) -> String { "visca.zoom.\(slot)" }
         if type == 0x0110 && p[1] == 9 {
+            if a == 0x7e && b == 0x5b && p.count == 5 {
+                let mode = activePro.manualFocus && d.focusMode == .locked ? "MANUAL" : activePro.afLock && d.focusMode == .locked ? "AF_LOCK" : d.focusMode == .continuousAutoFocus ? "AF_CONTINUOUS" : d.focusMode == .autoFocus ? "AF_AUTO" : "LOCKED"
+                let values = String(format: "OPTICS zoom=%.3f target=NA min=%.3f max=%.3f focus=%.4f focus_target=NA unit=normalized mode=%@ af=%@", locale: Locale(identifier: "en_US_POSIX"), Double(d.videoZoomFactor), Double(d.minAvailableVideoZoomFactor), Double(d.maxAvailableVideoZoomFactor), Double(d.lensPosition), mode, d.isAdjustingFocus ? "ADJUSTING" : "NOT_ADJUSTING")
+                return [0x90,0x50] + Array(values.utf8) + [0xff]
+            }
             if a == 4 && b == 0x47 && p.count == 5 {
                 let range = d.maxAvailableVideoZoomFactor-d.minAvailableVideoZoomFactor
                 let z = range > 0 ? Int(((d.videoZoomFactor-d.minAvailableVideoZoomFactor)/range*16384).rounded()) : 0

@@ -144,6 +144,14 @@ final class ViscaClient implements AutoCloseable {
   if(p.length!=5||u(p[2])>15||u(p[3])>15)throw new IOException("État presets invalide");
   return (u(p[2])<<4)|u(p[3]);
  }
+ static String readOpticsStatus(String ip)throws IOException{
+  try(ViscaClient probe=new ViscaClient(ip,52381)){
+   probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
+   byte[] p=probe.transact(0x0110,0x81,9,0x7e,0x5b,255);
+   String status=new String(p,2,p.length-3,java.nio.charset.StandardCharsets.US_ASCII);
+   if(!status.startsWith("OPTICS "))throw new IOException("Télémétrie optique invalide");return status;
+  }
+ }
  static String readMotorStatus(String ip)throws IOException{
   try(ViscaClient probe=new ViscaClient(ip,52381)){
    probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);
