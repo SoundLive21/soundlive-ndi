@@ -678,7 +678,7 @@ public class MainActivity extends ComponentActivity {
  private void layoutTopStatus(){
     if(topStatus==null||tallyBadge==null)return;
     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)topStatus.getLayoutParams();
-    int top=safeTopInset+dp(12),right=safeRightInset+dp(8),left=safeLeftInset+dp(8);
+    int top=immersive?dp(6):safeTopInset+dp(12),right=safeRightInset+dp(8),left=safeLeftInset+dp(8);
     if(lp.topMargin!=top||lp.rightMargin!=right||lp.leftMargin!=left){lp.topMargin=top;lp.rightMargin=right;lp.leftMargin=left;topStatus.setLayoutParams(lp);}
     fitStatusBadges();
  }
@@ -687,11 +687,20 @@ public class MainActivity extends ComponentActivity {
     if(cameraRoot.getWidth()==0||topStatus.getWidth()==0)return;
     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)tallyBadge.getLayoutParams();
     int available=cameraRoot.getWidth()-topStatus.getWidth()-safeLeftInset-safeRightInset-dp(20);
-    int base=safeTopInset+dp(12);
-    int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?Math.max(base+topStatus.getMeasuredHeight(),topStatus.getBottom())+dp(4):base;
+    int base=immersive?dp(10):safeTopInset+dp(12);
+    int statusBottom=((FrameLayout.LayoutParams)topStatus.getLayoutParams()).topMargin+topStatus.getMeasuredHeight();
+    int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?statusBottom+dp(4):base;
     int left=safeLeftInset+dp(10);
-    if(lp.leftMargin!=left){lp.leftMargin=left;tallyBadge.setLayoutParams(lp);}
-    if(lp.topMargin!=target){lp.topMargin=target;tallyBadge.setLayoutParams(lp);}
+    // Keep the histogram fixed. Only move TALLY if the portrait layout would overlap it.
+    if(tallyBadge.getVisibility()==View.VISIBLE&&histogramView!=null&&histogramView.getVisibility()==View.VISIBLE&&getResources().getConfiguration().orientation==Configuration.ORIENTATION_PORTRAIT){
+     FrameLayout.LayoutParams hp=(FrameLayout.LayoutParams)histogramView.getLayoutParams();
+     if(target<hp.topMargin+hp.height&&target+tallyBadge.getMeasuredHeight()>hp.topMargin&&left<hp.leftMargin+hp.width&&left+tallyBadge.getMeasuredWidth()>hp.leftMargin){
+      int beside=hp.leftMargin+hp.width+dp(6);
+      if(beside+tallyBadge.getMeasuredWidth()<=cameraRoot.getWidth()-safeRightInset-dp(8))left=beside;
+      else target=hp.topMargin+hp.height+dp(4);
+     }
+    }
+    if(lp.leftMargin!=left||lp.topMargin!=target){lp.leftMargin=left;lp.topMargin=target;tallyBadge.setLayoutParams(lp);}
  }
  private void updateThermal(){
     if(thermalBadge==null||thermalIcon==null)return;
@@ -751,7 +760,7 @@ public class MainActivity extends ComponentActivity {
  }
  private void applyImageControls(){
  if(live)imageControls(colorBrightness,colorContrast,colorSaturation,colorGamma,histogramEnabled);
- if(histogramView!=null)histogramView.setVisibility(live&&histogramEnabled?View.VISIBLE:View.GONE);
+ if(histogramView!=null){histogramView.setVisibility(live&&histogramEnabled?View.VISIBLE:View.GONE);fitStatusBadges();}
  }
  private void showVideoSettings(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
@@ -793,7 +802,7 @@ public class MainActivity extends ComponentActivity {
  private void setCameraFullscreen(boolean enabled){
  immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null)updateBattery();updateAgentBadge();controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
- if(cameraRoot!=null)cameraRoot.requestApplyInsets();
+ if(cameraRoot!=null){layoutTopStatus();cameraRoot.requestApplyInsets();}
  }
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)initCamera();if(r==2){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED&&live&&mic.isChecked())startMic();else mic.setChecked(false);}}
