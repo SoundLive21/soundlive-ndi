@@ -148,6 +148,7 @@ public final class MainActivity extends Activity {
  private final ExecutorService cameraProbes=Executors.newFixedThreadPool(8);
  private final boolean[] cameraOnline=new boolean[8],cameraProbeBusy=new boolean[8];
  private final int[] cameraMisses=new int[8];
+ private final int[] agentStates={-1,-1,-1,-1,-1,-1,-1,-1};
  private final long[] cameraProbeRevision=new long[8];
  private final Runnable cameraPoll=new Runnable(){public void run(){if(!foreground)return;probeCameras();ui.postDelayed(this,3000);}};
  private void probeCameras(){
@@ -157,12 +158,14 @@ public final class MainActivity extends Activity {
    cameraProbeBusy[i]=true;final long rev=cameraProbeRevision[i];
    cameraProbes.execute(()->{
     boolean online=ViscaClient.available(address);
+    int agentState=online?ViscaClient.readAgentState(address):-1;
     int tally=online?ViscaClient.readTally(address):-1;
     int stream=online?ViscaClient.readStreamState(address):-1;
      int overlays=online?ViscaClient.readOverlayFlags(address):-1;
      String source=online?ViscaClient.readStreamName(address):"";
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
+     agentStates[slot]=agentState;
      if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(!source.isEmpty())saveCameraSource(slot,source);if(multiview!=null)multiview.setTally(slot,address,tally);if(overlays>=0||!online)setOverlays(slot,Math.max(0,overlays));refreshAirLock();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
@@ -172,7 +175,7 @@ public final class MainActivity extends Activity {
    });
   }
  }
- private void resetCameraProbe(int slot){setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void resetCameraProbe(int slot){agentStates[slot]=-1;setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
  private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -262,7 +265,9 @@ public final class MainActivity extends Activity {
    boolean offline=!cameraOnline[i]&&cameraMisses[i]>=2;
    String label=busy?"Connexion…":address.isEmpty()?"+ Configurer":offline?"Hors connexion":active?"● Active":cameraOnline[i]?"Disponible":"Vérification…";
    int color=busy?0xffb66a16:address.isEmpty()?0xff434b57:offline?RED:active?0xfffacc15:cameraOnline[i]?0xff2563b8:0xff434b57;
-   b.setText(cameraName(i)+"\n"+label);
+   String agentLabel=agentStates[i]==1?"Agent connecté":agentStates[i]==2?"Agent hors ligne":agentStates[i]==3?"Agent en attente":agentStates[i]==0?"Agent désactivé":"Agent inconnu";
+   android.text.SpannableString caption=new android.text.SpannableString(cameraName(i)+"\n"+label+"\n"+agentLabel);
+   caption.setSpan(new android.text.style.ForegroundColorSpan(agentStates[i]==1?0xff86efac:agentStates[i]==2?0xfffecaca:agentStates[i]==3?0xfffed7aa:0xffd1d5db),caption.length()-agentLabel.length(),caption.length(),0);b.setText(caption);
    b.setBackground(shape(color,12));b.setTextColor(active&&!busy&&!offline?0xff151b25:WHITE);
    b.setContentDescription(cameraName(i)+" • "+label);
   }
@@ -532,7 +537,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   LinearLayout box=column();box.setPadding(dp(18),dp(10),dp(18),dp(10));box.setBackgroundColor(PANEL);
   LinearLayout coords=row();EditText pan=field("PAN °"),tilt=field("Ouverture °");
   for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}
-  add(box,label("PAN −90° à +90° / TILT 0° à 60°",14));add(box,coords);
+  add(box,label("PAN −90° à +90° / TILT 0° bas · 30° horizontal · 60° haut",14));add(box,coords);
   TextView info=label("Angles non lus",12);add(box,info);
   LinearLayout actions=row();
   Runnable read=()->{if(g!=generation)return;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation||absoluteDialog==null||!absoluteDialog.isShowing())return;String text=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0);info.setText(text);pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});};
@@ -653,7 +658,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran secondaire",12);hdmiStatus.setGravity(Gravity.RIGHT);connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
-  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(2);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(60),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
+  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(3);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(76),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
     add(left,label("DIFFUSION CAMÉRA",19));LinearLayout streamRow=row();streamButton=button("ÉTAT INDISPONIBLE",0xff167d57,this::toggleStream);streamButton.setTextSize(12);LinearLayout.LayoutParams streamLp=new LinearLayout.LayoutParams(0,dp(52),2.2f);streamLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamButton,streamLp);streamRenameButton=button("Options",BLUE,this::openCameraOptions);streamRenameButton.setTextSize(12);LinearLayout.LayoutParams renameLp=new LinearLayout.LayoutParams(0,dp(52),1);renameLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamRenameButton,renameLp);add(left,streamRow);streamStatus=label("Sélectionne une caméra",12);add(left,streamStatus);refreshStreamControls();
