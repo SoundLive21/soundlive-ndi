@@ -62,16 +62,22 @@ final class DockSerial implements AutoCloseable {
   }
   throw new IOException("Pas de réponse du dock");
  }
- synchronized void updateFirmware(byte[] image, java.util.function.IntConsumer progress)throws Exception{
+ synchronized int firmwareVersion()throws IOException{String v=exchange("VERSION");if(!v.matches("VERSION [0-9]+ USB_OTA"))throw new IOException("Version OTA inconnue");return Integer.parseInt(v.split(" ")[1]);}
+ synchronized void updateFirmware(byte[] image, int target, String expectedMd5, java.util.function.IntConsumer progress, java.util.function.Consumer<String> stage)throws Exception{
   if(!verifiedDock||image.length<1024||image.length>8*1024*1024||(image[0]&255)!=0xe9)throw new IOException("Image ou dock invalide");
-  if(!exchange("VERSION").matches("VERSION [34] USB_OTA"))throw new IOException("Premier flash USB manuel requis");
+  int current=firmwareVersion();if(current>=target)throw new IOException("Firmware déjà à jour ou plus récent");
+  stage.accept("1. Version installée vérifiée : V"+current);
   verify();
   if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");
   motionAuthorized=false;moving=false;
   StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest(image))hash.append(String.format(Locale.US,"%02x",b&255));
+  if(!hash.toString().equalsIgnoreCase(expectedMd5))throw new IOException("MD5 du fichier incorrect");
+  stage.accept("2. MD5 local vérifié : "+hash);
+  stage.accept("3. Moteurs désarmés");
   boolean done=false;
   try{
    if(!exchange("OTA_BEGIN "+image.length+" "+hash).equals("OK OTA_BEGIN"))throw new IOException("Partition OTA indisponible");
+   stage.accept("4. Partition OTA prête — transfert");
    int last=-1;
    for(int offset=0;offset<image.length;offset+=48){
     StringBuilder line=new StringBuilder("OTA_DATA ");
@@ -80,8 +86,9 @@ final class DockSerial implements AutoCloseable {
     if(!exchange(line.toString()).equals("OK OTA_DATA"))throw new IOException("Échec transfert à "+offset);
     int percent=end*100/image.length;if(percent!=last){progress.accept(percent);last=percent;}
    }
+   stage.accept("5. Vérification MD5 par ESP32 et activation");
    if(!exchange("OTA_END").equals("OK OTA_END"))throw new IOException("Activation non confirmée");
-   done=true;
+   done=true;stage.accept("6. MD5 accepté — redémarrage ESP32");
   }finally{if(!done)try{exchange("OTA_ABORT");}catch(Exception ignored){}close();}
  }
  private double field(String status,String key)throws IOException{
