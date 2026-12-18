@@ -121,6 +121,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     // These callbacks are installed and accessed only on the main thread.
     var readCameraOptions: (() -> [UInt8])?
     var readOverlayFlags: (() -> UInt8)?
+    var readAgentState: (() -> UInt8)?
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
     private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
@@ -148,6 +149,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             do {
                 self.visca = try IOSViscaServer(controller: controller) { [weak self] type, p in
                     guard let self = self else { return [0x90,0x61,0x41,0xff] }
+                    if type == 0x0110 && p == [0x81,0x09,0x7e,0x5c,0xff] {
+                        return DispatchQueue.main.sync {
+                            guard self.viscaActive, let state = self.readAgentState?() else { return [0x90,0x61,0x41,0xff] }
+                            return [0x90,0x50,state,0xff]
+                        }
+                    }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -1125,8 +1132,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
