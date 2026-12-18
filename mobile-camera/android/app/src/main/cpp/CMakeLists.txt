@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(soundlive_android LANGUAGES CXX)
+set(NDI_INCLUDE_DIR "${NDI_SDK_DIR}/include")
+set(NDI_LIBRARY "${NDI_SDK_DIR}/lib/${ANDROID_ABI}/libndi.so")
+add_subdirectory(../../../../../native native-build)
+add_library(soundlive_jni SHARED bridge.cpp)
+target_include_directories(soundlive_jni PRIVATE ../../../../../native)
+target_link_libraries(soundlive_jni PRIVATE soundlive_camera)

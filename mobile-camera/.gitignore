@@ -1,0 +1,10 @@
+**/build/
+**/.gradle/
+**/.cxx/
+**/DerivedData/
+**/*.xcodeproj/
+**/local.properties
+**/sdk/
+**/*.so
+**/*.a
+**/*.xcframework/

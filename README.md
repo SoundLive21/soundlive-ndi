@@ -1547,3 +1547,16 @@ redémarrage) ; les règles de pare-feu sont limitées à l'interface et au LAN.
   la mise à jour. Aucun contrôle de certificat TLS n'est désactivé.
 - Le fichier `.soundlive-acces/services-lan.json` est inclus dans la
   sauvegarde chiffrée ; les services doivent être réactivés après restauration.
+
+### Calques dynamiques de tableau sportif
+
+La régie peut recevoir la reconnaissance visuelle d'une caméra SoundLive
+compatible via son agent HTTPS associé. Dans **Gestion des overlays**, ajouter
+un calque **Tableau sportif**, sélectionner le champ (score domicile, score
+extérieur, chronomètre ou période) et renseigner l'identité de l'agent caméra.
+Les caméras envoyant actuellement des lectures sont proposées dans la liste.
+Le calque est positionnable et stylable comme les autres calques de texte.
+
+Créer un calque par valeur et valider l'overlay. OBS conserve la même URL
+confidentielle ; seules les valeurs des calques associés sont exposées sur
+cette URL. Une donnée absente, invalide ou non actualisée affiche « — ».

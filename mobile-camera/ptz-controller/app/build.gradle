@@ -1,0 +1,49 @@
+plugins { id 'com.android.application' version '8.7.3' }
+def ndiSdkDir = System.getenv('NDI_SDK_DIR') ?: ''
+android {
+ namespace 'fr.soundlive.ptz'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'fr.soundlive.ptz'
+  ndk { abiFilters 'arm64-v8a' }
+  externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + ndiSdkDir } }
+  minSdk 26
+  targetSdk 35
+  versionCode 59
+  versionName '0.2.56'
+ }
+ externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+def logo = rootProject.file('../../logo-soundlive.txt')
+def icons = layout.buildDirectory.dir('generated/soundliveIcons')
+tasks.register('generateSoundLiveIcons') {
+ inputs.file(logo)
+ outputs.dir(icons)
+ doLast {
+  def target = new File(icons.get().asFile, 'mipmap-mdpi/ic_soundlive.png')
+  target.parentFile.mkdirs()
+  target.bytes = java.util.Base64.getDecoder().decode(logo.getText('UTF-8').trim())
+ }
+}
+android.sourceSets.main.res.srcDir(icons)
+tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
+
+ // Stage the licensed runtime explicitly: CMake's imported dependency is not
+ // reliably included in the APK by the existing build configuration.
+ def ndiRuntime = layout.buildDirectory.dir('generated/ndiRuntime')
+ tasks.register('stageNdiRuntime', Sync) {
+  def sdk = ndiSdkDir ? file(ndiSdkDir) : null
+  if (sdk != null) {
+   from(new File(sdk, 'lib/arm64-v8a/libndi.so')) { into 'arm64-v8a' }
+  }
+  into(ndiRuntime)
+  doFirst {
+   if (sdk == null || !new File(sdk, 'lib/arm64-v8a/libndi.so').isFile()) {
+    throw new GradleException('NDI_SDK_DIR must point to the Android NDI SDK containing lib/arm64-v8a/libndi.so')
+   }
+  }
+ }
+ android.sourceSets.main.jniLibs.srcDir(ndiRuntime)
+ tasks.named('preBuild').configure { dependsOn('stageNdiRuntime') }
+ android.packaging.jniLibs.pickFirsts.add('lib/arm64-v8a/libndi.so')

@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert json.loads((root/"config.json").read_text())=={"token":"test"}
 
 src=ast.parse(Path("tableau.py").read_text(encoding="utf-8"))
-names={"emitter_update_view","emitter_update_request","emitter_package","emitter_poll"}
+names={"emitter_update_view","emitter_update_request","emitter_package","emitter_poll","scoreboard_report"}
 token="a"*64
 ns={"EMITTER_UPDATES":{},"EMITTER_REPORTS":{},"EMITTER_UPDATE_AGE":1800,
     "EMITTER_AGENT_VERSION":"1.1.4","SOFTWARE_VERSION":"1.4.216","ONLINE_AGE":12,

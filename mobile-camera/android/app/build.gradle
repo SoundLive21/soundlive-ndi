@@ -1,0 +1,39 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'fr.soundlive.camera'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'fr.soundlive.camera'
+  minSdk 26
+  targetSdk 35
+  versionCode 28
+  versionName '0.3.25'
+  ndk { abiFilters 'arm64-v8a' }
+  externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + (System.getenv('NDI_SDK_DIR') ?: '') } }
+ }
+ externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+ implementation 'com.github.mik3y:usb-serial-for-android:3.9.0'
+ implementation 'androidx.activity:activity:1.9.3'
+ implementation 'androidx.camera:camera-camera2:1.4.1'
+ implementation 'androidx.camera:camera-lifecycle:1.4.1'
+ implementation 'androidx.camera:camera-view:1.4.1'
+}
+
+
+ // Reuse the exact PNG used by SoundLive NDI; no external tools required.
+ def soundliveLogo = rootProject.file('../../logo-soundlive.txt')
+ def generatedIcons = layout.buildDirectory.dir('generated/soundliveIcons')
+ tasks.register('generateSoundLiveIcons') {
+  inputs.file(soundliveLogo)
+  outputs.dir(generatedIcons)
+  doLast {
+   def target = new File(generatedIcons.get().asFile, 'mipmap-mdpi/ic_soundlive.png')
+   target.parentFile.mkdirs()
+   target.bytes = java.util.Base64.getDecoder().decode(soundliveLogo.getText('UTF-8').trim())
+  }
+ }
+ android.sourceSets.main.res.srcDir(generatedIcons)
+ tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
