@@ -10,18 +10,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.*;
 
-/** Existing dock ASCII protocol; no automatic ARM or calibration override. */
+/** Dock ASCII protocol; auto ARM is restricted to verified simulation. */
 final class DockSerial implements AutoCloseable {
  private final Context context;
  private final UsbManager manager;
  private UsbSerialPort port;
  private UsbDeviceConnection connection;
+ private int deviceId=-1;
+ private boolean verifiedDock;
  private boolean moving;
  private int lastPan,lastTilt,lastPs,lastTs;
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
  List<UsbSerialDriver> devices(){return UsbSerialProber.getDefaultProber().findAllDrivers(manager);}
  synchronized boolean connect(UsbSerialDriver driver)throws IOException{
-  close();UsbDevice d=driver.getDevice();
+  UsbDevice d=driver.getDevice();if(port!=null&&verifiedDock&&deviceId==d.getDeviceId())return true;close();
   if(!manager.hasPermission(d)){
    Intent i=new Intent(context.getPackageName()+".PTZ_USB_PERMISSION").setPackage(context.getPackageName());
    manager.requestPermission(d,PendingIntent.getBroadcast(context,0,i,PendingIntent.FLAG_IMMUTABLE));return false;
@@ -30,9 +32,20 @@ final class DockSerial implements AutoCloseable {
   port=driver.getPorts().get(0);
   try{port.open(connection);port.setParameters(115200,8,UsbSerialPort.STOPBITS_1,UsbSerialPort.PARITY_NONE);port.setDTR(true);}
   catch(IOException|RuntimeException e){close();throw new IOException("USB série",e);}
-  return true;
+  deviceId=d.getDeviceId();return true;
  }
- synchronized boolean connected(){return port!=null;}
+ synchronized boolean connected(){return port!=null&&verifiedDock;}
+ synchronized int deviceId(){return deviceId;}
+ boolean hasPermission(UsbSerialDriver driver){return manager.hasPermission(driver.getDevice());}
+ boolean attached(int id){for(UsbDevice d:manager.getDeviceList().values())if(d.getDeviceId()==id)return true;return false;}
+ synchronized String verify()throws IOException{
+  String s=status();if(!s.matches("STATUS mode=(DISARMED|NOT_CONFIGURED|IDLE|MOVING|BRAKING) .*")||!s.contains(" pan_cmd=")||!s.contains(" tilt_cmd=")||!s.matches(".* simulation=[01]( |$).*"))throw new IOException("Protocole dock non reconnu");verifiedDock=true;return s;
+ }
+ synchronized String autoArmSimulation()throws IOException{
+  String s=verify();if(s.matches(".* simulation=1( |$).*")&&s.startsWith("STATUS mode=DISARMED ")){
+   String reply=exchange("ARM");if(!reply.equals("OK ARMED_SIMULATION_NO_PWM"))throw new IOException("Armement simulation refusé : "+reply);s=verify();
+  }return s;
+ }
  private String exchange(String command)throws IOException{
   if(port==null)throw new IOException("Dock absent");
   // Drain previous unsolicited messages, then wait for the command-specific reply.
@@ -53,8 +66,9 @@ final class DockSerial implements AutoCloseable {
   if(!m.find())throw new IOException("Position inconnue");return Double.parseDouble(m.group(1));
  }
  synchronized String status()throws IOException{return exchange("STATUS");}
- synchronized boolean arm()throws IOException{return exchange("ARM").startsWith("OK ");}
+ synchronized boolean arm()throws IOException{if(!verifiedDock)return false;return exchange("ARM").startsWith("OK ");}
  synchronized boolean drive(int pan,int tilt,int ps,int ts){
+  if(!verifiedDock)return false;
   try{
    if(pan==0&&tilt==0){moving=false;return exchange("STOP").startsWith("OK ");}
    if(moving&&pan==lastPan&&tilt==lastTilt&&ps==lastPs&&ts==lastTs)return true;
@@ -66,20 +80,20 @@ final class DockSerial implements AutoCloseable {
  }
  // Positions are commanded angles, never measured encoder feedback.
  synchronized double[] position() throws IOException {
-  String st=status();
+  if(!verifiedDock)throw new IOException("Dock non vérifié");String st=status();
   if(st.contains("mode=DISARMED")||st.contains("mode=NOT_CONFIGURED"))throw new IOException("Dock non armé");
   double pan=field(st,"pan_cmd"),tilt=field(st,"tilt_cmd");
   if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60)throw new IOException("Position hors limites");
   return new double[]{pan,tilt};
  }
  synchronized boolean absolute(double pan,double tilt,int ps,int ts){
-  if(!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60||ps<1||ps>24||ts<1||ts>20)return false;
+  if(!verifiedDock||!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60||ps<1||ps>24||ts<1||ts>20)return false;
   try{
    moving=false;
    return exchange(String.format(Locale.US,"MOVE %.3f %.3f %.3f %.3f",pan,tilt,ps*60.0/24,ts*45.0/20)).startsWith("OK ");
   }catch(IOException|RuntimeException e){return false;}
  }
- synchronized boolean home(){try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
- synchronized void stop(){try{if(port!=null)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
- public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;if(connection!=null)connection.close();connection=null;}
+ synchronized boolean home(){if(!verifiedDock)return false;try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
+ synchronized void stop(){try{if(port!=null&&verifiedDock)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
+ public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;if(connection!=null)connection.close();connection=null;}
 }

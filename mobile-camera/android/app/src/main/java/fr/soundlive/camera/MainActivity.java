@@ -150,6 +150,7 @@ public class MainActivity extends ComponentActivity {
  }};
  @Override public void onCreate(Bundle savedInstanceState){
  super.onCreate(savedInstanceState);
+  ptzDock=new DockSerial(this);autoDock=getPreferences(MODE_PRIVATE).getBoolean("autoDock",true);
  agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);debugEnabled=ap.getBoolean("agentDebug",false);agent.setDebug(debugEnabled);colorBrightness=ap.getFloat("imageBrightness",0);colorContrast=ap.getFloat("imageContrast",1);colorSaturation=ap.getFloat("imageSaturation",1);colorGamma=ap.getFloat("imageGamma",1);histogramEnabled=ap.getBoolean("imageHistogram",false);
  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
@@ -464,6 +465,61 @@ public class MainActivity extends ComponentActivity {
  private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
  private void styleButton(Button b,int color){b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(14);b.setTypeface(null,android.graphics.Typeface.BOLD);b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setPadding(dp(10),dp(4),dp(10),dp(4));b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),round(color,12),null));}
  private DockSerial ptzDock;
+ private final ExecutorService dockIo=Executors.newSingleThreadExecutor();
+ private volatile boolean dockForeground=false,autoDock=true;
+ private boolean dockPollBusy=false;
+ private int permissionRequestedFor=-1;
+ private String dockStatusText="Dock USB : en attente";
+ private TextView dockDialogStatus;
+ private final Runnable dockPoll=new Runnable(){public void run(){
+  if(!dockForeground)return;
+  if(autoDock&&!dockPollBusy){dockPollBusy=true;dockIo.execute(()->{
+   String message="Dock USB : en attente";
+   try{
+    if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
+    if(ptzDock.connected()){message=describeDock(ptzDock.autoArmSimulation());}
+    else{
+     java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> candidates=new java.util.ArrayList<>();
+     int vendor=getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),product=getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001);
+     for(var driver:ptzDock.devices()){var device=driver.getDevice();if(device.getVendorId()==vendor&&device.getProductId()==product)candidates.add(driver);}
+     if(candidates.isEmpty()){permissionRequestedFor=-1;message="Dock USB : ESP32 en attente";}
+     else if(candidates.size()!=1)message="Plusieurs docks USB : sélectionner le bon dans le menu";
+     else{
+      var driver=candidates.get(0);int id=driver.getDevice().getDeviceId();
+      if(ptzDock.hasPermission(driver)||permissionRequestedFor!=id){
+       permissionRequestedFor=id;
+       if(ptzDock.connect(driver)){if(dockForeground&&autoDock)message=describeDock(ptzDock.autoArmSimulation());else ptzDock.close();}
+       else message="Dock USB : autorisation Android requise";
+      }else message="Dock USB : autorisation Android requise (bouton Connecter pour réessayer)";
+     }
+    }
+   }catch(Exception e){ptzDock.close();message="Dock USB : "+e.getMessage();}
+   final String result=message;ui.post(()->{dockPollBusy=false;if(dockForeground&&autoDock)updateDockStatus(result);});
+  });}
+  ui.postDelayed(this,2000);
+ }};
+ private String describeDock(String s){
+  boolean sim=s.matches(".* simulation=1( |$).*");
+  boolean armed=s.matches("STATUS mode=(IDLE|MOVING|BRAKING) .*");
+  return "Dock USB connecté • "+(sim?"SIMULATION (PWM désactivé)":"MOTEURS RÉELS")+" • "+(armed?"ARMÉ":s.contains("mode=NOT_CONFIGURED")?"NON CONFIGURÉ":"NON ARMÉ — confirmation requise");
+ }
+ private void updateDockStatus(String text){dockStatusText=text;if(dockDialogStatus!=null)dockDialogStatus.setText(text);refreshViscaButton();}
+ private void manualDockConnect(com.hoho.android.usbserial.driver.UsbSerialDriver driver){
+  dockIo.execute(()->{String result;try{
+   var d=driver.getDevice();permissionRequestedFor=d.getDeviceId();
+   getPreferences(MODE_PRIVATE).edit().putInt("dockVendor",d.getVendorId()).putInt("dockProduct",d.getProductId()).apply();
+   if(ptzDock.connect(driver)){if(!dockForeground){ptzDock.close();return;}String s=autoDock?ptzDock.autoArmSimulation():ptzDock.verify();result=describeDock(s);}
+   else result="Autorisation USB requise — accepter pour connecter le dock";
+  }catch(Exception e){ptzDock.close();result="Dock USB : "+e.getMessage();}
+  final String message=result;ui.post(()->{if(dockForeground)updateDockStatus(message);});});
+ }
+ private void manualDockArm(int confirmedDevice){
+  dockIo.execute(()->{String result;try{
+   if(!dockForeground||!ptzDock.connected()||ptzDock.deviceId()!=confirmedDevice||!ptzDock.attached(confirmedDevice))throw new java.io.IOException("Dock déconnecté ou remplacé");
+   if(!ptzDock.arm())throw new java.io.IOException("Armement refusé par le firmware");result=describeDock(ptzDock.status());
+  }catch(Exception e){result="Armement : "+e.getMessage();}
+  final String message=result;ui.post(()->{if(dockForeground)updateDockStatus(message);});});
+ }
  private ViscaServer visca;
  private volatile int viscaZoomPosition=0;
  private volatile int zoomDirection=0;
@@ -474,20 +530,24 @@ public class MainActivity extends ComponentActivity {
   boolean active=visca!=null;
   if(ptzButton!=null){styleButton(ptzButton,active?0xff167d57:0xff344256);ptzButton.setText(active?"PTZ / VISCA ACTIF":"PTZ / VISCA");}
   if(viscaDot!=null)viscaDot.setBackground(round(active?0xff19bd68:0xff9ca3af,8));
-  if(viscaBadge!=null)viscaBadge.setContentDescription(active?"Serveur VISCA actif":"Serveur VISCA arrêté");
+  if(viscaBadge!=null)viscaBadge.setContentDescription((active?"Serveur VISCA actif":"Serveur VISCA arrêté")+" • "+dockStatusText);
  }
- private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}refreshViscaButton();}
+ private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);refreshViscaButton();}
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
-  TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : choisir le dock, autoriser Android, puis connecter à nouveau. ARM uniquement après calibration et alignement physique.");box.addView(info);
+  TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : connexion automatique au dock ESP32. ARM automatique uniquement en simulation ; moteurs réels après calibration et alignement physique.");box.addView(info);
   EditText remote=new EditText(this);remote.setSingleLine(true);remote.setHint("IP de la console / tablette");remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(remote);
-  if(ptzDock==null)ptzDock=new DockSerial(this);
+  TextView dockState=new TextView(this);dockState.setText(dockStatusText);dockDialogStatus=dockState;box.addView(dockState);
+   Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
-  connect.setOnClickListener(v->{if(list.isEmpty())return;try{info.setText(ptzDock.connect(list.get(devices.getSelectedItemPosition()))?"USB connecté : "+ptzDock.status():"Autoriser le périphérique USB puis réappuyer sur Connecter.");}catch(Exception e){info.setText(e.toString());}});
-  arm.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->{try{info.setText(ptzDock.arm()?"Moteurs armés":"Armement refusé par le firmware");}catch(Exception e){info.setText(e.toString());}}).show());
-  new android.app.AlertDialog.Builder(this).setTitle("Caméra PTZ / VISCA over IP").setView(box).setNeutralButton("Désactiver",(d,w)->stopVisca()).setNegativeButton("Fermer",null).setPositiveButton("Activer VISCA",(d,w)->{
-   try{String r=remote.getText().toString().trim();if(!r.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IllegalArgumentException("Adresse IPv4 de la console requise");
+  connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
+  arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});
+  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Caméra PTZ / VISCA over IP").setView(box).setNeutralButton("Désactiver",(d,w)->{getPreferences(MODE_PRIVATE).edit().putBoolean("viscaAutoStart",false).apply();stopVisca();}).setNegativeButton("Fermer",null).setPositiveButton("Activer VISCA",(d,w)->startVisca(remote.getText().toString().trim())).create();
+   dialog.setOnDismissListener(d->{if(dockDialogStatus==dockState)dockDialogStatus=null;});dialog.show();
+  }
+  private void startVisca(String r){
+   try{if(!r.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IllegalArgumentException("Adresse IPv4 de la console requise");
     java.net.InetAddress bind=java.net.InetAddress.getByName("0.0.0.0"),allowed=java.net.InetAddress.getByName(r);if(!(allowed instanceof java.net.Inet4Address)||allowed.isAnyLocalAddress()||allowed.isLoopbackAddress()||allowed.isMulticastAddress()||!allowed.isSiteLocalAddress())throw new IllegalArgumentException("Adresse privée IPv4 de la console requise");
     if(visca!=null){visca.close();visca=null;}
     final DockSerial dock=ptzDock;
@@ -627,11 +687,10 @@ public class MainActivity extends ComponentActivity {
       
       public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
     });
-    refreshViscaButton();getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
+    refreshViscaButton();getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).putBoolean("viscaAutoStart",true).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
    }catch(Exception e){refreshViscaButton();Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
-  }).show();
- }
- private String readOpticsStatus(){
+  }
+  private String readOpticsStatus(){
   if(camera==null)return null;
   ZoomState z=camera.getCameraInfo().getZoomState().getValue();
   float distance=observedFocusDistance;
@@ -964,6 +1023,7 @@ public class MainActivity extends ComponentActivity {
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
- @Override protected void onStop(){stopVisca();stop();super.onStop();}
- @Override protected void onDestroy(){stopVisca();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
+ @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
+ @Override protected void onStop(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
+ @Override protected void onDestroy(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }
