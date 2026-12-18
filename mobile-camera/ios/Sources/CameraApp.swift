@@ -123,6 +123,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     var readCameraOptions: (() -> [UInt8])?
     var readOverlayFlags: (() -> UInt8)?
     var readAgentState: (() -> UInt8)?
+    var dockCommand: ((UInt16,[UInt8]) -> [UInt8]?)?
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
     private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
@@ -157,6 +158,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                         }
                     }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
+                    if let result = self.dockCommand?(type,p) { return result }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
                 DispatchQueue.main.async { self.viscaActive = true }
@@ -1134,8 +1136,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { engine.dockCommand = { [weak dock] type,p in dock?.visca(type,p) }; engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { engine.dockCommand = nil; dock.send("DISARM"); engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
@@ -1296,6 +1298,11 @@ private final class DockMIDI: ObservableObject {
     private var destination: MIDIEndpointRef = 0
     private var source: MIDIEndpointRef = 0
     private var buffer: [UInt8] = []
+    private var pendingReply: ((String) -> Void)?
+    @Published var motorState = "—"
+    private var motorPresets: [Int:[Double]] = [:]
+    private var presetPanSpeed = 12
+    private var presetTiltSpeed = 10
     init() {
         MIDIClientCreateWithBlock("SoundLive Dock" as CFString, &client) { [weak self] _ in
             DispatchQueue.main.async { self?.refresh() }
@@ -1393,6 +1400,80 @@ private final class DockMIDI: ObservableObject {
         }
         if result != 0 { status="Erreur MIDI \\(result)" }
     }
+
+    // VISCA runs on the UDP queue; MIDI replies are delivered on main.
+    private func exchange(_ command: String) -> String? {
+        guard !Thread.isMainThread else { return nil }
+        let semaphore = DispatchSemaphore(value:0)
+        final class ReplyBox { var value: String? }
+        let box = ReplyBox()
+        let started: Bool = DispatchQueue.main.sync {
+            guard firmware.hasPrefix("VERSION "), pendingReply == nil else { return false }
+            pendingReply = { line in
+                let matches = command == "STATUS" ? line.hasPrefix("STATUS ") : (line.hasPrefix("OK ") || line.hasPrefix("ERR ")) && !line.hasPrefix("OK SOFT_VERSION ")
+                if matches && box.value == nil { box.value=line; semaphore.signal() }
+            }
+            send(command)
+            return true
+        }
+        guard started else { return nil }
+        let result = semaphore.wait(timeout:.now()+0.7)
+        return DispatchQueue.main.sync {
+            pendingReply=nil
+            return result == .success ? box.value : nil
+        }
+    }
+    private func field(_ line: String,_ key: String) -> Double? {
+        for part in line.split(separator:" ") where part.hasPrefix(key+"=") {
+            return Double(part.dropFirst(key.count+1))
+        }
+        return nil
+    }
+    private func positions(_ line: String) -> [Double]? {
+        guard let p=field(line,"pan_cmd"), let t=field(line,"tilt_cmd"), p.isFinite,t.isFinite,(-90...90).contains(p),(0...60).contains(t) else { return nil }
+        return [p,t]
+    }
+    func visca(_ type: UInt16,_ p: [UInt8]) -> [UInt8]? {
+        guard p.count>=5,p.first==0x81,p.last==0xff else { return nil }
+        let a=p[2],b=p[3]
+        let error:[UInt8]=[0x90,0x61,0x41,0xff], ok:[UInt8]=[0x90,0x51,0xff]
+        let connected=DispatchQueue.main.sync { firmware.hasPrefix("VERSION ") }
+        if !connected { return nil }
+        func accepted(_ command:String)->[UInt8] { exchange(command)?.hasPrefix("OK ") == true ? ok : error }
+        func digits(_ n:Int)->[UInt8] { (0..<4).map { UInt8((n >> (4*(3-$0))) & 15) } }
+        func move(_ pan:Double,_ tilt:Double,_ ps:Int,_ ts:Int)->[UInt8] {
+            guard (-90...90).contains(pan),(0...60).contains(tilt),(1...24).contains(ps),(1...20).contains(ts) else { return error }
+            return accepted(String(format:"MOVE %.3f %.3f %.3f %.3f",locale:Locale(identifier:"en_US_POSIX"),pan,tilt,Double(ps)*60/24,Double(ts)*45/20))
+        }
+        if type==0x0110 && p[1]==9 {
+            if a==0x7e && b==0x5a && p.count==5 {
+                guard let line=exchange("STATUS"),line.hasPrefix("STATUS ") else { return error }
+                return [0x90,0x50]+Array(line.utf8)+[0xff]
+            }
+            if a==6 && b==0x12 && p.count==5 {
+                guard let line=exchange("STATUS"),let pos=positions(line) else { return error }
+                return [0x90,0x50]+digits(Int((pos[0]*16).rounded()))+digits(Int(((pos[1]-10)*16).rounded()))+[0xff]
+            }
+        }
+        guard type==0x0100,p[1]==1 else { return nil }
+        if a==6 && b==1 && p.count==9 {
+            let ps=Int(p[4]),ts=Int(p[5]),x=p[6],y=p[7]
+            guard (1...3).contains(x),(1...3).contains(y) else { return error }
+            if x==3 && y==3 { return accepted("STOP") }
+            guard let line=exchange("STATUS"),let pos=positions(line) else { return error }
+            return move(x==1 ? -90 : x==2 ? 90 : pos[0],y==1 ? 60 : y==2 ? 0 : pos[1],ps,ts)
+        }
+        if a==6 && b==2 && p.count==15 {
+            guard p[6..<14].allSatisfy({$0<16}) else { return error }
+            func signed(_ start:Int)->Double {
+                let v=p[start..<start+4].reduce(0){($0<<4)|Int($1)}
+                return Double(v>=32768 ? v-65536 : v)/16
+            }
+            return move(signed(6),signed(10)+10,Int(p[4]),Int(p[5]))
+        }
+        if a==6 && b==4 && p.count==5 { return accepted("HOME") }
+        return nil
+    }
     private func receive(_ data: [UInt8]) {
         for byte in data {
             if byte==0xf0 { buffer=[byte] }
@@ -1402,6 +1483,8 @@ private final class DockMIDI: ObservableObject {
                     if buffer.count>3,buffer[1]==0x7d {
                         let line=String(decoding:buffer.dropFirst(2).dropLast(),as:UTF8.self)
                         response=line
+                        if line.hasPrefix("STATUS ") { motorState=line }
+                        pendingReply?(line)
                         if line.range(of: "^VERSION [0-9]+ USB_OTA$", options:.regularExpression) != nil { candidates=[]; firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
                         if line.hasPrefix("OK SOFT_VERSION ") { soft=line }
                     }
@@ -1437,8 +1520,9 @@ private struct ESP32ManagementView: View {
                 Button("Tester les interfaces sélectionnées") { dock.connectSelected() }
             }
             Section("Diagnostic") {
+                Button("Armer les moteurs") { dock.send("ARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Button("Désarmer") { dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
-                Text("Validation du transport USB avant activation des moteurs et mises à jour iOS.").font(.footnote)
+                Text("Armement manuel obligatoire. Le V13 simule les moteurs sans PWM.").font(.footnote)
             }
         }.navigationTitle("Gestion ESP32").onAppear { dock.refresh() }
     }
