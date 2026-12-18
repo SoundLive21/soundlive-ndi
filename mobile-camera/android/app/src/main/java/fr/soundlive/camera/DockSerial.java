@@ -64,16 +64,16 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized int softVersion()throws IOException{String s=exchange("SOFT_VERSION");if(!s.matches("OK SOFT_VERSION [0-9]+"))throw new IOException("Installer le firmware V6 au préalable");return Integer.parseInt(s.split(" ")[2]);}
  synchronized void updateSoft(java.util.function.Consumer<String> stage,java.util.function.IntConsumer progress)throws Exception{
-  if(!verifiedDock||softVersion()>=2)throw new IOException("Logiciel déjà à jour ou dock absent");
+  if(!verifiedDock||softVersion()>=3)throw new IOException("Logiciel déjà à jour ou dock absent");
   stage.accept("1. Version logicielle vérifiée");progress.accept(15);
-  StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest("2:PTZ_DIAGNOSTICS".getBytes(StandardCharsets.US_ASCII)))hash.append(String.format(Locale.US,"%02x",b&255));
+  StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest("3:PTZ_DIAGNOSTICS_V3".getBytes(StandardCharsets.US_ASCII)))hash.append(String.format(Locale.US,"%02x",b&255));
   stage.accept("2. MD5 local : "+hash);progress.accept(30);
   if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");motionAuthorized=false;moving=false;
   stage.accept("3. Moteurs désarmés");progress.accept(50);
-  if(!exchange("SOFT_UPDATE 2 "+hash).equals("OK SOFT_MD5_WRITE"))throw new IOException("Validation ou écriture logicielle refusée");
+  if(!exchange("SOFT_UPDATE 3 "+hash).equals("OK SOFT_MD5_WRITE"))throw new IOException("Validation ou écriture logicielle refusée");
   stage.accept("4. MD5 accepté et profil enregistré en NVS");progress.accept(80);
-  if(softVersion()!=2||!exchange("SOFT_INFO").equals("OK SOFT V2 PTZ_DIAGNOSTICS"))throw new IOException("Version ou diagnostic non confirmé");
-  stage.accept("5. Version SOFT V2 et diagnostic confirmés");progress.accept(100);
+  if(softVersion()!=3||!exchange("SOFT_INFO").equals("OK SOFT V3 PTZ_DIAGNOSTICS_V3"))throw new IOException("Version ou diagnostic non confirmé");
+  stage.accept("5. Version SOFT V3 et diagnostic confirmés");progress.accept(100);
  }
  synchronized int firmwareVersion()throws IOException{String v=exchange("VERSION");if(!v.matches("VERSION [0-9]+ USB_OTA"))throw new IOException("Version OTA inconnue");return Integer.parseInt(v.split(" ")[1]);}
  synchronized void updateFirmware(byte[] image, int target, String expectedMd5, java.util.function.IntConsumer progress, java.util.function.Consumer<String> stage)throws Exception{
