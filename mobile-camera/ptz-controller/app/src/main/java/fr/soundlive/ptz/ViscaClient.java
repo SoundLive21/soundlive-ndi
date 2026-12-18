@@ -161,6 +161,7 @@ final class ViscaClient implements AutoCloseable {
   }
  }
  // The VISCA link keeps the existing optical origin. The PTZ controller uses the platform opening.
+ static int readAgentState(String ip){try(ViscaClient probe=new ViscaClient(ip,52381)){probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);byte[] p=probe.transact(0x0110,0x81,9,0x7e,0x5c,255);return p.length==4?(p[2]&255):-1;}catch(Exception e){return -1;}}
  static final int LEGACY_TILT_ZERO_DEGREES = 10;
  private static final int TILT_OFFSET_UNITS = LEGACY_TILT_ZERO_DEGREES * 16;
  private static final int MAX_OPENING_UNITS = 60 * 16;
