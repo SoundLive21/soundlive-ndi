@@ -1190,20 +1190,7 @@ struct CameraScreen: View {
                     SecureField("Jeton agent", text: $agentToken).textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("CA privée PEM/base64 (facultatif)", text: $agentCA, axis: .vertical).lineLimit(2...4).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Text("Découverte HTTPS automatique par l’IP locale de la régie (port 8765). Les diagnostics sont toujours envoyés en HTTPS. Certificat CA manuel facultatif.").font(.caption)
-                    Section("Diagnostic MIDI USB") {
-                Text("Entrées : \\(dock.sources.count) · Sorties : \\(dock.destinations.count)")
-                ForEach(Array(dock.endpoints.enumerated()),id: \\.offset) { entry in Text(entry.element).font(.caption) }
-                Picker("Entrée MIDI",selection:$dock.selectedSource) {
-                    Text("Aucune").tag(MIDIEndpointRef(0))
-                    ForEach(dock.sources,id: \\.self) { e in Text(dock.name(e)).tag(e) }
-                }
-                Picker("Sortie MIDI",selection:$dock.selectedDestination) {
-                    Text("Aucune").tag(MIDIEndpointRef(0))
-                    ForEach(dock.destinations,id: \\.self) { e in Text(dock.name(e)).tag(e) }
-                }
-                Button("Tester les interfaces sélectionnées") { dock.connectSelected() }
-            }
-            Section("Diagnostic") {
+                    Section("Diagnostic") {
                         Toggle("Mode débogage",isOn:$debugEnabled)
                         Button("Tester la connexion") { agent.test(server:agentServer.trimmingCharacters(in:.whitespacesAndNewlines),token:agentToken.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),certificate:agentCA,host:MobileAgent.hostOf(engine.sourceName,fallback:machineName)) }
                         Button("Journal de débogage") { showDebug = true }
