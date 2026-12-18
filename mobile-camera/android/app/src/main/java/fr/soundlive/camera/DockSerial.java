@@ -22,7 +22,7 @@ final class DockSerial implements AutoCloseable {
  private boolean moving;
  private int lastPan,lastTilt,lastPs,lastTs;
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
- List<UsbSerialDriver> devices(){return UsbSerialProber.getDefaultProber().findAllDrivers(manager);}
+ List<UsbSerialDriver> devices(){if(manager==null)return java.util.Collections.emptyList();try{return UsbSerialProber.getDefaultProber().findAllDrivers(manager);}catch(RuntimeException e){return java.util.Collections.emptyList();}}
  synchronized boolean connect(UsbSerialDriver driver)throws IOException{
   UsbDevice d=driver.getDevice();if(port!=null&&verifiedDock&&deviceId==d.getDeviceId())return true;close();
   if(!manager.hasPermission(d)){
