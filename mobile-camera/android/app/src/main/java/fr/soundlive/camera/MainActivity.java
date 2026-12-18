@@ -553,7 +553,7 @@ public class MainActivity extends ComponentActivity {
     final DockSerial dock=ptzDock;
     visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){
      public boolean drive(int p,int t,int ps,int ts){return dock!=null&&dock.drive(p,t,ps,ts);}
-     public boolean home(){return dock!=null&&dock.home();}
+     public boolean home(){return dock!=null&&dock.absolute(0,30,12,10);}
      public boolean zoom(int value){ui.post(()->{int direction=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;int rate=value<16?3:value&7;boolean running=zoomDirection!=0;zoomDirection=direction;zoomSpeed=rate;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;if(direction==0){ui.removeCallbacks(viscaZoomTick);}else if(!running){ui.removeCallbacks(viscaZoomTick);ui.post(viscaZoomTick);}});return true;}
      public boolean zoomDirect(int value){ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)applyZoom(z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f,true);}});return true;}
      public int zoomPosition(){return viscaZoomPosition;}
@@ -568,6 +568,7 @@ public class MainActivity extends ComponentActivity {
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
       public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
+      public int agentState(){return cameraUi(()->!agentEnabled?0:!live?3:agent.status().startsWith("Agent connecté")?1:agent.status().startsWith("Agent hors ligne")?2:3,-1);}
       public int overlayFlags(){return cameraUi(()->(gridEnabled?1:0)|(histogramEnabled?2:0),-1);}
       public boolean cameraOption(int id,int value,int extra){return cameraUi(()->applyCameraOption(id,value,extra),false);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
