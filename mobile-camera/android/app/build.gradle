@@ -1,4 +1,5 @@
 plugins { id 'com.android.application' version '8.7.3' }
+def ndiSdkDir = System.getenv('NDI_SDK_DIR') ?: ''
 android {
  namespace 'fr.soundlive.camera'
  compileSdk 35
@@ -6,10 +7,10 @@ android {
   applicationId 'fr.soundlive.camera'
   minSdk 26
   targetSdk 35
-  versionCode 28
-  versionName '0.3.25'
+  versionCode 29
+  versionName '0.3.26'
   ndk { abiFilters 'arm64-v8a' }
-  externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + (System.getenv('NDI_SDK_DIR') ?: '') } }
+  externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + ndiSdkDir } }
  }
  externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -37,3 +38,43 @@ dependencies {
  }
  android.sourceSets.main.res.srcDir(generatedIcons)
  tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
+
+ // Stage the licensed runtime explicitly: CMake's imported dependency is not
+ // reliably included in the APK by the existing build configuration.
+ def ndiRuntime = layout.buildDirectory.dir('generated/ndiRuntime')
+ tasks.register('stageNdiRuntime', Sync) {
+  def sdk = ndiSdkDir ? file(ndiSdkDir) : null
+  if (sdk != null) {
+   from(new File(sdk, 'lib/arm64-v8a/libndi.so')) { into 'arm64-v8a' }
+  }
+  into(ndiRuntime)
+  doFirst {
+   if (sdk == null || !new File(sdk, 'lib/arm64-v8a/libndi.so').isFile()) {
+    throw new GradleException('NDI_SDK_DIR must point to the Android NDI SDK containing lib/arm64-v8a/libndi.so')
+   }
+  }
+ }
+ android.sourceSets.main.jniLibs.srcDir(ndiRuntime)
+ tasks.named('preBuild').configure { dependsOn('stageNdiRuntime') }
+ android.packaging.jniLibs.pickFirsts.add('lib/arm64-v8a/libndi.so')
+
+ // A linked JNI library cannot start without the NDI runtime. Fail the
+ // local debug build rather than allowing installation of an incomplete APK.
+ def verifyDebugNativeLibraries = tasks.register('verifyDebugNativeLibraries') {
+  dependsOn('packageDebug')
+  doLast {
+   def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
+   if (!apk.isFile()) throw new GradleException("Debug APK not found: ${apk}")
+   new java.util.zip.ZipFile(apk).withCloseable { zip ->
+    ['lib/arm64-v8a/libndi.so', 'lib/arm64-v8a/libsoundlive_jni.so'].each { path ->
+     def entry = zip.getEntry(path)
+     if (entry == null || entry.size <= 0) {
+      throw new GradleException("Missing native library in APK: ${path}")
+     }
+    }
+   }
+  }
+ }
+ tasks.matching { it.name == 'assembleDebug' }.configureEach {
+  dependsOn(verifyDebugNativeLibraries)
+ }
