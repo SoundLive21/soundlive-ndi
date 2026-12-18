@@ -1,0 +1,5 @@
+.gradle/
+**/build/
+local.properties
+app/src/main/assets/dock_s21fe.ino.bin
+app/src/main/assets/firmware.md5
