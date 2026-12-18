@@ -105,7 +105,7 @@ public class MainActivity extends ComponentActivity {
  private volatile float requestedZoom=1f;
  private final Runnable hideZoom=()->{if(zoomBadge!=null)zoomBadge.setVisibility(View.GONE);};
  private EditText name;
- private Button machineButton,agentButton;
+ private Button machineButton,agentButton,ptzButton;
  private MobileAgent agent;
  private long agentTick=0;
  private String agentServer="",agentToken="",agentCA="",activeSource="";
@@ -250,7 +250,7 @@ public class MainActivity extends ComponentActivity {
  p.setColor(0xbb000000);c.drawRoundRect(0,0,getWidth(),getHeight(),dp(8),dp(8),p);p.setColor(0xeeffffff);float left=dp(5),top=dp(7),bottom=getHeight()-dp(6),bar=(getWidth()-2*left)/64f;for(int i=0;i<64;i++){float h=(bottom-top)*histBins[i]/max;c.drawRect(left+i*bar,bottom-h,left+(i+1)*bar,bottom,p);}
  }};histogramView.setClickable(false);FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(145),dp(72),Gravity.TOP|Gravity.LEFT);hp.setMargins(dp(10),dp(48),0,0);root.addView(histogramView,hp);histogramView.setVisibility(View.GONE);
  updateBattery();
- Button ptzButton=new Button(this);ptzButton.setText("PTZ / VISCA");styleButton(ptzButton,0xff344256);ptzButton.setOnClickListener(v->showPtz());controls.addView(ptzButton,Math.max(0,controls.getChildCount()-2));
+ ptzButton=new Button(this);ptzButton.setText("PTZ / VISCA");refreshViscaButton();ptzButton.setOnClickListener(v->showPtz());controls.addView(ptzButton,Math.max(0,controls.getChildCount()-2));
  micMeter=new View(this){
    final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
    @Override protected void onDraw(android.graphics.Canvas c){
@@ -450,7 +450,8 @@ public class MainActivity extends ComponentActivity {
  private long zoomDeadline=0;
  private int zoomSpeed=3;
  private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}float factor=(float)Math.exp(0.005+0.009*zoomSpeed);applyZoom(requestedZoom*(zoomDirection>0?factor:1f/factor),false);ui.postDelayed(this,80);}};
- private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}}
+ private void refreshViscaButton(){if(ptzButton!=null){styleButton(ptzButton,visca!=null?0xff167d57:0xff344256);ptzButton.setText(visca!=null?"PTZ / VISCA ACTIF":"PTZ / VISCA");}}
+ private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}refreshViscaButton();}
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
   TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : choisir le dock, autoriser Android, puis connecter à nouveau. ARM uniquement après calibration et alignement physique.");box.addView(info);
@@ -598,8 +599,8 @@ public class MainActivity extends ComponentActivity {
       
       public void stop(){if(dock!=null)dock.stop();ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);});}
     });
-    getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
-   }catch(Exception e){Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
+    refreshViscaButton();getPreferences(MODE_PRIVATE).edit().remove("viscaLocal").putString("viscaRemote",r).apply();Toast.makeText(this,"VISCA actif • Wi-Fi / Ethernet • UDP 52381",Toast.LENGTH_LONG).show();
+   }catch(Exception e){refreshViscaButton();Toast.makeText(this,"VISCA : "+e.getMessage(),Toast.LENGTH_LONG).show();}
   }).show();
  }
  private void changeZoom(int direction){applyZoom(requestedZoom*(direction>0?1.12f:1f/1.12f),true);}
