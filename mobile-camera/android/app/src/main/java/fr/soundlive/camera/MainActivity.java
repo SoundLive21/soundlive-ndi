@@ -498,7 +498,8 @@ public class MainActivity extends ComponentActivity {
      public int zoomPosition(){return viscaZoomPosition;}
      // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
      public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
-     public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
+     public String motorStatus(){try{return dock!=null&&dock.connected()?dock.status():null;}catch(Exception e){return null;}}
+      public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
      public int tallyState(){return live?MainActivity.this.tallyState:0;}
       public boolean streaming(boolean start){return remoteStream(start);}
       public int streamingState(){return live?1:0;}

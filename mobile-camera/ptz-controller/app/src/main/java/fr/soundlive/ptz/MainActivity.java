@@ -37,6 +37,46 @@ public final class MainActivity extends Activity {
   status.setText(connecting?"Connexion…":connectedCamera>=0&&cameraOnline[connectedCamera]?"Connecté • "+cameraName(connectedCamera):"Hors connexion");
  }
  private AlertDialog absoluteDialog;
+ private boolean motorDebug=false,motorDebugBusy=false;
+ private Button motorDebugButton;
+ private TextView motorDebugText;
+ private String motorField(String status,String key){
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^| )"+java.util.regex.Pattern.quote(key)+"=([^ ]+)").matcher(status);return m.find()?m.group(1):"—";
+ }
+ private String motorAngle(String status,String key,double offset){
+  try{return String.format(Locale.FRANCE,"%+.2f°",Double.parseDouble(motorField(status,key))+offset);}catch(Exception e){return "—";}
+ }
+ private void motorDebugMessage(String value,int color){if(motorDebugText!=null){motorDebugText.setText(value);motorDebugText.setTextColor(color);}}
+ private final Runnable motorDebugPoll=new Runnable(){public void run(){
+  if(!foreground||!motorDebug)return;
+  final int cam=connectedCamera;final long g=generation;
+  if(cam<0||connecting)motorDebugMessage("Sélectionne une caméra PTZ",WHITE);
+  else if(!motorDebugBusy&&!joystickBusy){
+   motorDebugBusy=true;final String address=cameraAddress(cam);
+   cameraProbes.execute(()->{
+    String status=null,error=null;
+    try{status=ViscaClient.readMotorStatus(address);}catch(Exception e){error=e.getMessage();}
+    final String telemetry=status,failure=error;
+    ui.post(()->{motorDebugBusy=false;if(!foreground||!motorDebug||isDestroyed()||g!=generation||cam!=connectedCamera)return;
+     if(telemetry==null){motorDebugMessage("DOCK / TÉLÉMÉTRIE INDISPONIBLE • "+(failure==null?"Sans réponse":failure)+"\nVérifier USB, VISCA et version caméra.",0xfff87171);return;}
+     String simulation=motorField(telemetry,"simulation"),mode=motorField(telemetry,"mode");
+     String state="1".equals(simulation)?"SIMULATION • PWM désactivé":"0".equals(simulation)?"MODE MOTEURS":"MODE NON IDENTIFIÉ";
+     String text=state+"  |  "+mode+"\nPAN "+motorAngle(telemetry,"pan_cmd",0)+" → "+motorAngle(telemetry,"pan_target",0)
+      +"    TILT "+motorAngle(telemetry,"tilt_cmd",-10)+" → "+motorAngle(telemetry,"tilt_target",-10)
+      +"\nVitesses limites : PAN "+motorField(telemetry,"pan_speed_limit")+"°/s • TILT "+motorField(telemetry,"tilt_speed_limit")+"°/s"
+      +"\nFile : "+motorField(telemetry,"queued")+" • TX perdus : "+motorField(telemetry,"tx_dropped")+" • Feedback : "+motorField(telemetry,"feedback")
+      +"\nPositions calculées → cibles (repère VISCA), pas de mesure physique.";
+     motorDebugMessage(text,"DISARMED".equals(mode)||"NOT_CONFIGURED".equals(mode)?0xfffbbf24:0xff86efac);
+    });
+   });
+  }
+  ui.postDelayed(this,750);
+ }};
+ private void refreshMotorDebug(){
+  if(motorDebugButton!=null){motorDebugButton.setText(motorDebug?"DEBUG MOTEURS : ON":"DEBUG MOTEURS : OFF");motorDebugButton.setBackground(shape(motorDebug?0xff23794b:BLUE,12));}
+  if(motorDebugText!=null)motorDebugText.setVisibility(motorDebug?View.VISIBLE:View.GONE);
+  ui.removeCallbacks(motorDebugPoll);if(motorDebug&&foreground){motorDebugMessage("Lecture du dock…",WHITE);ui.post(motorDebugPoll);}
+ }
  private SeekBar speed;
  private boolean slowMode=false,airLock=true;private float joystickPower=1f;
  private Button slowButton,lockButton;
@@ -295,7 +335,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
   selectedCamera=slot;connectedCamera=-1;motionLocked=false;connecting=true;streamBusy=false;refreshStreamControls();focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
-  refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);if(absoluteDialog!=null)absoluteDialog.dismiss();
+  refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);if(absoluteDialog!=null)absoluteDialog.dismiss();if(motorDebug)motorDebugMessage("Lecture du dock…",WHITE);
   network.execute(()->{
    ViscaClient old=client;client=null;
    if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
@@ -581,6 +621,8 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(64)));
   Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(56));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
   joyRow.addView(safety,new LinearLayout.LayoutParams(dp(132),dp(220)));add(left,joyRow);refreshAirLock();
+  motorDebugButton=button("DEBUG MOTEURS : OFF",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});add(left,motorDebugButton);
+  motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
    add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
@@ -601,7 +643,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   @Override protected void onDraw(Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f,r=Math.min(cx,cy)*0.85f;p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.24f,p);}
   @Override public boolean onTouchEvent(android.view.MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){x=y=0;setDirection(0,0);invalidate();return true;}if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE){if(connecting||connectedCamera<0||protectedCamera())return true;getParent().requestDisallowInterceptTouchEvent(true);float r=Math.min(getWidth(),getHeight())*.425f;x=(e.getX()-getWidth()/2f)/r;y=(e.getY()-getHeight()/2f)/r;float len=(float)Math.hypot(x,y);if(len>1){x/=len;y/=len;}joystickPower=Math.max(.15f,Math.min(1,len));setDirection(x<-.22?-1:x>.22?1:0,y<-.22?1:y>.22?-1:0);invalidate();return true;}return true;}
  }
- @Override protected void onResume(){super.onResume();applyFullscreen();foreground=true;refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);}
- @Override protected void onPause(){foreground=false;ui.removeCallbacks(hideToast);hideToast.run();stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
- @Override protected void onDestroy(){foreground=false;ui.removeCallbacks(hideToast);stopCameraPoll();cameraProbes.shutdownNow();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+ @Override protected void onResume(){super.onResume();applyFullscreen();foreground=true;refreshMotorDebug();refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);}
+ @Override protected void onPause(){foreground=false;ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(hideToast);hideToast.run();stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
+ @Override protected void onDestroy(){foreground=false;ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(hideToast);stopCameraPoll();cameraProbes.shutdownNow();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }

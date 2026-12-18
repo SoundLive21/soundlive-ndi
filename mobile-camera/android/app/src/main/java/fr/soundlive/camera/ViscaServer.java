@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -63,6 +63,12 @@ final class ViscaServer implements AutoCloseable {
   if(type==0x0110&&c==9&&a==0x7e&&b==0x51&&p.length==5){int m=control.presetMask();return bytes(0x90,0x50,(m>>4)&15,m&15,255);}
   if(type==0x0110&&c==9&&a==0x7e&&b==0x52&&p.length==5)return bytes(0x90,0x50,control.focusMode(),255);
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
+  // Read-only dock telemetry; no motion or arm command.
+  if(type==0x0110&&c==9&&a==0x7e&&b==0x5a&&p.length==5){
+   String status=control.motorStatus();if(status==null||!status.startsWith("STATUS "))return bytes(0x90,0x60,0x41,255);
+   byte[] value=status.getBytes(java.nio.charset.StandardCharsets.US_ASCII);if(value.length>384)return bytes(0x90,0x60,0x41,255);
+   byte[] out=new byte[value.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(value,0,out,2,value.length);out[out.length-1]=(byte)255;return out;
+  }
   if(type==0x0110&&c==9&&a==6&&b==0x12&&p.length==5){
    int[] pos=control.position();if(pos==null||pos.length!=2)return bytes(0x90,0x60,0x41,255);
    int x=pos[0],y=pos[1];return bytes(0x90,0x50,(x>>12)&15,(x>>8)&15,(x>>4)&15,x&15,(y>>12)&15,(y>>8)&15,(y>>4)&15,y&15,255);
