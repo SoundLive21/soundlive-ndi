@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreMIDI
 import AVFoundation
 import UIKit
 import AVKit
@@ -1275,21 +1276,104 @@ struct CameraScreen: View {
 
  
 
+private final class DockMIDI: ObservableObject {
+    @Published var status = "Non connecté"
+    @Published var firmware = "—"
+    @Published var soft = "—"
+    @Published var response = ""
+    private var client: MIDIClientRef = 0
+    private var input: MIDIPortRef = 0
+    private var output: MIDIPortRef = 0
+    private var destination: MIDIEndpointRef = 0
+    private var source: MIDIEndpointRef = 0
+    private var buffer: [UInt8] = []
+    init() {
+        MIDIClientCreateWithBlock("SoundLive Dock" as CFString, &client) { [weak self] _ in
+            DispatchQueue.main.async { self?.scan() }
+        }
+        MIDIOutputPortCreate(client,"Dock output" as CFString,&output)
+        MIDIInputPortCreateWithBlock(client,"Dock input" as CFString,&input) { [weak self] list,_ in
+            var data: [UInt8] = []
+            do {
+                let offset = MemoryLayout<MIDIPacketList>.offset(of: \\.packet)!
+                var packet = UnsafeRawPointer(list).advanced(by:offset).assumingMemoryBound(to:MIDIPacket.self)
+                for _ in 0..<list.pointee.numPackets {
+                    let count=Int(packet.pointee.length)
+                    withUnsafeBytes(of:packet.pointee.data) { data.append(contentsOf:$0.prefix(count)) }
+                    packet=UnsafePointer(MIDIPacketNext(packet))
+                }
+            }
+            DispatchQueue.main.async { self?.receive(data) }
+        }
+    }
+    deinit { if input != 0 { MIDIPortDispose(input) }; if output != 0 { MIDIPortDispose(output) }; if client != 0 { MIDIClientDispose(client) } }
+    private func name(_ endpoint: MIDIEndpointRef) -> String {
+        var value: Unmanaged<CFString>?
+        MIDIObjectGetStringProperty(endpoint,kMIDIPropertyDisplayName,&value)
+        return value?.takeRetainedValue() as String? ?? ""
+    }
+    func scan() {
+        if source != 0 { MIDIPortDisconnectSource(input,source) }
+        source=0; destination=0; firmware="—"; soft="—"
+        for i in 0..<MIDIGetNumberOfSources() {
+            let e=MIDIGetSource(i)
+            if name(e).localizedCaseInsensitiveContains("SoundLive Dock") { source=e; break }
+        }
+        for i in 0..<MIDIGetNumberOfDestinations() {
+            let e=MIDIGetDestination(i)
+            if name(e).localizedCaseInsensitiveContains("SoundLive Dock") { destination=e; break }
+        }
+        guard source != 0, destination != 0, MIDIPortConnectSource(input,source,nil)==0 else { status="Dock USB MIDI non détecté"; return }
+        status="USB MIDI détecté — vérification"
+        send("VERSION")
+    }
+    func send(_ command: String) {
+        guard destination != 0 else { return }
+        let bytes: [UInt8] = [0xf0,0x7d]+Array(command.utf8)+[0xf7]
+        var list=MIDIPacketList()
+        let result=withUnsafeMutablePointer(to:&list) { ptr -> OSStatus in
+            let packet=MIDIPacketListInit(ptr)
+            return bytes.withUnsafeBufferPointer { b in
+                guard MIDIPacketListAdd(ptr,MemoryLayout<MIDIPacketList>.size,packet,0,b.count,b.baseAddress!) != nil else { return -1 }
+                return MIDISend(output,destination,ptr)
+            }
+        }
+        if result != 0 { status="Erreur MIDI \\(result)" }
+    }
+    private func receive(_ data: [UInt8]) {
+        for byte in data {
+            if byte==0xf0 { buffer=[byte] }
+            else if !buffer.isEmpty {
+                buffer.append(byte)
+                if byte==0xf7 {
+                    if buffer.count>3,buffer[1]==0x7d {
+                        let line=String(decoding:buffer.dropFirst(2).dropLast(),as:UTF8.self)
+                        response=line
+                        if line.hasPrefix("VERSION ") { firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
+                        if line.hasPrefix("OK SOFT_VERSION ") { soft=line }
+                    }
+                    buffer=[]
+                } else if buffer.count>512 { buffer=[] }
+            }
+        }
+    }
+}
 private struct ESP32ManagementView: View {
+    @StateObject private var dock=DockMIDI()
     var body: some View {
         Form {
-            Section("Connexion USB") {
-                Label("ESP32 non connecté", systemImage: "cable.connector")
-                Text("Le transport USB compatible iOS reste à implémenter. VISCA et les commandes optiques restent disponibles sans ESP32.").font(.footnote)
+            Section("Connexion USB MIDI") {
+                Text(dock.status)
+                Button("Détecter ESP32") { dock.scan() }
+                Button("Lire STATUS") { dock.send("STATUS") }
+                Text(dock.response).font(.caption)
             }
-            Section("FIRM — Firmware") {
-                LabeledContent("Version actuelle", value: "Non détectée")
-                Button("MAJ FIRM") {}.disabled(true)
+            Section("FIRM — Firmware") { LabeledContent("Version actuelle",value:dock.firmware) }
+            Section("SOFT — Logiciel embarqué") { LabeledContent("Version actuelle",value:dock.soft) }
+            Section("Diagnostic") {
+                Button("Désarmer") { dock.send("DISARM") }
+                Text("Validation du transport USB avant activation des moteurs et mises à jour iOS.").font(.footnote)
             }
-            Section("SOFT — Logiciel embarqué") {
-                LabeledContent("Version actuelle", value: "Non détectée")
-                Button("MAJ SOFT") {}.disabled(true)
-            }
-        }.navigationTitle("Gestion ESP32")
+        }.navigationTitle("Gestion ESP32").onAppear { dock.scan() }
     }
 }
