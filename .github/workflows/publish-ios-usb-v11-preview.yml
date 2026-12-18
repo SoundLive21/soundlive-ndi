@@ -1,0 +1,33 @@
+name: Publication iOS USB V11
+on:
+  push:
+    branches: [publish/ios-usb-v11-preview]
+    paths: [.github/workflows/publish-ios-usb-v11-preview.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publier l’IPA chiffrée vérifiée
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=ios-usb-v11-test
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release view "$tag"
+            exit 0
+          fi
+          gh run download 50318976757 --name SoundLive-Camera-iOS-encrypted --dir "$RUNNER_TEMP/ipa"
+          cd "$RUNNER_TEMP/ipa"
+          printf '%s\n' '30368bdae6701690f53dbd4e6412766b67c58c2b5b0df2f0ad5e26f6d3e416a2  SoundLiveCamera.ipa.enc' | sha256sum --check
+          cp SoundLiveCamera.ipa.enc SoundLive-Camera-iOS-USB.ipa.enc
+          gh release create "$tag" SoundLive-Camera-iOS-USB.ipa.enc \
+            --target e99331051b100dc18dcee3e1552adae9d52427ca \
+            --prerelease --latest=false \
+            --title "SoundLive Camera iOS — test USB ESP32 V11" \
+            --notes "IPA de test iPhone et iPad. Déverrouiller avec le mot de passe habituel. Dans VISCA, ouvrir Gestion ESP32 puis Détecter ESP32. Android a été validé avec le firmware V11. Le test USB sur appareil Apple reste à effectuer."
