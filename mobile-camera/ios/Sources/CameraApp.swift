@@ -932,7 +932,10 @@ struct CameraScreen: View {
             }
         }
         mask |= 1 << (h * 4 + f)
-        return [mic ? 1 : 0, grid ? 1 : 0, UInt8(h), UInt8(f), UInt8(orientationRaw), front ? 1 : 0, agentEnabled ? 1 : 0, UInt8((mask >> 12) & 15), UInt8((mask >> 8) & 15), UInt8((mask >> 4) & 15), UInt8(mask & 15)]
+        let orientationValue = CameraOrientation(rawValue: orientationRaw)?.rawValue ?? 0
+        let microphoneValue: UInt8 = (engine.live ? engine.audioActive : mic) ? 1 : 0
+        let values: [UInt8] = [microphoneValue, grid ? 1 : 0, UInt8(h), UInt8(f), UInt8(orientationValue), front ? 1 : 0, agentEnabled ? 1 : 0]
+        return values + [UInt8((mask >> 12) & 15), UInt8((mask >> 8) & 15), UInt8((mask >> 4) & 15), UInt8(mask & 15)]
     }
     private func setCameraOption(_ id: Int, _ value: Int, _ extra: Int) -> Bool {
         guard phase == .active else { return false }
@@ -941,6 +944,8 @@ struct CameraScreen: View {
             guard (0...1).contains(value) else { return false }
             if value == 1 && AVCaptureDevice.authorizationStatus(for: .audio) != .authorized { return false }
             mic = value == 1
+            engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic)
+            if engine.live { engine.setMicrophone(mic) }
         case 2:
             guard (0...1).contains(value) else { return false }
             grid = value == 1
@@ -1153,7 +1158,7 @@ struct CameraScreen: View {
         .sheet(isPresented: $showAgent) {
             NavigationStack {
                 Form {
-                    Text("SoundLive Camera 0.3.13").font(.caption)
+                    Text("SoundLive Camera " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")).font(.caption)
                     Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
