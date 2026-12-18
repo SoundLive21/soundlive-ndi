@@ -160,12 +160,22 @@ final class ViscaClient implements AutoCloseable {
    if(!status.startsWith("STATUS "))throw new IOException("Télémétrie invalide");return status;
   }
  }
+ // The VISCA link keeps the existing optical origin. The PTZ controller uses the platform opening.
+ static final int LEGACY_TILT_ZERO_DEGREES = 10;
+ private static final int TILT_OFFSET_UNITS = LEGACY_TILT_ZERO_DEGREES * 16;
+ private static final int MAX_OPENING_UNITS = 60 * 16;
+
  int[] position()throws IOException{
   byte[] p=transact(0x0110,0x81,9,6,0x12,255);
   if(p.length!=11)throw new IOException("Position invalide");
-  int[] v=new int[2];for(int j=0;j<2;j++){int n=0;for(int i=0;i<4;i++){int b=u(p[2+j*4+i]);if(b>15)throw new IOException("Position invalide");n=(n<<4)|b;}v[j]=(short)n;}return v;
+  int[] v=new int[2];for(int j=0;j<2;j++){int n=0;for(int i=0;i<4;i++){int b=u(p[2+j*4+i]);if(b>15)throw new IOException("Position invalide");n=(n<<4)|b;}v[j]=(short)n;}
+  v[1] += TILT_OFFSET_UNITS;
+  if(v[1]<0||v[1]>MAX_OPENING_UNITS)throw new IOException("Ouverture du plateau invalide");
+  return v;
  }
- void absolute(int pan,int tilt,int ps,int ts)throws IOException{
+ void absolute(int pan,int opening,int ps,int ts)throws IOException{
+  if(opening<0||opening>MAX_OPENING_UNITS)throw new IOException("Ouverture du plateau hors limites");
+  int tilt=opening-TILT_OFFSET_UNITS;
   command(0x81,1,6,2,ps,ts,(pan>>12)&15,(pan>>8)&15,(pan>>4)&15,pan&15,(tilt>>12)&15,(tilt>>8)&15,(tilt>>4)&15,tilt&15,255);
  }
  void drive(int x,int y,int ps,int ts)throws IOException{command(0x81,1,6,1,ps,ts,x<0?1:x>0?2:3,y>0?1:y<0?2:3,255);}

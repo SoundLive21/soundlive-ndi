@@ -77,8 +77,8 @@ public final class MainActivity extends Activity {
  private String motorField(String status,String key){
   java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^| )"+java.util.regex.Pattern.quote(key)+"=([^ ]+)").matcher(status);return m.find()?m.group(1):"—";
  }
- private String motorAngle(String status,String key,double offset){
-  try{return String.format(Locale.FRANCE,"%+.2f°",Double.parseDouble(motorField(status,key))+offset);}catch(Exception e){return "—";}
+ private String motorAngle(String status,String key){
+  try{return String.format(Locale.FRANCE,"%+.2f°",Double.parseDouble(motorField(status,key)));}catch(Exception e){return "—";}
  }
  private void motorDebugMessage(String value,int color){if(motorDebugText!=null){motorDebugText.setText(value);motorDebugText.setTextColor(color);}}
  private final Runnable motorDebugPoll=new Runnable(){public void run(){
@@ -95,11 +95,11 @@ public final class MainActivity extends Activity {
      if(telemetry==null){motorDebugMessage("DOCK / TÉLÉMÉTRIE INDISPONIBLE • "+(failure==null?"Sans réponse":failure)+"\nVérifier USB, VISCA et version caméra.",0xfff87171);return;}
      String simulation=motorField(telemetry,"simulation"),mode=motorField(telemetry,"mode");
      String state="1".equals(simulation)?"SIMULATION • PWM désactivé":"0".equals(simulation)?"MODE MOTEURS":"MODE NON IDENTIFIÉ";
-     String text=state+"  |  "+mode+"\nPAN "+motorAngle(telemetry,"pan_cmd",0)+" → "+motorAngle(telemetry,"pan_target",0)
-      +"    TILT "+motorAngle(telemetry,"tilt_cmd",-10)+" → "+motorAngle(telemetry,"tilt_target",-10)
+     String text=state+"  |  "+mode+"\nPAN "+motorAngle(telemetry,"pan_cmd")+" → "+motorAngle(telemetry,"pan_target")
+      +"    TILT "+motorAngle(telemetry,"tilt_cmd")+" → "+motorAngle(telemetry,"tilt_target")
       +"\nVitesses limites : PAN "+motorField(telemetry,"pan_speed_limit")+"°/s • TILT "+motorField(telemetry,"tilt_speed_limit")+"°/s"
       +"\nFile : "+motorField(telemetry,"queued")+" • TX perdus : "+motorField(telemetry,"tx_dropped")+" • Feedback : "+motorField(telemetry,"feedback")
-      +"\nPositions calculées → cibles (repère VISCA), pas de mesure physique.";
+      +"\nConsignes actuelles → cibles. TILT correspond à l’ouverture du plateau.";
      motorDebugMessage(text,"DISARMED".equals(mode)||"NOT_CONFIGURED".equals(mode)?0xfffbbf24:0xff86efac);
     });
    });
@@ -122,7 +122,19 @@ public final class MainActivity extends Activity {
  private String presetKey(int camera,int slot){return "preset_meta_"+cameraAddress(camera)+"_"+slot;}
  private String presetName(int camera,int slot){return camera<0?"P"+(slot+1):getPreferences(MODE_PRIVATE).getString(presetKey(camera,slot)+"_name","P"+(slot+1));}
  private void renamePreset(int slot){final int cam=connectedCamera;if(cam<0)return;EditText e=field("Nom du preset");e.setText(presetName(cam,slot));new AlertDialog.Builder(this).setTitle("Nom du preset P"+(slot+1)).setView(e).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=e.getText().toString().trim();getPreferences(MODE_PRIVATE).edit().putString(presetKey(cam,slot)+"_name",n.isEmpty()?"P"+(slot+1):n.substring(0,Math.min(32,n.length()))).apply();refreshPresets();}).show();}
- private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=getPreferences(MODE_PRIVATE).getString(key+"_position","Angles indisponibles");LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
+ private String presetPositionLabel(String key){
+  var prefs=getPreferences(MODE_PRIVATE);
+  String openingLabel=prefs.getString(key+"_position_plateau",null);
+  if(openingLabel!=null)return openingLabel;
+
+  String legacy=prefs.getString(key+"_position","Angles indisponibles");
+  var tilt=java.util.regex.Pattern.compile("( • TILT )(-?[0-9]+(?:[,.][0-9]+)?)°").matcher(legacy);
+  if(!tilt.find())return legacy;
+  double opening=Double.parseDouble(tilt.group(2).replace(',','.'))+ViscaClient.LEGACY_TILT_ZERO_DEGREES;
+  if(opening<0||opening>60)return "Angles indisponibles";
+  return legacy.substring(0,tilt.start(2))+String.format(Locale.FRANCE,"%.1f",opening)+legacy.substring(tilt.end(2));
+ }
+ private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=presetPositionLabel(key);LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
  private void savePresetPreview(int cam,int slot){if(multiview==null)return;final String key=presetKey(cam,slot);multiview.captureSelected(cam,bitmap->{if(bitmap==null)return;try(java.io.FileOutputStream out=openFileOutput(key+".jpg",MODE_PRIVATE)){bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);}catch(Exception e){android.util.Log.w("SoundLivePTZ","Preset image",e);}finally{bitmap.recycle();}if(cam==connectedCamera)refreshPresets();});}
  private final Button[] presetButtons=new Button[8];
  private final int[] streamStates={-1,-1,-1,-1,-1,-1,-1,-1};
@@ -518,16 +530,16 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   if(connectedCamera<0||connecting||!cameraOnline[connectedCamera]){notifyMessage("Sélectionne une caméra disponible",RED);return;}
   final long g=generation;
   LinearLayout box=column();box.setPadding(dp(18),dp(10),dp(18),dp(10));box.setBackgroundColor(PANEL);
-  LinearLayout coords=row();EditText pan=field("PAN °"),tilt=field("TILT °");
+  LinearLayout coords=row();EditText pan=field("PAN °"),tilt=field("Ouverture °");
   for(EditText e:new EditText[]{pan,tilt}){e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);coords.addView(e,new LinearLayout.LayoutParams(0,-2,1));}
-  add(box,label("PAN −90° à +90° / TILT −10° à +50°",14));add(box,coords);
+  add(box,label("PAN −90° à +90° / TILT 0° à 60°",14));add(box,coords);
   TextView info=label("Angles non lus",12);add(box,info);
   LinearLayout actions=row();
   Runnable read=()->{if(g!=generation)return;run(c->{int[] p=c.position();ui.post(()->{if(g!=generation||absoluteDialog==null||!absoluteDialog.isShowing())return;String text=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",p[0]/16.0,p[1]/16.0);info.setText(text);pan.setText(String.format(Locale.US,"%.1f",p[0]/16.0));tilt.setText(String.format(Locale.US,"%.1f",p[1]/16.0));});});};
   cell(actions,button("Lire position",BLUE,read));
   cell(actions,button("Déplacer",RED,()->{
    if(g!=generation||protectedCamera())return;
-   try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t< -10||t>50)throw new IllegalArgumentException();int x=(int)Math.round(p*16),y=(int)Math.round(t*16),pSpeed=ps(),tSpeed=ts();clearActivePreset();run(c->c.absolute(x,y,pSpeed,tSpeed),"Position absolue • commande acceptée");}catch(Exception e){notifyMessage("PAN -90 à 90° • TILT -10 à 50°",RED);}
+   try{double p=Double.parseDouble(pan.getText().toString().replace(',','.')),t=Double.parseDouble(tilt.getText().toString().replace(',','.'));if(!Double.isFinite(p)||!Double.isFinite(t)||p< -90||p>90||t<0||t>60)throw new IllegalArgumentException();int x=(int)Math.round(p*16),y=(int)Math.round(t*16),pSpeed=ps(),tSpeed=ts();clearActivePreset();run(c->c.absolute(x,y,pSpeed,tSpeed),"Position absolue • commande acceptée");}catch(Exception e){notifyMessage("PAN −90° à +90° • TILT 0° à 60°",RED);}
   }));add(box,actions);
   AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle("POSITION ABSOLUE").setView(box).setNegativeButton("Fermer",null).create();
   absoluteDialog=dialog;dialog.setOnDismissListener(d->{if(absoluteDialog==dialog)absoluteDialog=null;});dialog.show();read.run();
@@ -631,7 +643,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
    try{if(c==null||motionLocked)throw new java.io.IOException("Caméra indisponible ou protégée");if(op==2){try{c.presetSpeed(pSpeed,tSpeed);}catch(java.io.IOException unsupported){/* Older cameras retain their default recall speed. */}}c.command(0x81,1,4,0x3f,op,slot,255);if(op==1){try{int[] pos=c.position();angles=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",pos[0]/16.0,pos[1]/16.0);}catch(Exception ignored){angles="Angles indisponibles (zoom seul)";}}}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
    final String failure=error;final String storedAngles=angles;
    ui.post(()->{if(g!=generation||isDestroyed())return;pendingPreset=-1;
-    if(failure==null){if(op==1){getPreferences(MODE_PRIVATE).edit().putString(meta+"_position",storedAngles).apply();deleteFile(meta+".jpg");savePresetPreview(cam,slot);}else if(op==0){getPreferences(MODE_PRIVATE).edit().remove(meta+"_position").remove(meta+"_name").apply();deleteFile(meta+".jpg");}presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
+    if(failure==null){if(op==1){getPreferences(MODE_PRIVATE).edit().putString(meta+"_position_plateau",storedAngles).remove(meta+"_position").apply();deleteFile(meta+".jpg");savePresetPreview(cam,slot);}else if(op==0){getPreferences(MODE_PRIVATE).edit().remove(meta+"_position_plateau").remove(meta+"_position").remove(meta+"_name").apply();deleteFile(meta+".jpg");}presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
      notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistré":op==2?"Rappelé":"Effacé"),0xff23794b);
     }else{presetErrorMask|=1<<slot;if(lastPreset==slot)lastPreset=-1;notifyMessage("Preset "+(slot+1)+" • "+failure,RED);}
     refreshPresets();
