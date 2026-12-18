@@ -123,6 +123,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     var readCameraOptions: (() -> [UInt8])?
     var readOverlayFlags: (() -> UInt8)?
     var readAgentState: (() -> UInt8)?
+    var dockPreset: ((UInt8,UInt8) -> Bool)?
     var dockCommand: ((UInt16,[UInt8]) -> [UInt8]?)?
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
     private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
@@ -158,6 +159,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                         }
                     }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
+                    if type == 0x0100 && p.count == 7 && p[1] == 1 && p[2] == 4 && p[3] == 0x3f && p[4] <= 2 {
+                        let result = self.queue.sync { self.viscaCommand(type,p) }
+                        guard result == [0x90,0x51,0xff] else { return result }
+                        if self.dockPreset?(p[4],p[5]) == false { return [0x90,0x61,0x41,0xff] }
+                        return result
+                    }
                     if let result = self.dockCommand?(type,p) { return result }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -1136,8 +1143,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.dockCommand = { [weak dock] type,p in dock?.visca(type,p) }; engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.dockCommand = nil; dock.send("DISARM"); engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { engine.dockPreset = { [weak dock] op,slot in dock?.preset(op,slot) ?? true }; engine.dockCommand = { [weak dock] type,p in dock?.visca(type,p) }; engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { engine.dockPreset = nil; engine.dockCommand = nil; dock.send("DISARM"); engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
@@ -1300,7 +1307,7 @@ private final class DockMIDI: ObservableObject {
     private var buffer: [UInt8] = []
     private var pendingReply: ((String) -> Void)?
     @Published var motorState = "—"
-    private var motorPresets: [Int:[Double]] = [:]
+    @Published var autoArmSimulation = UserDefaults.standard.bool(forKey:"dockAutoArmSimulation")
     private var presetPanSpeed = 12
     private var presetTiltSpeed = 10
     init() {
@@ -1433,6 +1440,23 @@ private final class DockMIDI: ObservableObject {
         guard let p=field(line,"pan_cmd"), let t=field(line,"tilt_cmd"), p.isFinite,t.isFinite,(-90...90).contains(p),(0...60).contains(t) else { return nil }
         return [p,t]
     }
+    func preset(_ op:UInt8,_ slot:UInt8)->Bool {
+        let key="visca.motor.\(slot)"
+        let prefs=UserDefaults.standard
+        if op==0 { prefs.removeObject(forKey:key); return true }
+        let connected=DispatchQueue.main.sync { firmware.hasPrefix("VERSION ") }
+        if op==1 {
+            if connected {
+                guard let line=exchange("STATUS"),let pos=positions(line) else { return false }
+                prefs.set(pos,forKey:key)
+            } else { prefs.removeObject(forKey:key) }
+            return true
+        }
+        guard op==2 else { return false }
+        guard let pos=prefs.array(forKey:key) as? [Double],pos.count==2 else { return true }
+        guard connected else { return false }
+        return exchange(String(format:"MOVE %.3f %.3f %.3f %.3f",locale:Locale(identifier:"en_US_POSIX"),pos[0],pos[1],Double(presetPanSpeed)*60/24,Double(presetTiltSpeed)*45/20))?.hasPrefix("OK ") == true
+    }
     func visca(_ type: UInt16,_ p: [UInt8]) -> [UInt8]? {
         guard p.count>=5,p.first==0x81,p.last==0xff else { return nil }
         let a=p[2],b=p[3]
@@ -1456,6 +1480,10 @@ private final class DockMIDI: ObservableObject {
             }
         }
         guard type==0x0100,p[1]==1 else { return nil }
+        if a==0x7e && b==0x55 && p.count==7 {
+            guard (1...24).contains(p[4]),(1...20).contains(p[5]) else { return error }
+            presetPanSpeed=Int(p[4]); presetTiltSpeed=Int(p[5]); return ok
+        }
         if a==6 && b==1 && p.count==9 {
             let ps=Int(p[4]),ts=Int(p[5]),x=p[6],y=p[7]
             guard (1...3).contains(x),(1...3).contains(y) else { return error }
@@ -1483,9 +1511,9 @@ private final class DockMIDI: ObservableObject {
                     if buffer.count>3,buffer[1]==0x7d {
                         let line=String(decoding:buffer.dropFirst(2).dropLast(),as:UTF8.self)
                         response=line
-                        if line.hasPrefix("STATUS ") { motorState=line }
+                        if line.hasPrefix("STATUS ") { motorState=line; if autoArmSimulation && pendingReply == nil && line.hasPrefix("STATUS mode=DISARMED ") && line.split(separator:" ").contains("simulation=1") { send("ARM") } }
                         pendingReply?(line)
-                        if line.range(of: "^VERSION [0-9]+ USB_OTA$", options:.regularExpression) != nil { candidates=[]; firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION") }
+                        if line.range(of: "^VERSION [0-9]+ USB_OTA$", options:.regularExpression) != nil { candidates=[]; firmware=line; status="ESP32 connecté par USB"; send("SOFT_VERSION"); if autoArmSimulation { send("STATUS") } }
                         if line.hasPrefix("OK SOFT_VERSION ") { soft=line }
                     }
                     buffer=[]
@@ -1520,8 +1548,9 @@ private struct ESP32ManagementView: View {
                 Button("Tester les interfaces sélectionnées") { dock.connectSelected() }
             }
             Section("Diagnostic") {
+                Toggle("Armement automatique en simulation",isOn:$dock.autoArmSimulation).onChange(of:dock.autoArmSimulation) { _, value in UserDefaults.standard.set(value,forKey:"dockAutoArmSimulation"); if value { dock.send("STATUS") } }
                 Button("Armer les moteurs") { dock.send("ARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
-                Button("Désarmer") { dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
+                Button("Désarmer") { dock.autoArmSimulation=false; UserDefaults.standard.set(false,forKey:"dockAutoArmSimulation"); dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Text("Armement manuel obligatoire. Le V13 simule les moteurs sans PWM.").font(.footnote)
             }
         }.navigationTitle("Gestion ESP32").onAppear { dock.refresh() }
