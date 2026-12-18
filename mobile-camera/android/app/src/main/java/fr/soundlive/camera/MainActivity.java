@@ -226,7 +226,7 @@ public class MainActivity extends ComponentActivity {
  });
  tallyBorder=new View(this);tallyBorder.setClickable(false);tallyBorder.setFocusable(false);root.addView(tallyBorder,new FrameLayout.LayoutParams(-1,-1));
  tallyBadge=new TextView(this);tallyBadge.setTextColor(Color.WHITE);tallyBadge.setTextSize(13);tallyBadge.setTypeface(null,android.graphics.Typeface.BOLD);tallyBadge.setPadding(dp(10),dp(5),dp(10),dp(5));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);tp.setMargins(dp(10),dp(10),dp(10),dp(10));root.addView(tallyBadge,tp);
- Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}Button videoSettings=new Button(this);videoSettings.setText("Image");styleButton(videoSettings,0xff344256);toolsRow.addView(videoSettings,new LinearLayout.LayoutParams(0,dp(42),1));LinearLayout.LayoutParams agentLp=new LinearLayout.LayoutParams(0,dp(42),1);agentLp.setMargins(dp(3),0,0,0);toolsRow.addView(agentButton,agentLp);videoSettings.setOnClickListener(v->showVideoSettings());controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));Button updatesButton=new Button(this);updatesButton.setText("Mises à jour");styleButton(updatesButton,0xff344256);controls.addView(updatesButton,Math.max(0,controls.getChildCount()-2));updatesButton.setOnClickListener(v->showUpdates());tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
+ Button tallyButton=new Button(this);tallyButton.setText("Tally");styleButton(tallyButton,0xff344256);LinearLayout toolsRow=new LinearLayout(this);Button proButton=new Button(this);proButton.setText("PRO");styleButton(proButton,0xff344256);for(Button item:new Button[]{tallyButton,proButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(42),1);lp.setMargins(dp(3),0,dp(3),0);toolsRow.addView(item,lp);}Button videoSettings=new Button(this);videoSettings.setText("Image");styleButton(videoSettings,0xff344256);toolsRow.addView(videoSettings,new LinearLayout.LayoutParams(0,dp(42),1));LinearLayout.LayoutParams agentLp=new LinearLayout.LayoutParams(0,dp(42),1);agentLp.setMargins(dp(3),0,0,0);toolsRow.addView(agentButton,agentLp);videoSettings.setOnClickListener(v->showVideoSettings());controls.addView(toolsRow,Math.max(0,controls.getChildCount()-2));Button updatesButton=new Button(this);updatesButton.setText("Mises à jour ESP32");styleButton(updatesButton,0xff344256);controls.addView(updatesButton,Math.max(0,controls.getChildCount()-2));updatesButton.setOnClickListener(v->showUpdates());tallyButton.setOnClickListener(v->showTallySettings());proButton.setOnClickListener(v->showProSettings());
  android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);tallyEnabled=prefs.getBoolean("tallyEnabled",true);tallyText=prefs.getBoolean("tallyText",true);tallyVibrate=prefs.getBoolean("tallyVibrate",false);tallyWidth=prefs.getInt("tallyWidth",4);
  focusMarker=new TextView(this);focusMarker.setGravity(Gravity.CENTER);focusMarker.setText("+");focusMarker.setTextColor(0xffffd54f);android.graphics.drawable.GradientDrawable marker=round(Color.TRANSPARENT,8);marker.setStroke(dp(2),0xffffd54f);focusMarker.setBackground(marker);root.addView(focusMarker,new FrameLayout.LayoutParams(dp(54),dp(54)));focusMarker.setVisibility(View.GONE);
  renderTally();
@@ -522,16 +522,12 @@ public class MainActivity extends ComponentActivity {
  private void showUpdates(){
   if(firmwareBusy)return;
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(12),dp(20),dp(12));
-  TextView soft=new TextView(this),versions=new TextView(this),log=new TextView(this);
-  String appVersion="inconnue";try{appVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
-  soft.setText("LOGICIEL SOUNDLIVE CAMERA\nVersion installée : "+appVersion+"\nMise à jour logicielle : installation APK externe");box.addView(soft);
-  Button software=new Button(this);software.setText("Ouvrir les fichiers APK");box.addView(software);
-  software.setOnClickListener(v->{try{android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);i.setType("application/vnd.android.package-archive");i.addCategory(android.content.Intent.CATEGORY_OPENABLE);startActivity(i);}catch(Exception e){log.append("\nSélection APK indisponible : "+e.getMessage());}});
+  TextView versions=new TextView(this),log=new TextView(this);
   versions.setText("FIRMWARE ESP32\nLecture des versions…");box.addView(versions);
   ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);box.addView(bar);
   box.addView(log);Button upgrade=new Button(this);upgrade.setText("Mettre à jour le firmware");upgrade.setEnabled(false);box.addView(upgrade);
   ScrollView scroll=new ScrollView(this);scroll.addView(box);
-  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Mises à jour firmware et logiciel").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
+  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Mises à jour ESP32").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
   dockIo.execute(()->{try{
    String[] meta=new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n");
    int target=Integer.parseInt(meta[0]);String md5=meta[1];String commit=meta[2];
@@ -541,7 +537,7 @@ public class MainActivity extends ComponentActivity {
     if(installed>=target)log.setText("Firmware à jour ou plus récent.");else if(live)log.setText("Arrêter la diffusion avant la mise à jour.");
     upgrade.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Confirmer la mise à jour").setMessage("Débrancher les servos. Ne pas débrancher le câble USB pendant le transfert.").setNegativeButton("Annuler",null).setPositiveButton("Mettre à jour",(d,w)->{
      if(firmwareBusy||live||!dockForeground||!ptzDock.connected())return;
-     firmwareBusy=true;upgrade.setEnabled(false);software.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
+     firmwareBusy=true;upgrade.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
      dockIo.execute(()->{String result;boolean confirmed=false;try{
       ptzDock.updateFirmware(updateAsset("dock_s21fe.ino.bin"),target,md5,p->ui.post(()->bar.setProgress(p)),s->ui.post(()->log.append(s+"\n")));
       ui.post(()->log.append("7. Recherche du dock après redémarrage…\n"));
@@ -553,7 +549,7 @@ public class MainActivity extends ComponentActivity {
       }
       result=confirmed?"8. Version V"+target+" confirmée — mise à jour réussie":"Transfert accepté, version après redémarrage non confirmée. Reconnecter le dock.";
      }catch(Exception e){result="Échec : "+e.getMessage();}
-     final String message=result;final boolean ok=confirmed;ui.post(()->{firmwareBusy=false;log.append(message+"\n");if(ok)versions.setText("FIRMWARE ESP32\nInstallée : V"+target+"\nDisponible : V"+target+"\nMD5 : "+md5);dialog.setCancelable(true);dialog.getButton(-2).setEnabled(true);software.setEnabled(true);updateDockStatus(message);});
+     final String message=result;final boolean ok=confirmed;ui.post(()->{firmwareBusy=false;log.append(message+"\n");if(ok)versions.setText("FIRMWARE ESP32\nInstallée : V"+target+"\nDisponible : V"+target+"\nMD5 : "+md5);dialog.setCancelable(true);dialog.getButton(-2).setEnabled(true);updateDockStatus(message);});
      });
     }).show());
    });
@@ -588,7 +584,7 @@ public class MainActivity extends ComponentActivity {
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
-  Button firmware=new Button(this);firmware.setText("Mises à jour");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->showUpdates());
+  Button firmware=new Button(this);firmware.setText("Mises à jour ESP32");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->showUpdates());
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
   arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});
   ScrollView viscaScroll=new ScrollView(this);viscaScroll.setFillViewport(true);viscaScroll.addView(box);
