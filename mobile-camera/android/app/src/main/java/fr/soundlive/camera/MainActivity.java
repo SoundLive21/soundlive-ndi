@@ -92,7 +92,9 @@ public class MainActivity extends ComponentActivity {
  private long batteryCheckedAt=-1;
  private BatteryState batteryState;
  private LinearLayout topStatus;
- private View agentDot;
+ private View agentDot,viscaDot;
+ private TextView viscaBadge;
+ private int safeTopInset=0,safeRightInset=0,safeLeftInset=0;
  private BatteryManager batteryManager;
  private View grid;
  private View tallyBorder;
@@ -232,6 +234,11 @@ public class MainActivity extends ComponentActivity {
  agentDot=new View(this);badge.addView(agentDot,new LinearLayout.LayoutParams(dp(8),dp(8)));
  agentBadge=new TextView(this);agentBadge.setText("Agent");agentBadge.setTextColor(Color.WHITE);agentBadge.setTextSize(12);agentBadge.setTypeface(null,android.graphics.Typeface.BOLD);agentBadge.setPadding(dp(4),0,0,0);badge.addView(agentBadge);
  topStatus.addView(badge);
+ LinearLayout viscaPill=new LinearLayout(this);viscaPill.setGravity(Gravity.CENTER_VERTICAL);viscaPill.setPadding(dp(6),dp(6),dp(6),dp(6));viscaPill.setBackground(round(0xcc101820,12));
+ viscaDot=new View(this);viscaPill.addView(viscaDot,new LinearLayout.LayoutParams(dp(8),dp(8)));
+ viscaBadge=new TextView(this);viscaBadge.setText("VISCA");viscaBadge.setTextColor(Color.WHITE);viscaBadge.setTextSize(11);viscaBadge.setTypeface(null,android.graphics.Typeface.BOLD);viscaBadge.setSingleLine(true);viscaBadge.setPadding(dp(3),0,0,0);viscaPill.addView(viscaBadge);
+ LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(-2,-2);vp.leftMargin=dp(3);topStatus.addView(viscaPill,vp);
+ refreshViscaButton();
  LinearLayout batteryPill=new LinearLayout(this);batteryPill.setOrientation(LinearLayout.HORIZONTAL);batteryPill.setGravity(Gravity.CENTER_VERTICAL);batteryPill.setPadding(dp(8),dp(6),dp(8),dp(6));batteryPill.setBackground(round(0xcc101820,18));
  batteryIcon=new BatteryIcon();batteryPill.addView(batteryIcon,new LinearLayout.LayoutParams(dp(20),dp(14)));
  batteryBadge=new TextView(this);batteryBadge.setTextSize(12);batteryBadge.setTypeface(null,android.graphics.Typeface.BOLD);batteryBadge.setPadding(dp(4),0,0,0);batteryBadge.setSingleLine(true);batteryPill.addView(batteryBadge,new LinearLayout.LayoutParams(-2,-2));
@@ -241,7 +248,19 @@ public class MainActivity extends ComponentActivity {
  thermalBadge=new TextView(this);thermalBadge.setTextSize(12);thermalBadge.setTypeface(null,android.graphics.Typeface.BOLD);thermalBadge.setSingleLine(true);thermalBadge.setPadding(dp(3),0,0,0);thermalPill.addView(thermalBadge,new LinearLayout.LayoutParams(-2,-2));
  LinearLayout.LayoutParams thermalLp=new LinearLayout.LayoutParams(-2,-2);thermalLp.rightMargin=dp(4);topStatus.addView(thermalPill,thermalLp);
  topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
- FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(6),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
+ FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(12),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
+ root.setOnApplyWindowInsetsListener((v,insets)->{
+  int insetTop,insetLeft,insetRight;
+  if(Build.VERSION.SDK_INT>=30){
+   android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.statusBars()|WindowInsets.Type.navigationBars()|WindowInsets.Type.displayCutout());
+   insetTop=safe.top;insetLeft=safe.left;insetRight=safe.right;
+  }else{
+   insetTop=insets.getSystemWindowInsetTop();insetLeft=insets.getSystemWindowInsetLeft();insetRight=insets.getSystemWindowInsetRight();
+   if(Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){DisplayCutout cut=insets.getDisplayCutout();insetTop=Math.max(insetTop,cut.getSafeInsetTop());insetLeft=Math.max(insetLeft,cut.getSafeInsetLeft());insetRight=Math.max(insetRight,cut.getSafeInsetRight());}
+  }
+  safeTopInset=insetTop;safeLeftInset=insetLeft;safeRightInset=insetRight;layoutTopStatus();return insets;
+ });
+ root.requestApplyInsets();
  root.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());topStatus.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());tallyBadge.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->fitStatusBadges());
  cameraNameBadge=new TextView(this);cameraNameBadge.setTextColor(Color.WHITE);cameraNameBadge.setTextSize(15);cameraNameBadge.setTypeface(null,android.graphics.Typeface.BOLD);cameraNameBadge.setGravity(Gravity.CENTER);cameraNameBadge.setMaxLines(1);cameraNameBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);cameraNameBadge.setPadding(dp(14),dp(8),dp(14),dp(8));cameraNameBadge.setBackground(round(0xcc101820,12));FrameLayout.LayoutParams np=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);np.setMargins(dp(12),0,dp(12),dp(16));root.addView(cameraNameBadge,np);cameraNameBadge.setVisibility(View.GONE);updateCameraNameBadge();
  histogramView=new View(this){
@@ -450,7 +469,12 @@ public class MainActivity extends ComponentActivity {
  private long zoomDeadline=0;
  private int zoomSpeed=3;
  private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}float factor=(float)Math.exp(0.005+0.009*zoomSpeed);applyZoom(requestedZoom*(zoomDirection>0?factor:1f/factor),false);ui.postDelayed(this,80);}};
- private void refreshViscaButton(){if(ptzButton!=null){styleButton(ptzButton,visca!=null?0xff167d57:0xff344256);ptzButton.setText(visca!=null?"PTZ / VISCA ACTIF":"PTZ / VISCA");}}
+ private void refreshViscaButton(){
+  boolean active=visca!=null;
+  if(ptzButton!=null){styleButton(ptzButton,active?0xff167d57:0xff344256);ptzButton.setText(active?"PTZ / VISCA ACTIF":"PTZ / VISCA");}
+  if(viscaDot!=null)viscaDot.setBackground(round(active?0xff19bd68:0xff9ca3af,8));
+  if(viscaBadge!=null)viscaBadge.setContentDescription(active?"Serveur VISCA actif":"Serveur VISCA arrêté");
+ }
  private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(ptzDock!=null){ptzDock.close();ptzDock=null;}refreshViscaButton();}
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
@@ -651,12 +675,22 @@ public class MainActivity extends ComponentActivity {
         android.graphics.Path shape=new android.graphics.Path();shape.moveTo(5,12);shape.lineTo(5,4);shape.cubicTo(5,0,11,0,11,4);shape.lineTo(11,12);shape.cubicTo(17,17,10,22,5,18);shape.cubicTo(2,16,2,14,5,12);shape.close();c.drawPath(shape,paint);c.drawLine(8,7,8,15,paint);paint.setStyle(android.graphics.Paint.Style.FILL);c.drawCircle(8,15,2.1f,paint);c.restore();
     }
  }
+ private void layoutTopStatus(){
+    if(topStatus==null||tallyBadge==null)return;
+    FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)topStatus.getLayoutParams();
+    int top=safeTopInset+dp(12),right=safeRightInset+dp(8),left=safeLeftInset+dp(8);
+    if(lp.topMargin!=top||lp.rightMargin!=right||lp.leftMargin!=left){lp.topMargin=top;lp.rightMargin=right;lp.leftMargin=left;topStatus.setLayoutParams(lp);}
+    fitStatusBadges();
+ }
  private void fitStatusBadges(){
     if(topStatus==null||tallyBadge==null||cameraRoot==null)return;
     if(cameraRoot.getWidth()==0||topStatus.getWidth()==0)return;
     FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)tallyBadge.getLayoutParams();
-    int available=cameraRoot.getWidth()-topStatus.getWidth()-dp(20);
-    int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?topStatus.getBottom()+dp(4):dp(10);
+    int available=cameraRoot.getWidth()-topStatus.getWidth()-safeLeftInset-safeRightInset-dp(20);
+    int base=safeTopInset+dp(12);
+    int target=tallyBadge.getVisibility()==View.VISIBLE&&tallyBadge.getMeasuredWidth()>available?Math.max(base+topStatus.getMeasuredHeight(),topStatus.getBottom())+dp(4):base;
+    int left=safeLeftInset+dp(10);
+    if(lp.leftMargin!=left){lp.leftMargin=left;tallyBadge.setLayoutParams(lp);}
     if(lp.topMargin!=target){lp.topMargin=target;tallyBadge.setLayoutParams(lp);}
  }
  private void updateThermal(){
@@ -759,6 +793,7 @@ public class MainActivity extends ComponentActivity {
  private void setCameraFullscreen(boolean enabled){
  immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null)updateBattery();updateAgentBadge();controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
+ if(cameraRoot!=null)cameraRoot.requestApplyInsets();
  }
  @Override public void onBackPressed(){if(immersive)setCameraFullscreen(false);else super.onBackPressed();}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1&&g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED)initCamera();if(r==2){if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED&&live&&mic.isChecked())startMic();else mic.setChecked(false);}}
