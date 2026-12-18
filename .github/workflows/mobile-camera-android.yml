@@ -43,6 +43,10 @@ jobs:
           mkdir -p /tmp/sl-score-java
           javac -d /tmp/sl-score-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/ViscaServer.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/ViscaClient.java mobile-camera/tests/ScoreboardTransportTest.java
           java -cp /tmp/sl-score-java fr.soundlive.ptz.ScoreboardTransportTest
+      - name: Compile camera and PTZ Java without proprietary SDK
+        run: |
+          gradle --no-daemon -p mobile-camera/android :app:compileDebugJavaWithJavac
+          gradle --no-daemon -p mobile-camera/ptz-controller :app:compileDebugJavaWithJavac
       - name: Prepare licensed NDI Android SDK
         shell: bash
         run: |

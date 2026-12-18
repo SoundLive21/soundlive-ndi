@@ -8,7 +8,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.Arrays;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /** Dedicated high-resolution, uncropped NDI calibration preview.
  * Coordinates are normalized to the actual video, not the tablet or HDMI display.
@@ -54,7 +54,7 @@ final class ScoreboardDialog extends Dialog {
   thresholdLabel.setText("Seuil : "+threshold.getProgress());updating=false;
  }
  private void syncSelected(int slot){selected=slot;if(ready){syncControls();regions.invalidate();}}
- private void listener(Spinner s,Consumer<Integer> cb){s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){if(s.getSelectedItemPosition()==i)cb.accept(i);}});}
+ private void listener(Spinner s,IntConsumer cb){s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){if(s.getSelectedItemPosition()==i)cb.accept(i);}});}
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setBackgroundDrawableResource(android.R.color.black);
   LinearLayout root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xff151b25);
