@@ -1240,6 +1240,7 @@ struct CameraScreen: View {
                 Form {
                     TextField("IPv4 tablette PTZ",text:$viscaController).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(engine.viscaActive)
                     Text(engine.viscaActive ? "VISCA actif · UDP 52381" : "VISCA arrêté")
+                    Text("VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.").font(.footnote).foregroundStyle(.secondary)
                     NavigationLink {
                         ESP32ManagementView()
                     } label: {
