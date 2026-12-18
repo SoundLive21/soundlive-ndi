@@ -468,12 +468,13 @@ public class MainActivity extends ComponentActivity {
  private final ExecutorService dockIo=Executors.newSingleThreadExecutor();
  private volatile boolean dockForeground=false,autoDock=true;
  private boolean dockPollBusy=false;
+ private boolean firmwareBusy=false;
  private int permissionRequestedFor=-1;
  private String dockStatusText="Dock USB : en attente";
  private TextView dockDialogStatus;
  private final Runnable dockPoll=new Runnable(){public void run(){
   if(!dockForeground)return;
-  if(autoDock&&!dockPollBusy){dockPollBusy=true;dockIo.execute(()->{
+  if(autoDock&&!dockPollBusy&&!firmwareBusy){dockPollBusy=true;dockIo.execute(()->{
    String message="Dock USB : en attente";
    try{
     if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
@@ -513,7 +514,22 @@ public class MainActivity extends ComponentActivity {
   }catch(Exception e){ptzDock.close();result="Dock USB : "+e.getMessage();}
   final String message=result;ui.post(()->{if(dockForeground)updateDockStatus(message);});});
  }
+ private void updateDockFirmware(){
+  if(firmwareBusy||live||!dockForeground||!ptzDock.connected()){updateDockStatus("Arrêter la diffusion et connecter le dock");return;}
+  firmwareBusy=true;updateDockStatus("Préparation firmware…");
+  dockIo.execute(()->{String result;try{
+   byte[] image;
+   try(java.io.InputStream in=getAssets().open("dock_s21fe.ino.bin");java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+    byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>8*1024*1024)throw new java.io.IOException("Firmware trop grand");}image=out.toByteArray();
+   }
+   ptzDock.updateFirmware(image,p->ui.post(()->updateDockStatus("Firmware ESP32 : "+p+" %")));
+   result="Firmware transféré — vérifier la reconnexion du dock";
+  }catch(Exception e){result="Mise à jour : "+e.getMessage();}
+  final String message=result;ui.post(()->{firmwareBusy=false;updateDockStatus(message);});
+  });
+ }
  private void manualDockArm(int confirmedDevice){
+  if(firmwareBusy)return;
   dockIo.execute(()->{String result;try{
    if(!dockForeground||!ptzDock.connected()||ptzDock.deviceId()!=confirmedDevice||!ptzDock.attached(confirmedDevice))throw new java.io.IOException("Dock déconnecté ou remplacé");
    if(!ptzDock.arm())throw new java.io.IOException("Armement refusé par le firmware");result=describeDock(ptzDock.status());
@@ -541,6 +557,7 @@ public class MainActivity extends ComponentActivity {
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
+  Button firmware=new Button(this);firmware.setText("Mettre à jour ESP32 (simulation)");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Firmware ESP32").setMessage("Arrêter la diffusion et débrancher les servos avant de mettre à jour. Ne pas débrancher USB pendant le transfert.").setNegativeButton("Annuler",null).setPositiveButton("Mettre à jour",(d,w)->updateDockFirmware()).show());
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
   arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});
   android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Caméra PTZ / VISCA over IP").setView(box).setNeutralButton("Désactiver",(d,w)->{getPreferences(MODE_PRIVATE).edit().putBoolean("viscaAutoStart",false).apply();stopVisca();}).setNegativeButton("Fermer",null).setPositiveButton("Activer VISCA",(d,w)->startVisca(remote.getText().toString().trim())).create();
