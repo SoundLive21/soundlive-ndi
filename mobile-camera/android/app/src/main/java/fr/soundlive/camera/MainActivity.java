@@ -139,9 +139,9 @@ public class MainActivity extends ComponentActivity {
  private volatile int fps=25;
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
- if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else updateTally(0);
+ if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)");updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else {updateTally(0);if(Scoreboard.enabled())status.setText("OCR du tableau actif"+(agentEnabled?"":" · agent à configurer"));else if(status.getText().toString().startsWith("OCR du tableau actif"))status.setText("Hors diffusion");}
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
- if(live&&agentEnabled&&tick-agentTick>=3000){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
+ if(dockForeground&&(live||Scoreboard.enabled())&&agentEnabled&&tick-agentTick>=(Scoreboard.enabled()?500:3000)){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
  updateAgentBadge();
  if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);if(live&&micLive)micMeter.bringToFront();micMeter.invalidate();}
@@ -151,7 +151,7 @@ public class MainActivity extends ComponentActivity {
  @Override public void onCreate(Bundle savedInstanceState){
  super.onCreate(savedInstanceState);
   ptzDock=new DockSerial(this);autoDock=getPreferences(MODE_PRIVATE).getBoolean("autoDock",true);
- agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);debugEnabled=ap.getBoolean("agentDebug",false);agent.setDebug(debugEnabled);colorBrightness=ap.getFloat("imageBrightness",0);colorContrast=ap.getFloat("imageContrast",1);colorSaturation=ap.getFloat("imageSaturation",1);colorGamma=ap.getFloat("imageGamma",1);histogramEnabled=ap.getBoolean("imageHistogram",false);
+ agent=new MobileAgent(this);android.content.SharedPreferences ap=getPreferences(MODE_PRIVATE);Scoreboard.restore(ap);agentServer=ap.getString("agentServer","");agentToken=ap.getString("agentToken","");agentCA=ap.getString("agentCA","");agentEnabled=ap.getBoolean("agentEnabled",false);debugEnabled=ap.getBoolean("agentDebug",false);agent.setDebug(debugEnabled);colorBrightness=ap.getFloat("imageBrightness",0);colorContrast=ap.getFloat("imageContrast",1);colorSaturation=ap.getFloat("imageSaturation",1);colorGamma=ap.getFloat("imageGamma",1);histogramEnabled=ap.getBoolean("imageHistogram",false);
  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
  nsd=(NsdManager)getSystemService(NSD_SERVICE);
  WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
@@ -657,7 +657,10 @@ public class MainActivity extends ComponentActivity {
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
       public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
-      public int agentState(){return cameraUi(()->!agentEnabled?0:!live?3:agent.status().startsWith("Agent connecté")?1:agent.status().startsWith("Agent hors ligne")?2:3,-1);}
+      public int agentState(){return cameraUi(()->!agentEnabled?0:!(live||Scoreboard.enabled())?3:agent.status().startsWith("Agent connecté")?1:agent.status().startsWith("Agent hors ligne")?2:3,-1);}
+      public byte[] scoreboardConfig(){return Scoreboard.config();}
+      public boolean scoreboardSet(byte[] cfg){return Scoreboard.save(getPreferences(MODE_PRIVATE),cfg);}
+      public int[] scoreboardValues(){return Scoreboard.values();}
       public int overlayFlags(){return cameraUi(()->(gridEnabled?1:0)|(histogramEnabled?2:0),-1);}
       public boolean cameraOption(int id,int value,int extra){return cameraUi(()->applyCameraOption(id,value,extra),false);}
      private int recallPanSpeed=12,recallTiltSpeed=10;
@@ -807,8 +810,8 @@ public class MainActivity extends ComponentActivity {
  private void updateAgentBadge(){
  if(agentDot==null||agentBadge==null||agent==null)return;
  String value=agent.status();
- int color=!agentEnabled?0xff9ca3af:!live?0xffffa43a:value.startsWith("Agent connecté")?0xff19bd68:value.startsWith("Agent hors ligne")?0xffec303d:0xffffa43a;
- agentDot.setBackground(round(color,8));agentBadge.setContentDescription(!agentEnabled?"Agent désactivé":!live?"Agent en attente de diffusion":value);
+ int color=!agentEnabled?0xff9ca3af:!(live||Scoreboard.enabled())?0xffffa43a:value.startsWith("Agent connecté")?0xff19bd68:value.startsWith("Agent hors ligne")?0xffec303d:0xffffa43a;
+ agentDot.setBackground(round(color,8));agentBadge.setContentDescription(!agentEnabled?"Agent désactivé":!(live||Scoreboard.enabled())?"Agent en attente de diffusion":value);
  }
  private final class BatteryIcon extends View {
     private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -894,7 +897,7 @@ public class MainActivity extends ComponentActivity {
  }
  private void showAgent(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),dp(10));
- Switch enabled=new Switch(this);enabled.setText("Agent pendant la diffusion");enabled.setChecked(agentEnabled);box.addView(enabled);
+ Switch enabled=new Switch(this);enabled.setText("Agent pendant la diffusion ou la reconnaissance");enabled.setChecked(agentEnabled);box.addView(enabled);
  TextView hint=new TextView(this);hint.setText("Crée un agent dans Monitoring NDI avec le nom exact de l’émetteur : "+(activeSource.isEmpty()?machineName:activeSource.split(" \\(",2)[0])+"\n"+agent.status());box.addView(hint);
  EditText server=new EditText(this);server.setSingleLine(true);server.setHint("http://IP-régie:8765 ou HTTPS");server.setText(agentServer);box.addView(server);
  EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setHint("Jeton agent (64 caractères)");token.setText(agentToken);box.addView(token);
@@ -1014,7 +1017,7 @@ public class MainActivity extends ComponentActivity {
  });
  preview=previewBuilder.build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(fastYuv?ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888:ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
- analysis.setAnalyzer(frames,img->{try{long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
+ analysis.setAnalyzer(frames,img->{try{Scoreboard.analyze(img);long now=System.nanoTime();if(live&&(lastFrame==0||now>=lastFrame)){long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
  if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];sent=videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
  else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);sent=true;}
  if(sent){sentWidth=rot%180==0?w:h;sentHeight=rot%180==0?h:w;sentFrames.incrementAndGet();}}}finally{img.close();}});
@@ -1114,6 +1117,6 @@ public class MainActivity extends ComponentActivity {
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
- @Override protected void onStop(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
+ @Override protected void onStop(){Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
  @Override protected void onDestroy(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }

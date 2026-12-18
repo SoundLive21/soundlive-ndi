@@ -26,3 +26,42 @@ NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/
 Open Agent, enable debug mode and use Test connection (signed discovery, no heartbeat). Enter the private IPv4 address as http://IP:8765 for authenticated LAN discovery, or the HTTPS origin. A successful discovery authenticates the token and retrieves the private CA; reports are always sent over verified HTTPS. The debug journal shows the actual NDI source, connection stage, response codes, FPS and tally. Copy the journal for troubleshooting. The in-memory journal is bounded to 160 lines; tokens, HMAC proofs and certificate bodies are not logged. HTTP is used only for the authenticated discovery challenge on private IPv4 addresses. Android explicitly selects the local Wi-Fi/Ethernet route for private IPs where available. On iOS, if ATS rejects local discovery, use the HTTPS origin and manually trusted CA.
 
 Version 0.3.2 reports CPU time of the SoundLive Camera process (including native NDI threads), normalized by the available logical CPU count. This is not device-wide CPU usage. The first report has no CPU value until a second sample is available. iOS places the Agent button in the persistent top bar, including fullscreen.
+
+## Reconnaissance du tableau sportif (expérimental)
+
+Sur Android et iOS, la reconnaissance à sept segments fonctionne localement sur
+les images caméra non compressées. Aucun modèle d'IA ni accès Internet requis.
+Il faut que l'application caméra reste au premier plan.
+
+1. Associer l'agent de la caméra dans **Monitoring NDI** (identité de l'émetteur
+   et jeton), configurer l'agent HTTPS et autoriser la tablette dans VISCA.
+2. Démarrer temporairement le flux NDI pour cadrer le tableau. Dans PTZ Controller,
+   sélectionner la caméra, puis **Reconnaissance du tableau**.
+3. Choisir Domicile, Extérieur, Chronomètre ou Période, tracer la zone autour de
+   tous les emplacements des chiffres (y compris les chiffres momentanément
+   éteints). Régler le nombre de chiffres, le canal, le seuil et l'inversion.
+   Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS), avec un espace central
+   d'environ un demi-chiffre. Privilégier un cadrage frontal et serré.
+4. Activer la reconnaissance et enregistrer sur la caméra. Vérifier les valeurs
+   dans la fenêtre PTZ. Les profils peuvent être enregistrés/chargés localement
+   sur la tablette ; les zones appliquées sont conservées sur la caméra.
+5. Avec la régie compatible, ajouter des calques **Tableau sportif** aux
+   overlays, choisir le nom de l'agent et le champ associé, puis valider.
+
+La diffusion NDI peut être stoppée après le cadrage : la reconnaissance et
+l'envoi authentifié via l'agent continuent tant que la caméra reste active.
+Une perte de lecture, un changement portrait/paysage ou une coupure réseau
+produisent une valeur indisponible (—) plutôt qu'une estimation. Tout déplacement,
+zoom ou changement d'objectif impose de vérifier le cadrage.
+
+Limites de la première version : sept segments lumineux ou sombres, alignés sur
+une même ligne, sans correction de perspective automatique ; l'espacement des
+chiffres doit être régulier. Les autres familles de tableaux nécessitent une
+adaptation. Tester la luminosité, la cadence et l'exposition sur les tableaux LED
+réels avant toute diffusion.
+
+Test du moteur indépendant du SDK NDI :
+```sh
+g++ -std=c++17 -pthread native/scoreboard.cpp tests/test_scoreboard.cpp -o /tmp/sl-score-test
+/tmp/sl-score-test
+```

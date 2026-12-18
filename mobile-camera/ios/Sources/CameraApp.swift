@@ -75,6 +75,7 @@ enum CameraTally: Int {
 }
 
 final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    override init() { super.init(); Scoreboard.restore() }
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "soundlive.capture")
     private var sender: OpaquePointer?
@@ -156,6 +157,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                             return [0x90,0x50,state,0xff]
                         }
                     }
+                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e) { return Scoreboard.command(type,p) }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -675,7 +677,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         } catch { report("Réglage PRO indisponible") }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let s = sender else { return }
+        guard sender != nil || Scoreboard.enabled else { return }
         if output === videoOutput {
             let time = CMSampleBufferGetPresentationTimeStamp(sample)
             if lastTime.isValid && CMTimeGetSeconds(time - lastTime) < 0.9 / Double(fps) { return }
@@ -687,6 +689,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image)), stride = Int32(CVPixelBufferGetBytesPerRow(image))
             let uyvy = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_422YpCbCr8
             let bytes = p.assumingMemoryBound(to: UInt8.self)
+            if Scoreboard.enabled { sl_score_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0) }
+            guard let s = sender else { return }
             let sent = uyvy ? sl_video_uyvy(s, bytes, w, h, stride, Int32(fps)) : sl_video(s, bytes, w, h, stride, Int32(fps))
             if sent != 0 {
                 frameCount += 1
@@ -697,7 +701,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     DispatchQueue.main.async { self.actualWidth = Int(w); self.actualHeight = Int(h); self.actualFPS = measured; self.actualFormat = uyvy ? "UYVY" : "BGRA" }
                 }
             }
-        } else if output === audioOutput && microphone {
+        } else if output === audioOutput && microphone, let s = sender {
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = AVAudioFormat(cmAudioFormatDescription: description) as AVAudioFormat?,
                   let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))) else { return }
@@ -1037,10 +1041,10 @@ struct CameraScreen: View {
     private var topStatus: some View {
         HStack(spacing:4) {
             HStack(spacing:4) {
-                Circle().fill(!agentEnabled ? Color.gray : !engine.live ? Color.orange : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
-                Text("Agent").font(.caption.bold()).fixedSize()
+                Circle().fill(!agentEnabled ? Color.gray : !(engine.live || Scoreboard.enabled) ? Color.orange : agent.status.hasPrefix("Agent connecté") ? Color.green : agent.status.hasPrefix("Agent hors ligne") ? Color.red : Color.orange).frame(width:8,height:8)
+                Text(Scoreboard.enabled ? "Agent / OCR" : "Agent").font(.caption.bold()).fixedSize()
             }.padding(6).background(.black.opacity(0.75),in:Capsule())
-            .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !engine.live ? "En attente de diffusion" : agent.status)
+            .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !(engine.live || Scoreboard.enabled) ? "En attente de diffusion" : agent.status)
             HStack(spacing:3) {
                 Circle().fill(engine.viscaActive ? Color.green : Color.gray).frame(width:8,height:8)
                 Text("VISCA").font(.caption2.bold()).fixedSize()
@@ -1133,7 +1137,7 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.readAgentState = { !agentEnabled ? 0 : !engine.live ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onAppear { engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
         .onDisappear { engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -1147,7 +1151,7 @@ struct CameraScreen: View {
         .onChange(of: name) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: machineName) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: mic) { engine.setMicrophone($0); engine.updateRemoteIdentity(name: name, machineName: machineName, audio: $0) }
-        .onChange(of: phase) { p in if p == .background { engine.suspend() } else if p == .active { orientation.request(); refresh() } }
+        .onChange(of: phase) { p in if p == .background { sl_score_clear(); engine.suspend() } else if p == .active { orientation.request(); refresh() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
         .onChange(of: debugEnabled) { value in agent.setDebug(value) }
         .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }
@@ -1158,10 +1162,10 @@ struct CameraScreen: View {
             if engine.live {
                 engine.poll()
                 if debugEnabled && date.timeIntervalSince(lastDebug) >= 3 { lastDebug = date; agent.event("NDI · "+engine.sourceName+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+" · Tally \(engine.tally.rawValue)") }
-                if agentEnabled && date.timeIntervalSince(lastAgent) >= 3 {
-                    lastAgent = date
-                    agent.poll(server: agentServer, token: agentToken, certificate: agentCA, source: engine.sourceName, fallback: machineName, width: engine.actualWidth, height: engine.actualHeight, fps: engine.actualFPS, tally: engine.tally.rawValue, receivers: engine.receivers, mic: engine.audioActive, format: engine.actualFormat)
-                }
+            }
+            if (engine.live || Scoreboard.enabled) && agentEnabled && date.timeIntervalSince(lastAgent) >= (Scoreboard.enabled ? 0.5 : 3) {
+                lastAgent = date
+                agent.poll(server: agentServer, token: agentToken, certificate: agentCA, source: engine.live ? engine.sourceName : "", fallback: machineName, width: engine.actualWidth, height: engine.actualHeight, fps: engine.actualFPS, tally: engine.tally.rawValue, receivers: engine.live ? engine.receivers : 0, mic: engine.audioActive, format: engine.actualFormat)
             }
         }
         .sheet(isPresented: $showIdentity) {
@@ -1183,7 +1187,7 @@ struct CameraScreen: View {
             NavigationStack {
                 Form {
                     Text("SoundLive Camera " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")).font(.caption)
-                    Toggle("Agent pendant la diffusion", isOn: $agentEnabled)
+                    Toggle("Agent pendant la diffusion ou la reconnaissance", isOn: $agentEnabled)
                     Text(agent.status).font(.caption)
                     Text("Nom à associer dans Monitoring NDI : " + (engine.sourceName.components(separatedBy: " (").first.flatMap { $0.isEmpty ? nil : $0 } ?? machineName)).font(.caption)
                     TextField("http://IP-régie:8765 ou HTTPS", text: $agentServer).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()

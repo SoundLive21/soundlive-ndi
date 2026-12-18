@@ -2,7 +2,7 @@ name: SoundLive Camera Android
 on:
   workflow_dispatch:
   push:
-    branches: [feature/mobile-camera]
+    branches: [feature/mobile-camera, feature/scoreboard-camera]
     paths:
       - 'mobile-camera/android/**'
       - 'mobile-camera/ptz-controller/**'
@@ -36,6 +36,13 @@ jobs:
           echo "$(dirname "$tool")" >> "$GITHUB_PATH"
       - name: Install Android toolchain
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Test scoreboard engine and VISCA transport
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread mobile-camera/native/scoreboard.cpp mobile-camera/tests/test_scoreboard.cpp -o /tmp/sl-score-test
+          /tmp/sl-score-test
+          mkdir -p /tmp/sl-score-java
+          javac -d /tmp/sl-score-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/ViscaServer.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/ViscaClient.java mobile-camera/tests/ScoreboardTransportTest.java
+          java -cp /tmp/sl-score-java fr.soundlive.ptz.ScoreboardTransportTest
       - name: Prepare licensed NDI Android SDK
         shell: bash
         run: |

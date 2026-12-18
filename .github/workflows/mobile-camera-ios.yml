@@ -2,7 +2,7 @@ name: SoundLive Camera iOS
 on:
   workflow_dispatch:
   push:
-    branches: [feature/mobile-camera]
+    branches: [feature/mobile-camera, feature/scoreboard-camera]
     paths:
       - 'mobile-camera/ios/**'
       - 'mobile-camera/native/**'

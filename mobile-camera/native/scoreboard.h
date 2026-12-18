@@ -1,0 +1,23 @@
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+// SoundLive VISCA private scoreboard protocol v1. Config: version, enabled,
+// orientation (0 any, 1 portrait, 2 landscape), then four 17-byte zones:
+// x,y,width,height (3 nibbles each, 0..1000), digits (0 disabled), threshold
+// (2 nibbles), channel (0 luma, 1 red, 2 green, 3 blue), invert (0/1).
+enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_COUNT = 4 };
+int sl_score_configure(const uint8_t* config, int size);
+int sl_score_config(uint8_t* config, int size);
+int sl_score_enabled(void);
+void sl_score_values(int32_t* values, int count);
+void sl_score_clear(void);
+// 0=RGBA, 1=BGRA, 2=UYVY, 3=YUV420 planar (Android).
+// Coordinates refer to the displayed, rotated full NDI frame.
+void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,
+    int width, int height, int row, int pixel, int urow, int upixel,
+    int vrow, int vpixel, int format, int rotation);
+#ifdef __cplusplus
+}
+#endif

@@ -9,11 +9,15 @@ final class ViscaClient implements AutoCloseable {
  private final InetAddress address;
  private final int port;
  private int sequence=0;
- ViscaClient(String ip,int port)throws IOException {
+ ViscaClient(String ip,int port)throws IOException {this(privateAddress(ip),port);}
+ private static InetAddress privateAddress(String ip)throws IOException{
   if(!ip.matches("[0-9.]+"))throw new IOException("Adresse IPv4 requise");
-  address=InetAddress.getByName(ip);
+  InetAddress address=InetAddress.getByName(ip);
   if(!(address instanceof Inet4Address)||!address.isSiteLocalAddress())throw new IOException("Adresse privée IPv4 requise");
-  this.port=port;socket=new DatagramSocket();
+  return address;
+ }
+ private ViscaClient(InetAddress address,int port)throws IOException {
+  this.address=address;this.port=port;socket=new DatagramSocket();
   socket.connect(address,port);socket.setSoTimeout(200);
  }
  private static int u(byte b){return b&255;}
@@ -60,6 +64,27 @@ final class ViscaClient implements AutoCloseable {
    for(int i=2;i<6;i++)if(u(p[i])>15)return false;
    return true;
   }catch(Exception e){return false;}
+ }
+ static ViscaClient scoreboardPeer(String ip)throws IOException{
+  ViscaClient c=new ViscaClient(ip,52381);
+  c.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);return c;
+ }
+ byte[] scoreboardConfig()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x5d,255);
+  if(p.length!=74||u(p[2])!=1||u(p[3])>1||u(p[4])>2)throw new IOException("Reconnaissance non compatible");
+  return Arrays.copyOfRange(p,2,p.length-1);
+ }
+ void scoreboardSet(byte[] cfg)throws IOException{
+  if(cfg.length!=71)throw new IOException("Configuration invalide");
+  int[] p=new int[76];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
+  for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[75]=255;command(p);
+ }
+ int[] scoreboardValues()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x5e,255);
+  if(p.length!=20||u(p[2])!=1)throw new IOException("Lecture indisponible");
+  int[] values=new int[4];
+  for(int i=0;i<4;i++){int v=0;for(int j=0;j<4;j++){int n=u(p[3+4*i+j]);if(n>15)throw new IOException("Lecture invalide");v=(v<<4)|n;}values[i]=v==65535?-1:v;}
+  return values;
  }
  void reset()throws IOException{transact(0x0200,1);}
  void command(int... p)throws IOException{transact(0x0100,p);}

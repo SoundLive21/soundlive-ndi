@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); int agentState(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); int agentState(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -38,6 +38,16 @@ final class ViscaServer implements AutoCloseable {
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
+  // Private SoundLive scoreboard extension. Configuration and snapshot.
+  if(a==0x7e&&b==0x5d){
+   if(type==0x0110&&c==9&&p.length==5){byte[] cfg=control.scoreboardConfig();byte[] out=new byte[cfg.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(cfg,0,out,2,cfg.length);out[out.length-1]=(byte)255;return out;}
+   if(type==0x0100&&c==1&&p.length==76)return control.scoreboardSet(Arrays.copyOfRange(p,4,p.length-1))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+  }
+  if(a==0x7e&&b==0x5e&&type==0x0110&&c==9&&p.length==5){
+   int[] values=control.scoreboardValues();java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();out.write(0x90);out.write(0x50);out.write(1);
+   for(int value:values){int n=value<0?65535:value;for(int shift=12;shift>=0;shift-=4)out.write((n>>>shift)&15);}
+   out.write(255);return out.toByteArray();
+  }
   // Private SoundLive image extension, version 1. Groups 1 exposure, 2 white balance, 3 processing.
   if(type==0x0110&&c==9&&a==0x7e&&b==0x53&&p.length==6){
    int[][] rows=control.imageSettings(u(p[4]));if(rows==null||rows.length>12)return bytes(0x90,0x60,0x41,255);
@@ -116,7 +126,7 @@ final class ViscaServer implements AutoCloseable {
    if(!packet.getAddress().equals(allowed)||packet.getLength()<9)continue;
    byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
    if(size<1||size>115||size!=raw.length-8)continue;
-   if(size>16&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57)))continue;
+   if(size>16&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
    if(type==0x0200&&size==1&&u(raw[8])==1){cache.clear();send(packet,raw,0x0201,bytes(1));continue;}
    if(type!=0x0100&&type!=0x0110)continue;
    int seq=number(raw,4);byte[] result=cache.get(seq);

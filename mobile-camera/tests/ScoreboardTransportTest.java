@@ -1,0 +1,40 @@
+package fr.soundlive.ptz;
+
+import java.lang.reflect.*;
+import java.net.*;
+import java.util.Arrays;
+
+/** Tests actual private VISCA server/client on a local private address. */
+public final class ScoreboardTransportTest {
+ public static void main(String[] args)throws Exception{
+  InetAddress local=null;
+  for(NetworkInterface nic:java.util.Collections.list(NetworkInterface.getNetworkInterfaces()))
+   for(InetAddress addr:java.util.Collections.list(nic.getInetAddresses()))
+    if(addr instanceof Inet4Address && addr.isSiteLocalAddress()&&!addr.isLoopbackAddress())local=addr;
+  boolean loopback=local==null;
+  if(loopback)local=InetAddress.getByName("127.0.0.1");
+  Class<?> serverClass=Class.forName("fr.soundlive.camera.ViscaServer");
+  Class<?> controlClass=Class.forName("fr.soundlive.camera.ViscaServer$Control");
+  byte[][] state={new byte[71]};state[0][0]=1;
+  Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
+   switch(method.getName()){
+    case "scoreboardConfig":return state[0];
+    case "scoreboardSet":state[0]=((byte[])params[0]).clone();return true;
+    case "scoreboardValues":return new int[]{23,19,1245,-1};
+    case "stop":return null;
+    default:throw new UnsupportedOperationException(method.getName());
+   }
+  });
+  Constructor<?> ctor=serverClass.getDeclaredConstructor(InetAddress.class,InetAddress.class,controlClass);ctor.setAccessible(true);
+  // The public camera address constructor still enforces the private network
+  // allowlist. On an isolated runner use the private transport constructor.
+  Constructor<ViscaClient> transport=ViscaClient.class.getDeclaredConstructor(InetAddress.class,int.class);transport.setAccessible(true);
+  try(AutoCloseable server=(AutoCloseable)ctor.newInstance(local,local,control);ViscaClient client=loopback?transport.newInstance(local,52381):ViscaClient.scoreboardPeer(local.getHostAddress())){
+   byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
+   cfg[1]=1;client.scoreboardSet(cfg);
+   if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("write/read");
+   if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
+   System.out.println("Scoreboard VISCA config / set / values OK");
+  }
+ }
+}

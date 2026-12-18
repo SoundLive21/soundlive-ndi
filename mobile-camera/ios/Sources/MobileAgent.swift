@@ -300,7 +300,9 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
                 try Task.checkCancellation()
                 guard epoch == generation else { return }
                 if test { state("Test OK : nom/jeton validés, profil HTTPS authentifié"); return }
-                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.6","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":d]
+                var diagnostic = d
+                diagnostic["scoreboard"] = Scoreboard.report()
+                var payload: [String: Any] = ["host":host,"version":"mobile-0.3.6","timestamp":Int(Date().timeIntervalSince1970),"diagnostic":diagnostic]
                 if let latency = latency { payload["latency_ms"] = latency }
                 let body = try JSONSerialization.data(withJSONObject:payload)
                 let signature = Self.sign(body,key:key)

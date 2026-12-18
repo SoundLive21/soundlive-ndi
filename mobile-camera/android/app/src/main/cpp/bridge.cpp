@@ -126,3 +126,27 @@ extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_MainActivity_his
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_tally(JNIEnv*,jclass){
  std::lock_guard<std::mutex> g(lock);return sl_tally(sender);
 }
+
+#include "scoreboard.h"
+extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_Scoreboard_configure(JNIEnv* e,jclass,jbyteArray data){
+ if(!data||e->GetArrayLength(data)!=SL_SCORE_CONFIG_SIZE)return JNI_FALSE;
+ uint8_t cfg[SL_SCORE_CONFIG_SIZE];e->GetByteArrayRegion(data,0,SL_SCORE_CONFIG_SIZE,reinterpret_cast<jbyte*>(cfg));
+ return sl_score_configure(cfg,SL_SCORE_CONFIG_SIZE)!=0;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_fr_soundlive_camera_Scoreboard_config(JNIEnv* e,jclass){
+ uint8_t cfg[SL_SCORE_CONFIG_SIZE];sl_score_config(cfg,SL_SCORE_CONFIG_SIZE);auto result=e->NewByteArray(SL_SCORE_CONFIG_SIZE);
+ if(result)e->SetByteArrayRegion(result,0,SL_SCORE_CONFIG_SIZE,reinterpret_cast<const jbyte*>(cfg));return result;
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_Scoreboard_enabled(JNIEnv*,jclass){return sl_score_enabled()!=0;}
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_values(JNIEnv* e,jclass){
+ int32_t result[SL_SCORE_COUNT];sl_score_values(result,SL_SCORE_COUNT);auto a=e->NewIntArray(SL_SCORE_COUNT);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_COUNT,reinterpret_cast<jint*>(result));return a;
+}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_Scoreboard_clear(JNIEnv*,jclass){sl_score_clear();}
+extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_Scoreboard_frame(JNIEnv* e,jclass,jobject yb,jobject ub,jobject vb,jint w,jint h,jint yr,jint yp,jint ur,jint up,jint vr,jint vp,jint fmt,jint rot){
+ if(w<2||h<2||w>8192||h>8192||!yb)return;
+ auto valid=[&](jobject b,int width,int height,int row,int pixel,int bytes){return b&&width>0&&height>0&&row>0&&pixel>0&&e->GetDirectBufferCapacity(b)>=(int64_t)(height-1)*row+(int64_t)(width-1)*pixel+bytes;};
+ if(!valid(yb,w,h,yr,yp,fmt==0?4:1))return;
+ if(fmt==3&&(!valid(ub,(w+1)/2,(h+1)/2,ur,up,1)||!valid(vb,(w+1)/2,(h+1)/2,vr,vp,1)))return;
+ auto data=[&](jobject b){return b?static_cast<const uint8_t*>(e->GetDirectBufferAddress(b)):nullptr;};
+ sl_score_frame(data(yb),data(ub),data(vb),w,h,yr,yp,ur,up,vr,vp,fmt,rot);
+}
