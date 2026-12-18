@@ -1548,7 +1548,7 @@ private struct ESP32ManagementView: View {
                 Button("Tester les interfaces sélectionnées") { dock.connectSelected() }
             }
             Section("Diagnostic") {
-                Toggle("Armement automatique en simulation",isOn:$dock.autoArmSimulation).onChange(of:dock.autoArmSimulation) { _, value in UserDefaults.standard.set(value,forKey:"dockAutoArmSimulation"); if value { dock.send("STATUS") } }
+                Toggle("Armement automatique en simulation",isOn:$dock.autoArmSimulation).onChange(of:dock.autoArmSimulation) { value in UserDefaults.standard.set(value,forKey:"dockAutoArmSimulation"); if value { dock.send("STATUS") } }
                 Button("Armer les moteurs") { dock.send("ARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Button("Désarmer") { dock.autoArmSimulation=false; UserDefaults.standard.set(false,forKey:"dockAutoArmSimulation"); dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Text("Armement manuel obligatoire. Le V13 simule les moteurs sans PWM.").font(.footnote)
