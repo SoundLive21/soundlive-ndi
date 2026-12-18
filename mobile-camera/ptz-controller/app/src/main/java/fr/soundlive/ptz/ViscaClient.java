@@ -89,6 +89,19 @@ final class ViscaClient implements AutoCloseable {
   try{String name=java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(p,2,p.length-3)).toString().trim();if(name.isEmpty()||name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>112)throw new IOException("Nom NDI invalide");return name;}
   catch(java.nio.charset.CharacterCodingException e){throw new IOException("Nom NDI UTF-8 invalide",e);}
  }
+ // SoundLive camera options, protocol version 1 (0x59).
+ int[] cameraOptions()throws IOException{
+  byte[] p=transactWithTimeout(0x0110,6000,0x81,9,0x7e,0x59,255);
+  if(p.length!=15||u(p[1])!=0x50||u(p[2])!=1)throw new IOException("Options caméra non compatibles");
+  int[] a=new int[11];for(int i=0;i<11;i++)a[i]=u(p[i+3]);
+  if(a[0]>1||a[1]>1||a[2]>3||a[3]>3||a[4]>2||a[5]>1||a[6]>1)throw new IOException("Options caméra invalides");
+  for(int i=7;i<11;i++)if(a[i]>15)throw new IOException("Modes vidéo invalides");
+  return a;
+ }
+ void setCameraOption(int id,int value,int extra)throws IOException{
+  if(id==3)transactWithTimeout(0x0100,8000,0x81,1,0x7e,0x59,id,value,extra,255);
+  else transactWithTimeout(0x0100,8000,0x81,1,0x7e,0x59,id,value,255);
+ }
  int streamingState()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x56,255);
   if(p.length!=4||u(p[2])>1)throw new IOException("État de diffusion invalide");return u(p[2]);
