@@ -2,6 +2,8 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
  namespace 'fr.soundlive.camera'
  compileSdk 35
+ buildToolsVersion '35.0.0'
+ ndkVersion '27.2.12479018'
  defaultConfig {
   applicationId 'fr.soundlive.camera'
   minSdk 26
