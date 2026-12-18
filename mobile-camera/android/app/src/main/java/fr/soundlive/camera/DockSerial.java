@@ -64,8 +64,8 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized void updateFirmware(byte[] image, java.util.function.IntConsumer progress)throws Exception{
   if(!verifiedDock||image.length<1024||image.length>8*1024*1024||(image[0]&255)!=0xe9)throw new IOException("Image ou dock invalide");
-  if(!exchange("VERSION").equals("VERSION 3 USB_OTA"))throw new IOException("Premier flash USB manuel requis");
-  if(!status().matches(".* simulation=1( |$).*"))throw new IOException("Mise à jour réservée à la simulation");
+  if(!exchange("VERSION").matches("VERSION [34] USB_OTA"))throw new IOException("Premier flash USB manuel requis");
+  verify();
   if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");
   motionAuthorized=false;moving=false;
   StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest(image))hash.append(String.format(Locale.US,"%02x",b&255));
