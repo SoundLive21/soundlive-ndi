@@ -1388,6 +1388,19 @@ private struct ESP32ManagementView: View {
             }
             Section("FIRM — Firmware") { LabeledContent("Version actuelle",value:dock.firmware) }
             Section("SOFT — Logiciel embarqué") { LabeledContent("Version actuelle",value:dock.soft) }
+            Section("Diagnostic MIDI USB") {
+                Text("Entrées : \(dock.sources.count) · Sorties : \(dock.destinations.count)")
+                ForEach(dock.endpoints.indices,id: \.self) { i in Text(dock.endpoints[i]).font(.caption) }
+                Picker("Entrée MIDI",selection:$dock.selectedSource) {
+                    Text("Aucune").tag(MIDIEndpointRef(0))
+                    ForEach(dock.sources,id: \.self) { e in Text(dock.name(e)).tag(e) }
+                }
+                Picker("Sortie MIDI",selection:$dock.selectedDestination) {
+                    Text("Aucune").tag(MIDIEndpointRef(0))
+                    ForEach(dock.destinations,id: \.self) { e in Text(dock.name(e)).tag(e) }
+                }
+                Button("Tester les interfaces sélectionnées") { dock.connectSelected() }
+            }
             Section("Diagnostic") {
                 Button("Désarmer") { dock.send("DISARM") }.disabled(!dock.firmware.hasPrefix("VERSION "))
                 Text("Validation du transport USB avant activation des moteurs et mises à jour iOS.").font(.footnote)
