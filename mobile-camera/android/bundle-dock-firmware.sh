@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-mkdir -p "$HOME/.cache/soundlive-firmware"
-tmp=$(mktemp -d "$HOME/.cache/soundlive-firmware/build.XXXXXXXX")
+mkdir -p "$HOME/soundlive-firmware-build"
+tmp=$(mktemp -d "$HOME/soundlive-firmware-build/build.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 git clone --quiet --depth 1 --branch main https://github.com/NovalysDev/socle-portefeuille.git "$tmp/source"
 echo "Firmware Git : $(git -C "$tmp/source" rev-parse HEAD)"
