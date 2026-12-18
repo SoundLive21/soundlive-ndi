@@ -1022,6 +1022,11 @@ struct CameraScreen: View {
                 Text("Agent").font(.caption.bold()).fixedSize()
             }.padding(6).background(.black.opacity(0.75),in:Capsule())
             .accessibilityLabel("Agent de monitoring").accessibilityValue(!agentEnabled ? "Désactivé" : !engine.live ? "En attente de diffusion" : agent.status)
+            HStack(spacing:3) {
+                Circle().fill(engine.viscaActive ? Color.green : Color.gray).frame(width:8,height:8)
+                Text("VISCA").font(.caption2.bold()).fixedSize()
+            }.padding(6).background(.black.opacity(0.75),in:Capsule())
+            .accessibilityLabel("VISCA").accessibilityValue(engine.viscaActive ? "Actif" : "Arrêté")
             batteryView.fixedSize()
             thermalView.fixedSize()
             if !fullscreen {
