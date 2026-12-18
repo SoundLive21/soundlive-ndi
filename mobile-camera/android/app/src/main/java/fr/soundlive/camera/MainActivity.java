@@ -522,6 +522,7 @@ public class MainActivity extends ComponentActivity {
  private Button espManagementButton;
  private void refreshEspManagementButton(){
   final Button firmware=espManagementButton;if(firmware==null)return;
+  if(!ptzDock.connected()){firmware.setText("Gestion ESP32 — Non connecté");styleButton(firmware,0xff344256);return;}
   dockIo.execute(()->{try{
    int target=Integer.parseInt(new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n")[0]);
    int installed=ptzDock.firmwareVersion();boolean firmPending=installed<target;
@@ -612,7 +613,7 @@ public class MainActivity extends ComponentActivity {
  private final Runnable viscaZoomTick=new Runnable(){public void run(){if(zoomDirection==0||android.os.SystemClock.elapsedRealtime()>zoomDeadline){zoomDirection=0;return;}float factor=(float)Math.exp(0.005+0.009*zoomSpeed);applyZoom(requestedZoom*(zoomDirection>0?factor:1f/factor),false);ui.postDelayed(this,80);}};
  private void refreshViscaButton(){
   boolean active=visca!=null;
-  if(ptzButton!=null){styleButton(ptzButton,active?0xff167d57:0xff344256);ptzButton.setText(active?"PTZ / VISCA ACTIF":"PTZ / VISCA");}
+  if(ptzButton!=null){styleButton(ptzButton,active?0xff167d57:0xff344256);ptzButton.setText(active?"PTZ / VISCA ACTIF":"PTZ / VISCA");ptzButton.setEnabled(true);}
   if(viscaDot!=null)viscaDot.setBackground(round(active?0xff19bd68:0xff9ca3af,8));
   if(viscaBadge!=null)viscaBadge.setContentDescription((active?"Serveur VISCA actif":"Serveur VISCA arrêté")+" • "+dockStatusText);
  }
@@ -621,10 +622,11 @@ public class MainActivity extends ComponentActivity {
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
   TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : connexion automatique au dock ESP32. ARM automatique uniquement en simulation ; moteurs réels après calibration et alignement physique.");box.addView(info);
   EditText remote=new EditText(this);remote.setSingleLine(true);remote.setHint("IP de la console / tablette");remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(remote);
+  TextView independent=new TextView(this);independent.setText("VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.");box.addView(independent);
   TextView dockState=new TextView(this);dockState.setText(dockStatusText);dockDialogStatus=dockState;box.addView(dockState);
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
-  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
+  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected());
   Button firmware=new Button(this);firmware.setText("Gestion ESP32");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->showUpdateChoice());
   espManagementButton=firmware;refreshEspManagementButton();
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
