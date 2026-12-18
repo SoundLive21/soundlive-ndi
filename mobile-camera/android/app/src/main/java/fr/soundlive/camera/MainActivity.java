@@ -613,6 +613,12 @@ public class MainActivity extends ComponentActivity {
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);
   Button firmware=new Button(this);firmware.setText("Gestion ESP32");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->showUpdateChoice());
+  dockIo.execute(()->{try{
+   int target=Integer.parseInt(new String(updateAsset("dock-firmware.txt"),java.nio.charset.StandardCharsets.UTF_8).trim().split("\\r?\\n")[0]);
+   int installed=ptzDock.firmwareVersion();boolean firmPending=installed<target;
+   boolean softPending=!firmPending&&ptzDock.softVersion()<3;
+   ui.post(()->{firmware.setText(firmPending?"Gestion ESP32 — MAJ FIRM disponible":softPending?"Gestion ESP32 — MAJ SOFT disponible":"Gestion ESP32 — À jour");styleButton(firmware,firmPending||softPending?0xffb45309:0xff166534);});
+  }catch(Exception e){ui.post(()->{firmware.setText("Gestion ESP32 — Version inconnue");styleButton(firmware,0xff344256);});}});
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
   arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});
   ScrollView viscaScroll=new ScrollView(this);viscaScroll.setFillViewport(true);viscaScroll.addView(box);
