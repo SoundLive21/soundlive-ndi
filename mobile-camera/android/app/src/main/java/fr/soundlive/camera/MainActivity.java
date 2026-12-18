@@ -477,7 +477,7 @@ public class MainActivity extends ComponentActivity {
    String message="Dock USB : en attente";
    try{
     if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
-    if(ptzDock.connected()){message=describeDock(ptzDock.autoArmSimulation());}
+    if(ptzDock.connected()){message=describeDock(dockForeground&&autoDock?ptzDock.autoArmSimulation():ptzDock.verify());}
     else{
      java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> candidates=new java.util.ArrayList<>();
      int vendor=getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),product=getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001);
@@ -501,7 +501,7 @@ public class MainActivity extends ComponentActivity {
  private String describeDock(String s){
   boolean sim=s.matches(".* simulation=1( |$).*");
   boolean armed=s.matches("STATUS mode=(IDLE|MOVING|BRAKING) .*");
-  return "Dock USB connecté • "+(sim?"SIMULATION (PWM désactivé)":"MOTEURS RÉELS")+" • "+(armed?"ARMÉ":s.contains("mode=NOT_CONFIGURED")?"NON CONFIGURÉ":"NON ARMÉ — confirmation requise");
+  return "Dock USB connecté • "+(sim?"SIMULATION (PWM désactivé)":"MOTEURS RÉELS")+" • "+(armed&&ptzDock.motionAuthorized()?"ARMÉ":s.contains("mode=NOT_CONFIGURED")?"NON CONFIGURÉ":"NON ARMÉ — confirmation requise");
  }
  private void updateDockStatus(String text){dockStatusText=text;if(dockDialogStatus!=null)dockDialogStatus.setText(text);refreshViscaButton();}
  private void manualDockConnect(com.hoho.android.usbserial.driver.UsbSerialDriver driver){

@@ -17,7 +17,8 @@ final class DockSerial implements AutoCloseable {
  private UsbSerialPort port;
  private UsbDeviceConnection connection;
  private int deviceId=-1;
- private boolean verifiedDock;
+ private boolean verifiedDock, motionAuthorized;
+ synchronized boolean motionAuthorized(){return motionAuthorized;}
  private boolean moving;
  private int lastPan,lastTilt,lastPs,lastTs;
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
@@ -39,12 +40,12 @@ final class DockSerial implements AutoCloseable {
  boolean hasPermission(UsbSerialDriver driver){return manager.hasPermission(driver.getDevice());}
  boolean attached(int id){for(UsbDevice d:manager.getDeviceList().values())if(d.getDeviceId()==id)return true;return false;}
  synchronized String verify()throws IOException{
-  String s=status();if(!s.matches("STATUS mode=(DISARMED|NOT_CONFIGURED|IDLE|MOVING|BRAKING) .*")||!s.contains(" pan_cmd=")||!s.contains(" tilt_cmd=")||!s.matches(".* simulation=[01]( |$).*"))throw new IOException("Protocole dock non reconnu");verifiedDock=true;return s;
+  String s=status();if(!s.matches("STATUS mode=(DISARMED|NOT_CONFIGURED|IDLE|MOVING|BRAKING) .*")||!s.contains(" pan_cmd=")||!s.contains(" tilt_cmd=")||!s.matches(".* simulation=[01]( |$).*"))throw new IOException("Protocole dock non reconnu");verifiedDock=true;if(s.startsWith("STATUS mode=DISARMED ")||s.startsWith("STATUS mode=NOT_CONFIGURED "))motionAuthorized=false;return s;
  }
  synchronized String autoArmSimulation()throws IOException{
   String s=verify();if(s.matches(".* simulation=1( |$).*")&&s.startsWith("STATUS mode=DISARMED ")){
    String reply=exchange("ARM");if(!reply.equals("OK ARMED_SIMULATION_NO_PWM"))throw new IOException("Armement simulation refusé : "+reply);s=verify();
-  }return s;
+  }if(s.matches(".* simulation=1( |$).*")&&s.matches("STATUS mode=(IDLE|MOVING|BRAKING) .*"))motionAuthorized=true;return s;
  }
  private String exchange(String command)throws IOException{
   if(port==null)throw new IOException("Dock absent");
@@ -66,11 +67,12 @@ final class DockSerial implements AutoCloseable {
   if(!m.find())throw new IOException("Position inconnue");return Double.parseDouble(m.group(1));
  }
  synchronized String status()throws IOException{return exchange("STATUS");}
- synchronized boolean arm()throws IOException{if(!verifiedDock)return false;return exchange("ARM").startsWith("OK ");}
+ synchronized boolean arm()throws IOException{if(!verifiedDock)return false;String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED "))return false;boolean ok=exchange("ARM").startsWith("OK ");motionAuthorized=ok;return ok;}
  synchronized boolean drive(int pan,int tilt,int ps,int ts){
   if(!verifiedDock)return false;
   try{
    if(pan==0&&tilt==0){moving=false;return exchange("STOP").startsWith("OK ");}
+   if(!motionAuthorized)return false;
    if(moving&&pan==lastPan&&tilt==lastTilt&&ps==lastPs&&ts==lastTs)return true;
    String st=status();if(st.contains("mode=DISARMED")||st.contains("mode=NOT_CONFIGURED"))return false;
    double p=pan<0?-90:pan>0?90:field(st,"pan_cmd"),t=tilt<0?0:tilt>0?60:field(st,"tilt_cmd");
@@ -87,13 +89,13 @@ final class DockSerial implements AutoCloseable {
   return new double[]{pan,tilt};
  }
  synchronized boolean absolute(double pan,double tilt,int ps,int ts){
-  if(!verifiedDock||!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60||ps<1||ps>24||ts<1||ts>20)return false;
+  if(!verifiedDock||!motionAuthorized||!Double.isFinite(pan)||!Double.isFinite(tilt)||pan < -90||pan > 90||tilt < 0||tilt > 60||ps<1||ps>24||ts<1||ts>20)return false;
   try{
    moving=false;
    return exchange(String.format(Locale.US,"MOVE %.3f %.3f %.3f %.3f",pan,tilt,ps*60.0/24,ts*45.0/20)).startsWith("OK ");
   }catch(IOException|RuntimeException e){return false;}
  }
- synchronized boolean home(){if(!verifiedDock)return false;try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
+ synchronized boolean home(){if(!verifiedDock||!motionAuthorized)return false;try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
  synchronized void stop(){try{if(port!=null&&verifiedDock)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
- public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;if(connection!=null)connection.close();connection=null;}
+ public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;motionAuthorized=false;if(connection!=null)connection.close();connection=null;}
 }
