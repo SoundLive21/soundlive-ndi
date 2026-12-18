@@ -5,8 +5,11 @@ Télécharger le SDK standard officiel : https://ndi.video/for-developers/ndi-sd
 JDK 17, Gradle 8.9, Android SDK 35, NDK et CMake 3.22.1. Préparer un dossier local contenant include/Processing.NDI.Lib.h (et les autres headers) et lib/arm64-v8a/libndi.so issus du SDK Android. Définir NDI_SDK_DIR sur ce dossier, puis :
 ```sh
 cd mobile-camera/android
+bash bundle-dock-firmware.sh
 gradle :app:assembleDebug
 ```
+Pour tester le PTZ en simulation, utiliser `bash bundle-dock-firmware.sh --simulation` avant la compilation. L’image embarquée apparaît dans **PTZ / VISCA → Gestion ESP32** lorsque sa version est supérieure à celle du dock. La compilation du firmware utilise Arduino CLI et le core ESP32 3.3.12.
+
 APK de test : app/build/outputs/apk/debug/app-debug.apk.
 ## iOS
 Sur macOS : Xcode et XcodeGen. Préparer le SDK iOS dans un dossier include/ et lib/ contenant la bibliothèque libndi compatible iOS arm64. Si le SDK est fourni en XCFramework, adapter la déclaration du lien XcodeGen au format réel. 
@@ -17,4 +20,4 @@ xcodebuild -project SoundLiveCamera.xcodeproj -scheme SoundLiveCamera -sdk iphon
 ```
 La signature avec une équipe Apple est nécessaire pour installer sur iPhone ou utiliser TestFlight.
 ## Validation
-Vérifier sur les deux plateformes : démarrage/arrêt répété, autorisations, portrait/paysage avec mire, audio activé et coupé, 720p/1080p, cadence réelle, découverte OBS/régie hors Internet, reprise après coupure Wi-Fi et consommation. Ne pas publier de binaire avant validation de la licence, des tests et des signatures. 
+Vérifier sur les deux plateformes : démarrage/arrêt répété, autorisations, portrait/paysage avec mire, audio activé et coupé, 720p/1080p, cadence réelle, découverte OBS/régie hors Internet, reprise après coupure Wi-Fi et consommation. Ne pas publier de binaire avant validation de la licence, des tests et des signatures.
