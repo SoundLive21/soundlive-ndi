@@ -6,7 +6,8 @@ extern "C" {
 // SoundLive VISCA private scoreboard protocol v1. Config: version, enabled,
 // orientation (0 any, 1 portrait, 2 landscape), then four 17-byte zones:
 // x,y,width,height (3 nibbles each, 0..1000), digits (0 disabled), threshold
-// (2 nibbles), channel (0 luma, 1 red, 2 green, 3 blue), invert (0/1).
+// (2 nibbles), channel (0 luma, 1 red, 2 green, 3 blue), flags (bit 0 invert, bits 1–2 engine: 0 auto, 1 seven-segment, 2 classic font).
+// Former configurations with flags 0/1 retain automatic recognition.
 enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_COUNT = 4, SL_SCORE_DIAGNOSTIC_SIZE = 17 };
 int sl_score_configure(const uint8_t* config, int size);
 int sl_score_config(uint8_t* config, int size);

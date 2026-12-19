@@ -32,7 +32,7 @@ public final class ScoreboardTransportTest {
   Constructor<ViscaClient> transport=ViscaClient.class.getDeclaredConstructor(InetAddress.class,int.class);transport.setAccessible(true);
   try(AutoCloseable server=(AutoCloseable)ctor.newInstance(local,local,control);ViscaClient client=loopback?transport.newInstance(local,52381):ViscaClient.scoreboardPeer(local.getHostAddress())){
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
-   cfg[1]=1;client.scoreboardSet(cfg);
+   cfg[1]=1;cfg[3+16]=4;client.scoreboardSet(cfg);
    if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("write/read");
    if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
    ViscaClient.ScorePreview preview=client.scoreboardPreview(0);

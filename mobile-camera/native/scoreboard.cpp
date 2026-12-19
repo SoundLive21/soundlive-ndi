@@ -9,8 +9,8 @@
 
 namespace {
 using Clock = std::chrono::steady_clock;
-struct Zone { int x,y,w,h,digits,threshold,channel,invert; };
-struct Reading { int candidate=-1, consecutive=0, value=-1; Clock::time_point last{},candidateStart{},candidateSeen{}; };
+struct Zone { int x,y,w,h,digits,threshold,channel,invert; int engine=0; };
+struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{}; };
 std::mutex mutex;
 std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
     std::array<uint8_t,SL_SCORE_CONFIG_SIZE> a{}; a[0]=1; return a;
@@ -35,8 +35,8 @@ bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
     bool any=false;
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto r=p+3+17*i;
-        Zone z{nibble(r,3),nibble(r+3,3),nibble(r+6,3),nibble(r+9,3),r[12],nibble(r+13,2),r[15],r[16]};
-        if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>3||z.invert>1)return false;
+        Zone z{nibble(r,3),nibble(r+3,3),nibble(r+6,3),nibble(r+9,3),r[12],nibble(r+13,2),r[15],r[16]&1,r[16]>>1};
+        if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>3||r[16]>5)return false;
         if(z.digits && (z.w<8||z.h<8||z.threshold<1||z.threshold>254||(i==2&&z.digits<3)))return false;
         any|=z.digits!=0;
         out[i]=z;
@@ -284,17 +284,18 @@ struct TextComponent {int x0=TW,y0=TH,x1=-1,y1=-1,area=0,label=0;
 using TextMask=std::array<uint16_t,TS>;
 int bits(uint32_t x){return __builtin_popcount(x);}
 uint32_t spread(uint32_t row){return (row|(row<<1)|(row>>1))&((1u<<score_digits::W)-1);}
-int glyphHoles(const score_digits::Glyph& glyph){
+int glyphHoles(const score_digits::Glyph& glyph,bool score=false,bool* validEight=nullptr){
     using namespace score_digits;
     std::array<uint8_t,W*H> seen{};
     std::array<int,W*H> queue{};
     int holes=0;
+    double upper=100,lower=-1;bool tiny=false;
     for(int pt=0;pt<W*H;++pt){
         if(seen[pt]||(glyph[pt/W]&(1u<<(pt%W))))continue;
-        int head=0,tail=0;bool edge=false;
+        int head=0,tail=0,sumY=0;bool edge=false;
         queue[tail++]=pt;seen[pt]=1;
         while(head<tail){
-            int pos=queue[head++],x=pos%W,y=pos/W;
+            int pos=queue[head++],x=pos%W,y=pos/W;sumY+=y;
             edge|=x==0||x==W-1||y==0||y==H-1;
             for(int q=0;q<4;++q){
                 int nx=x+(q==0?1:q==1?-1:0),ny=y+(q==2?1:q==3?-1:0);
@@ -303,11 +304,16 @@ int glyphHoles(const score_digits::Glyph& glyph){
                 seen[next]=1;queue[tail++]=next;
             }
         }
-        if(!edge&&tail>=4)++holes;
+        if(!edge&&tail>=4){
+            ++holes;double cy=double(sumY)/tail/H;
+            upper=std::min(upper,cy);lower=std::max(lower,cy);
+            tiny|=tail<7;
+        }
     }
+    if(validEight)*validEight=!score||(holes==2&&!tiny&&upper<.49&&lower>.51&&lower-upper>=.22);
     return holes;
 }
-int classifyText(const TextMask& labels,const TextComponent& c){
+int classifyText(const TextMask& labels,const TextComponent& c,bool score){
     using namespace score_digits;
     Glyph glyph{},dilated{};
     for(int y=0;y<H;++y)for(int x=0;x<W;++x){
@@ -325,12 +331,12 @@ int classifyText(const TextMask& labels,const TextComponent& c){
         dilated[y]=spread(glyph[y])|(y?glyph[y-1]:0)|(y+1<H?glyph[y+1]:0);
     }
     if(area<H*W/12||area>H*W*.92)return -1;
-    int holes=glyphHoles(glyph);
+    bool validEight=false;int holes=glyphHoles(glyph,score,&validEight);
     // A thick 5 can overlap a 6 very closely; enclosed counters are
     // topological features and must agree irrespective of stroke weight.
     std::array<double,10> distances;distances.fill(1);
     for(const auto& family:templates)for(int d=0;d<10;++d){
-        if((d==0||d==6||d==9)?holes!=1:d==8?holes!=2:d==4?holes>1:holes!=0)continue;
+        if((d==0||d==6||d==9)?holes!=1:d==8?(holes!=2||!validEight):d==4?holes>1:holes!=0)continue;
         const auto& ref=family[d];int total=area,overlap=0,far=0;
         for(int y=0;y<H;++y){
             uint32_t r=ref[y];
@@ -347,7 +353,7 @@ int classifyText(const TextMask& labels,const TextComponent& c){
     return distances[best]<=.23&&second-distances[best]>=.026?best:-1;
 }
 
-int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool invert){
+int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool invert,double aspectScale,int& countSeen,bool& merged){
     TextMask labels{};
     int active=0;
     constexpr uint16_t unseen=65535;
@@ -377,12 +383,18 @@ int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool
         }
         if(c.height()>=TH*.45&&c.width()>=3&&c.area>=c.height()*2){
             int sides=(c.x0==0)+(c.x1==TW-1)+(c.y0==0)+(c.y1==TH-1);
-            if(sides>=3||count>=maxDigits||count>=4)return -1;
+            if(sides>=3)return -1;
+            // Do not stretch two joined glyphs into one normalized numeral.
+            // A broad blob in an ordinary score may otherwise look like 8.
+            // Physical aspect, not the fixed 160 x 64 sampling aspect.
+            if(slot<2&&sides<=2&&c.width()*aspectScale>c.height()*.98){merged=true;return -1;}
+            if(count>=maxDigits||count>=4){countSeen=count+1;return -1;}
             glyphs[count++]=c;totalGlyphArea+=c.area;
         }else if(c.area>=4&&markCount<int(marks.size())){
             marks[markCount++]=c;
         }else garbage+=c.area;
     }
+    countSeen=count;
     if(!count||(slot==2&&count<3))return -1;
     for(int i=1;i<count;++i)for(int j=i;j>0&&glyphs[j].x0<glyphs[j-1].x0;--j)std::swap(glyphs[j],glyphs[j-1]);
     int maxHeight=0;for(int d=0;d<count;++d)maxHeight=std::max(maxHeight,glyphs[d].height());
@@ -405,7 +417,23 @@ int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool
     if(garbage>std::max(18,totalGlyphArea/9))return -1;
     int value=0;
     for(int d=0;d<count;++d){
-        int digit=classifyText(labels,glyphs[d]);if(digit<0)return -1;
+        if(slot<2){
+            // Reject severe defocus: a closed counter may become an
+            // indistinguishable solid stroke. Measure contrast at the
+            // component boundary, before resizing it into a template.
+            const auto& g=glyphs[d];int total=0,edges=0;
+            auto intensity=[&](int x,int y){return int(cells[x/GW][y*GW+x%GW]);};
+            for(int y=g.y0;y<=g.y1;++y)for(int x=g.x0;x<=g.x1;++x){
+                if(labels[y*TW+x]!=g.label)continue;
+                for(int q=0;q<4;++q){
+                    int nx=x+(q==0?1:q==1?-1:0),ny=y+(q==2?1:q==3?-1:0);
+                    if(nx<0||nx>=TW||ny<0||ny>=TH||labels[ny*TW+nx]==g.label)continue;
+                    total+=std::abs(intensity(x,y)-intensity(nx,ny));++edges;
+                }
+            }
+            if(edges&&total<edges*8)return -1;
+        }
+        int digit=classifyText(labels,glyphs[d],slot<2);if(digit<0)return -1;
         value=value*10+digit;
     }
     return slot==2&&value%100>=60?-1:value;
@@ -417,35 +445,63 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     for(int j=0;j<TH;++j)for(int k=0;k<TW;++k)
         raw[k/GW][j*GW+k%GW]=f.sample(int(x+(k+.5)*w/TW),int(y+(j+.5)*h/TH),z.channel);
-    int threshold=automaticThreshold(raw,4,25,200);if(threshold<=0)return -1;
-    int candidate=-1,votes=0,chosenMode=0,chosenThreshold=threshold;
+    int threshold=automaticThreshold(raw,4,slot<2?45:25,200);if(threshold<=0)return -1;
+    int candidate=-1,votes=0,chosenMode=0,chosenThreshold=threshold,candidateDigits=0,selectiveVotes=0;
+    int widestCount[2]={},mergedCount[2]={};
+    double aspectScale=(w/TW)/(h/TH);
     for(bool invert:{z.invert!=0,z.invert==0}){
         for(int delta:{0,-8,8,-16,16}){
             int t=threshold+delta;if(t<1||t>254)continue;
-            int value=textAtThreshold(raw,z.digits,slot,t,invert);
+            int countSeen=0;bool merged=false;
+            int value=textAtThreshold(raw,z.digits,slot,t,invert,aspectScale,countSeen,merged);
+            widestCount[invert]=std::max(widestCount[invert],countSeen);
+            mergedCount[invert]+=merged;
             if(value<0)continue;
-            if(candidate<0){candidate=value;chosenMode=invert?5:4;chosenThreshold=t;}
-            else if(candidate!=value){
+            if(candidate<0){candidate=value;chosenMode=invert?5:4;chosenThreshold=t;candidateDigits=countSeen;}
+            else if(candidate!=value||(slot<2&&candidateDigits!=countSeen)){
                 // A plausible but contradictory graphic read must not be
                 // passed to the seven-segment classifier as an unrelated digit.
                 usedThreshold=chosenThreshold;mode=chosenMode;return -2;
             }
             ++votes;
+            // A score must also survive at least one more selective cutoff:
+            // a low cutoff alone can fill a counter and disguise a 6 or 8.
+            if(invert?delta<=-8:delta>=8)++selectiveVotes;
         }
     }
-    if(votes<2)return -1;
+    if(slot<2){
+        // A successful reading of fewer digits than another plausible
+        // partition is unsafe. Three threshold votes are required for scores.
+        int required=candidateDigits>1?3:2;
+        if((votes>0&&selectiveVotes==0)||
+           (votes>0&&widestCount[chosenMode==5]>candidateDigits)||
+           (votes>0&&mergedCount[chosenMode==5]>0&&votes<required)||
+           (votes<required&&(mergedCount[0]>=2||mergedCount[1]>=2||votes>=2))){
+            usedThreshold=threshold;mode=chosenMode?chosenMode:(mergedCount[1]>mergedCount[0]?5:4);
+            return -2;
+        }
+        if(votes<required)return -1;
+    }else if(votes<2)return -1;
     usedThreshold=chosenThreshold;mode=chosenMode;
     return candidate;
 }
-int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
+int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked=false,bool* exclusiveGraphic=nullptr){
     usedThreshold=0;mode=0;
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     double nominal=w/(z.digits+(slot==2?.5:0));
     if(nominal<8||h<16){mode=-1;return -1;}
-    int text=recognizeText(f,z,slot,usedThreshold,mode);
-    if(text>=0)return text;
+    if(exclusiveGraphic)*exclusiveGraphic=false;
+    int text=z.engine==1?-1:recognizeText(f,z,slot,usedThreshold,mode);
+    const int textThreshold=usedThreshold,textMode=mode;
+    // Explicit mode and the confirmed automatic graphic mode cannot fall
+    // through to a different classifier when the image becomes unreadable.
+    if(z.engine==2||(z.engine==0&&graphicLocked)){
+        if(mode==0)mode=z.invert?5:4;
+        return text>=0?text:-1;
+    }
     if(text==-2)return -1;
+    if(text>=0&&slot>=2)return text;
     auto samples=[&](bool fullClock,bool coarse,Cells& raw,Cells& chroma){
         double cell=fullClock?w/z.digits:nominal;
         for(int d=0;d<z.digits;++d){
@@ -488,8 +544,15 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode)
     // Backward-compatible layout for scoreboards with fixed-width positions
     // and clocks whose colon is blank or whose dots cannot be isolated.
     int value=recognize(false,false);
-    if(value>=0)return value;
-    return recognize(false,true);
+    if(value<0)value=recognize(false,true);
+    if(text>=0){
+        // In auto mode, only latch the graphic family after confirmation
+        // when there was evidence that the traditional decoder disagrees.
+        if(exclusiveGraphic)*exclusiveGraphic=value!=text;
+        usedThreshold=textThreshold;mode=textMode;
+        return text;
+    }
+    return value;
 }
 void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
     auto& out=previews[slot];
@@ -547,17 +610,24 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
     diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
     if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
     for(int i=0;i<SL_SCORE_COUNT;++i){
-        int threshold=0,mode=0;int value=readZone(f,zones[i],i,threshold,mode);auto& r=readings[i];
+        auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
+        int value=readZone(f,zones[i],i,threshold,mode,r.graphicLocked,&exclusiveGraphic);
         diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i,mode);
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;
         }
+        // Score changes in graphic mode need one additional confirming frame.
+        // Clocks/periods and initial observations retain their former cadence.
+        int required=i<2&&r.value>=0&&value!=r.value&&(zones[i].engine==2||r.graphicLocked)?4:3;
         if(value!=r.candidate||now-r.candidateSeen>std::chrono::milliseconds(500)||
-           (r.consecutive<3&&now-r.candidateStart>std::chrono::milliseconds(900))){
+           (r.consecutive<required&&now-r.candidateStart>std::chrono::milliseconds(900))){
             r.candidate=value;r.consecutive=1;r.candidateStart=now;
-        }else if(r.consecutive<3)++r.consecutive;
+        }else if(r.consecutive<required)++r.consecutive;
         r.candidateSeen=now;
-        if(r.consecutive>=3){r.value=value;r.last=now;}
+        if(r.consecutive>=required){
+            r.value=value;r.last=now;
+            if(i<2&&zones[i].engine==0&&exclusiveGraphic&&(mode==4||mode==5))r.graphicLocked=true;
+        }
     }
 }

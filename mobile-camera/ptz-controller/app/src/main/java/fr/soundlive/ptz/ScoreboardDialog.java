@@ -21,7 +21,7 @@ final class ScoreboardDialog extends Dialog {
  private byte[] config,saved;private int selected=0;private boolean ready,updating,busy,closed;
  private long receiver;private int videoW,videoH;
  private SurfaceView video;private FrameLayout frame;private Regions regions;
- private Switch enabled,invert;private Spinner zone,digits,channel;private SeekBar threshold;
+ private Switch enabled,invert;private Spinner zone,digits,channel,engine;private SeekBar threshold;
  private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
  private int[] values={-1,-1,-1,-1};
  private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9};
@@ -50,7 +50,7 @@ final class ScoreboardDialog extends Dialog {
  private void dirty(){save.setEnabled(ready&&!busy);status.setText(Arrays.equals(config,saved)?"Configuration enregistrée":"Modifications non enregistrées");}
  private void edit(Runnable action){if(!ready||updating||busy)return;action.run();regions.invalidate();dirty();}
  private void syncControls(){
-  updating=true;int a=at();enabled.setChecked(config[1]==1);digits.setSelection(Math.max(0,u(config[a+12])-1));threshold.setProgress(get(a+13,2));channel.setSelection(u(config[a+15]));invert.setChecked(config[a+16]!=0);
+  updating=true;int a=at();enabled.setChecked(config[1]==1);digits.setSelection(Math.max(0,u(config[a+12])-1));threshold.setProgress(get(a+13,2));channel.setSelection(u(config[a+15]));invert.setChecked((config[a+16]&1)!=0);engine.setSelection(Math.min(2,u(config[a+16])>>1));
   thresholdLabel.setText("Seuil : "+threshold.getProgress());updating=false;
  }
  private void syncSelected(int slot){selected=slot;if(ready){syncControls();regions.invalidate();}}
@@ -73,13 +73,15 @@ final class ScoreboardDialog extends Dialog {
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
   LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);syncControls();}));first.addView(clear);tools.addView(first);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
+  LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
-  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
+  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : choisir ce mode pour les tableaux graphiques et le nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));
   listener(channel,i->edit(()->{if(get(at()+6,3)>0)config[at()+15]=(byte)i;}));
-  invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)(on?1:0);}));
+  listener(engine,i->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&1)|(i<<1));}));
+  invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&6)|(on?1:0));}));
   threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){thresholdLabel.setText("Seuil : "+v);if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
   setContentView(root);save.setEnabled(false);setCancelable(false);
   io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();ready=true;syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});

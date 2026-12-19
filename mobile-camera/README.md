@@ -44,6 +44,10 @@ Il faut que l'application caméra reste au premier plan.
    Pour les scores en police classique, le nombre est un maximum ; une zone
    configurée à 3 chiffres peut afficher 5, 25 ou 125. Utiliser de préférence
    Luminosité : la reconnaissance des polices classiques essaie les deux polarités.
+   Le menu **Lecture** permet de choisir **Automatique**, **7 segments** ou
+   **Police classique** pour chaque zone. Verrouiller le type pour les scores
+   graphiques évite de tenter une reconnaissance à sept segments sur une police
+   classique. Les anciens profils restent en mode automatique.
    Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS). Inclure les deux points
    si le tableau en comporte. Privilégier un cadrage frontal et serré.
 4. Activer la reconnaissance et enregistrer sur la caméra. Vérifier les valeurs
@@ -87,7 +91,14 @@ une seconde lecture utilise la grille 32 × 24 de l'aperçu du diagnostic PTZ.
 Le lecteur des polices classiques isole les composantes connexes, compare les
 silhouettes aux motifs fixes de chiffres et vérifie les espaces fermés (par
 exemple 5 contre 6). Il accepte les deux polarités et rejette les ambiguïtés entre
-plusieurs seuils. Les motifs raster intégrés proviennent de polices libres ; ils
+plusieurs seuils. Les scores graphiques rejettent notamment les glyphes soudés,
+les contours trop flous et les 8 dont les deux espaces fermés ne sont pas
+correctement répartis. Une lecture ambiguë ne doit pas remplacer la valeur
+précédente ; en mode automatique, une lecture graphique confirmée et distincte
+du lecteur à sept segments verrouille ce type de lecture jusqu'au prochain
+cadrage/enregistrement de la configuration. Les changements de score graphique
+verrouillé nécessitent quatre images concordantes. Les motifs raster intégrés
+proviennent de polices libres ; ils
 ne constituent pas un modèle entraîné. Aucun apprentissage ni service distant
 n'est utilisé.
 
