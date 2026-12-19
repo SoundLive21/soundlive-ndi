@@ -74,8 +74,10 @@ pour les afficheurs LED. Le seuil manuel reste utilisable, avec un seuil
 adaptatif en secours. Pour les chiffres rouges sur fond gris, sélectionner
 Rouge. Les chiffres allumés très étroits et centrés (1) sont également pris
 en charge. Le moteur vérifie l'accord entre plusieurs seuils voisins et repère
-les deux points du chronomètre avant de segmenter les chiffres. Aucun
-apprentissage ni service distant n'est utilisé.
+les deux points du chronomètre avant de segmenter les chiffres, même lorsqu'ils
+se touchent et donnent un trait compact. En cas d'échec de l'analyse fine,
+une seconde lecture utilise la grille 32 × 24 de l'aperçu du diagnostic PTZ.
+Aucun apprentissage ni service distant n'est utilisé.
 
 Sous Android, en cas de problème après activation de la reconnaissance :
 ```sh

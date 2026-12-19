@@ -174,10 +174,15 @@ int decodeProjection(const Cells& cells,int digits,int slot,int threshold,bool i
                 if(!rows[j]){++j;continue;}
                 int start=j;while(j<=y1&&rows[j])++j;
                 if(j-start<2)continue;
-                if(lastEnd>=0&&start-lastEnd<GH*.06){valid=false;break;}
+                if(lastEnd>=0&&start-lastEnd<2){valid=false;break;}
                 ++groups;lastEnd=j-1;
             }
-            if(valid&&groups==2){foundFirst=a;foundLast=b;++matches;}
+            // On a slanted or slightly defocused display the two dots can touch
+            // in the threshold mask. Their combined mark is still short and
+            // isolated, unlike a digit. The digit partition below additionally
+            // requires it to fall between minutes and seconds.
+            bool compactMark=groups==1&&y1-y0<=GH*.40&&span<=GW*.38&&y0>=GH*.22;
+            if(valid&&(groups==2||compactMark)){foundFirst=a;foundLast=b;++matches;}
         }
         if(matches!=1)return -1;
         colonFirst=foundFirst;colonLast=foundLast;
@@ -273,19 +278,28 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode)
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     double nominal=w/(z.digits+(slot==2?.5:0));
     if(nominal<8||h<16){mode=-1;return -1;}
-    auto samples=[&](bool fullClock,Cells& raw,Cells& chroma){
+    auto samples=[&](bool fullClock,bool coarse,Cells& raw,Cells& chroma){
         double cell=fullClock?w/z.digits:nominal;
         for(int d=0;d<z.digits;++d){
             double left=x+(d+(!fullClock&&slot==2&&d>=z.digits-2?.5:0))*cell;
             for(int j=0;j<GH;++j)for(int k=0;k<GW;++k){
-                int px=int(left+(k+.5)*cell/GW),py=int(y+(j+.5)*h/GH);
+                double fx=left+(k+.5)*cell/GW,fy=y+(j+.5)*h/GH;
+                if(coarse){
+                    // Same full-zone grid as the PTZ diagnostic. A coarser
+                    // view may suppress narrow gaps/noise in the LED strokes.
+                    int sx=std::clamp(int((fx-x)*SL_SCORE_PREVIEW_W/w),0,SL_SCORE_PREVIEW_W-1);
+                    int sy=std::clamp(int((fy-y)*SL_SCORE_PREVIEW_H/h),0,SL_SCORE_PREVIEW_H-1);
+                    fx=x+(sx+.5)*w/SL_SCORE_PREVIEW_W;
+                    fy=y+(sy+.5)*h/SL_SCORE_PREVIEW_H;
+                }
+                int px=int(fx),py=int(fy);
                 raw[d][j*GW+k]=f.sample(px,py,z.channel);
                 if(z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
             }
         }
     };
-    auto recognize=[&](bool fullClock)->int{
-        Cells raw{},chroma{};samples(fullClock,raw,chroma);
+    auto recognize=[&](bool fullClock,bool coarse)->int{
+        Cells raw{},chroma{};samples(fullClock,coarse,raw,chroma);
         if(z.channel>0&&!z.invert){
             int t=automaticThreshold(chroma,z.digits,25);
             if(t>0){usedThreshold=t;mode=2;return stableDecode(chroma,z.digits,slot,t,false,fullClock,usedThreshold);}
@@ -298,12 +312,16 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode)
         return -1;
     };
     if(slot==2){
-        int value=recognize(true); // full image, including a real detected colon
+        int value=recognize(true,false); // full image, including a real detected colon
+        if(value>=0)return value;
+        value=recognize(true,true);
         if(value>=0)return value;
     }
     // Backward-compatible layout for scoreboards with fixed-width positions
-    // and clocks whose colon is blank or whose two dots cannot be isolated.
-    return recognize(false);
+    // and clocks whose colon is blank or whose dots cannot be isolated.
+    int value=recognize(false,false);
+    if(value>=0)return value;
+    return recognize(false,true);
 }
 void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
     auto& out=previews[slot];
