@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(soundlive-ndi-multiview VERSION 0.1.0 LANGUAGES CXX)
+project(soundlive-ndi-multiview VERSION 0.2.0 LANGUAGES CXX)
 
 option(SOUNDLIVE_MULTIVIEW_TEST_ONLY "Build only SDK-independent logic tests" OFF)
 include(CTest)
@@ -61,3 +61,4 @@ install(TARGETS soundlive-ndi-multiview
     RUNTIME DESTINATION soundlive-ndi-multiview/bin/64bit
     LIBRARY DESTINATION soundlive-ndi-multiview/bin/64bit)
 install(FILES README.md DESTINATION soundlive-ndi-multiview/data)
+

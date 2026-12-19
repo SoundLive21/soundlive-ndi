@@ -1,4 +1,4 @@
-# SoundLive NDI Multiview — 0.1.0
+# SoundLive NDI Multiview — 0.2.0
 
 Module natif pour **OBS Studio 32**, Windows 11 x64 et Ubuntu 24.04 x86_64,
 ainsi que **OBS Studio 33.0.3** sous Ubuntu 26.04 x86_64. Son affichage est indépendant de la
@@ -65,7 +65,18 @@ n'est pas pris en charge. L'ancien binaire du multiview est sauvegardé.
 - **LOW** (par défaut) : demande NDI de basse bande passante.
 - **HIGH** : NDI haute bande passante / pleine résolution de la source.
 - **AUTO** : LOW dans la mosaïque, HIGH sur la caméra agrandie.
-- Double-clic sur une caméra pour l'agrandir ou revenir à la mosaïque.
+- **Mosaïque** : double-clic sur une caméra pour l'agrandir ou revenir à la mosaïque.
+- **Régie** : deux grandes images en haut, avec la caméra sélectionnée à gauche
+  et le retour NDI de la sortie DistroAV à droite. Cliquer sur une vignette
+  sélectionne une caméra sans modifier le Programme OBS. Les vignettes restent
+  toutes accessibles en bas. Le mode, la caméra et le choix de sortie sont conservés.
+- **Sortie programme** : choisir Automatique (détection de la sortie principale
+  DistroAV de cette machine d'après son nom) ou sélectionner explicitement le flux
+  NDI de sortie. Il s'agit d'une réception NDI réelle ; si la sortie DistroAV est
+  arrêtée ou non découverte, le retour indique l'absence de signal. Le retour
+  est exclu de la mosaïque pour éviter un doublon. En AUTO, caméra sélectionnée
+  et retour programme demandent HIGH, les autres caméras demandent LOW, sauf
+  réglages de qualité individuels. Aucune action sur le direct ou les scènes.
 - Clic droit : qualité individuelle LOW, HIGH, ou suivre la qualité globale.
   Une qualité individuelle explicite est prioritaire, même en AUTO.
 - **Sources OBS uniquement** : ne montre que les sources DistroAV (identifiant
@@ -144,3 +155,4 @@ ctest --test-dir obs-multiview/test-build --output-on-failure
 
 Le premier essai réel du plugin dans OBS avec des émetteurs NDI et plusieurs
 écrans reste indispensable avant son utilisation en production.
+

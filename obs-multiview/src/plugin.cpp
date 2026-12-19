@@ -6,6 +6,7 @@
 #include <util/bmem.h>
 
 #include <QAction>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
@@ -30,6 +31,7 @@
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QSysInfo>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWindow>
@@ -62,6 +64,38 @@ QString ndiName(obs_source_t *source)
     auto name = QString::fromUtf8(obs_data_get_string(settings, "ndi_source_name"));
     obs_data_release(settings);
     return name;
+}
+
+// Read the actual main output settings, without starting or changing it.
+QString distroavMainName()
+{
+    auto *output = obs_get_output_by_name("NDI Main Output");
+    if (!output) return {};
+    QString name;
+    const char *id = obs_output_get_id(output);
+    if (id && QByteArray(id) == "ndi_output") {
+        auto *settings = obs_output_get_settings(output);
+        if (settings) {
+            name = QString::fromUtf8(obs_data_get_string(settings, "ndi_name")).trimmed();
+            obs_data_release(settings);
+        }
+    }
+    obs_output_release(output);
+    return name;
+}
+
+QString localNdiMatch(const QStringList &names, const QString &outputName)
+{
+    if (outputName.isEmpty()) return {};
+    const auto host = QSysInfo::machineHostName().section('.', 0, 0);
+    const auto suffix = " (" + outputName + ")";
+    for (const auto &name : names) {
+        if (name.compare(outputName, Qt::CaseSensitive) == 0) return name;
+        if (!host.isEmpty() && name.endsWith(suffix, Qt::CaseSensitive) &&
+            name.left(name.size() - suffix.size()).section('.', 0, 0).compare(host, Qt::CaseInsensitive) == 0)
+            return name;
+    }
+    return {}; // Never choose another computer's identically named program.
 }
 
 QSet<QString> configuredSources()
@@ -142,9 +176,13 @@ public:
     explicit Canvas(Window *owner);
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
 private:
+    void drawTile(QPainter &p, const QRect &cell, const Frame &frame,
+                  const QString &name, const QString &heading, bool live, bool preview,
+                  bool selected, const QString &emptyMessage = {});
     Window *owner_;
     std::map<QString, QRect> cells_;
 };
@@ -171,8 +209,11 @@ public:
         root->setContentsMargins(6, 6, 6, 6);
         root->setSpacing(6);
         controls_ = new QWidget(this);
-        auto *controls = new QHBoxLayout(controls_);
-        controls->setContentsMargins(2, 0, 2, 0);
+        auto *controlRows = new QVBoxLayout(controls_);
+        controlRows->setContentsMargins(2, 0, 2, 0);
+        controlRows->setSpacing(4);
+        auto *controls = new QHBoxLayout();
+        controlRows->addLayout(controls);
         quality_ = new QComboBox(controls_);
         quality_->addItems({"LOW", "HIGH", "AUTO"});
         quality_->setToolTip("Bande passante NDI : basse, haute ou automatique en agrandissement");
@@ -199,6 +240,25 @@ public:
         controls->addWidget(screens_);
         controls->addWidget(fullscreen_);
         controls->addWidget(refresh);
+        auto *modeRow = new QHBoxLayout();
+        layoutMode_ = new QComboBox(controls_);
+        layoutMode_->addItems({"Mosaïque", "Régie"});
+        layoutMode_->setCurrentIndex(config_.value("regie", false).toBool() ? 1 : 0);
+        layoutMode_->setToolTip("Régie : caméra sélectionnée et retour NDI DistroAV en grand");
+        outputLabel_ = new QLabel("Sortie programme", controls_);
+        output_ = new QComboBox(controls_);
+        output_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        output_->setMinimumContentsLength(25);
+        output_->setToolTip("Retour NDI réel : détection de la sortie principale DistroAV ou choix manuel d'un flux réseau");
+        outputChoice_ = config_.value("programNdiName").toString();
+        selectedCamera_ = config_.value("selectedCamera").toString();
+        modeRow->addWidget(layoutMode_);
+        modeRow->addWidget(outputLabel_);
+        modeRow->addWidget(output_, 1);
+        modeRow->addStretch();
+        controlRows->addLayout(modeRow);
+        outputLabel_->setVisible(regie());
+        output_->setVisible(regie());
         root->addWidget(controls_);
         canvas_ = new Canvas(this);
         root->addWidget(canvas_, 1);
@@ -207,6 +267,20 @@ public:
         root->addWidget(status_);
 
         refreshScreens();
+        connect(layoutMode_, &QComboBox::currentIndexChanged, this, [this](int) {
+            focused_.clear();
+            outputLabel_->setVisible(regie());
+            output_->setVisible(regie());
+            save();
+            if (isVisible()) refreshSources(true);
+            else applyQuality();
+            canvas_->update();
+        });
+        connect(output_, &QComboBox::activated, this, [this](int index) {
+            outputChoice_ = output_->itemData(index).toString();
+            save();
+            if (isVisible()) refreshSources(true);
+        });
         connect(quality_, &QComboBox::currentIndexChanged, this, [this](int) {
             save(); applyQuality();
         });
@@ -282,6 +356,23 @@ public:
     const QSet<QString> &preview() const { return preview_; }
     const QString &focused() const { return focused_; }
     bool showStats() const { return stats_->isChecked(); }
+    bool regie() const { return layoutMode_->currentIndex() == 1; }
+    const QString &selectedCamera() const { return selectedCamera_; }
+    const QString &outputName() const { return outputName_; }
+    Frame outputFrame() const { return programReceiver_ ? programReceiver_->snapshot() : Frame{}; }
+    QString outputMessage() const {
+        if (!runtime_.api()) return emptyText();
+        if (!outputChoice_.isEmpty()) return "Connexion au retour NDI…";
+        return autoOutputName_.isEmpty() ? "Activez la sortie principale DistroAV ou choisissez un flux NDI"
+            : "Recherche de la sortie locale : " + autoOutputName_;
+    }
+
+    void selectCamera(const QString &name)
+    {
+        if (!tiles_.count(name)) return;
+        selectedCamera_ = name;
+        save(); applyQuality(); canvas_->update();
+    }
     QString emptyText() const
     {
         if (!runtime_.api()) return runtime_.error().isEmpty() ? "Initialisation NDI…" : runtime_.error();
@@ -291,6 +382,7 @@ public:
     void focus(const QString &name)
     {
         if (!tiles_.count(name)) return;
+        if (regie()) { selectCamera(name); return; }
         focused_ = focused_ == name ? QString{} : name;
         applyQuality();
         canvas_->update();
@@ -361,6 +453,9 @@ protected:
 private:
     void save()
     {
+        config_.setValue("regie", regie());
+        config_.setValue("programNdiName", outputChoice_);
+        config_.setValue("selectedCamera", selectedCamera_);
         config_.setValue("quality", quality_->currentIndex());
         config_.setValue("onlyObs", onlyObs_->isChecked());
         config_.setValue("autoStart", autoStart_->isChecked());
@@ -449,9 +544,61 @@ private:
     void applyQuality()
     {
         const auto global = static_cast<Quality>(quality_->currentIndex());
+        const auto &large = regie() ? selectedCamera_ : focused_;
         for (auto &[name, tile] : tiles_) {
             if (tile->receiver)
-                tile->receiver->configure(highBandwidth(global, tile->mode, name == focused_), name == focused_);
+                tile->receiver->configure(highBandwidth(global, tile->mode, name == large), name == large);
+        }
+        if (programReceiver_)
+            programReceiver_->configure(highBandwidth(global, Override::Global, true), true);
+    }
+
+    void refreshProgram(const QStringList &discovered)
+    {
+        if (!regie()) {
+            programReceiver_.reset();
+            outputName_.clear();
+            return;
+        }
+        autoOutputName_ = distroavMainName();
+        QString target = outputChoice_;
+        if (target.isEmpty()) {
+            target = localNdiMatch(discovered, autoOutputName_);
+            // Retain a once-discovered return through temporary signal loss,
+            // but discard it if DistroAV changes or disables its output.
+            if (target.isEmpty() && !autoOutputName_.isEmpty() &&
+                autoOutputName_ == previousAutoOutput_ && outputWasAuto_)
+                target = outputName_;
+        }
+        previousAutoOutput_ = autoOutputName_;
+        outputWasAuto_ = outputChoice_.isEmpty();
+        // Preserve the dropdown while the operator is choosing a program source.
+        if (!output_->view()->isVisible()) {
+            const auto autoLabel = autoOutputName_.isEmpty() ? QString("Automatique (DistroAV)")
+                : QString("Automatique · %1").arg(autoOutputName_);
+            auto choices = discovered;
+            if (!outputChoice_.isEmpty() && !choices.contains(outputChoice_)) choices << outputChoice_;
+            choices.removeDuplicates();
+            choices.sort(Qt::CaseInsensitive);
+            if (choices != lastOutputChoices_ || autoLabel != lastAutoLabel_) {
+                const QSignalBlocker blocker(output_);
+                output_->clear();
+                output_->addItem(autoLabel, QString{});
+                for (const auto &name : choices) output_->addItem(name, name);
+                output_->setCurrentIndex(std::max(0, output_->findData(outputChoice_)));
+                lastOutputChoices_ = choices;
+                lastAutoLabel_ = autoLabel;
+            }
+        }
+        if (target != outputName_) {
+            programReceiver_.reset();
+            outputName_ = target;
+        }
+        if (!outputName_.isEmpty() && !programReceiver_) {
+            const auto global = static_cast<Quality>(quality_->currentIndex());
+            programReceiver_ = std::make_unique<Receiver>(runtime_.api(), outputName_,
+                highBandwidth(global, Override::Global, true));
+            programReceiver_->configure(highBandwidth(global, Override::Global, true), true);
         }
     }
 
@@ -468,6 +615,7 @@ private:
         const auto now = Clock::now();
         const auto configured = configuredSources();
         const auto discovered = runtime_.discover();
+        refreshProgram(discovered);
         QSet<QString> wanted = configured;
         if (!onlyObs_->isChecked())
             for (const auto &name : discovered) wanted.insert(name);
@@ -480,6 +628,8 @@ private:
                 wanted.insert(name);
         }
 
+        // The program return already has its own large pane and receiver.
+        if (regie() && !outputName_.isEmpty()) wanted.remove(outputName_);
         QStringList names = wanted.values();
         names.sort(Qt::CaseInsensitive);
         const auto total = names.size();
@@ -509,6 +659,10 @@ private:
             tiles_.emplace(name, std::move(tile));
         }
 
+        if (regie() && !names.isEmpty() && !tiles_.count(selectedCamera_)) {
+            selectedCamera_ = names.first();
+            save();
+        }
         applyQuality();
         const auto connected = std::count_if(tiles_.begin(), tiles_.end(), [now](const auto &entry) {
             const auto frame = entry.second->receiver->snapshot();
@@ -518,7 +672,8 @@ private:
             .arg(static_cast<qlonglong>(connected)).arg(static_cast<qlonglong>(tiles_.size()))
             .arg(total > kMaxSources
                 ? QString("Limite de %1 sur %2 sources").arg(kMaxSources).arg(total)
-                : QString("Double-clic : agrandir · Clic droit : qualité · F11 : plein écran · M : commandes")));
+                : regie() ? QString("Clic : sélection caméra · Clic droit : qualité · F11 : plein écran · M : commandes")
+                          : QString("Double-clic : agrandir · Clic droit : qualité · F11 : plein écran · M : commandes")));
         canvas_->update();
     }
 
@@ -538,7 +693,10 @@ private:
         tallyTimer_.stop();
         for (auto &[name, tile] : tiles_)
             if (tile->receiver) tile->receiver->stop();
+        if (programReceiver_) programReceiver_->stop();
         tiles_.clear();
+        programReceiver_.reset();
+        outputName_.clear();
         focused_.clear();
     }
 
@@ -547,14 +705,19 @@ private:
     Runtime runtime_;
     std::map<QString, std::unique_ptr<Tile>> tiles_;
     QSet<QString> program_, preview_;
-    QString focused_;
+    QString focused_, selectedCamera_, outputChoice_, outputName_, autoOutputName_, previousAutoOutput_;
+    QStringList lastOutputChoices_;
+    QString lastAutoLabel_;
+    bool outputWasAuto_ = true;
+    std::unique_ptr<Receiver> programReceiver_;
     int screenIndex_ = 2;
     QString screenId_;
     bool waitingForScreen_ = false;
     QWidget *controls_ = nullptr;
     Canvas *canvas_ = nullptr;
     QLabel *status_ = nullptr;
-    QComboBox *quality_ = nullptr, *screens_ = nullptr;
+    QComboBox *quality_ = nullptr, *screens_ = nullptr, *layoutMode_ = nullptr, *output_ = nullptr;
+    QLabel *outputLabel_ = nullptr;
     QCheckBox *onlyObs_ = nullptr, *autoStart_ = nullptr, *stats_ = nullptr;
     QPushButton *fullscreen_ = nullptr;
     QTimer discoverTimer_, paintTimer_, tallyTimer_;
@@ -572,90 +735,129 @@ void Canvas::paintEvent(QPaintEvent *)
     p.fillRect(rect(), QColor("#101216"));
     cells_.clear();
     const auto &tiles = owner_->tiles();
+    const bool regie = owner_->regie();
     std::vector<const Tile *> visible;
     for (const auto &[name, tile] : tiles) {
-        if (owner_->focused().isEmpty() || owner_->focused() == name)
+        if (regie || owner_->focused().isEmpty() || owner_->focused() == name)
             visible.push_back(tile.get());
+    }
+    const int gap = 6;
+    auto cameraTile = [&](const Tile *tile, const QRect &cell, const QString &heading = {}) {
+        if (cell.width() <= 4 || cell.height() <= 4) return;
+        drawTile(p, cell, tile->receiver->snapshot(), tile->name, heading,
+                 owner_->program().contains(tile->name), owner_->preview().contains(tile->name),
+                 regie && owner_->selectedCamera() == tile->name);
+    };
+    QRect gridArea = rect();
+    if (regie) {
+        const auto topHeight = regieTopHeight(height());
+        const QRect left(0, 0, width()/2, topHeight);
+        const QRect right(width()/2, 0, width()-width()/2, topHeight);
+        const auto selected = tiles.find(owner_->selectedCamera());
+        if (selected == tiles.end())
+            drawTile(p, left.adjusted(3,3,-3,-3), Frame{}, {}, "CAMÉRA SÉLECTIONNÉE", false, false, true,
+                     "Sélectionnez une caméra dans la mosaïque");
+        else cameraTile(selected->second.get(), left.adjusted(3,3,-3,-3), "CAMÉRA SÉLECTIONNÉE");
+        const auto programFrame = owner_->outputFrame();
+        const bool programOnline = !programFrame.image.isNull() && Clock::now() - programFrame.received < kLostDelay;
+        drawTile(p, right.adjusted(3,3,-3,-3), programFrame, owner_->outputName(),
+                 "PROGRAMME · RETOUR NDI", programOnline, false, false,
+                 owner_->outputName().isEmpty() ? owner_->outputMessage() : QString{});
+        gridArea = QRect(0, topHeight, width(), height()-topHeight);
     }
     if (visible.empty()) {
         p.setPen(QColor("#9da8b7"));
-        p.drawText(rect().adjusted(20, 20, -20, -20), Qt::AlignCenter | Qt::TextWordWrap, owner_->emptyText());
+        p.drawText(gridArea.adjusted(20,20,-20,-20), Qt::AlignCenter | Qt::TextWordWrap, owner_->emptyText());
         return;
     }
-    const auto grid = gridFor(static_cast<int>(visible.size()));
-    const int gap = 6;
-    const auto now = Clock::now();
+    const auto grid = regie ? regieGridFor(static_cast<int>(visible.size())) : gridFor(static_cast<int>(visible.size()));
     for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
         const auto *tile = visible[i];
         const int col = i % grid.columns, row = i / grid.columns;
-        const int x0 = col * width() / grid.columns;
-        const int x1 = (col + 1) * width() / grid.columns;
-        const int y0 = row * height() / grid.rows;
-        const int y1 = (row + 1) * height() / grid.rows;
-        const QRect cell(x0 + gap / 2, y0 + gap / 2, x1 - x0 - gap, y1 - y0 - gap);
+        const int x0 = gridArea.x() + col * gridArea.width() / grid.columns;
+        const int x1 = gridArea.x() + (col+1) * gridArea.width() / grid.columns;
+        const int y0 = gridArea.y() + row * gridArea.height() / grid.rows;
+        const int y1 = gridArea.y() + (row+1) * gridArea.height() / grid.rows;
+        const QRect cell(x0 + gap/2, y0 + gap/2, x1-x0-gap, y1-y0-gap);
         if (cell.width() <= 4 || cell.height() <= 4) continue;
         cells_[tile->name] = cell;
-        const auto frame = tile->receiver->snapshot();
-        const bool online = !frame.image.isNull() && now - frame.received < kLostDelay;
-        const bool live = owner_->program().contains(tile->name);
-        const bool preview = owner_->preview().contains(tile->name);
-        const QColor edge = live ? QColor("#ef3d47") : preview ? QColor("#35d27d")
-                                      : online ? QColor("#505b6a") : QColor("#bd7728");
+        cameraTile(tile, cell);
+    }
+}
 
-        p.fillRect(cell, edge);
-        const QRect inside = cell.adjusted(3, 3, -3, -3);
-        p.fillRect(inside, QColor("#1c222b"));
-        const int barHeight = std::min(owner_->showStats() ? 32 : 22, std::max(0, inside.height() / 3));
-        const QRect videoRect(inside.x(), inside.y(), inside.width(), inside.height() - barHeight);
-        const QRect bar(inside.x(), videoRect.bottom() + 1, inside.width(), barHeight);
+void Canvas::drawTile(QPainter &p, const QRect &cell, const Frame &frame, const QString &name,
+                      const QString &heading, bool live, bool preview, bool selected,
+                      const QString &emptyMessage)
+{
+    if (cell.width() <= 6 || cell.height() <= 6) return;
+    const bool online = !frame.image.isNull() && Clock::now() - frame.received < kLostDelay;
+    const QColor edge = live ? QColor("#ef3d47") : preview ? QColor("#35d27d")
+        : selected ? QColor("#3289e0") : online ? QColor("#505b6a") : QColor("#bd7728");
+    p.fillRect(cell, edge);
+    const QRect inside = cell.adjusted(3, 3, -3, -3);
+    p.fillRect(inside, QColor("#1c222b"));
+    const int barHeight = std::min(owner_->showStats() ? 32 : 22, std::max(0, inside.height() / 3));
+    const QRect videoRect(inside.x(), inside.y(), inside.width(), inside.height() - barHeight);
+    const QRect bar(inside.x(), videoRect.bottom() + 1, inside.width(), barHeight);
 
-        if (online && !videoRect.isEmpty()) {
-            const auto size = frame.image.size().scaled(videoRect.size(), Qt::KeepAspectRatio);
-            const QRect dst(QPoint(videoRect.center().x() - size.width()/2,
-                                   videoRect.center().y() - size.height()/2), size);
-            p.fillRect(videoRect, Qt::black);
-            p.drawImage(dst, frame.image);
-        } else {
-            p.setPen(QColor("#f2ad62"));
-            const QString message = frame.receiverError ? "Erreur de réception"
-                : frame.received == Clock::time_point{} ? "Connexion NDI…" : "Signal perdu";
-            p.drawText(videoRect, Qt::AlignCenter, message);
+    if (online && !videoRect.isEmpty()) {
+        const auto size = frame.image.size().scaled(videoRect.size(), Qt::KeepAspectRatio);
+        const QRect dst(QPoint(videoRect.center().x() - size.width()/2,
+                               videoRect.center().y() - size.height()/2), size);
+        p.fillRect(videoRect, Qt::black);
+        p.drawImage(dst, frame.image);
+    } else {
+        p.setPen(QColor("#f2ad62"));
+        const QString message = !emptyMessage.isEmpty() ? emptyMessage : frame.receiverError ? "Erreur de réception"
+            : frame.received == Clock::time_point{} ? "Connexion NDI…" : "Signal perdu";
+        p.drawText(videoRect.adjusted(8, 4, -8, -4), Qt::AlignCenter | Qt::TextWordWrap, message);
+    }
+
+    if (!heading.isEmpty() || live || preview || selected) {
+        auto flag = !heading.isEmpty() ? heading : live ? QString("DIRECT") : preview ? QString("APERÇU") : QString("SÉLECTION");
+        if (heading.isEmpty() && selected && (live || preview)) flag += " · SÉLECTION";
+        const int w = std::min(videoRect.width() - 8, p.fontMetrics().horizontalAdvance(flag) + 18);
+        if (w > 0) {
+            QRect tag(videoRect.x() + 4, videoRect.y() + 4, w, 22);
+            p.fillRect(tag, edge);
+            p.setPen(preview && !live ? Qt::black : Qt::white);
+            p.drawText(tag, Qt::AlignCenter, flag);
         }
+    }
 
-        if (live || preview) {
-            const auto flag = live ? QString("DIRECT") : QString("APERÇU");
-            const int w = std::min(videoRect.width() - 8, p.fontMetrics().horizontalAdvance(flag) + 18);
-            if (w > 0) {
-                QRect tag(videoRect.x() + 4, videoRect.y() + 4, w, 22);
-                p.fillRect(tag, edge);
-                p.setPen(live ? Qt::white : Qt::black);
-                p.drawText(tag, Qt::AlignCenter, flag);
-            }
-        }
+    p.fillRect(bar, QColor("#20252e"));
+    QFont labelFont = font();
+    labelFont.setBold(true);
+    p.setFont(labelFont);
+    p.setPen(QColor("#edf0f5"));
+    const auto quality = name.isEmpty() ? QString{} : frame.high ? QString("HIGH") : QString("LOW");
+    const int qualityWidth = p.fontMetrics().horizontalAdvance(quality) + 14;
+    const QRect nameRect = QRect(bar.x() + 6, bar.y(), std::max(0, bar.width() - qualityWidth - 10),
+                                owner_->showStats() ? barHeight / 2 + 2 : barHeight);
+    const auto shown = p.fontMetrics().elidedText(name, Qt::ElideMiddle, nameRect.width());
+    p.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, shown);
+    p.setPen(online ? QColor("#a4c8f6") : QColor("#d99550"));
+    p.drawText(QRect(bar.right() - qualityWidth + 1, bar.y(), qualityWidth - 3, nameRect.height()),
+               Qt::AlignRight | Qt::AlignVCenter, quality);
+    if (owner_->showStats() && online && barHeight >= 25) {
+        QFont statsFont = font();
+        statsFont.setBold(false);
+        p.setFont(statsFont);
+        p.setPen(QColor("#b7c1d0"));
+        p.drawText(QRect(bar.x() + 6, bar.y() + nameRect.height(), bar.width() - 12,
+                         barHeight - nameRect.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   QString("%1×%2 · %3 i/s source").arg(frame.width).arg(frame.height).arg(frame.fps, 0, 'f', 1));
+    }
+}
 
-        p.fillRect(bar, QColor("#20252e"));
-        QFont labelFont = font();
-        labelFont.setBold(true);
-        p.setFont(labelFont);
-        p.setPen(QColor("#edf0f5"));
-        const auto quality = frame.high ? QString("HIGH") : QString("LOW");
-        const int qualityWidth = p.fontMetrics().horizontalAdvance(quality) + 14;
-        const QRect nameRect = QRect(bar.x() + 6, bar.y(), std::max(0, bar.width() - qualityWidth - 10),
-                                    owner_->showStats() ? barHeight / 2 + 2 : barHeight);
-        const auto shown = p.fontMetrics().elidedText(tile->name, Qt::ElideMiddle, nameRect.width());
-        p.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, shown);
-        p.setPen(online ? QColor("#a4c8f6") : QColor("#d99550"));
-        p.drawText(QRect(bar.right() - qualityWidth + 1, bar.y(), qualityWidth - 3, nameRect.height()),
-                   Qt::AlignRight | Qt::AlignVCenter, quality);
-        if (owner_->showStats() && online && barHeight >= 25) {
-            QFont statsFont = font();
-            statsFont.setBold(false);
-            p.setFont(statsFont);
-            p.setPen(QColor("#b7c1d0"));
-            p.drawText(QRect(bar.x() + 6, bar.y() + nameRect.height(), bar.width() - 12,
-                             barHeight - nameRect.height()),
-                       Qt::AlignLeft | Qt::AlignVCenter,
-                       QString("%1×%2 · %3 i/s source").arg(frame.width).arg(frame.height).arg(frame.fps, 0, 'f', 1));
+void Canvas::mousePressEvent(QMouseEvent *e)
+{
+    if (e->button() != Qt::LeftButton || !owner_->regie()) return;
+    for (const auto &[name, cell] : cells_) {
+        if (cell.contains(e->position().toPoint())) {
+            owner_->selectCamera(name);
+            return;
         }
     }
 }
@@ -681,7 +883,7 @@ void Canvas::contextMenuEvent(QContextMenuEvent *e)
         const auto mode = it->second->mode;
         auto *menu = new QMenu(this);
         connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
-        auto *focus = menu->addAction(owner_->focused() == camera ? "Retour à la mosaïque" : "Agrandir");
+        auto *focus = menu->addAction(owner_->regie() ? "Sélectionner cette caméra" : owner_->focused() == camera ? "Retour à la mosaïque" : "Agrandir");
         menu->addSeparator();
         auto *global = menu->addAction("Suivre la qualité globale");
         auto *low = menu->addAction("LOW pour cette caméra");

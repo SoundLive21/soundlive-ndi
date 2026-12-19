@@ -21,6 +21,14 @@ int main()
         require(grid.columns > 0 && grid.rows > 0 && grid.columns * grid.rows >= n,
                 "every source has a unique grid cell");
     }
+    require(regieGridFor(0).columns == 0 && regieGridFor(0).rows == 0, "empty regie grid");
+    require(regieGridFor(4).columns == 4 && regieGridFor(4).rows == 1, "four cameras below the program");
+    for (int n = 1; n <= 32; ++n) {
+        const auto grid = regieGridFor(n);
+        require(grid.columns > 0 && grid.rows > 0 && grid.columns * grid.rows >= n,
+                "regie layout gives every camera a unique tile");
+    }
+    require(regieTopHeight(1080) > 540 && regieTopHeight(1080) < 720, "regie large panes use slightly more than half the canvas");
     for (auto global : {Quality::Low, Quality::High, Quality::Auto}) {
         for (bool focused : {false, true}) {
             require(!highBandwidth(global, Override::Low, focused), "explicit LOW wins");
