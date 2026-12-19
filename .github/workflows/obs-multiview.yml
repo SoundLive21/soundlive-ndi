@@ -1,0 +1,133 @@
+name: OBS 32 - SoundLive NDI Multiview
+
+on:
+  push:
+    branches:
+      - feature/obs-multiview
+      - main
+    paths:
+      - 'obs-multiview/**'
+      - '.github/workflows/obs-multiview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-multiview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows 11 x64 (OBS 32.0.0)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: OBS Studio 32 sources
+        uses: actions/checkout@v4
+        with:
+          repository: obsproject/obs-studio
+          ref: 32.0.0
+          path: .build-deps/obs32
+          submodules: recursive
+          persist-credentials: false
+      - name: NDI 6 SDK headers (DistroAV)
+        uses: actions/checkout@v4
+        with:
+          repository: DistroAV/DistroAV
+          ref: bf1e4bb8ccd938819e020c5ba20f4669ef891857
+          path: .build-deps/ndi-headers
+          sparse-checkout: lib/ndi
+          persist-credentials: false
+      - name: Compile OBS 32 development libraries
+        shell: pwsh
+        working-directory: .build-deps/obs32
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --preset windows-x64 -DENABLE_FRONTEND=OFF -DENABLE_UI=OFF -DENABLE_PLUGINS=OFF -DENABLE_BROWSER=OFF -DENABLE_SCRIPTING=OFF -DOBS_VERSION_OVERRIDE=32.0.0
+          cmake --build build_x64 --config Release --target obs-frontend-api --parallel 4
+          cmake --install build_x64 --config Release --component Development --prefix "$env:GITHUB_WORKSPACE/.build-deps/obs32-sdk"
+      - name: Compile and test SoundLive Multiview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $deps = "$env:GITHUB_WORKSPACE/.build-deps"
+          $qt = Join-Path $deps "obs32/.deps/obs-deps-qt6-2025-08-23-x64"
+          $obsDeps = Join-Path $deps "obs32/.deps/obs-deps-2025-08-23-x64"
+          $prefix = "$deps/obs32-sdk;$qt;$obsDeps"
+          cmake -S obs-multiview -B obs-multiview/build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$prefix" "-DNDI_SDK_INCLUDE_DIR=$deps/ndi-headers/lib/ndi"
+          cmake --build obs-multiview/build --config Release --parallel 4
+          ctest --test-dir obs-multiview/build -C Release --output-on-failure
+          cmake --install obs-multiview/build --config Release --prefix "$env:GITHUB_WORKSPACE/obs-multiview/package"
+          Copy-Item obs-multiview/install-windows.ps1 obs-multiview/package/
+          Copy-Item obs-multiview/README.md obs-multiview/package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-NDI-Multiview-Windows-x64-OBS32
+          path: obs-multiview/package/
+          if-no-files-found: error
+
+  ubuntu:
+    name: Ubuntu 24.04 x64 (OBS 32.0.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: OBS Studio 32 sources
+        uses: actions/checkout@v4
+        with:
+          repository: obsproject/obs-studio
+          ref: 32.0.0
+          path: .build-deps/obs32
+          submodules: recursive
+          persist-credentials: false
+      - name: NDI 6 SDK headers (DistroAV)
+        uses: actions/checkout@v4
+        with:
+          repository: DistroAV/DistroAV
+          ref: bf1e4bb8ccd938819e020c5ba20f4669ef891857
+          path: .build-deps/ndi-headers
+          sparse-checkout: lib/ndi
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build build-essential pkg-config extra-cmake-modules \
+            qt6-base-dev libsimde-dev uthash-dev libjansson-dev zlib1g-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libcurl4-openssl-dev uuid-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-xinput-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shm0-dev \
+            libpulse-dev libglib2.0-dev libwayland-dev libxkbcommon-dev \
+            libdrm-dev libgl1-mesa-dev libegl1-mesa-dev
+      - name: Compile OBS 32 development libraries
+        run: |
+          cmake -S .build-deps/obs32 -B .build-deps/obs32/build_ubuntu -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_FRONTEND=OFF -DENABLE_UI=OFF \
+            -DENABLE_PLUGINS=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \
+            -DOBS_VERSION_OVERRIDE=32.0.0
+          cmake --build .build-deps/obs32/build_ubuntu --target obs-frontend-api --parallel 4
+          cmake --install .build-deps/obs32/build_ubuntu --component Development \
+            --prefix "$GITHUB_WORKSPACE/.build-deps/obs32-sdk"
+      - name: Compile and test SoundLive Multiview
+        run: |
+          cmake -S obs-multiview -B obs-multiview/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/.build-deps/obs32-sdk" \
+            -DNDI_SDK_INCLUDE_DIR="$GITHUB_WORKSPACE/.build-deps/ndi-headers/lib/ndi"
+          cmake --build obs-multiview/build --parallel 4
+          ctest --test-dir obs-multiview/build --output-on-failure
+          cmake --install obs-multiview/build --prefix "$GITHUB_WORKSPACE/obs-multiview/package"
+          cp obs-multiview/install-ubuntu.sh obs-multiview/README.md obs-multiview/package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32
+          path: obs-multiview/package/
+          if-no-files-found: error
