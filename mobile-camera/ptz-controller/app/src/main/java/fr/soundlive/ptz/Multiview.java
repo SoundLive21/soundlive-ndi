@@ -16,6 +16,9 @@ final class Multiview extends Presentation {
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final String[] ips=new String[8],names=new String[8],sources=new String[8];
  private final ArrayList<Tile> tiles=new ArrayList<>();
+ private final boolean receiveHigh;
+ private final long[] pins=new long[8];
+ private final String[] pinnedIps=new String[8],pinnedNames=new String[8];
  private LinearLayout root,strip;
  private Tile main;
  private TextView heading;
@@ -84,7 +87,7 @@ final class Multiview extends Presentation {
   networkPrevious=current;networkTime=now;sampleDevice(now);
  }
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;sampleNetwork();for(Tile t:tiles)t.update();updateHeading();ui.postDelayed(this,500);}};
- Multiview(Context context,Display display){super(context,display);java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
+ Multiview(Context context,Display display,boolean receiveHigh){super(context,display);this.receiveHigh=receiveHigh;java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
  private int dp(float n){return Math.round(n*getContext().getResources().getDisplayMetrics().density);}
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);
@@ -98,15 +101,26 @@ final class Multiview extends Presentation {
  }
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
  void configure(String[] addresses,String[] labels,String[] ndiNames,int active){
-  boolean changed=!java.util.Arrays.equals(ips,addresses)||!java.util.Arrays.equals(names,labels)||!java.util.Arrays.equals(sources,ndiNames);
   for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i])){tallyStates[i]=-1;overlays[i]=0;}
   System.arraycopy(addresses,0,ips,0,8);System.arraycopy(labels,0,names,0,8);System.arraycopy(ndiNames,0,sources,0,8);
-  int previous=selected;selected=active;
-  if(root!=null){if(changed)rebuild();else if(previous!=active)select();}
+  selected=active;
+  // Update only the slot whose configuration changed. Never rebuild all
+  // SurfaceViews or NDI receivers because one source name was refreshed.
+  if(root!=null&&!ended){reconcilePins();for(int i=0;i<8;i++)tiles.get(i+1).assign(i);select();}
+ }
+ private void reconcilePins(){
+  for(int i=0;i<8;i++){
+   if(Objects.equals(pinnedIps[i],ips[i])&&Objects.equals(pinnedNames[i],sources[i])&&(pins[i]!=0||ips[i].isEmpty()))continue;
+   long old=pins[i];
+   pins[i]=ips[i].isEmpty()||!NdiReceiver.AVAILABLE?0:NdiReceiver.pin(ips[i],sources[i],receiveHigh);
+   pinnedIps[i]=ips[i];pinnedNames[i]=sources[i];
+   if(old!=0)NdiReceiver.close(old);
+  }
  }
  private void rebuild(){
   for(int i=tiles.size()-1;i>=1;i--){tiles.remove(i).release();}
   strip.removeAllViews();
+  reconcilePins();
   for(int i=0;i<8;i++){
    Tile t=new Tile(false);tiles.add(t);
    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-1,1);
@@ -121,10 +135,10 @@ final class Multiview extends Presentation {
   heading.setText("SoundLive | MULTIVIEW   •   "+online+"/8 flux actifs   •   "+configured+" configurés   •   "+clockFormat.format(new java.util.Date()));
  }
  void captureSelected(int slot,java.util.function.Consumer<android.graphics.Bitmap> callback){
-  if(main==null||main.slot!=slot||main.handle==0||NdiReceiver.status(main.handle)!=1||!main.video.getHolder().getSurface().isValid()){callback.accept(null);return;}
+  if(main==null||main.slot!=slot||main.handle==0||NdiReceiver.status(main.handle)!=1||NdiReceiver.renderStatus(main.handle)!=1||!main.video.getHolder().getSurface().isValid()){callback.accept(null);return;}
   int w=main.video.getWidth(),h=main.video.getHeight();if(w<=0||h<=0){callback.accept(null);return;}
   double scale=Math.min(1,320.0/Math.max(w,h));android.graphics.Bitmap bmp=android.graphics.Bitmap.createBitmap(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),android.graphics.Bitmap.Config.ARGB_8888);
-  final long handle=main.handle;try{PixelCopy.request(main.video,bmp,result->{if(result==PixelCopy.SUCCESS&&main.slot==slot&&main.handle==handle)callback.accept(bmp);else{bmp.recycle();callback.accept(null);}},ui);}catch(Exception e){bmp.recycle();callback.accept(null);}
+  final long handle=main.handle,revision=main.assignmentRevision;try{PixelCopy.request(main.video,bmp,result->{if(result==PixelCopy.SUCCESS&&main.slot==slot&&main.handle==handle&&main.assignmentRevision==revision&&NdiReceiver.renderStatus(handle)==1)callback.accept(bmp);else{bmp.recycle();callback.accept(null);}},ui);}catch(Exception e){bmp.recycle();callback.accept(null);}
  }
  private void select(){
   main.assign(selected);
@@ -132,10 +146,10 @@ final class Multiview extends Presentation {
   updateHeading();
   for(Tile t:tiles)t.update();
  }
- @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();super.onStop();}
+ @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();for(int i=0;i<8;i++){if(pins[i]!=0)NdiReceiver.close(pins[i]);pins[i]=0;}super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
   final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;int audioL=-1,audioR=-1;
-  long handle=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
+  long handle=0,assignmentRevision=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
    frame=new FrameLayout(getContext());frame.setBackgroundColor(high?0xff10151d:Color.BLACK);addView(frame,new LinearLayout.LayoutParams(-1,0,1));
@@ -272,10 +286,13 @@ final class Multiview extends Presentation {
   }
   void assign(int i){
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
-   if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){update();return;}
-   release();histogramBins=null;aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
+   if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){start();update();return;}
+   // Reuse the main display surface and its renderer on every selection.
+   // Native rebind attaches it to the already pinned source without reconnecting NDI.
+   if(handle!=0&&(ip.isEmpty()||!NdiReceiver.rebind(handle,ip,n,receiveHigh)))release();
+   assignmentRevision++;histogramBins=null;aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
   }
-  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
+  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high,receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void update(){
    boolean active=slot>=0&&slot==selected;

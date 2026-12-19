@@ -10,12 +10,13 @@ import java.util.Arrays;
 import java.util.concurrent.*;
 import java.util.function.IntConsumer;
 
-/** Dedicated high-resolution, uncropped NDI calibration preview.
+/** Dedicated uncropped NDI calibration preview.
  * Coordinates are normalized to the actual video, not the tablet or HDMI display.
  */
 final class ScoreboardDialog extends Dialog {
  private static final String[] NAMES={"Score domicile","Score extérieur","Chronomètre","Période"};
  private final String ip,source;
+ private final boolean receiveHigh;
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private byte[] config,saved;private int selected=0;private boolean ready,updating,busy,closed;
@@ -25,7 +26,7 @@ final class ScoreboardDialog extends Dialog {
  private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
  private int[] values={-1,-1,-1,-1};
  private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9};
- ScoreboardDialog(Activity context,String ip,String source){super(context);this.ip=ip;this.source=source;}
+ ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;}
  private int dp(float s){return Math.round(s*getContext().getResources().getDisplayMetrics().density);}
  private TextView text(String t){TextView v=new TextView(getContext());v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(15);return v;}
  private Button button(String t,Runnable action){Button b=new Button(getContext());b.setText(t);b.setTypeface(null,Typeface.BOLD);b.setOnClickListener(v->action.run());return b;}
@@ -64,7 +65,7 @@ final class ScoreboardDialog extends Dialog {
   video=new SurfaceView(getContext());frame.addView(video,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
   regions=new Regions(getContext());frame.addView(regions,new FrameLayout.LayoutParams(-1,-1));
   video.getHolder().addCallback(new SurfaceHolder.Callback(){
-   public void surfaceCreated(SurfaceHolder h){if(!closed&&NdiReceiver.AVAILABLE)receiver=NdiReceiver.open(h.getSurface(),ip,source,true);}
+   public void surfaceCreated(SurfaceHolder h){if(!closed&&NdiReceiver.AVAILABLE)receiver=NdiReceiver.open(h.getSurface(),ip,source,true,receiveHigh);}
    public void surfaceChanged(SurfaceHolder h,int format,int w,int ht){}
    public void surfaceDestroyed(SurfaceHolder h){closePreview();}
   });
@@ -75,7 +76,7 @@ final class ScoreboardDialog extends Dialog {
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
-  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : choisir ce mode pour les tableaux graphiques et le nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
+  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : choisir ce mode pour les tableaux graphiques et le nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Si nécessaire, sélectionne la qualité HD dans le réglage HDMI du PTZ. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));

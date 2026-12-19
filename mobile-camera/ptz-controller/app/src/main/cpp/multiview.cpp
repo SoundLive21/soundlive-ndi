@@ -21,6 +21,7 @@ namespace {
 std::once_flag ndiOnce;
 bool ndiReady=false;
 using Clock=std::chrono::steady_clock;
+struct Receiver;
 // Each window has its own rendering policy. It does not own an NDI decoder.
 struct Target {
  ANativeWindow* window;
@@ -28,11 +29,13 @@ struct Target {
  std::atomic<bool> active{true},histogramEnabled{false};
  std::atomic<int> previewFps{8};
  std::atomic<uint64_t> viewport{0};
- struct Frame { int w=0,h=0; std::vector<uint8_t> pixels; };
+ struct Frame { int w=0,h=0; uint64_t epoch=0; std::vector<uint8_t> pixels; };
  std::mutex pendingMutex;
  std::condition_variable pendingChanged;
  Frame pending;
  bool ready=false;
+ const Receiver* owner=nullptr;
+ uint64_t bindingEpoch=0;
  std::atomic<int64_t> postedAt{0};
  std::atomic<bool> renderFailed{false};
  int bufferW=0,bufferH=0;
@@ -49,13 +52,18 @@ struct Target {
   {std::lock_guard<std::mutex> g(pendingMutex);ready=false;}
   pendingChanged.notify_one();
  }
- void submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now);
+ void bind(const Receiver* source){
+  std::lock_guard<std::mutex> g(pendingMutex);
+  owner=source;++bindingEpoch;ready=false;lastSubmit={};postedAt=0;renderFailed=false;
+ }
+ void submit(const Receiver* source,const NDIlib_video_frame_v2_t& f,Clock::time_point now);
  void render();
  bool post(const Frame& f);
 };
 struct Receiver {
  std::string ip,name;
- std::atomic<bool> stop{false},wantedHigh{false},usingHigh{false};
+ const bool requestedHigh;
+ std::atomic<bool> stop{false},usingHigh{false};
  std::atomic<int> state{0};
  // 0=discovering, 1=waiting for frames, 2=video, 3=unsupported video.
  std::atomic<int> phase{0};
@@ -65,13 +73,11 @@ struct Receiver {
  void attach(const std::shared_ptr<Target>& target){
   std::lock_guard<std::mutex> g(targetsMutex);
   targets.push_back(target);
-  wantedHigh.store(std::any_of(targets.begin(),targets.end(),[](const auto& t){return t->high;}));
+  target->bind(this);
  }
  void detach(const std::shared_ptr<Target>& target){
-  target->stop();
   std::lock_guard<std::mutex> g(targetsMutex);
   targets.erase(std::remove(targets.begin(),targets.end(),target),targets.end());
-  wantedHigh.store(std::any_of(targets.begin(),targets.end(),[](const auto& t){return t->high;}));
  }
  void snapshot(std::vector<std::shared_ptr<Target>>& out){
   std::lock_guard<std::mutex> g(targetsMutex);out=targets;
@@ -102,7 +108,7 @@ struct Receiver {
   leftMilli=int(std::min(1.0f,peaks[0])*1000);rightMilli=int(std::min(1.0f,peaks[1])*1000);audioAt=millis();
  }
  std::thread worker;
- Receiver(std::string a,std::string n):ip(std::move(a)),name(std::move(n)){}
+ Receiver(std::string a,std::string n,bool high):ip(std::move(a)),name(std::move(n)),requestedHigh(high),usingHigh(high){}
  ~Receiver(){stop=true;if(worker.joinable())worker.join();}
  void run(){
   NDIlib_find_create_t fc{};fc.show_local_sources=true;fc.p_extra_ips=ip.c_str();
@@ -120,8 +126,8 @@ struct Receiver {
     if(match){chosen=&s;++matches;}
    }
    if(matches!=1){state=matches>1?-2:0;NDIlib_find_wait_for_sources(finder,250);continue;}
-   // One source receives HD only while at least one of its windows needs HD.
-   const bool high=wantedHigh.load()||lowUnavailable;
+   // The receive bandwidth is a session setting, never a consequence of selection.
+   const bool high=requestedHigh||lowUnavailable;
    usingHigh=high;
    NDIlib_recv_create_v3_t rc{};rc.source_to_connect_to=*chosen;
    rc.color_format=NDIlib_recv_color_format_BGRX_BGRA;rc.bandwidth=high?NDIlib_recv_bandwidth_highest:NDIlib_recv_bandwidth_lowest;rc.allow_video_fields=false;
@@ -134,18 +140,20 @@ struct Receiver {
    uint64_t frames=0,bytes=0,lastHash=0;bool haveHash=false;auto changed=Clock::now(),lastHashCheck=Clock::time_point{};
    audioAt=0;frameAt=0;staticImage=false;
    fpsMilli=0;nominalMilli=0;decodedBps=0;dropped=0;
-   while(!stop&&(wantedHigh.load()||lowUnavailable)==high){
+   while(!stop){
     NDIlib_video_frame_v2_t video{};
     NDIlib_audio_frame_v3_t audio{};
     auto type=NDIlib_recv_capture_v3(recv,&video,&audio,nullptr,100);
     if(type==NDIlib_frame_type_audio){measureAudio(audio);NDIlib_recv_free_audio_v3(recv,&audio);}
     auto now=Clock::now();
     if(type==NDIlib_frame_type_video){
-     last=now;gotVideo=true;
+     last=now;
      if(!video.p_data||video.xres<=0||video.yres<=0||video.xres>8192||video.yres>8192||video.line_stride_in_bytes<video.xres*4||(video.FourCC!=NDIlib_FourCC_video_type_BGRX&&video.FourCC!=NDIlib_FourCC_video_type_BGRA)){
-      phase=3;state=0;NDIlib_recv_free_video_v2(recv,&video);continue;
+      phase=3;state=0;NDIlib_recv_free_video_v2(recv,&video);
+      if(!high&&!gotVideo&&now-sampleStart>std::chrono::seconds(5))break;
+      continue;
      }
-     phase=2;state=1;frameAt=millis();
+     gotVideo=true;phase=2;state=1;frameAt=millis();
      if(video.xres>0&&video.yres>0)dimensions.store((uint64_t(uint32_t(video.xres))<<32)|uint32_t(video.yres));
      snapshot(currentTargets);
      if(now-lastHashCheck>=std::chrono::milliseconds(500)&&video.p_data&&video.xres>0&&video.yres>0&&video.line_stride_in_bytes>=video.xres*4&&(video.FourCC==NDIlib_FourCC_video_type_BGRX||video.FourCC==NDIlib_FourCC_video_type_BGRA)){
@@ -160,23 +168,25 @@ struct Receiver {
      if(video.frame_rate_D>0)nominalMilli=int(1000.0*video.frame_rate_N/video.frame_rate_D);
      const double seconds=std::chrono::duration<double>(now-sampleStart).count();
      if(seconds>=1.0){fpsMilli=int(frames*1000.0/seconds);decodedBps=uint64_t(bytes*8.0/seconds);NDIlib_recv_performance_t total{},lost{};NDIlib_recv_get_performance(recv,&total,&lost);dropped=uint64_t(std::max<int64_t>(0,lost.video_frames));frames=0;bytes=0;sampleStart=now;}
-     for(const auto& t:currentTargets)t->submit(video,now);
+     for(const auto& t:currentTargets)t->submit(this,video,now);
      currentTargets.clear();
      NDIlib_recv_free_video_v2(recv,&video);
     }
-    if(type==NDIlib_frame_type_error||now-last>std::chrono::seconds(4))break;
+    // Give the SDK time to recover a disconnected sender itself. Only a
+    // startup without a usable LOW frame triggers the one-time HD fallback.
+    if(type==NDIlib_frame_type_error||(!high&&!gotVideo&&now-sampleStart>std::chrono::seconds(5))||now-last>std::chrono::seconds(15))break;
    }
    NDIlib_recv_destroy(recv);state=0;audioAt=0;frameAt=0;staticImage=false;
    // Some senders do not provide a usable LOW stream. Retry in HD, never
    // open both bandwidths simultaneously. Keep the successful fallback.
-   if(!stop&&!high&&!gotVideo&&!wantedHigh.load())lowUnavailable=true;
-   if(!stop&&!gotVideo)NDIlib_find_wait_for_sources(finder,250);
+   if(!stop&&!high&&!gotVideo)lowUnavailable=true;
+   if(!stop)NDIlib_find_wait_for_sources(finder,250);
   }
   NDIlib_find_destroy(finder);
  }
 };
-void Target::submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
-  if(!active.load()||now-lastSubmit<std::chrono::milliseconds(high?33:1000/std::max(1,previewFps.load())))return;
+void Target::submit(const Receiver* source,const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
+  if(!active.load())return;
   if(!f.p_data||f.xres<=0||f.yres<=0||f.xres>8192||f.yres>8192||f.line_stride_in_bytes<f.xres*4)return;
   if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
   const bool portrait=f.yres>f.xres;
@@ -192,8 +202,8 @@ void Target::submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
   // Never call Android Surface/BufferQueue from the NDI receive thread.
   {
    std::lock_guard<std::mutex> g(pendingMutex);
-   if(!active.load())return;
-   pending.w=w;pending.h=h;
+   if(!active.load()||owner!=source||now-lastSubmit<std::chrono::milliseconds(high?33:1000/std::max(1,previewFps.load())))return;
+   pending.w=w;pending.h=h;pending.epoch=bindingEpoch;
    try{pending.pixels.resize(size_t(w)*h*4);}catch(...){ready=false;renderFailed=true;return;}
    for(int y=0;y<h;y++){
     const auto* src=f.p_data+(size_t(offsetY)+size_t(y)*cropH/h)*f.line_stride_in_bytes;
@@ -203,9 +213,9 @@ void Target::submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
      row[x*4]=p[2];row[x*4+1]=p[1];row[x*4+2]=p[0];row[x*4+3]=255;
     }
    }
-   ready=true;
+   ready=true;lastSubmit=now;
   }
-  lastSubmit=now;pendingChanged.notify_one();
+  pendingChanged.notify_one();
  }
 void Target::render(){
  Frame local;
@@ -218,8 +228,9 @@ void Target::render(){
   }
   if(!active.load())break;
   bool ok=post(local);
-  renderFailed=!ok;
-  if(ok)postedAt=Receiver::millis();
+  {std::lock_guard<std::mutex> g(pendingMutex);
+   if(local.epoch==bindingEpoch){renderFailed=!ok;if(ok)postedAt=Receiver::millis();}
+  }
  }
 }
 bool Target::post(const Frame& f){
@@ -241,14 +252,25 @@ bool Target::post(const Frame& f){
 struct Handle {
  std::shared_ptr<Receiver> source;
  std::shared_ptr<Target> target;
- ~Handle(){if(source&&target)source->detach(target);else if(target)target->stop();}
+ ~Handle(){if(target){if(source)source->detach(target);target->stop();}}
 };
 std::mutex registryMutex;
 std::map<std::pair<std::string,std::string>,std::weak_ptr<Receiver>> registry;
 Handle* handle(jlong h){return reinterpret_cast<Handle*>(h);}
+std::shared_ptr<Receiver> acquire(const std::string& address,const std::string& name,bool receiveHigh){
+ std::lock_guard<std::mutex> g(registryMutex);
+ for(auto it=registry.begin();it!=registry.end();){if(it->second.expired())it=registry.erase(it);else ++it;}
+ const auto key=std::make_pair(address,name);
+ auto it=registry.find(key);
+ if(it!=registry.end())if(auto source=it->second.lock())return source;
+ auto source=std::make_shared<Receiver>(address,name,receiveHigh);
+ registry[key]=source;
+ auto* r=source.get();r->worker=std::thread([r]{r->run();});
+ return source;
+}
 std::string str(JNIEnv* env,jstring s){if(!s)return {};const char* p=env->GetStringUTFChars(s,nullptr);if(!p)return {};std::string result(p);env->ReleaseStringUTFChars(s,p);return result;}
 }
-extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv* env,jclass,jobject surface,jstring ip,jstring name,jboolean high){
+extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv* env,jclass,jobject surface,jstring ip,jstring name,jboolean high,jboolean receiveHigh){
  std::call_once(ndiOnce,[]{ndiReady=NDIlib_initialize();});
  if(!ndiReady)return 0;
  auto address=str(env,ip),source=str(env,name);
@@ -259,21 +281,29 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
  try{
   auto result=std::make_unique<Handle>();result->target=target;
   target->start(target);
-  std::lock_guard<std::mutex> g(registryMutex);
-  for(auto it=registry.begin();it!=registry.end();){if(it->second.expired())it=registry.erase(it);else ++it;}
-  const auto key=std::make_pair(address,source);
-  auto it=registry.find(key);
-  if(it!=registry.end())result->source=it->second.lock();
-  const bool created=!result->source;
-  if(created)result->source=std::make_shared<Receiver>(address,source);
+  result->source=acquire(address,source,receiveHigh!=0);
   result->source->attach(target);
-  if(created){
-   auto* r=result->source.get();
-   registry[key]=result->source;
-   r->worker=std::thread([r]{r->run();});
-  }
   return reinterpret_cast<jlong>(result.release());
  }catch(...){return 0;}
+}
+// A pin owns a connection independently of the current Android surfaces.
+// Vignettes and the main preview can disappear/reappear without a restart.
+extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_pin(JNIEnv* env,jclass,jstring ip,jstring name,jboolean receiveHigh){
+ std::call_once(ndiOnce,[]{ndiReady=NDIlib_initialize();});
+ if(!ndiReady)return 0;
+ try{auto result=std::make_unique<Handle>();result->source=acquire(str(env,ip),str(env,name),receiveHigh!=0);return reinterpret_cast<jlong>(result.release());}catch(...){return 0;}
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_ptz_NdiReceiver_rebind(JNIEnv* env,jclass,jlong h,jstring ip,jstring name,jboolean receiveHigh){
+ if(!h||!handle(h)->target)return false;
+ try{
+  auto* entry=handle(h);
+  auto next=acquire(str(env,ip),str(env,name),receiveHigh!=0);
+  if(next==entry->source)return true;
+  next->attach(entry->target);
+  entry->source->detach(entry->target);
+  entry->source=std::move(next);
+  return true;
+ }catch(...){return false;}
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?handle(h)->source->state.load():-1;}
 extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_dimensions(JNIEnv*,jclass,jlong h){return h?static_cast<jlong>(handle(h)->source->dimensions.load()):0;}

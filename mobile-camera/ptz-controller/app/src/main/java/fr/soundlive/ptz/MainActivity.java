@@ -182,6 +182,18 @@ public final class MainActivity extends Activity {
  private boolean connecting=false;
  private android.hardware.display.DisplayManager displays;
  private Multiview multiview;
+ private boolean multiviewHigh(){return getPreferences(MODE_PRIVATE).getBoolean("multiviewReceiveHigh",false);}
+ private String hdmiQuality(){return multiviewHigh()?"HD":"LOW";}
+ private void selectMultiviewQuality(){
+  int current=multiviewHigh()?1:0;
+  new AlertDialog.Builder(this).setTitle("Qualité NDI du PTZ")
+   .setSingleChoiceItems(new String[]{"LOW · économiser la bande passante","HD · meilleure définition"},current,(dialog,choice)->{
+    dialog.dismiss();if(choice==current)return;
+    getPreferences(MODE_PRIVATE).edit().putBoolean("multiviewReceiveHigh",choice==1).apply();
+    closeHdmi();refreshHdmi();
+    notifyMessage("Multiview NDI • "+hdmiQuality(),0xff23794b);
+   }).setNegativeButton("Annuler",null).show();
+ }
  private android.net.wifi.WifiManager.MulticastLock ndiMulticast;
  private boolean foreground=false;
  private TextView hdmiStatus,focusStatus;
@@ -247,14 +259,14 @@ public final class MainActivity extends Activity {
   Display[] candidates=displays.getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
   Display target=null;int local=getWindowManager().getDefaultDisplay().getDisplayId();
   for(Display d:candidates)if(d.getDisplayId()!=local&&d.isValid()){target=d;break;}
-  if(target==null){boolean wasActive=multiview!=null;closeHdmi();if(wasActive)notifyMessage("HDMI • écran déconnecté",0xffb66a16);if(hdmiStatus!=null)hdmiStatus.setText("HDMI : aucun écran secondaire");return;}
+  if(target==null){boolean wasActive=multiview!=null;closeHdmi();if(wasActive)notifyMessage("HDMI • écran déconnecté",0xffb66a16);if(hdmiStatus!=null)hdmiStatus.setText("HDMI : aucun écran • "+hdmiQuality()+" ▾");return;}
   if(multiview!=null&&multiview.isShowing()&&multiview.getDisplay().getDisplayId()==target.getDisplayId()){syncMultiview();return;}
   closeHdmi();
   try{
    android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
    if(wifi!=null){ndiMulticast=wifi.createMulticastLock("SoundLivePTZ-NDI");ndiMulticast.setReferenceCounted(false);ndiMulticast.acquire();}
-   multiview=new Multiview(this,target);syncMultiview();multiview.show();
-   if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview actif");notifyMessage("HDMI • multiview actif",0xff23794b);
+   multiview=new Multiview(this,target,multiviewHigh());syncMultiview();multiview.show();
+   if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview "+hdmiQuality()+" ▾");notifyMessage("HDMI • multiview actif",0xff23794b);
   }catch(RuntimeException e){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : erreur");notifyMessage("HDMI • "+e.getMessage(),RED);}
  }
  private String cameraAddress(int slot){return getPreferences(MODE_PRIVATE).getString("ip"+slot,"");}
@@ -321,7 +333,7 @@ public final class MainActivity extends Activity {
   int cam=connectedCamera;if(cam<0||connecting||!cameraOnline[cam]){notifyMessage("Sélectionne une caméra connectée",RED);return;}
   if(!NdiReceiver.AVAILABLE){notifyMessage("Aperçu NDI indisponible",RED);return;}
   String source=streamNames[cam]==null||streamNames[cam].isEmpty()?cameraSource(cam):streamNames[cam];
-  new ScoreboardDialog(this,cameraAddress(cam),source).show();
+  new ScoreboardDialog(this,cameraAddress(cam),source,multiviewHigh()).show();
  }
  private void openCameraOptions(){
   if(connectedCamera<0||connecting||streamBusy||!cameraOnline[connectedCamera])return;
@@ -679,7 +691,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
-  LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran secondaire",12);hdmiStatus.setGravity(Gravity.RIGHT);connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
+  LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran • "+hdmiQuality()+" ▾",12);hdmiStatus.setGravity(Gravity.RIGHT);hdmiStatus.setOnClickListener(v->selectMultiviewQuality());hdmiStatus.setContentDescription("Réglage qualité NDI du PTZ");connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
   LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(3);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(76),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}

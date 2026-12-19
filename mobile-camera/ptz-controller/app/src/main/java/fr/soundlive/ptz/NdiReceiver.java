@@ -5,7 +5,9 @@ import android.view.Surface;
 final class NdiReceiver {
  static final boolean AVAILABLE;
  static {boolean ok=false;try{System.loadLibrary("ndi");System.loadLibrary("ptz_multiview");ok=true;}catch(UnsatisfiedLinkError e){android.util.Log.e("SoundLiveNDI","Unable to load Multiview native SDK",e);}AVAILABLE=ok;}
- static native long open(Surface surface,String ip,String name,boolean high);
+ static native long open(Surface surface,String ip,String name,boolean high,boolean receiveHigh);
+ static native long pin(String ip,String name,boolean receiveHigh);
+ static native boolean rebind(long handle,String ip,String name,boolean receiveHigh);
  static native int status(long handle);
  static native int consumers(long handle);
  static native int quality(long handle);
