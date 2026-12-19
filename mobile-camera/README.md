@@ -109,6 +109,11 @@ adb -s IP:5555 logcat -d -s SoundLiveOCR:I
 Le journal indique le nombre d'images capturées et analysées par le moteur,
 l'orientation, les candidats, les seuils utilisés et les valeurs confirmées.
 
+Sur la caméra Android ou iOS, le bouton **Démarrer OCR / Arrêter OCR**
+commande la reconnaissance indépendamment du bouton NDI et conserve les zones
+enregistrées depuis PTZ. Une zone doit être enregistrée avant le démarrage.
+Le bouton suit aussi l'état modifié à distance par PTZ.
+
 Diagnostic détaillé (caméra Android/iOS et PTZ à jour) : après avoir enregistré
 la zone sur la caméra, sélectionner la zone puis **Diagnostic OCR** dans PTZ.
 Le diagnostic affiche un recadrage du canal utilisé jusqu'à 256 × 160 pixels,

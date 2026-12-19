@@ -132,7 +132,8 @@ public class MainActivity extends ComponentActivity {
  private VideoMode requestedMode=new VideoMode(1280,720,25);
  private String lensId="";
  private boolean updatingModes=false;
- private Button start;
+ private Button start,ocrButton;
+ private Boolean displayedOcrState;
  private TextView status;
  private NsdManager nsd;
  private WifiManager.MulticastLock multicast;
@@ -143,7 +144,7 @@ public class MainActivity extends ComponentActivity {
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
  if(dockForeground&&(live||Scoreboard.enabled())&&agentEnabled&&tick-agentTick>=(Scoreboard.enabled()?500:3000)){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
- updateAgentBadge();Scoreboard.logDiagnostic();
+ updateAgentBadge();refreshOcrButton();Scoreboard.logDiagnostic();
  if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);if(live&&micLive)micMeter.bringToFront();micMeter.invalidate();}
  if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}updateBattery();
  ui.postDelayed(this,250);
@@ -170,7 +171,7 @@ public class MainActivity extends ComponentActivity {
  }};grid.setClickable(false);grid.setFocusable(false);root.addView(grid,new FrameLayout.LayoutParams(-1,-1));
  controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(12),dp(6),dp(12),dp(6));controls.setBackground(round(0xe619202c,16));
  FrameLayout.LayoutParams panel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);root.addView(controls,panel);
- TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · 0.3.7");title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
+ TextView title=new TextView(this);title.setText("SOUNDLIVE  /  CAMERA · "+appVersion());title.setTextSize(16);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(Color.WHITE);controls.addView(title);
  android.content.SharedPreferences identity=getPreferences(MODE_PRIVATE);
  machineName=identity.getString("ndiMachineName",null);
  if(machineName==null){machineName="CAM-"+java.util.UUID.randomUUID().toString().substring(0,8).toUpperCase(java.util.Locale.ROOT);identity.edit().putString("ndiMachineName",machineName).apply();}
@@ -189,7 +190,12 @@ public class MainActivity extends ComponentActivity {
  status=new TextView(this);status.setText("Hors diffusion");
  controls.addView(status);
  agentButton=new Button(this);agentButton.setText("Agent");styleButton(agentButton,0xff344256);agentButton.setOnClickListener(v->showAgent());
- start=new Button(this);start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);controls.addView(start);
+ LinearLayout captureActions=new LinearLayout(this);captureActions.setOrientation(LinearLayout.HORIZONTAL);captureActions.setGravity(Gravity.CENTER_VERTICAL);
+ start=new Button(this);start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);
+ LinearLayout.LayoutParams ndiAction=new LinearLayout.LayoutParams(0,-2,1);ndiAction.setMargins(0,0,dp(3),0);captureActions.addView(start,ndiAction);
+ ocrButton=new Button(this);refreshOcrButton();ocrButton.setOnClickListener(v->toggleOcr());
+ LinearLayout.LayoutParams ocrAction=new LinearLayout.LayoutParams(0,-2,1);ocrAction.setMargins(dp(3),0,0,0);captureActions.addView(ocrButton,ocrAction);
+ controls.addView(captureActions);
  TextView legal=new TextView(this);legal.setText("NDI® is a registered trademark of Vizrt NDI AB. https://ndi.video/");Linkify.addLinks(legal,Linkify.WEB_URLS);legal.setMovementMethod(LinkMovementMethod.getInstance());controls.addView(legal);
  full=new Button(this);full.setText("⛶");full.setContentDescription("Plein écran");styleButton(full,0xdd263345);full.setTextSize(17);full.setMinWidth(dp(36));full.setMinimumWidth(dp(36));
  zoomBadge=new TextView(this);zoomBadge.setTextColor(Color.WHITE);zoomBadge.setTextSize(18);zoomBadge.setPadding(dp(16),dp(8),dp(16),dp(8));zoomBadge.setBackground(round(0xcc101820,24));FrameLayout.LayoutParams zp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);zp.topMargin=dp(55);root.addView(zoomBadge,zp);zoomBadge.setVisibility(View.GONE);
@@ -463,6 +469,25 @@ public class MainActivity extends ComponentActivity {
  }
  private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
  private android.graphics.drawable.GradientDrawable round(int color,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+ private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "—";}}
+ private void refreshOcrButton(){
+  if(ocrButton==null)return;
+  boolean active=Scoreboard.enabled();
+  if(displayedOcrState!=null&&displayedOcrState==active)return;
+  displayedOcrState=active;
+  ocrButton.setText(active?"■  Arrêter OCR":"▶  Démarrer OCR");
+  ocrButton.setContentDescription(active?"Reconnaissance OCR active, arrêter":"Reconnaissance OCR arrêtée, démarrer");
+  styleButton(ocrButton,active?0xff167d57:0xff344256);
+ }
+ private void toggleOcr(){
+  boolean desired=!Scoreboard.enabled();
+  if(!Scoreboard.setEnabled(getPreferences(MODE_PRIVATE),desired)){
+   Toast.makeText(this,"Définis et enregistre au moins une zone OCR dans PTZ.",Toast.LENGTH_LONG).show();
+   return;
+  }
+  refreshOcrButton();updateAgentBadge();agentTick=0;
+  if(!desired&&!live)agent.stop();
+ }
  private void styleButton(Button b,int color){b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(14);b.setTypeface(null,android.graphics.Typeface.BOLD);b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setPadding(dp(10),dp(4),dp(10),dp(4));b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),round(color,12),null));}
  private DockSerial ptzDock;
  private final ExecutorService dockIo=Executors.newSingleThreadExecutor();
@@ -920,7 +945,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera 0.3.7 · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera "+appVersion()+" · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));
@@ -1100,7 +1125,7 @@ public class MainActivity extends ComponentActivity {
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
  sentFrames.set(0);sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();lastFrame=0;
- activeSource=sourceName();if(activeSource==null)activeSource="";agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+activeSource);agentTick=0;debugTick=0;live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter la diffusion");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
+ activeSource=sourceName();if(activeSource==null)activeSource="";agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+activeSource);agentTick=0;debugTick=0;live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter NDI");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -1118,7 +1143,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;micPeak.set(0);mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer la diffusion");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
  @Override protected void onStop(){Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
  @Override protected void onDestroy(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}

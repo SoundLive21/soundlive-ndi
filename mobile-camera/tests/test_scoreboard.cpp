@@ -666,6 +666,13 @@ int main(){
  assert(sl_score_configure(c.data(),c.size()));
  // Reject malformed settings without altering the installed configuration.
  Config malformed=c;malformed[3]=16;assert(!sl_score_configure(malformed.data(),malformed.size()));sl_score_config(copy.data(),copy.size());assert(copy==c);
- c[1]=0;assert(sl_score_configure(c.data(),c.size())&&!sl_score_enabled());assert(!sl_score_enqueue_frame(image.data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0));image.process();sl_score_values(result,4);assert(result[0]==-1);
+ const auto enabledConfig=c;
+ c[1]=0;assert(sl_score_configure(c.data(),c.size())&&!sl_score_enabled());
+ assert(sl_score_config(copy.data(),copy.size())==int(c.size())&&copy==c);
+ assert(!sl_score_enqueue_frame(image.data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0));image.process();sl_score_values(result,4);assert(result[0]==-1);
+ copy[1]=1;assert(sl_score_configure(copy.data(),copy.size())&&sl_score_enabled());
+ assert(sl_score_config(copy.data(),copy.size())==int(c.size())&&copy==enabledConfig);
+ Config noZones{};noZones[0]=1;noZones[1]=1;assert(!sl_score_configure(noZones.data(),noZones.size()));
+ assert(sl_score_config(copy.data(),copy.size())==int(c.size())&&copy==enabledConfig);
  std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable OK\n";
 }

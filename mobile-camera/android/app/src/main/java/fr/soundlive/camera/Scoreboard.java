@@ -31,9 +31,18 @@ final class Scoreboard {
  static void restore(SharedPreferences prefs){
   try{String stored=prefs.getString("scoreboardV1","");if(!stored.isEmpty())configure(Base64.decode(stored,Base64.NO_WRAP));}catch(Exception ignored){}
  }
- static boolean save(SharedPreferences prefs,byte[] cfg){
+ static synchronized boolean save(SharedPreferences prefs,byte[] cfg){
   if(!configure(cfg))return false;
   prefs.edit().putString("scoreboardV1",Base64.encodeToString(cfg,Base64.NO_WRAP)).apply();return true;
+ }
+ /** Toggle only the enabled bit; keep all remotely configured zones. */
+ static synchronized boolean setEnabled(SharedPreferences prefs,boolean on){
+  byte[] cfg=config();
+  if(cfg==null||cfg.length!=71)return false;
+  byte wanted=(byte)(on?1:0);
+  if(cfg[1]==wanted)return true;
+  cfg[1]=wanted;
+  return save(prefs,cfg);
  }
  static void analyze(ImageProxy img){
   if(!enabled())return;

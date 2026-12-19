@@ -5,6 +5,7 @@ import CoreVideo
 enum Scoreboard {
     static let size = 71
     static let preference = "scoreboardV1"
+    private static let configLock = NSLock()
     static func restore() {
         if let data = UserDefaults.standard.data(forKey: preference), data.count == size {
             _ = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(size)) }
@@ -16,6 +17,19 @@ enum Scoreboard {
         return data
     }
     static func set(_ config: [UInt8]) -> Bool {
+        configLock.lock(); defer { configLock.unlock() }
+        return setLocked(config)
+    }
+    /// Change only the enable flag, retaining the PTZ calibration.
+    static func setEnabled(_ on: Bool) -> Bool {
+        configLock.lock(); defer { configLock.unlock() }
+        var cfg = config()
+        let wanted: UInt8 = on ? 1 : 0
+        if cfg[1] == wanted { return true }
+        cfg[1] = wanted
+        return setLocked(cfg)
+    }
+    private static func setLocked(_ config: [UInt8]) -> Bool {
         guard config.count == size, config.withUnsafeBufferPointer({ sl_score_configure($0.baseAddress, Int32(size)) }) != 0 else { return false }
         UserDefaults.standard.set(Data(config), forKey: preference)
         return true

@@ -932,6 +932,8 @@ struct CameraScreen: View {
     @State private var fullscreen = false
     @State private var showPro = false
     @State private var showVisca = false
+    @State private var ocrEnabled = false
+    @State private var showOcrSetup = false
     @AppStorage("viscaController") private var viscaController = ""
     @State private var showTally = false
     @State private var pro = ProSettings()
@@ -1062,6 +1064,18 @@ struct CameraScreen: View {
     private var debugSnapshot: String {
         "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
     }
+    private func refreshOcrState() {
+        let active = Scoreboard.enabled
+        if active != ocrEnabled {
+            ocrEnabled = active
+            lastAgent = .distantPast
+            if !active && !engine.live { agent.stop() }
+        }
+    }
+    private func toggleOcr() {
+        if Scoreboard.setEnabled(!Scoreboard.enabled) { refreshOcrState() }
+        else { showOcrSetup = true }
+    }
     private var controls: some View {
         VStack(spacing: 6) {
             Text("SOUNDLIVE / CAMERA · " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")).font(.caption.bold())
@@ -1102,9 +1116,15 @@ struct CameraScreen: View {
             .tint(engine.viscaActive ? .green : .blue)
             Text(engine.status).font(.caption)
             if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
-            Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
-                Label(engine.live ? "Arrêter la diffusion" : "Démarrer la diffusion", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).tint(engine.live ? .red : .green)
+            HStack(spacing: 6) {
+                Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
+                    Label(engine.live ? "Arrêter NDI" : "Démarrer NDI", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+                }.tint(engine.live ? .red : .green)
+                Button(action: toggleOcr) {
+                    Label(ocrEnabled ? "Arrêter OCR" : "Démarrer OCR", systemImage: ocrEnabled ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+                }.tint(ocrEnabled ? .green : .gray)
+                    .accessibilityValue(ocrEnabled ? "Reconnaissance active" : "Reconnaissance arrêtée")
+            }.buttonStyle(.borderedProminent).font(.subheadline.bold())
             Link("NDI® is a registered trademark of Vizrt NDI AB.", destination: URL(string: "https://ndi.video/")!).font(.caption2)
         }.padding(9).background(Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))
     }
@@ -1139,7 +1159,7 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
         .onDisappear { engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -1157,7 +1177,13 @@ struct CameraScreen: View {
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
         .onChange(of: debugEnabled) { value in agent.setDebug(value) }
         .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }
+        .alert("Reconnaissance OCR", isPresented: $showOcrSetup) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Définis et enregistre au moins une zone OCR dans PTZ.")
+        }
         .onReceive(timer) { date in
+            refreshOcrState()
             now = date; battery = UIDevice.current.batteryLevel
             thermalState = ProcessInfo.processInfo.thermalState
             charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
