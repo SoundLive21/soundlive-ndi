@@ -9,7 +9,7 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 struct Zone { int x,y,w,h,digits,threshold,channel,invert; };
-struct Reading { int candidate=-1, consecutive=0, value=-1; Clock::time_point last{}; };
+struct Reading { int candidate=-1, consecutive=0, value=-1; Clock::time_point last{},candidateStart{},candidateSeen{}; };
 std::mutex mutex;
 std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
     std::array<uint8_t,SL_SCORE_CONFIG_SIZE> a{}; a[0]=1; return a;
@@ -20,6 +20,14 @@ Clock::time_point lastFrame{};
 std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
 std::array<std::array<uint8_t,SL_SCORE_PREVIEW_SIZE>,SL_SCORE_COUNT> previews{};
 void resetDiagnostics(){diagnostics={};previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
+int confirmedValue(int slot,Clock::time_point now){
+    const auto& r=readings[slot];
+    // Scores/period may remain visible briefly during unreadable live frames,
+    // but no value survives loss of live frames or an orientation change.
+    auto hold=slot==2?std::chrono::milliseconds(1500):std::chrono::milliseconds(5000);
+    return config[1]&&diagnostics[4]==1&&now-lastFrame<std::chrono::milliseconds(1200)&&now-r.last<hold?r.value:-1;
+}
+
 int nibble(const uint8_t* p,int n){int x=0;for(int i=0;i<n;++i){if(p[i]>15)return -1;x=(x<<4)|p[i];}return x;}
 bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
     if(!p||size!=SL_SCORE_CONFIG_SIZE||p[0]!=1||p[1]>1||p[2]>2)return false;
@@ -132,16 +140,49 @@ int digitFromMask(const Cell& cell,int threshold,bool invert){
 // Treat the samples as a single horizontal image, detect real blank columns,
 // and only split at clearly separated gaps. The expected number of digits
 // limits segmentation; no learned templates or inferred replacement values.
-int decodeProjection(const Cells& cells,int digits,int slot,int threshold,bool invert,bool& reliable){
+int decodeProjection(const Cells& cells,int digits,int slot,int threshold,bool invert,bool& reliable,bool fullClock=false){
     reliable=false;
     if(digits<2||threshold<1||threshold>255)return -1;
     const int width=digits*GW;
+    int colonFirst=-1,colonLast=-1;
     auto lit=[&](int x,int y){
+        if(colonFirst>=0&&x>=colonFirst&&x<=colonLast)return false;
         int v=cells[x/GW][y*GW+x%GW];
         return invert?v<threshold:v>=threshold;
     };
     std::array<int,4*GW> projection{};
     for(int x=0;x<width;++x)for(int y=0;y<GH;++y)projection[x]+=lit(x,y);
+    if(fullClock){
+        // Locate the separator by its short, narrow two-dot silhouette.
+        // Its x position is not assumed to be a fixed half-digit gap.
+        int matches=0,foundFirst=-1,foundLast=-1;
+        double expected=double(digits-2)/digits;
+        for(int x=0;x<width;){
+            if(projection[x]<2){++x;continue;}
+            int a=x;while(x<width&&projection[x]>=2)++x;
+            int b=x-1,span=b-a+1;
+            double center=(a+b+1)*.5/width;
+            if(span>GW*.55||center<expected-.22||center>expected+.22)continue;
+            std::array<int,GH> rows{};
+            for(int j=0;j<GH;++j)for(int k=a;k<=b;++k)rows[j]+=lit(k,j);
+            int y0=0,y1=GH-1;
+            while(y0<GH&&rows[y0]==0)++y0;
+            while(y1>=0&&rows[y1]==0)--y1;
+            if(y1-y0<GH*.12||y0<GH*.13||y1>GH*.88||y1-y0>GH*.70)continue;
+            int groups=0,lastEnd=-1;bool valid=true;
+            for(int j=y0;j<=y1;){
+                if(!rows[j]){++j;continue;}
+                int start=j;while(j<=y1&&rows[j])++j;
+                if(j-start<2)continue;
+                if(lastEnd>=0&&start-lastEnd<GH*.06){valid=false;break;}
+                ++groups;lastEnd=j-1;
+            }
+            if(valid&&groups==2){foundFirst=a;foundLast=b;++matches;}
+        }
+        if(matches!=1)return -1;
+        colonFirst=foundFirst;colonLast=foundLast;
+        std::fill(projection.begin()+colonFirst,projection.begin()+colonLast+1,0);
+    }
     int left=0,right=width-1;
     while(left<width&&projection[left]<3)++left;
     while(right>=0&&projection[right]<3)--right;
@@ -164,6 +205,10 @@ int decodeProjection(const Cells& cells,int digits,int slot,int threshold,bool i
     if(gaps[cuts-1].width()<3)return -1;
     if(count>cuts&&gaps[cuts-1].width()<gaps[cuts].width()+2)return -1;
     std::sort(gaps.begin(),gaps.begin()+cuts,[](const Gap& a,const Gap& b){return a.first<b.first;});
+    if(fullClock){
+        const auto& separator=gaps[digits-3];
+        if(separator.first>colonFirst||separator.last<colonLast)return -1;
+    }
     std::array<int,4> a{},b{};
     for(int d=0;d<digits;++d){
         a[d]=d==0?left:gaps[d-1].last+1;
@@ -207,33 +252,58 @@ int decodeCells(const Cells& cells,int digits,int slot,int threshold,bool invert
     }
     return slot==2&&result%100>=60?-1:result;
 }
+int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool invert,bool fullClock,int& thresholdUsed){
+    int candidate=-1,votes=0;thresholdUsed=threshold;
+    if(threshold<1||threshold>254)return -1;
+    for(int delta:{0,-8,8,-16,16}){
+        int t=threshold+delta;if(t<1||t>254)continue;
+        int value=-1;
+        if(fullClock){bool reliable=false;value=decodeProjection(cells,digits,slot,t,invert,reliable,true);}
+        else value=decodeCells(cells,digits,slot,t,invert);
+        if(value<0)continue;
+        if(candidate<0){candidate=value;thresholdUsed=t;}
+        else if(candidate!=value)return -1; // do not choose between disagreeing reads
+        ++votes;
+    }
+    return votes>=2?candidate:-1;
+}
 int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
     usedThreshold=0;mode=0;
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
-    double cell=w/(z.digits+(slot==2?.5:0));
-    if(cell<8||h<16){mode=-1;return -1;}
-    Cells raw{},chroma{};
-    for(int d=0;d<z.digits;++d){
-        double left=x+(d+(slot==2&&d>=z.digits-2?.5:0))*cell;
-        for(int j=0;j<GH;++j)for(int k=0;k<GW;++k){
-            int px=int(left+(k+.5)*cell/GW),py=int(y+(j+.5)*h/GH);
-            raw[d][j*GW+k]=f.sample(px,py,z.channel);
-            if(z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
+    double nominal=w/(z.digits+(slot==2?.5:0));
+    if(nominal<8||h<16){mode=-1;return -1;}
+    auto samples=[&](bool fullClock,Cells& raw,Cells& chroma){
+        double cell=fullClock?w/z.digits:nominal;
+        for(int d=0;d<z.digits;++d){
+            double left=x+(d+(!fullClock&&slot==2&&d>=z.digits-2?.5:0))*cell;
+            for(int j=0;j<GH;++j)for(int k=0;k<GW;++k){
+                int px=int(left+(k+.5)*cell/GW),py=int(y+(j+.5)*h/GH);
+                raw[d][j*GW+k]=f.sample(px,py,z.channel);
+                if(z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
+            }
         }
+    };
+    auto recognize=[&](bool fullClock)->int{
+        Cells raw{},chroma{};samples(fullClock,raw,chroma);
+        if(z.channel>0&&!z.invert){
+            int t=automaticThreshold(chroma,z.digits,25);
+            if(t>0){usedThreshold=t;mode=2;return stableDecode(chroma,z.digits,slot,t,false,fullClock,usedThreshold);}
+        }
+        usedThreshold=z.threshold;mode=1;
+        int value=stableDecode(raw,z.digits,slot,z.threshold,z.invert,fullClock,usedThreshold);
+        if(value>=0)return value;
+        int t=automaticThreshold(raw,z.digits,25);
+        if(t>0){usedThreshold=t;mode=3;return stableDecode(raw,z.digits,slot,t,z.invert,fullClock,usedThreshold);}
+        return -1;
+    };
+    if(slot==2){
+        int value=recognize(true); // full image, including a real detected colon
+        if(value>=0)return value;
     }
-    // Colour excess suppresses neutral grey backgrounds without using a model.
-    if(z.channel>0&&!z.invert){
-        int t=automaticThreshold(chroma,z.digits,25);
-        int value=decodeCells(chroma,z.digits,slot,t,false);
-        if(t>0){usedThreshold=t;mode=2;return value;}
-    }
-    usedThreshold=z.threshold;mode=1;
-    int value=decodeCells(raw,z.digits,slot,z.threshold,z.invert);
-    if(value>=0)return value;
-    int t=automaticThreshold(raw,z.digits,25);
-    if(t>0){usedThreshold=t;mode=3;return decodeCells(raw,z.digits,slot,t,z.invert);}
-    return -1;
+    // Backward-compatible layout for scoreboards with fixed-width positions
+    // and clocks whose colon is blank or whose two dots cannot be isolated.
+    return recognize(false);
 }
 void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
     auto& out=previews[slot];
@@ -267,8 +337,8 @@ extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int
     std::lock_guard<std::mutex> g(mutex);
     const auto now=Clock::now();
     auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
-    const auto& z=zones[slot];const auto& r=readings[slot];
-    std::array<int32_t,SL_SCORE_PREVIEW_INFO> snapshot{config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],config[1]&&now-r.last<std::chrono::milliseconds(1200)?r.value:-1,z.channel,z.invert};
+    const auto& z=zones[slot];
+    std::array<int32_t,SL_SCORE_PREVIEW_INFO> snapshot{config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),z.channel,z.invert};
     std::copy(snapshot.begin(),snapshot.end(),info);
     std::copy(previews[slot].begin(),previews[slot].end(),pixels);
     return 1;
@@ -276,7 +346,7 @@ extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int
 extern "C" void sl_score_values(int32_t* v,int n){
     if(!v||n<SL_SCORE_COUNT)return;
     std::lock_guard<std::mutex> g(mutex);const auto now=Clock::now();
-    for(int i=0;i<SL_SCORE_COUNT;++i)v[i]=config[1]&&now-readings[i].last<std::chrono::milliseconds(1200)?readings[i].value:-1;
+    for(int i=0;i<SL_SCORE_COUNT;++i)v[i]=confirmedValue(i,now);
 }
 extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h,int row,int pixel,int ur,int up,int vr,int vp,int fmt,int rot){
     if(!p||w<2||h<2||w>8192||h>8192||fmt<0||fmt>3||
@@ -293,9 +363,15 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
     for(int i=0;i<SL_SCORE_COUNT;++i){
         int threshold=0,mode=0;int value=readZone(f,zones[i],i,threshold,mode);auto& r=readings[i];
         diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i,mode);
-        if(value<0){r.candidate=-1;r.consecutive=0;continue;}
-        if(value!=r.candidate){r.candidate=value;r.consecutive=1;}
-        else if(r.consecutive<3)++r.consecutive;
+        if(value<0){
+            if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
+            continue;
+        }
+        if(value!=r.candidate||now-r.candidateSeen>std::chrono::milliseconds(500)||
+           (r.consecutive<3&&now-r.candidateStart>std::chrono::milliseconds(900))){
+            r.candidate=value;r.consecutive=1;r.candidateStart=now;
+        }else if(r.consecutive<3)++r.consecutive;
+        r.candidateSeen=now;
         if(r.consecutive>=3){r.value=value;r.last=now;}
     }
 }

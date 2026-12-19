@@ -28,7 +28,7 @@ struct Image{
   for(int i=digits-1;i>=0;i--){digit(left+(i+(clock&&i>=digits-2?.5:0))*cell,top,cell,height,val%10,color);val/=10;}
  }
  // Reproduces a neutral grey display with red slanted digits and a centred 1.
- void tiltedDigit(double x,double y,double w,double h,int d){
+ void tiltedDigit(double x,double y,double w,double h,int d,bool white=false){
   constexpr double centres[7][2]={{.50,.09},{.88,.28},{.88,.72},{.50,.91},{.12,.72},{.12,.28},{.50,.50}};
   constexpr int masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
   for(int j=std::max(0,int(y));j<std::min(H,int(y+h));++j){
@@ -40,7 +40,7 @@ struct Image{
      bool horiz=k==0||k==3||k==6;
      on|=std::abs(nx-centres[k][0])<(horiz?.26:.075)&&std::abs(ny-centres[k][1])<(horiz?.062:.16);
     }
-    if(on){auto a=(j*W+i)*4;data[a]=235;data[a+1]=65;data[a+2]=72;data[a+3]=255;}
+    if(on){auto a=(j*W+i)*4;data[a]=235;data[a+1]=white?235:65;data[a+2]=white?235:72;data[a+3]=255;}
    }
   }
  }
@@ -92,6 +92,41 @@ int main(){
  away.tiltedDigit(left+cell*.80,top,cell,height,3);
  away.tiltedDigit(left+cell*1.94,top,cell,height,9);
  sl_score_clear();away.process();sl_score_values(result,4);assert(result[0]==139);
+ // Intermittent recognition: keep the confirmed score with fresh images,
+ // accept repeated candidates despite a single unreadable frame.
+ Image blank;blank.rect(0,0,W,H,126,126,126);
+ sl_score_clear();proportional.process(1);blank.process(1);proportional.process(1);blank.process(1);proportional.process(1);
+ sl_score_values(result,4);assert(result[0]==108);
+ blank.process(13);sl_score_values(result,4);assert(result[0]==108);
+ away.process();sl_score_values(result,4);assert(result[0]==139);
+ // A real clock separator and narrow centred first digit, with unequal spacing.
+ Config clock{};clock[0]=1;clock[1]=1;clock[2]=2;zone(clock,2,100,100,600,300,4);
+ assert(sl_score_configure(clock.data(),clock.size()));
+ double cw=600*W/1000.;
+ Image clockBoard;clockBoard.rect(0,0,W,H,126,126,126);
+ clockBoard.tiltedDigit(left-.04*cw,top,.24*cw,height,1,true);
+ clockBoard.tiltedDigit(left+.17*cw,top,.24*cw,height,9,true);
+ clockBoard.rect(left+.44*cw,top+.30*height,.028*cw,.09*height,235,235,235);
+ clockBoard.rect(left+.44*cw,top+.61*height,.028*cw,.09*height,235,235,235);
+ clockBoard.tiltedDigit(left+.50*cw,top,.24*cw,height,4,true);
+ clockBoard.tiltedDigit(left+.75*cw,top,.24*cw,height,6,true);
+ clockBoard.process();sl_score_values(result,4);
+ if(result[2]!=1946)std::cerr<<"clock 19:46 result="<<result[2]<<"\n";
+ assert(result[2]==1946);
+ blank.process(4);sl_score_values(result,4);assert(result[2]==1946);
+ blank.process(15);sl_score_values(result,4);assert(result[2]==-1);
+ // Three-digit clock (M:SS) with the separator shifted left.
+ zone(clock,2,100,100,600,300,3);assert(sl_score_configure(clock.data(),clock.size()));
+ Image shortClock;shortClock.rect(0,0,W,H,126,126,126);
+ shortClock.tiltedDigit(left+.01*cw,top,.27*cw,height,9,true);
+ shortClock.rect(left+.32*cw,top+.30*height,.035*cw,.09*height,235,235,235);
+ shortClock.rect(left+.32*cw,top+.61*height,.035*cw,.09*height,235,235,235);
+ shortClock.tiltedDigit(left+.40*cw,top,.27*cw,height,4,true);
+ shortClock.tiltedDigit(left+.72*cw,top,.27*cw,height,6,true);
+ shortClock.process();sl_score_values(result,4);
+ if(result[2]!=946)std::cerr<<"clock 9:46 result="<<result[2]<<"\n";
+ assert(result[2]==946);
+ assert(sl_score_configure(grey.data(),grey.size()));
  // Test the planar YUV path also used by the Android high-speed mode.
  std::vector<uint8_t> yy(W*H),uu(W*H/4),vv(W*H/4);
  auto byte=[](double x){return uint8_t(std::max(0.,std::min(255.,x)));};

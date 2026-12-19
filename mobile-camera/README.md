@@ -40,8 +40,8 @@ Il faut que l'application caméra reste au premier plan.
 3. Choisir Domicile, Extérieur, Chronomètre ou Période, tracer la zone autour de
    tous les emplacements des chiffres (y compris les chiffres momentanément
    éteints). Régler le nombre de chiffres, le canal, le seuil et l'inversion.
-   Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS), avec un espace central
-   d'environ un demi-chiffre. Privilégier un cadrage frontal et serré.
+   Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS). Inclure les deux points
+   si le tableau en comporte. Privilégier un cadrage frontal et serré.
 4. Activer la reconnaissance et enregistrer sur la caméra. Vérifier les valeurs
    dans la fenêtre PTZ. Les profils peuvent être enregistrés/chargés localement
    sur la tablette ; les zones appliquées sont conservées sur la caméra.
@@ -50,13 +50,16 @@ Il faut que l'application caméra reste au premier plan.
 
 La diffusion NDI peut être stoppée après le cadrage : la reconnaissance et
 l'envoi authentifié via l'agent continuent tant que la caméra reste active.
-Une perte de lecture, un changement portrait/paysage ou une coupure réseau
-produisent une valeur indisponible (—) plutôt qu'une estimation. Tout déplacement,
-zoom ou changement d'objectif impose de vérifier le cadrage.
+Une perte de lecture intermittente conserve la dernière valeur confirmée au
+maximum 5 secondes pour les scores et la période, 1,5 seconde pour le chronomètre,
+uniquement si les images restent récentes. Le temps n'est jamais extrapolé. Une
+absence d'images de 1,2 seconde, un changement portrait/paysage ou une coupure
+réseau rendent les valeurs indisponibles (—). Tout déplacement, zoom ou changement
+d'objectif impose de vérifier le cadrage.
 
 Limites de la première version : sept segments lumineux ou sombres, alignés sur
-une même ligne, sans correction de perspective automatique ; l'espacement des
-chiffres doit être régulier. Les autres familles de tableaux nécessitent une
+une même ligne, sans correction de perspective automatique ; les chiffres
+doivent être suffisamment séparés. Les autres familles de tableaux nécessitent une
 adaptation. Tester la luminosité, la cadence et l'exposition sur les tableaux LED
 réels avant toute diffusion.
 
@@ -70,7 +73,9 @@ La lecture adaptative délimite les chiffres et utilise le contraste de couleur
 pour les afficheurs LED. Le seuil manuel reste utilisable, avec un seuil
 adaptatif en secours. Pour les chiffres rouges sur fond gris, sélectionner
 Rouge. Les chiffres allumés très étroits et centrés (1) sont également pris
-en charge. Aucun apprentissage ni service distant n'est utilisé.
+en charge. Le moteur vérifie l'accord entre plusieurs seuils voisins et repère
+les deux points du chronomètre avant de segmenter les chiffres. Aucun
+apprentissage ni service distant n'est utilisé.
 
 Sous Android, en cas de problème après activation de la reconnaissance :
 ```sh
