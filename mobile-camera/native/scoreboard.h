@@ -16,6 +16,7 @@ void sl_score_clear(void);
 // Frames processed, oriented width/height, rotation, status (0 no frame,
 // 1 processed, 2 orientation mismatch), 4 candidates, 4 thresholds, 4 modes
 // (0 unset, 1 manual, 2 colour contrast, 3 automatic luminance/channel,
+// 4 common font bright, 5 common font dark,
 // -1 zone too small). Diagnostic only, never used for overlay values.
 void sl_score_diagnostics(int32_t* values, int count);
 // Read-only diagnostic snapshot of one configured zone, in the channel

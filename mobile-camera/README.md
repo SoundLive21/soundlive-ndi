@@ -29,8 +29,9 @@ Version 0.3.2 reports CPU time of the SoundLive Camera process (including native
 
 ## Reconnaissance du tableau sportif (expérimental)
 
-Sur Android et iOS, la reconnaissance à sept segments fonctionne localement sur
-les images caméra non compressées. Aucun modèle d'IA ni accès Internet requis.
+Sur Android et iOS, la reconnaissance des sept segments et des chiffres
+imprimés ou graphiques en police classique fonctionne localement sur les images
+caméra non compressées. Aucun modèle d'IA ni accès Internet requis.
 Il faut que l'application caméra reste au premier plan.
 
 1. Associer l'agent de la caméra dans **Monitoring NDI** (identité de l'émetteur
@@ -40,6 +41,9 @@ Il faut que l'application caméra reste au premier plan.
 3. Choisir Domicile, Extérieur, Chronomètre ou Période, tracer la zone autour de
    tous les emplacements des chiffres (y compris les chiffres momentanément
    éteints). Régler le nombre de chiffres, le canal, le seuil et l'inversion.
+   Pour les scores en police classique, le nombre est un maximum ; une zone
+   configurée à 3 chiffres peut afficher 5, 25 ou 125. Utiliser de préférence
+   Luminosité : la reconnaissance des polices classiques essaie les deux polarités.
    Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS). Inclure les deux points
    si le tableau en comporte. Privilégier un cadrage frontal et serré.
 4. Activer la reconnaissance et enregistrer sur la caméra. Vérifier les valeurs
@@ -60,10 +64,10 @@ les overlays OBS, jusqu'à la prochaine lecture valide, au redémarrage de la
 régie ou à la suppression / réassociation de l'agent. Tout déplacement, zoom ou
 changement d'objectif impose de vérifier le cadrage.
 
-Limites de la première version : sept segments lumineux ou sombres, alignés sur
-une même ligne, sans correction de perspective automatique ; les chiffres
-doivent être suffisamment séparés. Les autres familles de tableaux nécessitent une
-adaptation. Tester la luminosité, la cadence et l'exposition sur les tableaux LED
+Limites : sept segments lumineux ou sombres, ou chiffres graphiques dans des
+polices classiques, alignés sur une même ligne, sans correction de perspective
+automatique. Les chiffres doivent être suffisamment séparés et lisibles ; les
+polices ornementales ou ambiguës peuvent nécessiter une adaptation. Tester la luminosité, la cadence et l'exposition sur les tableaux LED
 réels avant toute diffusion.
 
 Test du moteur indépendant du SDK NDI :
@@ -80,7 +84,12 @@ en charge. Le moteur vérifie l'accord entre plusieurs seuils voisins et repère
 les deux points du chronomètre avant de segmenter les chiffres, même lorsqu'ils
 se touchent et donnent un trait compact. En cas d'échec de l'analyse fine,
 une seconde lecture utilise la grille 32 × 24 de l'aperçu du diagnostic PTZ.
-Aucun apprentissage ni service distant n'est utilisé.
+Le lecteur des polices classiques isole les composantes connexes, compare les
+silhouettes aux motifs fixes de chiffres et vérifie les espaces fermés (par
+exemple 5 contre 6). Il accepte les deux polarités et rejette les ambiguïtés entre
+plusieurs seuils. Les motifs raster intégrés proviennent de polices libres ; ils
+ne constituent pas un modèle entraîné. Aucun apprentissage ni service distant
+n'est utilisé.
 
 Sous Android, en cas de problème après activation de la reconnaissance :
 ```sh

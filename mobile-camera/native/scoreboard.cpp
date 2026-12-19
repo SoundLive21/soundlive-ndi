@@ -1,4 +1,5 @@
 #include "scoreboard.h"
+#include "scoreboard_digits.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -76,7 +77,7 @@ using Cell=std::array<uint8_t,GS>;
 using Cells=std::array<Cell,4>;
 constexpr int masks[10]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
 
-int automaticThreshold(const Cells& cells,int digits,int minContrast){
+int automaticThreshold(const Cells& cells,int digits,int minContrast,int minFractionDivisor=50){
     std::array<int,256> histogram{};
     int sum=0,total=digits*GS;
     for(int d=0;d<digits;++d)for(auto v:cells[d]){++histogram[v];sum+=v;}
@@ -84,7 +85,7 @@ int automaticThreshold(const Cells& cells,int digits,int minContrast){
     for(int t=0;t<255;++t){
         lowCount+=histogram[t];lowSum+=t*histogram[t];
         int highCount=total-lowCount;
-        if(lowCount<total/50||highCount<total/50)continue;
+        if(lowCount<total/minFractionDivisor||highCount<total/minFractionDivisor)continue;
         double a=double(lowSum)/lowCount,b=double(sum-lowSum)/highCount;
         if(b-a<minContrast)continue;
         double score=double(lowCount)*highCount*(b-a)*(b-a);
@@ -272,12 +273,179 @@ int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool inver
     }
     return votes>=2?candidate:-1;
 }
+// Graphic scoreboards use regular font glyphs, not necessarily seven
+// segments. This independent fallback segments connected silhouettes and
+// compares them against fixed, freely rendered numeral bitmaps. No model,
+// training, dictionary, or guesses from previous scores are involved.
+constexpr int TW=4*GW, TH=GH, TS=TW*TH;
+struct TextComponent {int x0=TW,y0=TH,x1=-1,y1=-1,area=0,label=0;
+    int width()const{return x1-x0+1;} int height()const{return y1-y0+1;}
+};
+using TextMask=std::array<uint16_t,TS>;
+int bits(uint32_t x){return __builtin_popcount(x);}
+uint32_t spread(uint32_t row){return (row|(row<<1)|(row>>1))&((1u<<score_digits::W)-1);}
+int glyphHoles(const score_digits::Glyph& glyph){
+    using namespace score_digits;
+    std::array<uint8_t,W*H> seen{};
+    std::array<int,W*H> queue{};
+    int holes=0;
+    for(int pt=0;pt<W*H;++pt){
+        if(seen[pt]||(glyph[pt/W]&(1u<<(pt%W))))continue;
+        int head=0,tail=0;bool edge=false;
+        queue[tail++]=pt;seen[pt]=1;
+        while(head<tail){
+            int pos=queue[head++],x=pos%W,y=pos/W;
+            edge|=x==0||x==W-1||y==0||y==H-1;
+            for(int q=0;q<4;++q){
+                int nx=x+(q==0?1:q==1?-1:0),ny=y+(q==2?1:q==3?-1:0);
+                if(nx<0||nx>=W||ny<0||ny>=H)continue;
+                int next=ny*W+nx;if(seen[next]||(glyph[ny]&(1u<<nx)))continue;
+                seen[next]=1;queue[tail++]=next;
+            }
+        }
+        if(!edge&&tail>=4)++holes;
+    }
+    return holes;
+}
+int classifyText(const TextMask& labels,const TextComponent& c){
+    using namespace score_digits;
+    Glyph glyph{},dilated{};
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+        int n=0;
+        for(double oy:{.25,.75})for(double ox:{.25,.75}){
+            int sx=c.x0+std::min(c.width()-1,int((x+ox)*c.width()/W));
+            int sy=c.y0+std::min(c.height()-1,int((y+oy)*c.height()/H));
+            n+=labels[sy*TW+sx]==c.label;
+        }
+        if(n>=2)glyph[y]|=1u<<x;
+    }
+    int area=0;
+    for(int y=0;y<H;++y){
+        area+=bits(glyph[y]);
+        dilated[y]=spread(glyph[y])|(y?glyph[y-1]:0)|(y+1<H?glyph[y+1]:0);
+    }
+    if(area<H*W/12||area>H*W*.92)return -1;
+    int holes=glyphHoles(glyph);
+    // A thick 5 can overlap a 6 very closely; enclosed counters are
+    // topological features and must agree irrespective of stroke weight.
+    std::array<double,10> distances;distances.fill(1);
+    for(const auto& family:templates)for(int d=0;d<10;++d){
+        if((d==0||d==6||d==9)?holes!=1:d==8?holes!=2:d==4?holes>1:holes!=0)continue;
+        const auto& ref=family[d];int total=area,overlap=0,far=0;
+        for(int y=0;y<H;++y){
+            uint32_t r=ref[y];
+            uint32_t rDilated=spread(r)|(y?ref[y-1]:0)|(y+1<H?ref[y+1]:0);
+            total+=bits(r);overlap+=bits(r&glyph[y]);
+            far+=bits(glyph[y]&~rDilated)+bits(r&~dilated[y]);
+        }
+        double cost=(.72*(total-2*overlap)+.28*far)/total;
+        distances[d]=std::min(distances[d],cost);
+    }
+    int best=0;for(int d=1;d<10;++d)if(distances[d]<distances[best])best=d;
+    double second=1;for(int d=0;d<10;++d)if(d!=best)second=std::min(second,distances[d]);
+    // Reject unfamiliar or ambiguous silhouettes rather than forcing a match.
+    return distances[best]<=.23&&second-distances[best]>=.026?best:-1;
+}
+
+int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool invert){
+    TextMask labels{};
+    int active=0;
+    constexpr uint16_t unseen=65535;
+    for(int y=0;y<TH;++y)for(int x=0;x<TW;++x){
+        int v=cells[x/GW][y*GW+x%GW];
+        if(invert?v<threshold:v>=threshold){labels[y*TW+x]=unseen;++active;}
+    }
+    // Wrong polarity fills the background; a genuinely blank zone contains
+    // no useful connected glyphs.
+    if(active<TS/100||active>TS*.65)return -1;
+    std::array<int,TS> queue{};
+    std::array<TextComponent,4> glyphs{};
+    std::array<TextComponent,12> marks{};
+    int count=0,markCount=0,garbage=0,label=0,totalGlyphArea=0;
+    for(int idx=0;idx<TS;++idx){
+        if(labels[idx]!=unseen)continue;
+        TextComponent c;c.label=++label;
+        int head=0,tail=0;queue[tail++]=idx;labels[idx]=uint16_t(label);
+        while(head<tail){
+            int pt=queue[head++],x=pt%TW,y=pt/TW;
+            ++c.area;c.x0=std::min(c.x0,x);c.x1=std::max(c.x1,x);
+            c.y0=std::min(c.y0,y);c.y1=std::max(c.y1,y);
+            for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                int nx=x+dx,ny=y+dy;if(nx<0||nx>=TW||ny<0||ny>=TH)continue;
+                int next=ny*TW+nx;if(labels[next]==unseen){labels[next]=uint16_t(label);queue[tail++]=next;}
+            }
+        }
+        if(c.height()>=TH*.45&&c.width()>=3&&c.area>=c.height()*2){
+            int sides=(c.x0==0)+(c.x1==TW-1)+(c.y0==0)+(c.y1==TH-1);
+            if(sides>=3||count>=maxDigits||count>=4)return -1;
+            glyphs[count++]=c;totalGlyphArea+=c.area;
+        }else if(c.area>=4&&markCount<int(marks.size())){
+            marks[markCount++]=c;
+        }else garbage+=c.area;
+    }
+    if(!count||(slot==2&&count<3))return -1;
+    for(int i=1;i<count;++i)for(int j=i;j>0&&glyphs[j].x0<glyphs[j-1].x0;--j)std::swap(glyphs[j],glyphs[j-1]);
+    int maxHeight=0;for(int d=0;d<count;++d)maxHeight=std::max(maxHeight,glyphs[d].height());
+    for(int d=0;d<count;++d){
+        const auto& g=glyphs[d];
+        if(g.height()<maxHeight*.70||std::abs(g.y0+g.y1-glyphs[0].y0-glyphs[0].y1)>TH*.33||
+           (d&&g.x0<=glyphs[d-1].x1))return -1;
+    }
+    // A real clock needs punctuation between minutes and the last two
+    // glyphs. Accept separate dots and a compact mark where they touch.
+    int dots=0,top=TH,bottom=-1;
+    for(int m=0;m<markCount;++m){
+        const auto& c=marks[m];
+        if(slot==2&&c.x0>glyphs[count-3].x1&&c.x1<glyphs[count-2].x0&&
+           c.height()<=maxHeight*.50&&c.width()<=TW*.12&&c.area>=4){
+            ++dots;top=std::min(top,c.y0);bottom=std::max(bottom,c.y1);
+        }else garbage+=c.area;
+    }
+    if(slot==2&&(dots<1||dots>2||bottom-top<maxHeight*.11||bottom-top>maxHeight*.78))return -1;
+    if(garbage>std::max(18,totalGlyphArea/9))return -1;
+    int value=0;
+    for(int d=0;d<count;++d){
+        int digit=classifyText(labels,glyphs[d]);if(digit<0)return -1;
+        value=value*10+digit;
+    }
+    return slot==2&&value%100>=60?-1:value;
+}
+int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
+    // Use the entire zone with equal physical sampling even when the score
+    // has fewer digits than the configured maximum.
+    Cells raw{};
+    double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
+    for(int j=0;j<TH;++j)for(int k=0;k<TW;++k)
+        raw[k/GW][j*GW+k%GW]=f.sample(int(x+(k+.5)*w/TW),int(y+(j+.5)*h/TH),z.channel);
+    int threshold=automaticThreshold(raw,4,25,200);if(threshold<=0)return -1;
+    int candidate=-1,votes=0,chosenMode=0,chosenThreshold=threshold;
+    for(bool invert:{z.invert!=0,z.invert==0}){
+        for(int delta:{0,-8,8,-16,16}){
+            int t=threshold+delta;if(t<1||t>254)continue;
+            int value=textAtThreshold(raw,z.digits,slot,t,invert);
+            if(value<0)continue;
+            if(candidate<0){candidate=value;chosenMode=invert?5:4;chosenThreshold=t;}
+            else if(candidate!=value){
+                // A plausible but contradictory graphic read must not be
+                // passed to the seven-segment classifier as an unrelated digit.
+                usedThreshold=chosenThreshold;mode=chosenMode;return -2;
+            }
+            ++votes;
+        }
+    }
+    if(votes<2)return -1;
+    usedThreshold=chosenThreshold;mode=chosenMode;
+    return candidate;
+}
 int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
     usedThreshold=0;mode=0;
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     double nominal=w/(z.digits+(slot==2?.5:0));
     if(nominal<8||h<16){mode=-1;return -1;}
+    int text=recognizeText(f,z,slot,usedThreshold,mode);
+    if(text>=0)return text;
+    if(text==-2)return -1;
     auto samples=[&](bool fullClock,bool coarse,Cells& raw,Cells& chroma){
         double cell=fullClock?w/z.digits:nominal;
         for(int d=0;d<z.digits;++d){

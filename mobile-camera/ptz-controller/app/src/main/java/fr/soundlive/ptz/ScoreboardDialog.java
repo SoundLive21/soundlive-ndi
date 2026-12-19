@@ -74,7 +74,7 @@ final class ScoreboardDialog extends Dialog {
   LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);syncControls();}));first.addView(clear);tools.addView(first);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
-  tools.addView(text("Trace le rectangle autour des chiffres. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
+  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));
@@ -119,11 +119,11 @@ final class ScoreboardDialog extends Dialog {
   int[] v=preview.info;
   LinearLayout body=new LinearLayout(getContext());body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(10),dp(16),dp(10));
   String state=v[0]==0?"Reconnaissance désactivée":v[6]==2?"Orientation différente":v[1]==0?"Aucune image analysée":v[2]>1500?"Dernière image trop ancienne":v[8]==0?"Zone non configurée":"Images analysées";
-  String mode=v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
+  String mode=v[11]==4?"police classique · clair":v[11]==5?"police classique · sombre":v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
   TextView info=new TextView(getContext());
   info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode);
   body.addView(info);
-  TextView label=new TextView(getContext());label.setText("Zone réellement analysée (32 × 24)");body.addView(label);
+  TextView label=new TextView(getContext());label.setText("Aperçu de la zone analysée (32 × 24)");body.addView(label);
   int[] gray=new int[768];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
   Bitmap bmp=Bitmap.createBitmap(gray,32,24,Bitmap.Config.ARGB_8888);
   ImageView image=new ImageView(getContext());image.setImageBitmap(Bitmap.createScaledBitmap(bmp,320,240,false));image.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));
