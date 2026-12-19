@@ -1,7 +1,7 @@
 # SoundLive NDI Multiview — 0.1.0
 
-Module natif pour **OBS Studio 32**, Windows 11 x64 et Ubuntu 24.04 x86_64
-(OBS installé nativement, pas en Flatpak). Son affichage est indépendant de la
+Module natif pour **OBS Studio 32**, Windows 11 x64 et Ubuntu 24.04 x86_64,
+ainsi que **OBS Studio 33.0.3** sous Ubuntu 26.04 x86_64. Son affichage est indépendant de la
 scène Programme : aucune scène ou source OBS n'est créée, modifiée ou supprimée.
 
 ## Installation des artefacts
@@ -39,6 +39,20 @@ Désinstaller : `bash install-ubuntu.sh --uninstall`.
 Le script installe uniquement le module dans le répertoire des plugins OBS de
 l'utilisateur. Installer le runtime NDI 6 Linux séparément (libndi.so.6 dans un
 chemin accessible au chargeur, ou NDI_RUNTIME_DIR_V6).
+
+### OBS 33.0.3 — Ubuntu 26.04
+
+Télécharger l'artefact OBS33, le décompresser, fermer OBS et lancer :
+
+```bash
+bash install-ubuntu-obs33.sh
+```
+
+Le nouvel installateur utilise le dossier XDG_DATA_HOME d'OBS 33. Pour un
+OBS Flatpak, utiliser `bash install-ubuntu-obs33.sh --flatpak` : le binaire
+natif n'est pas garanti compatible avec Flatpak et le script vérifie les
+bibliothèques dans le sandbox avant de tenter l'installation. Le mode Snap
+n'est pas pris en charge. L'ancien binaire du multiview est sauvegardé.
 
 ## Utilisation
 
@@ -87,7 +101,7 @@ nominale du flux reçu (pas une mesure de latence réseau ou de débit).
 
 ## Compilation
 
-Le workflow compile avec les headers et les bibliothèques d'OBS **32.0.0**
+Les workflows compilent avec les headers et les bibliothèques d'OBS **32.0.0** ou **33.0.3**
 et les en-têtes NDI 6. Les binaires ne contiennent ni runtime NDI, ni Qt,
 ni DLL/libobs d'OBS. Ils utilisent les dépendances installées avec l'OBS hôte.
 

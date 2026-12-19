@@ -1,0 +1,16 @@
+{
+  "display_name": "SoundLive NDI Multiview",
+  "id": "soundlive-ndi-multiview",
+  "version": "0.1.0",
+  "os_arch": "linux-x86_64",
+  "name": "soundlive-ndi-multiview",
+  "description": "Multiview NDI indépendant",
+  "long_description": "Mosaïque NDI avec sélection de qualité LOW/HIGH/AUTO et TALLY OBS.",
+  "urls": {
+    "repository": "https://github.com/SoundLive21/soundlive-ndi",
+    "website": "https://github.com/SoundLive21/soundlive-ndi",
+    "support": "https://github.com/SoundLive21/soundlive-ndi/issues"
+  },
+  "has_banner": false,
+  "has_icon": false
+}

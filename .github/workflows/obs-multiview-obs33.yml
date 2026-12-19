@@ -1,0 +1,80 @@
+name: OBS 33 - SoundLive NDI Multiview
+
+on:
+  push:
+    branches:
+      - feature/obs-multiview
+      - main
+    paths:
+      - 'obs-multiview/**'
+      - '.github/workflows/obs-multiview-obs33.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-multiview-obs33-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    name: Ubuntu 26.04 x64 (OBS 33.0.3)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: OBS Studio 33 sources
+        uses: actions/checkout@v4
+        with:
+          repository: obsproject/obs-studio
+          ref: 33.0.3
+          path: .build-deps/obs33
+          submodules: recursive
+          persist-credentials: false
+      - name: NDI 6 SDK headers (DistroAV)
+        uses: actions/checkout@v4
+        with:
+          repository: DistroAV/DistroAV
+          ref: bf1e4bb8ccd938819e020c5ba20f4669ef891857
+          path: .build-deps/ndi-headers
+          sparse-checkout: lib/ndi
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build build-essential pkg-config extra-cmake-modules \
+            qt6-base-dev libsimde-dev uthash-dev libjansson-dev zlib1g-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libcurl4-openssl-dev uuid-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-xinput-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shm0-dev \
+            libpulse-dev libglib2.0-dev libwayland-dev libxkbcommon-dev \
+            libdrm-dev libgl1-mesa-dev libegl1-mesa-dev
+      - name: Compile OBS 33 development libraries
+        run: |
+          cmake -S .build-deps/obs33 -B .build-deps/obs33/build_ubuntu -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_FRONTEND=OFF \
+            -DENABLE_PLUGINS=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \
+            -DOBS_VERSION_OVERRIDE=33.0.3
+          cmake --build .build-deps/obs33/build_ubuntu --target obs-frontend-api --parallel 4
+          cmake --install .build-deps/obs33/build_ubuntu --component Development \
+            --prefix "$GITHUB_WORKSPACE/.build-deps/obs33-sdk"
+      - name: Compile and test SoundLive Multiview
+        run: |
+          cmake -S obs-multiview -B obs-multiview/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DSOUNDLIVE_OBS_MAJOR=33 \
+            -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/.build-deps/obs33-sdk" \
+            -DNDI_SDK_INCLUDE_DIR="$GITHUB_WORKSPACE/.build-deps/ndi-headers/lib/ndi"
+          cmake --build obs-multiview/build --parallel 4
+          ctest --test-dir obs-multiview/build --output-on-failure
+          cmake --install obs-multiview/build --prefix "$GITHUB_WORKSPACE/obs-multiview/package"
+          cp obs-multiview/install-ubuntu-obs33.sh obs-multiview/README.md obs-multiview/package/
+          cp obs-multiview/manifest-obs33-linux.json obs-multiview/package/soundlive-ndi-multiview/data/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33
+          path: obs-multiview/package/
+          if-no-files-found: error
