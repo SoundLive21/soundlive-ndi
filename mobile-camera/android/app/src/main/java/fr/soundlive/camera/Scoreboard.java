@@ -28,8 +28,17 @@ final class Scoreboard {
   android.util.Log.i("SoundLiveOCR","capture="+analyzedFrames.get()+" native="+d[0]+" image="+d[1]+"x"+d[2]+" rotation="+d[3]+" status="+d[4]+" candidats="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,5,9))+" seuils="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,9,13))+" modes="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,13,17))+" valeurs="+java.util.Arrays.toString(values()));
  }
  private static native void frame(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int yp,int ur,int up,int vr,int vp,int fmt,int rot);
- static void restore(SharedPreferences prefs){
-  try{String stored=prefs.getString("scoreboardV1","");if(!stored.isEmpty())configure(Base64.decode(stored,Base64.NO_WRAP));}catch(Exception ignored){}
+ static synchronized void restore(SharedPreferences prefs){
+  // One-time reactivation after the NDI diagnostics. Later local/PTZ stops
+  // remain persistent, and the native validator rejects activation without zones.
+  boolean reactivate=!prefs.getBoolean("scoreboardReenabledV1",false);
+  try{
+   String stored=prefs.getString("scoreboardV1","");
+   if(!stored.isEmpty()&&configure(Base64.decode(stored,Base64.NO_WRAP))&&reactivate&&!enabled()){
+    setEnabled(prefs,true);
+   }
+  }catch(Exception ignored){}
+  if(reactivate)prefs.edit().putBoolean("scoreboardReenabledV1",true).apply();
  }
  static synchronized boolean save(SharedPreferences prefs,byte[] cfg){
   if(!configure(cfg))return false;

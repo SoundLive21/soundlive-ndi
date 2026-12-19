@@ -113,6 +113,10 @@ Sur la caméra Android ou iOS, le bouton **Démarrer OCR / Arrêter OCR**
 commande la reconnaissance indépendamment du bouton NDI et conserve les zones
 enregistrées depuis PTZ. Une zone doit être enregistrée avant le démarrage.
 Le bouton suit aussi l'état modifié à distance par PTZ.
+À partir des versions Android 0.3.41 et iOS 0.3.36, une calibration enregistrée
+mais désactivée pendant les essais NDI est réactivée une seule fois après la
+mise à jour. Une caméra sans zone reste inactive. Les arrêts manuels suivants
+restent mémorisés, même après redémarrage.
 
 Pendant la diffusion, le diagnostic de performance affiche les cadences
 du capteur Android (callbacks Camera2), de capture (images remises à

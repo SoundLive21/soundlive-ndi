@@ -7,9 +7,20 @@ enum Scoreboard {
     static let preference = "scoreboardV1"
     private static let configLock = NSLock()
     static func restore() {
-        if let data = UserDefaults.standard.data(forKey: preference), data.count == size {
-            _ = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(size)) }
+        configLock.lock(); defer { configLock.unlock() }
+        let defaults = UserDefaults.standard
+        // Reactivate a saved calibration once, not after every deliberate stop.
+        let reactivate = !defaults.bool(forKey: "scoreboardReenabledV1")
+        if let data = defaults.data(forKey: preference), data.count == size {
+            let restored = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(size)) }
+            if restored != 0 && reactivate && !enabled {
+                var cfg = config()
+                cfg[1] = 1
+                // Native validation rejects an empty or invalid calibration.
+                _ = setLocked(cfg)
+            }
         }
+        if reactivate { defaults.set(true, forKey: "scoreboardReenabledV1") }
     }
     static func config() -> [UInt8] {
         var data = [UInt8](repeating: 0, count: size)
