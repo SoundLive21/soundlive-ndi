@@ -56,13 +56,21 @@ extern "C" const char* sl_source_name(sl_sender* s) {
 extern "C" void sl_close(sl_sender* s) {
     if (!s) return;
     // Caller must stop and join capture callbacks before closing.
-    if(s->async_video)NDIlib_send_send_video_v2_async(s->instance,nullptr);
+#if defined(SL_NDI_HAS_ASYNC_VIDEO_V2)
+    if(s->async_video)NDIlib_send_send_video_async_v2(s->instance,nullptr);
+#endif
     NDIlib_send_destroy(s->instance);
     delete s;
     std::lock_guard<std::mutex> guard(runtime_lock);
     if (--users == 0) NDIlib_destroy();
 }
-extern "C" void sl_enable_async_video(sl_sender* s){if(s){std::lock_guard<std::mutex> guard(s->lock);s->async_video=true;}}
+extern "C" void sl_enable_async_video(sl_sender* s){
+#if defined(SL_NDI_HAS_ASYNC_VIDEO_V2)
+    if(s){std::lock_guard<std::mutex> guard(s->lock);s->async_video=true;}
+#else
+    (void)s; // Still submitted by the independent Android sender thread.
+#endif
+}
 extern "C" void sl_mute(sl_sender* s, int muted) {
     if (!s) return;
     std::lock_guard<std::mutex> guard(s->lock);
@@ -123,6 +131,7 @@ static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int strid
     f.frame_format_type=NDIlib_frame_format_type_progressive;
     f.timecode=NDIlib_send_timecode_synthesize;
     f.p_data=const_cast<uint8_t*>(data); f.line_stride_in_bytes=stride;
+#if defined(SL_NDI_HAS_ASYNC_VIDEO_V2)
     if(s->async_video){
         // The SDK retains the previous frame until the next async call.
         // Never overwrite or resize the previous slot while it is in flight.
@@ -131,9 +140,11 @@ static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int strid
         if(stride==w*bytes)std::memcpy(dst.data(),data,dst.size());
         else for(int row=0;row<h;row++)std::memcpy(dst.data()+size_t(row)*w*bytes,data+size_t(row)*stride,size_t(w)*bytes);
         f.p_data=dst.data();f.line_stride_in_bytes=w*bytes;
-        NDIlib_send_send_video_v2_async(s->instance,&f);
+        NDIlib_send_send_video_async_v2(s->instance,&f);
         s->async_slot^=1;
-    }else NDIlib_send_send_video_v2(s->instance,&f);
+    }else
+#endif
+    NDIlib_send_send_video_v2(s->instance,&f);
     return 1;
 }
 extern "C" int sl_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps) {

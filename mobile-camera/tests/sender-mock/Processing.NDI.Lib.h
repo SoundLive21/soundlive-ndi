@@ -23,14 +23,16 @@ inline void NDIlib_destroy(){}
 inline NDIlib_send_instance_t NDIlib_send_create(NDIlib_send_create_t*){return new MockSender;}
 inline const NDIlib_source_t* NDIlib_send_get_source_name(NDIlib_send_instance_t s){return &s->source;}
 inline void NDIlib_send_destroy(NDIlib_send_instance_t s){assert(!s->previous);delete s;}
-inline void NDIlib_send_send_video_v2(NDIlib_send_instance_t,const NDIlib_video_frame_v2_t* f){++syncCalls;lastPixel=f->p_data[0];}
-inline void NDIlib_send_send_video_v2_async(NDIlib_send_instance_t s,const NDIlib_video_frame_v2_t* f){
+inline void NDIlib_send_send_video_v2(NDIlib_send_instance_t,const NDIlib_video_frame_v2_t* f){entered=true;while(blockSend)std::this_thread::sleep_for(std::chrono::milliseconds(2));entered=false;++syncCalls;lastPixel=f->p_data[0];}
+#ifndef SL_NDI_MOCK_NO_ASYNC
+inline void NDIlib_send_send_video_async_v2(NDIlib_send_instance_t s,const NDIlib_video_frame_v2_t* f){
  if(s->previous){assert(std::equal(s->expected.begin(),s->expected.end(),s->previous));}
  entered=true;while(blockSend)std::this_thread::sleep_for(std::chrono::milliseconds(2));entered=false;
  if(s->previous){assert(std::equal(s->expected.begin(),s->expected.end(),s->previous));}
  if(!f){++flushes;s->previous=nullptr;s->expected.clear();return;}
  ++asyncCalls;lastPixel=f->p_data[0];s->previous=f->p_data;s->expected.assign(f->p_data,f->p_data+f->line_stride_in_bytes*f->yres);
 }
+#endif
 inline void NDIlib_send_send_audio_v2(NDIlib_send_instance_t,const NDIlib_audio_frame_v2_t*){}
 inline int NDIlib_send_get_no_connections(NDIlib_send_instance_t,int){return preview?3:2;}
 inline bool NDIlib_send_get_tally(NDIlib_send_instance_t,NDIlib_tally_t* t,int){t->on_preview=preview;t->on_program=false;return true;}
