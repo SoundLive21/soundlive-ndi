@@ -4,6 +4,7 @@ import AVFoundation
 import UIKit
 import AVKit
 import CoreHaptics
+import Darwin
 
 final class CameraAppDelegate: NSObject, UIApplicationDelegate {
     static var mask: UIInterfaceOrientationMask = .all
@@ -91,6 +92,31 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var captureCount = 0, dropCount = 0, pacedCount = 0, sendAttempts = 0
     private var sendTotal = 0.0, sendMax = 0.0, ocrMax = 0.0
     @Published private(set) var performance = "Mesure en cours…"
+    @Published private(set) var resourceText = "CPU app — · RAM système —"
+    private var resourceAt: Double?
+    private var resourceCPU: Double?
+    private var resourceCores = 0
+    // Independent of the NDI/OCR/agent lifecycle, sampled at most every 3 seconds.
+    @MainActor func sampleResources() {
+        let info = ProcessInfo.processInfo
+        let now = info.systemUptime
+        if let at = resourceAt, now - at < 3 { return }
+        let cores = max(1,info.activeProcessorCount)
+        var cpuText = "—", ramText = "—"
+        var usage = rusage()
+        if getrusage(RUSAGE_SELF,&usage) == 0 {
+            let cpu = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec)/1_000_000 + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec)/1_000_000
+            if let last = resourceCPU, let at = resourceAt, now > at, cpu >= last, cores == resourceCores {
+                cpuText = String(format: "%.1f %%", locale: Locale(identifier: "fr_FR"), min(100,max(0,100*(cpu-last)/(now-at)/Double(cores))))
+            }
+            resourceCPU = cpu
+        } else { resourceCPU = nil }
+        resourceAt = now; resourceCores = cores
+        if info.physicalMemory > 0, let used = MobileAgent.memoryUsed() {
+            ramText = String(format: "%.1f %%", locale: Locale(identifier: "fr_FR"), 100*Double(used)/Double(info.physicalMemory))
+        }
+        resourceText = "CPU app "+cpuText+" · RAM système ≈ "+ramText
+    }
     private func resetPerformance() {
         frameCount = 0; captureCount = 0; dropCount = 0; pacedCount = 0; sendAttempts = 0
         sendTotal = 0; sendMax = 0; ocrMax = 0
@@ -1093,7 +1119,7 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\n"+engine.performance+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\n"+engine.performance+"\n"+engine.resourceText+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private func refreshOcrState() {
         let active = Scoreboard.enabled
@@ -1150,6 +1176,7 @@ struct CameraScreen: View {
                 Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit())
                 Text(engine.performance).font(.caption2.monospacedDigit()).multilineTextAlignment(.center)
             }
+            Text(engine.resourceText).font(.caption2.monospacedDigit()).multilineTextAlignment(.center)
             HStack(spacing: 6) {
                 Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                     Label(engine.live ? "Arrêter NDI" : "Démarrer NDI", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
@@ -1217,6 +1244,7 @@ struct CameraScreen: View {
             Text("Définis et enregistre au moins une zone OCR dans PTZ.")
         }
         .onReceive(timer) { date in
+            engine.sampleResources()
             refreshOcrState()
             now = date; battery = UIDevice.current.batteryLevel
             thermalState = ProcessInfo.processInfo.thermalState

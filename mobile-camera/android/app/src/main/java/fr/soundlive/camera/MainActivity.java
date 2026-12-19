@@ -55,6 +55,29 @@ public class MainActivity extends ComponentActivity {
  private final java.util.concurrent.atomic.AtomicInteger sendAttempts=new java.util.concurrent.atomic.AtomicInteger();
  private final java.util.concurrent.atomic.AtomicLong sendTotalNs=new java.util.concurrent.atomic.AtomicLong(),sendMaxNs=new java.util.concurrent.atomic.AtomicLong(),ocrMaxNs=new java.util.concurrent.atomic.AtomicLong();
  private String performance="Mesure en cours…";
+ private TextView resourceStatus;
+ private String resourceText="CPU app — · RAM système —";
+ private long resourceAt=-1,resourceCpu=-1;
+ private int resourceCores=0;
+ // Sample locally, independently of streaming, OCR and the monitoring agent.
+ private void updateResources(long tick){
+  if(resourceAt>=0&&tick-resourceAt<3000)return;
+  long cpu=android.os.Process.getElapsedCpuTime();
+  int cores=Math.max(1,Runtime.getRuntime().availableProcessors());
+  String cpuText="—",ramText="—";
+  if(resourceAt>=0&&resourceCpu>=0&&cpu>=resourceCpu&&tick>resourceAt&&cores==resourceCores){
+   double pct=Math.min(100.0,Math.max(0.0,100.0*(cpu-resourceCpu)/(tick-resourceAt)/cores));
+   cpuText=String.format(java.util.Locale.FRANCE,"%.1f %%",pct);
+  }
+  resourceAt=tick;resourceCpu=cpu;resourceCores=cores;
+  android.app.ActivityManager am=(android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+  if(am!=null){
+   android.app.ActivityManager.MemoryInfo m=new android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(m);
+   if(m.totalMem>0)ramText=String.format(java.util.Locale.FRANCE,"%.1f %%",Math.min(100.0,Math.max(0.0,100.0*(m.totalMem-m.availMem)/m.totalMem)));
+  }
+  resourceText="CPU app "+cpuText+" · RAM système "+ramText;
+  if(resourceStatus!=null)resourceStatus.setText(resourceText);
+ }
  private void resetPerformance(){
   sentFrames.set(0);capturedFrames.set(0);sensorFrames.set(0);pacedFrames.set(0);sendAttempts.set(0);
   sendTotalNs.set(0);sendMaxNs.set(0);ocrMaxNs.set(0);performance="Mesure en cours…";
@@ -158,7 +181,7 @@ public class MainActivity extends ComponentActivity {
  private volatile int fps=25;
  private long lastFrame=0;
  private final Runnable monitor=new Runnable(){public void run(){
- long tick=SystemClock.elapsedRealtime();updatePerformance(tick);
+ long tick=SystemClock.elapsedRealtime();updatePerformance(tick);updateResources(tick);
  if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)\n"+performance);updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else {updateTally(0);if(Scoreboard.enabled())status.setText("OCR du tableau actif"+(agentEnabled?"":" · agent à configurer"));else if(status.getText().toString().startsWith("OCR du tableau actif"))status.setText("Hors diffusion");}
  if(dockForeground&&(live||Scoreboard.enabled())&&agentEnabled&&tick-agentTick>=(Scoreboard.enabled()?500:3000)){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
@@ -207,6 +230,7 @@ public class MainActivity extends ComponentActivity {
  quality=new Spinner(this);for(int h:new int[]{720,1080})for(int f:new int[]{25,30})videoModes.add(new VideoMode(h==720?1280:1920,h,f));quality.setAdapter(new ArrayAdapter<VideoMode>(this,android.R.layout.simple_spinner_dropdown_item,videoModes));controls.addView(quality);
  status=new TextView(this);status.setText("Hors diffusion");
  controls.addView(status);
+ resourceStatus=new TextView(this);resourceStatus.setText(resourceText);controls.addView(resourceStatus);
  agentButton=new Button(this);agentButton.setText("Agent");styleButton(agentButton,0xff344256);agentButton.setOnClickListener(v->showAgent());
  LinearLayout captureActions=new LinearLayout(this);captureActions.setOrientation(LinearLayout.HORIZONTAL);captureActions.setGravity(Gravity.CENTER_VERTICAL);
  start=new Button(this);start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);
@@ -963,7 +987,7 @@ public class MainActivity extends ComponentActivity {
  Runnable update=new Runnable(){public void run(){if(!dialog.isShowing())return;hint.setText("Nom à associer : "+MobileAgent.hostOf(activeSource,machineName)+"\n"+agent.status());ui.postDelayed(this,500);}};ui.post(update);
  }
  private String debugSnapshot(){
- return "SoundLive Camera "+appVersion()+" · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\n"+performance+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
+ return "SoundLive Camera "+appVersion()+" · "+Build.MODEL+" · Android "+Build.VERSION.RELEASE+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(activeSource.isEmpty()?"—":activeSource)+"\nDiffusion : "+(live?"active":"arrêtée")+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+"\n"+performance+"\n"+resourceText+"\nAgent : "+agent.status()+"\n\n"+agent.journal();
  }
  private void showDebugJournal(){
  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(16),dp(10),dp(16),dp(10));

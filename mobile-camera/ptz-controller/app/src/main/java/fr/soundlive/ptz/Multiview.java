@@ -302,7 +302,7 @@ final class Multiview extends Presentation {
    warning.setVisibility(alert?View.VISIBLE:View.GONE);
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
-   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
+   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":NdiReceiver.consumers(handle)>1?" • PARTAGÉ":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
    caption.setText(high?label:label+info);
    {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
@@ -322,7 +322,7 @@ final class Multiview extends Presentation {
       values[2]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f",data[0]/1000.0,data[1]/1000.0);
       values[4]=Long.toString(data[3]);
      }
-     values[5]="NDI HD";
+     values[5]="NDI HD · "+NdiReceiver.consumers(handle)+" vue(s)";
     }
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");

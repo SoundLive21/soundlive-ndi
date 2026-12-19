@@ -199,7 +199,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
     }
     // Active + wired + compressed pages: approximate occupied physical memory,
     // excluding inactive/free cache. Do not equate this with the app footprint.
-    private func memoryUsed() -> UInt64? {
+    nonisolated static func memoryUsed() -> UInt64? {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_,host) }
         var stats = vm_statistics64_data_t()
@@ -285,7 +285,7 @@ private final class AgentTLSDelegate: NSObject, URLSessionDelegate, URLSessionTa
             }
             previousCPU = cpu; previousCPUAt = now; previousCores = cores
         }
-        if let used = memoryUsed() { d["ram_used"] = used; d["ram_scope"] = "system_estimate"; event("RAM système estimée : \(used / 1_048_576) Mio") }
+        if let used = Self.memoryUsed() { d["ram_used"] = used; d["ram_scope"] = "system_estimate"; event("RAM système estimée : \(used / 1_048_576) Mio") }
         d["traffic_scope"] = "interface"; d["interfaces"] = networkMetrics()
         if UIDevice.current.batteryLevel >= 0 { d["battery_pct"] = Double(UIDevice.current.batteryLevel) * 100 }
         if let values = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()), let total = values[.systemSize] as? NSNumber, let free = values[.systemFreeSize] as? NSNumber {
