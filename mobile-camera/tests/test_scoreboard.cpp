@@ -78,11 +78,25 @@ int main(){
  assert(maximum-minimum>100);
  assert(!sl_score_preview(4,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
 
+ // The photographed scoreboard uses proportional spacing: its narrow 1
+ // is followed by a 0 whose left edge crosses the first nominal cell.
+ Image proportional;proportional.rect(0,0,W,H,126,126,126);
+ proportional.tiltedDigit(left-cell*.10,top,cell,height,1);
+ proportional.tiltedDigit(left+cell*.80,top,cell,height,0);
+ proportional.tiltedDigit(left+cell*1.94,top,cell,height,8);
+ sl_score_clear();proportional.process();sl_score_values(result,4);
+ if(result[0]!=108)std::cerr<<"proportional 108 result="<<result[0]<<"\n";
+ assert(result[0]==108);
+ Image away;away.rect(0,0,W,H,126,126,126);
+ away.tiltedDigit(left-cell*.10,top,cell,height,1);
+ away.tiltedDigit(left+cell*.80,top,cell,height,3);
+ away.tiltedDigit(left+cell*1.94,top,cell,height,9);
+ sl_score_clear();away.process();sl_score_values(result,4);assert(result[0]==139);
  // Test the planar YUV path also used by the Android high-speed mode.
  std::vector<uint8_t> yy(W*H),uu(W*H/4),vv(W*H/4);
  auto byte=[](double x){return uint8_t(std::max(0.,std::min(255.,x)));};
  for(int j=0;j<H;++j)for(int i=0;i<W;++i){
-  auto a=(j*W+i)*4;auto r=board.data[a],g=board.data[a+1],b=board.data[a+2];
+  auto a=(j*W+i)*4;auto r=proportional.data[a],g=proportional.data[a+1],b=proportional.data[a+2];
   yy[j*W+i]=byte(16+.257*r+.504*g+.098*b);
   if(j%2==0&&i%2==0){uu[(j/2)*(W/2)+i/2]=byte(128-.148*r-.291*g+.439*b);vv[(j/2)*(W/2)+i/2]=byte(128+.439*r-.368*g-.071*b);}
  }

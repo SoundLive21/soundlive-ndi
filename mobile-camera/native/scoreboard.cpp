@@ -129,8 +129,75 @@ int digitFromMask(const Cell& cell,int threshold,bool invert){
     for(int i=0;i<10;++i)if(mask==masks[i])return i;
     return -1;
 }
+// Treat the samples as a single horizontal image, detect real blank columns,
+// and only split at clearly separated gaps. The expected number of digits
+// limits segmentation; no learned templates or inferred replacement values.
+int decodeProjection(const Cells& cells,int digits,int slot,int threshold,bool invert,bool& reliable){
+    reliable=false;
+    if(digits<2||threshold<1||threshold>255)return -1;
+    const int width=digits*GW;
+    auto lit=[&](int x,int y){
+        int v=cells[x/GW][y*GW+x%GW];
+        return invert?v<threshold:v>=threshold;
+    };
+    std::array<int,4*GW> projection{};
+    for(int x=0;x<width;++x)for(int y=0;y<GH;++y)projection[x]+=lit(x,y);
+    int left=0,right=width-1;
+    while(left<width&&projection[left]<3)++left;
+    while(right>=0&&projection[right]<3)--right;
+    if(left>=right)return -1;
+    struct Gap {int first,last;int width()const{return last-first+1;}};
+    std::array<Gap,4*GW> gaps{};
+    int count=0;
+    for(int x=left;x<=right;){
+        if(projection[x]>=3){++x;continue;}
+        int start=x;
+        while(x<=right&&projection[x]<3)++x;
+        if(x-start>=2)gaps[count++]={start,x-1};
+    }
+    const int cuts=digits-1;
+    if(count<cuts)return -1;
+    std::sort(gaps.begin(),gaps.begin()+count,[](const Gap& a,const Gap& b){return a.width()>b.width();});
+    // A cut must be a true space, not a short gap between LED segments.
+    // Where several similar gaps compete, keep the old conservative fixed
+    // cell decoder instead of splitting a digit into unrelated strokes.
+    if(gaps[cuts-1].width()<3)return -1;
+    if(count>cuts&&gaps[cuts-1].width()<gaps[cuts].width()+2)return -1;
+    std::sort(gaps.begin(),gaps.begin()+cuts,[](const Gap& a,const Gap& b){return a.first<b.first;});
+    std::array<int,4> a{},b{};
+    for(int d=0;d<digits;++d){
+        a[d]=d==0?left:gaps[d-1].last+1;
+        b[d]=d==cuts?right:gaps[d].first-1;
+        int g=b[d]-a[d]+1;
+        if(g<2||g>GW*1.50)return -1;
+    }
+    // A marked partition is authoritative: a failed glyph must not be
+    // replaced by a conflicting fixed-cell interpretation.
+    reliable=true;
+    int result=0;
+    for(int d=0;d<digits;++d){
+        int span=b[d]-a[d]+1;
+        Cell normalized{};
+        // Preserve the actual width of a slim digit (especially a centred
+        // 1), but fit a wider glyph into a single analysis cell.
+        int inner=std::min(GW-2,span);
+        if(span<=GW*0.42)inner=std::min(inner,int(GW*.35));
+        int offset=(GW-inner)/2;
+        for(int y=0;y<GH;++y)for(int x=0;x<inner;++x){
+            int src=a[d]+std::min(span-1,int((x+.5)*span/inner));
+            normalized[y*GW+offset+x]=lit(src,y)?255:0;
+        }
+        int digit=digitFromMask(normalized,128,false);
+        if(digit<0)return -1;
+        result=result*10+digit;
+    }
+    return slot==2&&result%100>=60?-1:result;
+}
 int decodeCells(const Cells& cells,int digits,int slot,int threshold,bool invert){
     if(threshold<1||threshold>255)return -1;
+    bool reliable=false;
+    int projected=decodeProjection(cells,digits,slot,threshold,invert,reliable);
+    if(reliable)return projected;
     int result=0;
     for(int d=0;d<digits;++d){
         int digit=digitFromMask(cells[d],threshold,invert);

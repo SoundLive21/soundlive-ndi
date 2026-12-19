@@ -85,3 +85,9 @@ Le diagnostic affiche la capture réellement lue (32 × 24 niveaux de gris du
 canal utilisé), le nombre et l'âge des images, les candidats et le seuil
 effectif. L'image miniature est transmise sur demande uniquement au contrôleur
 VISCA déjà autorisé ; elle n'est ni enregistrée ni envoyée au serveur de régie.
+
+Pour les tableaux avec des chiffres de largeur variable (par exemple un 1
+très fin suivi d'un 0), le moteur recherche désormais les véritables espaces
+entre les chiffres avant de lire les segments. Un cadrage de toute la valeur
+avec le nombre de chiffres exact suffit ; les séparations ambiguës ne sont
+pas utilisées pour inventer des valeurs.
