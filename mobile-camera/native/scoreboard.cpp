@@ -6,12 +6,24 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <atomic>
+#include <condition_variable>
+#include <thread>
+#include <vector>
+#if defined(__ANDROID__)
+#include <sys/resource.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
 struct Zone { int x,y,w,h,digits,threshold,channel,invert; int engine=0; };
 struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{}; };
 std::mutex mutex;
+std::atomic<bool> enabledFast{false};
+std::atomic<uint64_t> generation{1};
+std::condition_variable detailReady;
 std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
     std::array<uint8_t,SL_SCORE_CONFIG_SIZE> a{}; a[0]=1; return a;
 }();
@@ -20,12 +32,18 @@ std::array<Reading,SL_SCORE_COUNT> readings{};
 Clock::time_point lastFrame{};
 std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
 std::array<std::array<uint8_t,SL_SCORE_PREVIEW_SIZE>,SL_SCORE_COUNT> previews{};
-struct DetailPreview {int w=0,h=0;std::array<uint8_t,SL_SCORE_DETAIL_MAX_PIXELS> pixels{};};
+struct DetailPreview {
+    int w=0,h=0;
+    std::array<uint8_t,SL_SCORE_DETAIL_MAX_PIXELS> pixels{};
+    std::array<int32_t,SL_SCORE_PREVIEW_INFO> info{};
+    Clock::time_point captured{};
+};
 std::array<DetailPreview,SL_SCORE_COUNT> detailPreviews{};
+std::array<bool,SL_SCORE_COUNT> detailRequested{};
 DetailPreview detailTransfer{};
 int32_t detailToken=0,nextDetailToken=0;
 Clock::time_point detailExpires{};
-void clearDetail(){for(auto& p:detailPreviews)p.w=p.h=0;detailToken=0;}
+void clearDetail(){for(auto& p:detailPreviews)p.w=p.h=0;detailRequested={};detailToken=0;detailReady.notify_all();}
 void resetDiagnostics(){diagnostics={};previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
 int confirmedValue(int slot,Clock::time_point now){
     const auto& r=readings[slot];
@@ -562,14 +580,18 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
 }
 void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
     auto& out=previews[slot];
-    auto& detail=detailPreviews[slot];
-    if(!z.digits){out.fill(0);detail.w=detail.h=0;return;}
+    if(!z.digits){out.fill(0);return;}
     int channel=z.channel+(mode==2?3:0);
     for(int j=0;j<SL_SCORE_PREVIEW_H;++j)for(int k=0;k<SL_SCORE_PREVIEW_W;++k){
         int x=int((z.x+(k+.5)*z.w/SL_SCORE_PREVIEW_W)*f.ow()/1000.0);
         int y=int((z.y+(j+.5)*z.h/SL_SCORE_PREVIEW_H)*f.oh()/1000.0);
         out[j*SL_SCORE_PREVIEW_W+k]=uint8_t(f.sample(x,y,channel));
     }
+}
+void updateDetail(const Frame& f,const Zone& z,int slot,int mode){
+    auto& detail=detailPreviews[slot];
+    if(!z.digits){detail.w=detail.h=0;return;}
+    const int channel=z.channel+(mode==2?3:0);
     const double w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     const double scale=std::min({1.0,SL_SCORE_DETAIL_MAX_W/w,SL_SCORE_DETAIL_MAX_H/h});
     detail.w=std::clamp(int(std::round(w*scale)),1,int(SL_SCORE_DETAIL_MAX_W));
@@ -590,14 +612,17 @@ std::array<int32_t,SL_SCORE_PREVIEW_INFO> previewInfo(int slot,Clock::time_point
 extern "C" int sl_score_configure(const uint8_t* p,int n){
     std::array<Zone,SL_SCORE_COUNT> next{};if(!decode(p,n,next))return 0;
     std::lock_guard<std::mutex> g(mutex);
-    std::copy(p,p+n,config.begin());zones=next;readings={};lastFrame={};resetDiagnostics();return 1;
+    ++generation;
+    enabledFast.store(false,std::memory_order_release);
+    std::copy(p,p+n,config.begin());zones=next;readings={};lastFrame={};resetDiagnostics();
+    enabledFast.store(config[1]!=0,std::memory_order_release);return 1;
 }
 extern "C" int sl_score_config(uint8_t* p,int n){
     if(!p||n<SL_SCORE_CONFIG_SIZE)return 0;
     std::lock_guard<std::mutex> g(mutex);std::copy(config.begin(),config.end(),p);return SL_SCORE_CONFIG_SIZE;
 }
-extern "C" int sl_score_enabled(){std::lock_guard<std::mutex> g(mutex);return config[1];}
-extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);readings={};lastFrame={};resetDiagnostics();}
+extern "C" int sl_score_enabled(){return enabledFast.load(std::memory_order_acquire);}
+extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);++generation;readings={};lastFrame={};resetDiagnostics();}
 extern "C" void sl_score_diagnostics(int32_t* v,int n){
     if(!v||n<SL_SCORE_DIAGNOSTIC_SIZE)return;
     std::lock_guard<std::mutex> g(mutex);std::copy(diagnostics.begin(),diagnostics.end(),v);
@@ -612,12 +637,20 @@ extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int
 }
 extern "C" int sl_score_preview_detail(int slot,int32_t* info,int n){
     if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_DETAIL_INFO)return 0;
-    std::lock_guard<std::mutex> g(mutex);
+    std::unique_lock<std::mutex> g(mutex);
+    if(!config[1]||!zones[slot].digits)return 0;
+    const auto epoch=generation.load();
     const auto& detail=detailPreviews[slot];
+    // Generate the high-resolution preview only when PTZ requests it.
+    // Wait without holding the OCR mutex; the video sender never waits here.
+    detailRequested[slot]=true;
+    detailReady.wait_for(g,std::chrono::milliseconds(850),[&]{return !detailRequested[slot]||generation.load()!=epoch;});
+    if(generation.load()!=epoch)return 0;
+    detailRequested[slot]=false;
     if(!detail.w||!detail.h)return 0;
     const auto now=Clock::now();
-    const auto snapshot=previewInfo(slot,now);
-    std::copy(snapshot.begin(),snapshot.end(),info);
+    std::copy(detail.info.begin(),detail.info.end(),info);
+    info[2]=int32_t(std::clamp<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-detail.captured).count(),0,2147483647));
     detailTransfer=detail;
     nextDetailToken=nextDetailToken==2147483647?1:nextDetailToken+1;
     detailToken=nextDetailToken;detailExpires=now+std::chrono::seconds(15);
@@ -638,13 +671,17 @@ extern "C" void sl_score_values(int32_t* v,int n){
     std::lock_guard<std::mutex> g(mutex);const auto now=Clock::now();
     for(int i=0;i<SL_SCORE_COUNT;++i)v[i]=confirmedValue(i,now);
 }
-extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h,int row,int pixel,int ur,int up,int vr,int vp,int fmt,int rot){
-    if(!p||w<2||h<2||w>8192||h>8192||fmt<0||fmt>3||
-       (rot!=0&&rot!=90&&rot!=180&&rot!=270)||pixel<1||
-       (fmt<2&&(pixel<4||row<(w-1)*pixel+4))||
-       (fmt==2&&((w&1)||row<w*2))||(fmt==3&&row<(w-1)*pixel+1))return;
+namespace {
+bool validFrame(const uint8_t* p,int w,int h,int row,int pixel,int fmt,int rot){
+    return p&&w>=2&&h>=2&&w<=8192&&h<=8192&&fmt>=0&&fmt<=3&&
+       (rot==0||rot==90||rot==180||rot==270)&&pixel>=1&&pixel<=16&&
+       !(fmt<2&&(pixel<4||row<(w-1)*pixel+4))&&
+       !(fmt==2&&((w&1)||row<w*2))&&!(fmt==3&&row<(w-1)*pixel+1);
+}
+void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h,int row,int pixel,int ur,int up,int vr,int vp,int fmt,int rot,uint64_t epoch){
+    if(!validFrame(p,w,h,row,pixel,fmt,rot))return;
     std::lock_guard<std::mutex> g(mutex);
-    if(!config[1])return;
+    if(!config[1]||generation.load()!=epoch)return;
     auto now=Clock::now();if(now-lastFrame<std::chrono::milliseconds(90))return;lastFrame=now;
     Frame f{p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot};
     if(diagnostics[0]<2147483647)++diagnostics[0];
@@ -671,4 +708,92 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
             if(i<2&&zones[i].engine==0&&exclusiveGraphic&&(mode==4||mode==5))r.graphicLocked=true;
         }
     }
+    bool publishedDetail=false;
+    for(int i=0;i<SL_SCORE_COUNT;++i){
+        if(!detailRequested[i])continue;
+        updateDetail(f,zones[i],i,diagnostics[13+i]);
+        auto& detail=detailPreviews[i];
+        detail.captured=lastFrame;
+        detail.info=previewInfo(i,Clock::now());
+        detailRequested[i]=false;publishedDetail=true;
+    }
+    if(publishedDetail)detailReady.notify_all();
+}
+
+// Only one accepted frame may be copied or processed at a time. This avoids
+// holding CameraX/AVFoundation buffers, queuing stale frames, or blocking NDI.
+class OcrWorker {
+    std::mutex lock;
+    std::condition_variable wake;
+    bool busy=false,stopping=false;
+    Clock::time_point lastSubmit{};
+    std::vector<uint8_t> primary,cb,cr;
+    int w=0,h=0,row=0,pixel=0,ur=0,up=0,vr=0,vp=0,fmt=0,rot=0;
+    uint64_t epoch=0;
+    std::thread thread;
+    static size_t planeSize(int rows,int stride,int lastRow){
+        if(rows<1||stride<lastRow||lastRow<1)return 0;
+        const uint64_t size=uint64_t(rows-1)*uint64_t(stride)+uint64_t(lastRow);
+        return size<=128u*1024u*1024u?size_t(size):0;
+    }
+    void run(){
+#if defined(__ANDROID__)
+        // Linux nice applies to the calling thread, not the NDI sender.
+        (void)setpriority(PRIO_PROCESS,0,5);
+#elif defined(__APPLE__)
+        (void)pthread_set_qos_class_self_np(QOS_CLASS_UTILITY,0);
+#endif
+        std::unique_lock<std::mutex> g(lock);
+        for(;;){
+            wake.wait(g,[&]{return busy||stopping;});
+            if(stopping)return;
+            g.unlock();
+            try{
+                processFrame(primary.data(),cb.empty()?nullptr:cb.data(),cr.empty()?nullptr:cr.data(),w,h,row,pixel,ur,up,vr,vp,fmt,rot,epoch);
+            }catch(...){ /* Drop this OCR frame; never terminate video. */ }
+            g.lock();busy=false;
+        }
+    }
+public:
+    OcrWorker():thread([this]{run();}){}
+    ~OcrWorker(){
+        {std::lock_guard<std::mutex> g(lock);stopping=true;}
+        wake.notify_one();thread.join();
+    }
+    bool submit(const uint8_t* p,const uint8_t* u,const uint8_t* v,int width,int height,int stride,int step,int us,int ust,int vs,int vst,int format,int rotation,uint64_t revision){
+        std::unique_lock<std::mutex> g(lock,std::try_to_lock);
+        const auto now=Clock::now();
+        if(!g||busy||stopping||!enabledFast.load(std::memory_order_acquire)||generation.load()!=revision||now-lastSubmit<std::chrono::milliseconds(90))return false;
+        int line=format==2?width*2:(width-1)*step+(format<2?4:1);
+        const auto a=planeSize(height,stride,line);
+        if(!a)return false;
+        size_t b=0,c=0;
+        if(format==3){
+            int cw=(width+1)/2,ch=(height+1)/2;
+            if(!u||!v||ust<1||ust>16||vst<1||vst>16)return false;
+            b=planeSize(ch,us,(cw-1)*ust+1);c=planeSize(ch,vs,(cw-1)*vst+1);
+            if(!b||!c)return false;
+        }
+        try{
+            primary.resize(a);std::memcpy(primary.data(),p,a);
+            cb.resize(b);cr.resize(c);
+            if(b)std::memcpy(cb.data(),u,b);
+            if(c)std::memcpy(cr.data(),v,c);
+        }catch(...){return false;}
+        w=width;h=height;row=stride;pixel=step;ur=us;up=ust;vr=vs;vp=vst;fmt=format;rot=rotation;epoch=revision;
+        lastSubmit=now;busy=true;g.unlock();wake.notify_one();return true;
+    }
+};
+}
+extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h,int row,int pixel,int ur,int up,int vr,int vp,int fmt,int rot){
+    if(!enabledFast.load(std::memory_order_acquire))return;
+    processFrame(p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot,generation.load());
+}
+extern "C" int sl_score_enqueue_frame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h,int row,int pixel,int ur,int up,int vr,int vp,int fmt,int rot){
+    if(!enabledFast.load(std::memory_order_acquire)||!validFrame(p,w,h,row,pixel,fmt,rot))return 0;
+    const auto epoch=generation.load();
+    try{
+        static OcrWorker worker;
+        return worker.submit(p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot,epoch)?1:0;
+    }catch(...){return 0;}
 }

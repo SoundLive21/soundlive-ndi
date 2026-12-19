@@ -689,7 +689,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image)), stride = Int32(CVPixelBufferGetBytesPerRow(image))
             let uyvy = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_422YpCbCr8
             let bytes = p.assumingMemoryBound(to: UInt8.self)
-            if Scoreboard.enabled { sl_score_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0) }
+            defer {
+                if Scoreboard.enabled { _ = sl_score_enqueue_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0) }
+            }
             guard let s = sender else { return }
             let sent = uyvy ? sl_video_uyvy(s, bytes, w, h, stride, Int32(fps)) : sl_video(s, bytes, w, h, stride, Int32(fps))
             if sent != 0 {

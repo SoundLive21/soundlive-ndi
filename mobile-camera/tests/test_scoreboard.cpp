@@ -557,7 +557,10 @@ int main(){
  assert(maximum-minimum>100);
  assert(!sl_score_preview(4,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
  int32_t detail[SL_SCORE_DETAIL_INFO]{};
- assert(sl_score_preview_detail(0,detail,SL_SCORE_DETAIL_INFO));
+ int detailOK=0;
+ std::thread requestDetail([&]{detailOK=sl_score_preview_detail(0,detail,SL_SCORE_DETAIL_INFO);});
+ board.process(3);requestDetail.join();
+ assert(detailOK);
  assert(detail[15]==256&&detail[16]==96&&detail[17]>0&&detail[9]==108&&detail[11]==2);
  const int token=detail[17],size=detail[15]*detail[16];
  std::vector<uint8_t> full(size),again(size);
@@ -642,9 +645,27 @@ int main(){
  board.process();sl_score_values(result,4);assert(result[0]==8);
  // A uniform grey field must not be interpreted as all segments lit.
  Image flat;flat.rect(0,0,W,H,180,180,180);flat.process();std::this_thread::sleep_for(1250ms);sl_score_values(result,4);assert(result[0]==-1);
+ // Live capture goes through a bounded worker, and must own the copied pixels.
+ sl_score_clear();
+ for(int i=0;i<3;i++){
+  auto copy=board.data;
+  const auto deadline=std::chrono::steady_clock::now()+2s;
+  while(!sl_score_enqueue_frame(copy.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0)){
+   assert(std::chrono::steady_clock::now()<deadline);std::this_thread::sleep_for(5ms);
+  }
+  assert(!sl_score_enqueue_frame(copy.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0));
+  std::fill(copy.begin(),copy.end(),0);
+  for(;;){
+   sl_score_diagnostics(diag,SL_SCORE_DIAGNOSTIC_SIZE);
+   if(diag[0]>=i+1)break;
+   assert(std::chrono::steady_clock::now()<deadline);std::this_thread::sleep_for(10ms);
+  }
+  std::this_thread::sleep_for(100ms);
+ }
+ sl_score_values(result,4);assert(result[0]==8);
  assert(sl_score_configure(c.data(),c.size()));
  // Reject malformed settings without altering the installed configuration.
  Config malformed=c;malformed[3]=16;assert(!sl_score_configure(malformed.data(),malformed.size()));sl_score_config(copy.data(),copy.size());assert(copy==c);
- c[1]=0;assert(sl_score_configure(c.data(),c.size())&&!sl_score_enabled());image.process();sl_score_values(result,4);assert(result[0]==-1);
+ c[1]=0;assert(sl_score_configure(c.data(),c.size())&&!sl_score_enabled());assert(!sl_score_enqueue_frame(image.data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0));image.process();sl_score_values(result,4);assert(result[0]==-1);
  std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable OK\n";
 }

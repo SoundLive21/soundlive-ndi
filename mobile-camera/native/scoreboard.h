@@ -37,6 +37,12 @@ int sl_score_preview_detail_page(int32_t token, int offset, uint8_t* pixels, int
 void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,
     int width, int height, int row, int pixel, int urow, int upixel,
     int vrow, int vpixel, int format, int rotation);
+// Mobile capture path: copy at most one frame every 90 ms for a low-priority
+// OCR worker. Never wait for the worker; drop OCR frames under load.
+// Returns 1 if accepted. Caller can release its camera buffer immediately.
+int sl_score_enqueue_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,
+    int width, int height, int row, int pixel, int urow, int upixel,
+    int vrow, int vpixel, int format, int rotation);
 #ifdef __cplusplus
 }
 #endif

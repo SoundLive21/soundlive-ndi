@@ -115,10 +115,14 @@ Le diagnostic affiche un recadrage du canal utilisé jusqu'à 256 × 160 pixels,
 sans déformer la zone ni agrandir artificiellement la capture source, avec
 256 niveaux de gris. Le nombre et l'âge des images, les candidats et le seuil
 effectif restent visibles. Il s'agit d'un aperçu, pas de la grille interne
-du décodeur. L'instantané est transmis sur demande par pages au contrôleur
+du décodeur. L'aperçu détaillé n'est calculé qu'à la demande, sur une image suivante.
+L'instantané est transmis par pages au contrôleur
 VISCA déjà autorisé ; il n'est ni enregistré ni envoyé au serveur de régie.
 Avec une ancienne caméra ou un aperçu détaillé indisponible, PTZ revient
-à l'aperçu 32 × 24 et le signale. La reconnaissance reste inchangée.
+à l'aperçu 32 × 24 et le signale. La reconnaissance reste inchangée. Sur iOS et Android, l'émission NDI passe
+avant l'OCR. Le traitement OCR utilise un seul worker natif de priorité
+inférieure ; si celui-ci est occupé, les nouvelles images OCR sont ignorées
+sans mettre en attente la vidéo. OCR désactivé : pas de copie ni de traitement.
 
 Pour les tableaux avec des chiffres de largeur variable (par exemple un 1
 très fin suivi d'un 0), le moteur recherche désormais les véritables espaces
