@@ -114,6 +114,14 @@ commande la reconnaissance indépendamment du bouton NDI et conserve les zones
 enregistrées depuis PTZ. Une zone doit être enregistrée avant le démarrage.
 Le bouton suit aussi l'état modifié à distance par PTZ.
 
+Pendant la diffusion, le diagnostic de performance affiche les cadences
+du capteur Android (callbacks Camera2), de capture (images remises à
+l'application), d'émission NDI et de limitation logicielle. iOS indique
+aussi les images abandonnées par AVFoundation. Envoi = durée de l'appel
+vidéo complet (conversion éventuelle et SDK NDI), moyenne/maximale ;
+OCR max = durée maximale de la soumission au worker, pas de son décodage.
+Ces métriques ne changent ni la cadence demandée ni le moteur OCR.
+
 Diagnostic détaillé (caméra Android/iOS et PTZ à jour) : après avoir enregistré
 la zone sur la caméra, sélectionner la zone puis **Diagnostic OCR** dans PTZ.
 Le diagnostic affiche un recadrage du canal utilisé jusqu'à 256 × 160 pixels,

@@ -88,6 +88,28 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var microphone = false
     private var fps = 25
     private var frameCount = 0
+    private var captureCount = 0, dropCount = 0, pacedCount = 0, sendAttempts = 0
+    private var sendTotal = 0.0, sendMax = 0.0, ocrMax = 0.0
+    @Published private(set) var performance = "Mesure en cours…"
+    private func resetPerformance() {
+        frameCount = 0; captureCount = 0; dropCount = 0; pacedCount = 0; sendAttempts = 0
+        sendTotal = 0; sendMax = 0; ocrMax = 0
+        statsStart = ProcessInfo.processInfo.systemUptime
+    }
+    private func publishPerformance(width: Int32, height: Int32, uyvy: Bool) {
+        let t = ProcessInfo.processInfo.systemUptime, elapsed = t - statsStart
+        guard elapsed >= 1 else { return }
+        let measured = Double(frameCount) / elapsed
+        let text = String(format: "Capture %.1f · NDI %.1f FPS\nPerdues %.1f · Limite %.1f FPS · Envoi %.1f / %.1f ms · OCR max %.1f ms",
+                          Double(captureCount)/elapsed, measured, Double(dropCount)/elapsed, Double(pacedCount)/elapsed,
+                          sendAttempts > 0 ? sendTotal*1000/Double(sendAttempts) : 0, sendMax*1000, ocrMax*1000)
+        resetPerformance()
+        DispatchQueue.main.async {
+            guard self.live else { return }
+            self.actualWidth = Int(width); self.actualHeight = Int(height); self.actualFPS = measured; self.actualFormat = uyvy ? "UYVY" : "BGRA"
+            self.performance = text
+        }
+    }
     private var statsStart = ProcessInfo.processInfo.systemUptime
     @Published private(set) var actualWidth = 0
     @Published private(set) var actualHeight = 0
@@ -514,7 +536,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
         guard sender != nil else { report("Initialisation NDI impossible"); return false }
         applyImageOnQueue()
-        frameCount = 0; statsStart = ProcessInfo.processInfo.systemUptime; lastTime = .invalid
+        resetPerformance(); lastTime = .invalid
+        DispatchQueue.main.async { self.performance = "Mesure en cours…" }
         let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
         DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
         setMicrophone(audio)
@@ -676,11 +699,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             else if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance }
         } catch { report("Réglage PRO indisponible") }
     }
+    func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === videoOutput && sender != nil { dropCount += 1 }
+    }
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard sender != nil || Scoreboard.enabled else { return }
         if output === videoOutput {
+            let tracking = sender != nil
+            if tracking { captureCount += 1 }
             let time = CMSampleBufferGetPresentationTimeStamp(sample)
-            if lastTime.isValid && CMTimeGetSeconds(time - lastTime) < 0.9 / Double(fps) { return }
+            if lastTime.isValid && CMTimeGetSeconds(time - lastTime) < 0.9 / Double(fps) {
+                if tracking { pacedCount += 1 }
+                return
+            }
             lastTime = time
             guard let image = CMSampleBufferGetImageBuffer(sample) else { return }
             CVPixelBufferLockBaseAddress(image, .readOnly)
@@ -690,19 +721,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let uyvy = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_422YpCbCr8
             let bytes = p.assumingMemoryBound(to: UInt8.self)
             defer {
-                if Scoreboard.enabled { _ = sl_score_enqueue_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0) }
+                if Scoreboard.enabled {
+                    let started = ProcessInfo.processInfo.systemUptime
+                    _ = sl_score_enqueue_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0)
+                    ocrMax = max(ocrMax,ProcessInfo.processInfo.systemUptime-started)
+                }
+                if tracking { publishPerformance(width: w, height: h, uyvy: uyvy) }
             }
             guard let s = sender else { return }
+            let started = ProcessInfo.processInfo.systemUptime
             let sent = uyvy ? sl_video_uyvy(s, bytes, w, h, stride, Int32(fps)) : sl_video(s, bytes, w, h, stride, Int32(fps))
-            if sent != 0 {
-                frameCount += 1
-                let t = ProcessInfo.processInfo.systemUptime
-                if t - statsStart >= 1 {
-                    let measured = Double(frameCount) / (t - statsStart)
-                    frameCount = 0; statsStart = t
-                    DispatchQueue.main.async { self.actualWidth = Int(w); self.actualHeight = Int(h); self.actualFPS = measured; self.actualFormat = uyvy ? "UYVY" : "BGRA" }
-                }
-            }
+            let duration = ProcessInfo.processInfo.systemUptime-started
+            sendAttempts += 1; sendTotal += duration; sendMax = max(sendMax,duration)
+            if sent != 0 { frameCount += 1 }
         } else if output === audioOutput && microphone, let s = sender {
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = AVAudioFormat(cmAudioFormatDescription: description) as AVAudioFormat?,
@@ -1062,7 +1093,7 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\n"+engine.performance+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private func refreshOcrState() {
         let active = Scoreboard.enabled
@@ -1115,7 +1146,10 @@ struct CameraScreen: View {
             .buttonStyle(.borderedProminent)
             .tint(engine.viscaActive ? .green : .blue)
             Text(engine.status).font(.caption)
-            if engine.live { Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit()) }
+            if engine.live {
+                Text("\(engine.actualWidth)×\(engine.actualHeight) · \(String(format: "%.1f", engine.actualFPS)) FPS · \(engine.actualFormat)").font(.caption2.monospacedDigit())
+                Text(engine.performance).font(.caption2.monospacedDigit()).multilineTextAlignment(.center)
+            }
             HStack(spacing: 6) {
                 Button { if engine.live { engine.stop() } else { engine.start(name: name, machineName: machineName, audio: mic) } } label: {
                     Label(engine.live ? "Arrêter NDI" : "Démarrer NDI", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
