@@ -54,8 +54,11 @@ Une perte de lecture intermittente conserve la dernière valeur confirmée au
 maximum 5 secondes pour les scores et la période, 1,5 seconde pour le chronomètre,
 uniquement si les images restent récentes. Le temps n'est jamais extrapolé. Une
 absence d'images de 1,2 seconde, un changement portrait/paysage ou une coupure
-réseau rendent les valeurs indisponibles (—). Tout déplacement, zoom ou changement
-d'objectif impose de vérifier le cadrage.
+réseau rendent les valeurs indisponibles dans le diagnostic de la caméra (—).
+La régie conserve cependant en mémoire chaque dernière valeur valide reçue pour
+les overlays OBS, jusqu'à la prochaine lecture valide, au redémarrage de la
+régie ou à la suppression / réassociation de l'agent. Tout déplacement, zoom ou
+changement d'objectif impose de vérifier le cadrage.
 
 Limites de la première version : sept segments lumineux ou sombres, alignés sur
 une même ligne, sans correction de perspective automatique ; les chiffres

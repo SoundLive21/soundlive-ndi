@@ -54,7 +54,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.266"
+SOFTWARE_VERSION = "1.4.267"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -399,7 +399,7 @@ window.addEventListener('obsSourceVisibleChanged',e=>visibleChanged(e.detail?.vi
 window.addEventListener('obsSceneChanged',e=>{const name=e.detail?.name;if(typeof name!=='string'||name===lastScene)return;lastScene=name;if(obsActive!==false&&obsVisible!==false)queueReplay();});
 if(window.obsstudio){window.obsstudio.onActiveChange=activeChanged;window.obsstudio.onVisibilityChange=visibleChanged;}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendReplay();else queueReplay();});
-async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else draw.updateScores({});}catch(e){draw.updateScores({});}finally{busy=false;}}
+async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});draw.updateScores({});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else if(r.status>=400&&r.status<500)draw.updateScores({});}catch(e){/* Retain the last rendered values during a temporary network outage. */}finally{busy=false;}}
 refresh();setInterval(refresh,500);
 </script></html>""").encode("utf-8")
 
@@ -411,9 +411,9 @@ const draft=makeTicker(q('draft')),program=makeTicker(q('program'));
 const fields=['name','title','text','background','accent','foreground','title_foreground','speed','size','clock','date','visible','scroll','logo_visible','logo_size','logo'];
 let rows={},selected='',baseline=null,working=false,capturing=false,previous='',sourceEpoch=0,layout=[],activeLayer='',drag=null,layerImageEpoch=0,layerClipboard=null;
 function read(){const o={};for(const k of fields){const e=q(k);o[k]=e.type==='checkbox'?e.checked:e.type==='range'?Number(e.value):e.value;}o.layout=layout;return o;}
-let scoreboards=Object.create(null);
+let scoreboards=Object.create(null),scoreboardFresh=Object.create(null);
 function scoreFor(layers){const result=Object.create(null);for(const l of layers||[])if(l.kind==='scoreboard'){const host=(l.score_host||'').trim().toLowerCase();result[l.id]=Object.hasOwn(scoreboards,host)?(scoreboards[host][l.score_field]??'—'):'—';}return result;}
-function updateScorePreviews(){draft.updateScores(scoreFor(layout));program.updateScores(scoreFor(baseline?.layout));const l=layout.find(x=>x.id===activeLayer);if(l?.kind==='scoreboard')q('scoreStatus').textContent='Valeur reçue : '+(scoreFor([l])[l.id]||'—');}
+function updateScorePreviews(){draft.updateScores(scoreFor(layout));program.updateScores(scoreFor(baseline?.layout));const l=layout.find(x=>x.id===activeLayer);if(l?.kind==='scoreboard'){const host=(l.score_host||'').trim().toLowerCase(),value=scoreFor([l])[l.id];const fresh=Object.hasOwn(scoreboardFresh,host)&&scoreboardFresh[host][l.score_field]===true;q('scoreStatus').textContent=value==='—'?'Aucune valeur reçue':(fresh?'Valeur reçue : ':'Dernière valeur conservée : ')+value;}}
 function edit(){if(!selected)return;const s=read();q('speedValue').textContent=s.speed;q('sizeValue').textContent=s.size;q('logoSizeValue').textContent=s.logo_size;q('speed').disabled=!s.scroll;draft(s);updateScorePreviews();outline();q('dirty').textContent=!same(s,baseline)?' · Non validé':'';}
 function same(a,b){return !!b&&fields.every(k=>a[k]===b[k])&&JSON.stringify(a.layout)===JSON.stringify(b.layout);}
 function changed(){return !!selected&&!same(read(),baseline);}
@@ -460,7 +460,7 @@ async function api(path,body){
  if((r.status===423&&d.code==='console_locked')||(r.status===403&&d.code==='overlay_forbidden')){leaveForSession('/');throw Error(d.error||'Accès au gestionnaire indisponible.');}
  if(!r.ok)throw Error(d.error||'Erreur '+r.status);return d;
 }
-async function checkOverlaySession(){if(sessionCheckRunning||leavingForSession)return;sessionCheckRunning=true;try{const data=await api('/api/overlays/session');scoreboards=data.scoreboards||Object.create(null);q('scoreHosts').replaceChildren(...Object.keys(scoreboards).map(host=>new Option(host,host)));updateScorePreviews();}catch(e){scoreboards=Object.create(null);updateScorePreviews();if(!leavingForSession)status('Vérification de session : '+e.message,'error');}finally{sessionCheckRunning=false;}}
+async function checkOverlaySession(){if(sessionCheckRunning||leavingForSession)return;sessionCheckRunning=true;try{const data=await api('/api/overlays/session');scoreboards=data.scoreboards||Object.create(null);scoreboardFresh=data.scoreboard_fresh||Object.create(null);q('scoreHosts').replaceChildren(...Object.keys(scoreboards).map(host=>new Option(host,host)));updateScorePreviews();}catch(e){scoreboardFresh=Object.create(null);if(leavingForSession)scoreboards=Object.create(null);updateScorePreviews();if(!leavingForSession)status('Vérification de session : '+e.message,'error');}finally{sessionCheckRunning=false;}}
 setInterval(checkOverlaySession,1000);
 window.addEventListener('focus',checkOverlaySession);
 window.addEventListener('pageshow',checkOverlaySession);
@@ -1958,6 +1958,8 @@ LATENCY_TEST_AGE = 15
 DEVICE_KINDS = ("pi", "ubuntu", "windows", "android-tv")
 SCREENS = {}
 EMITTER_REPORTS = {}
+# Last authenticated, valid value per field; independent of the agent heartbeat.
+EMITTER_SCOREBOARDS = {}
 EMITTER_UPDATES = {}
 EMITTER_PACKAGE_LOCK = threading.Lock()
 EMITTER_PACKAGE = None
@@ -1992,6 +1994,7 @@ def emitter_key_change(host, revoke=False, allow_replace=True):
         finally:
             tmp.unlink(missing_ok=True)
         EMITTER_REPORTS.pop(host,None)
+        EMITTER_SCOREBOARDS.pop(host,None)
         EMITTER_UPDATES.pop(host,None)
     return token
 
@@ -2100,18 +2103,28 @@ def scoreboard_report(raw):
         values[field]=number if valid else None
     return values
 
-def scoreboard_live(now=None):
-    """Only recently authenticated samples can be used in a live overlay."""
+def scoreboard_live(now=None, with_status=False):
+    """Last confirmed values, plus optional per-field freshness for the editor.
+
+    A report with unavailable values, or a disconnected camera, must never
+    erase a valid score. The diagnostic report remains independent and honest.
+    This session cache is cleared on agent revocation/re-pairing or restart.
+    """
     now=time.time() if now is None else now
     with LOCK:
-        reports=list(EMITTER_REPORTS.items())
-    live={}
-    for host,report in reports:
-        data=report.get("metrics",{}).get("scoreboard")
-        if not isinstance(data,dict) or not 0<=now-report.get("seen",0)<=2.5:
-            continue
-        live[host]={field:("—" if value is None else f"{value//100:02d}:{value%100:02d}" if field=="clock" else str(value)) for field,value in data.items()}
-    return live
+        values={}
+        fresh={}
+        for host,stored in EMITTER_SCOREBOARDS.items():
+            report=EMITTER_REPORTS.get(host,{})
+            data=report.get("metrics",{}).get("scoreboard")
+            recent=isinstance(data,dict) and 0<=now-report.get("seen",0)<=2.5
+            values[host]={}
+            fresh[host]={}
+            for field in ("home","away","clock","period"):
+                value=stored.get(field)
+                values[host][field]="—" if value is None else f"{value//100:02d}:{value%100:02d}" if field=="clock" else str(value)
+                fresh[host][field]=bool(recent and value is not None and data.get(field)==value)
+    return (values,fresh) if with_status else values
 
 def overlay_score_values(layers,live):
     return {layer["id"]:live.get(layer.get("score_host",""),{}).get(layer.get("score_field","home"),"—")
@@ -2183,6 +2196,10 @@ def emitter_poll(value,payload,signature,ip):
     score=scoreboard_report(raw.get("scoreboard"))
     if score is not None:
         d["scoreboard"]=score
+        # Called under LOCK after signature and timestamp validation. Only
+        # replace fields that contain a valid reading, including zero.
+        EMITTER_SCOREBOARDS.setdefault(host,{}).update(
+            {field:number for field,number in score.items() if number is not None})
     EMITTER_REPORTS[host]=dict(host=host,seen=time.time(),timestamp=stamp,ip=ip,version=label(value.get("version")),os=label(raw.get("os")),architecture=label(raw.get("architecture")),latency=number(value.get("latency_ms")),metrics=d)
     report=EMITTER_REPORTS[host]
     report["update_capable"]=value.get("update_capable") is True
@@ -3847,7 +3864,8 @@ class Request(BaseHTTPRequestHandler):
             elif path == "/overlays":
                 self.reply(200, OVERLAY_MANAGER)
             elif path == "/api/overlays/session":
-                self.reply(200,{"ok":True,"scoreboards":scoreboard_live()})
+                values,fresh=scoreboard_live(with_status=True)
+                self.reply(200,{"ok":True,"scoreboards":values,"scoreboard_fresh":fresh})
             else:
                 with OVERLAY_LOCK:
                     self.reply(200,{"overlays":overlay_read(),"username":getattr(self,"principal",USERNAME)})
