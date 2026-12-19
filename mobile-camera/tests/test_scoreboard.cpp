@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "../native/scoreboard.h"
 #include <array>
 #include <cmath>
@@ -555,6 +556,26 @@ int main(){
  int minimum=255,maximum=0;for(auto v:crop){minimum=std::min(minimum,int(v));maximum=std::max(maximum,int(v));}
  assert(maximum-minimum>100);
  assert(!sl_score_preview(4,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
+ int32_t detail[SL_SCORE_DETAIL_INFO]{};
+ assert(sl_score_preview_detail(0,detail,SL_SCORE_DETAIL_INFO));
+ assert(detail[15]==256&&detail[16]==96&&detail[17]>0&&detail[9]==108&&detail[11]==2);
+ const int token=detail[17],size=detail[15]*detail[16];
+ std::vector<uint8_t> full(size),again(size);
+ auto readDetail=[&](std::vector<uint8_t>& image){
+  uint8_t page[SL_SCORE_DETAIL_PAGE]{};
+  for(int offset=0;offset<size;offset+=SL_SCORE_DETAIL_PAGE){
+   int len=sl_score_preview_detail_page(token,offset,page,SL_SCORE_DETAIL_PAGE);
+   assert(len==std::min(int(SL_SCORE_DETAIL_PAGE),size-offset));
+   std::copy_n(page,len,image.begin()+offset);
+  }
+  assert(!sl_score_preview_detail_page(token,size,page,SL_SCORE_DETAIL_PAGE));
+ };
+ readDetail(full);
+ assert(*std::max_element(full.begin(),full.end())-*std::min_element(full.begin(),full.end())>100);
+ Image nextFrame;nextFrame.rect(0,0,W,H,0,0,0);nextFrame.process(1);
+ readDetail(again);assert(again==full);
+ sl_score_clear();assert(!sl_score_preview_detail_page(token,0,again.data(),SL_SCORE_DETAIL_PAGE));
+ assert(!sl_score_preview_detail(0,detail,SL_SCORE_DETAIL_INFO));
 
  // The photographed scoreboard uses proportional spacing: its narrow 1
  // is followed by a 0 whose left edge crosses the first nominal cell.

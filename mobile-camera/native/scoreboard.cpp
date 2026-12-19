@@ -20,7 +20,13 @@ std::array<Reading,SL_SCORE_COUNT> readings{};
 Clock::time_point lastFrame{};
 std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
 std::array<std::array<uint8_t,SL_SCORE_PREVIEW_SIZE>,SL_SCORE_COUNT> previews{};
-void resetDiagnostics(){diagnostics={};previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
+struct DetailPreview {int w=0,h=0;std::array<uint8_t,SL_SCORE_DETAIL_MAX_PIXELS> pixels{};};
+std::array<DetailPreview,SL_SCORE_COUNT> detailPreviews{};
+DetailPreview detailTransfer{};
+int32_t detailToken=0,nextDetailToken=0;
+Clock::time_point detailExpires{};
+void clearDetail(){for(auto& p:detailPreviews)p.w=p.h=0;detailToken=0;}
+void resetDiagnostics(){diagnostics={};previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
 int confirmedValue(int slot,Clock::time_point now){
     const auto& r=readings[slot];
     // Scores/period may remain visible briefly during unreadable live frames,
@@ -556,13 +562,28 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
 }
 void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
     auto& out=previews[slot];
-    if(!z.digits){out.fill(0);return;}
+    auto& detail=detailPreviews[slot];
+    if(!z.digits){out.fill(0);detail.w=detail.h=0;return;}
     int channel=z.channel+(mode==2?3:0);
     for(int j=0;j<SL_SCORE_PREVIEW_H;++j)for(int k=0;k<SL_SCORE_PREVIEW_W;++k){
         int x=int((z.x+(k+.5)*z.w/SL_SCORE_PREVIEW_W)*f.ow()/1000.0);
         int y=int((z.y+(j+.5)*z.h/SL_SCORE_PREVIEW_H)*f.oh()/1000.0);
         out[j*SL_SCORE_PREVIEW_W+k]=uint8_t(f.sample(x,y,channel));
     }
+    const double w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
+    const double scale=std::min({1.0,SL_SCORE_DETAIL_MAX_W/w,SL_SCORE_DETAIL_MAX_H/h});
+    detail.w=std::clamp(int(std::round(w*scale)),1,int(SL_SCORE_DETAIL_MAX_W));
+    detail.h=std::clamp(int(std::round(h*scale)),1,int(SL_SCORE_DETAIL_MAX_H));
+    for(int j=0;j<detail.h;++j)for(int k=0;k<detail.w;++k){
+        int x=int((z.x+(k+.5)*z.w/detail.w)*f.ow()/1000.0);
+        int y=int((z.y+(j+.5)*z.h/detail.h)*f.oh()/1000.0);
+        detail.pixels[j*detail.w+k]=uint8_t(f.sample(x,y,channel));
+    }
+}
+std::array<int32_t,SL_SCORE_PREVIEW_INFO> previewInfo(int slot,Clock::time_point now){
+    auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
+    const auto& z=zones[slot];
+    return {config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),z.channel,z.invert};
 }
 
 }
@@ -584,13 +605,33 @@ extern "C" void sl_score_diagnostics(int32_t* v,int n){
 extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int count){
     if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_PREVIEW_INFO||!pixels||count<SL_SCORE_PREVIEW_SIZE)return 0;
     std::lock_guard<std::mutex> g(mutex);
-    const auto now=Clock::now();
-    auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
-    const auto& z=zones[slot];
-    std::array<int32_t,SL_SCORE_PREVIEW_INFO> snapshot{config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),z.channel,z.invert};
+    const auto snapshot=previewInfo(slot,Clock::now());
     std::copy(snapshot.begin(),snapshot.end(),info);
     std::copy(previews[slot].begin(),previews[slot].end(),pixels);
     return 1;
+}
+extern "C" int sl_score_preview_detail(int slot,int32_t* info,int n){
+    if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_DETAIL_INFO)return 0;
+    std::lock_guard<std::mutex> g(mutex);
+    const auto& detail=detailPreviews[slot];
+    if(!detail.w||!detail.h)return 0;
+    const auto now=Clock::now();
+    const auto snapshot=previewInfo(slot,now);
+    std::copy(snapshot.begin(),snapshot.end(),info);
+    detailTransfer=detail;
+    nextDetailToken=nextDetailToken==2147483647?1:nextDetailToken+1;
+    detailToken=nextDetailToken;detailExpires=now+std::chrono::seconds(15);
+    info[15]=detail.w;info[16]=detail.h;info[17]=detailToken;
+    return 1;
+}
+extern "C" int sl_score_preview_detail_page(int32_t token,int offset,uint8_t* pixels,int count){
+    if(!pixels||count<1||count>SL_SCORE_DETAIL_PAGE||offset<0||token<=0)return 0;
+    std::lock_guard<std::mutex> g(mutex);
+    const int size=detailTransfer.w*detailTransfer.h;
+    if(token!=detailToken||Clock::now()>=detailExpires||offset>=size)return 0;
+    const int length=std::min(count,size-offset);
+    std::copy_n(detailTransfer.pixels.data()+offset,length,pixels);
+    return length;
 }
 extern "C" void sl_score_values(int32_t* v,int n){
     if(!v||n<SL_SCORE_COUNT)return;
@@ -608,7 +649,7 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
     Frame f{p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot};
     if(diagnostics[0]<2147483647)++diagnostics[0];
     diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
-    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
+    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
         int value=readZone(f,zones[i],i,threshold,mode,r.graphicLocked,&exclusiveGraphic);

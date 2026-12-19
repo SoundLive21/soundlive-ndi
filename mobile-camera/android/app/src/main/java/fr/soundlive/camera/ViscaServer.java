@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); int[] scoreboardPreview(int slot); int agentState(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final InetAddress allowed;
  private final DatagramSocket socket;
@@ -55,6 +55,20 @@ final class ViscaServer implements AutoCloseable {
    for(int i=0;i<15;i++)writeInt(out,v[i]);
    for(int i=15;i<v.length;i++)out.write((Math.max(0,Math.min(255,v[i]))>>4)&15);
    out.write(255);return out.toByteArray();
+  }
+  if(a==0x7e&&b==0x60&&type==0x0110&&c==9&&p.length==6&&u(p[4])<4){
+   int slot=u(p[4]);int[] v=control.scoreboardPreviewDetail(slot);
+   if(v==null||v.length!=18)return bytes(0x90,0x60,0x41,255);
+   java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();out.write(0x90);out.write(0x50);out.write(2);out.write(slot);
+   for(int value:v)writeInt(out,value);
+   out.write(255);return out.toByteArray();
+  }
+  if(a==0x7e&&b==0x61&&type==0x0110&&c==9&&p.length==21){
+   int token,offset;try{token=readInt(p,4);offset=readInt(p,12);}catch(IllegalArgumentException ex){return bytes(0x90,0x60,2,255);}
+   byte[] page=control.scoreboardPreviewDetailPage(token,offset);
+   if(page==null||page.length<1||page.length>1024)return bytes(0x90,0x60,0x41,255);
+   java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();out.write(0x90);out.write(0x50);out.write(2);
+   writeInt(out,token);writeInt(out,offset);out.write(page,0,page.length);out.write(255);return out.toByteArray();
   }
   // Private SoundLive image extension, version 1. Groups 1 exposure, 2 white balance, 3 processing.
   if(type==0x0110&&c==9&&a==0x7e&&b==0x53&&p.length==6){
@@ -134,7 +148,7 @@ final class ViscaServer implements AutoCloseable {
    if(!packet.getAddress().equals(allowed)||packet.getLength()<9)continue;
    byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
    if(size<1||size>115||size!=raw.length-8)continue;
-   if(size>16&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
+   if(size>16&&!(type==0x0110&&size==21&&u(raw[8])==0x81&&u(raw[9])==9&&u(raw[10])==0x7e&&u(raw[11])==0x61)&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
    if(type==0x0200&&size==1&&u(raw[8])==1){cache.clear();send(packet,raw,0x0201,bytes(1));continue;}
    if(type!=0x0100&&type!=0x0110)continue;
    int seq=number(raw,4);byte[] result=cache.get(seq);

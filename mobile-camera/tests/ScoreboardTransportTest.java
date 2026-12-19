@@ -16,12 +16,15 @@ public final class ScoreboardTransportTest {
   Class<?> serverClass=Class.forName("fr.soundlive.camera.ViscaServer");
   Class<?> controlClass=Class.forName("fr.soundlive.camera.ViscaServer$Control");
   byte[][] state={new byte[71]};state[0][0]=1;
+  boolean[] detailed={true};
   Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
    switch(method.getName()){
     case "scoreboardConfig":return state[0];
     case "scoreboardSet":state[0]=((byte[])params[0]).clone();return true;
     case "scoreboardValues":return new int[]{23,19,1245,-1};
     case "scoreboardPreview":{int[] snapshot=new int[15+768];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=240;return snapshot;}
+    case "scoreboardPreviewDetail":{if(!detailed[0])return null;int[] snapshot=new int[18];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=65;snapshot[16]=49;snapshot[17]=42;return snapshot;}
+    case "scoreboardPreviewDetailPage":{int token=(Integer)params[0],offset=(Integer)params[1];if(token!=42||offset<0||offset>=65*49)return null;byte[] page=new byte[Math.min(1024,65*49-offset)];for(int i=0;i<page.length;i++)page[i]=(byte)(offset+i);return page;}
     case "stop":return null;
     default:throw new UnsupportedOperationException(method.getName());
    }
@@ -36,7 +39,10 @@ public final class ScoreboardTransportTest {
    if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("write/read");
    if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
    ViscaClient.ScorePreview preview=client.scoreboardPreview(0);
-   if(preview.info.length!=15||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=768||preview.pixels[0]!=255)throw new AssertionError("diagnostic");
+   if(!preview.detailed||preview.width!=65||preview.height!=49||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=65*49)throw new AssertionError("detail metadata");
+   for(int i=0;i<preview.pixels.length;i++)if(preview.pixels[i]!=(i&255))throw new AssertionError("detail page "+i);
+   detailed[0]=false;preview=client.scoreboardPreview(0);
+   if(preview.detailed||preview.width!=32||preview.height!=24||preview.info.length!=15||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=768||preview.pixels[0]!=255)throw new AssertionError("diagnostic");
    System.out.println("Scoreboard VISCA config / set / values / preview OK");
   }
  }

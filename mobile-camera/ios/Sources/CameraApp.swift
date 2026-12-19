@@ -157,7 +157,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                             return [0x90,0x50,state,0xff]
                         }
                     }
-                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f) { return Scoreboard.command(type,p) }
+                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f || p[3] == 0x60 || p[3] == 0x61) { return Scoreboard.command(type,p) }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }

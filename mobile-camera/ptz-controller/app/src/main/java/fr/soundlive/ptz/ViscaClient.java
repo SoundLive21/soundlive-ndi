@@ -87,17 +87,40 @@ final class ViscaClient implements AutoCloseable {
   return values;
  }
  static final class ScorePreview {
-  final int[] info;final int[] pixels;
-  ScorePreview(int[] info,int[] pixels){this.info=info;this.pixels=pixels;}
+  final int[] info;final int[] pixels;final int width,height;final boolean detailed;
+  ScorePreview(int[] info,int[] pixels,int width,int height,boolean detailed){this.info=info;this.pixels=pixels;this.width=width;this.height=height;this.detailed=detailed;}
  }
  ScorePreview scoreboardPreview(int slot)throws IOException{
   if(slot<0||slot>=4)throw new IOException("Zone invalide");
+  try{return scoreboardDetail(slot);}catch(IOException unavailable){return scoreboardLegacyPreview(slot);}
+ }
+ private ScorePreview scoreboardDetail(int slot)throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x60,slot,255);
+  if(p.length!=5+18*8||u(p[2])!=2||u(p[3])!=slot)throw new IOException("Diagnostic détaillé indisponible");
+  int[] info=new int[15];
+  for(int i=0;i<15;i++)info[i]=imageInt(p,4+i*8);
+  int width=imageInt(p,4+15*8),height=imageInt(p,4+16*8),token=imageInt(p,4+17*8);
+  if(width<1||width>256||height<1||height>160||token<=0)throw new IOException("Dimensions du diagnostic invalides");
+  int[] pixels=new int[width*height];
+  long deadline=System.nanoTime()+12000000000L;
+  for(int offset=0;offset<pixels.length;offset+=1024){
+   if(System.nanoTime()>=deadline)throw new IOException("Diagnostic détaillé expiré");
+   int count=Math.min(1024,pixels.length-offset);int[] req=new int[21];req[0]=0x81;req[1]=9;req[2]=0x7e;req[3]=0x61;req[20]=255;
+   for(int i=0;i<8;i++){req[4+i]=(token>>>(28-i*4))&15;req[12+i]=(offset>>>(28-i*4))&15;}
+   byte[] page;
+   try{page=transactWithTimeout(0x0110,800,req);}catch(SocketTimeoutException timeout){page=transactWithTimeout(0x0110,800,req);}
+   if(page.length!=20+count||u(page[2])!=2||imageInt(page,3)!=token||imageInt(page,11)!=offset)throw new IOException("Page diagnostic invalide");
+   for(int j=0;j<count;j++)pixels[offset+j]=u(page[19+j]);
+  }
+  return new ScorePreview(info,pixels,width,height,true);
+ }
+ private ScorePreview scoreboardLegacyPreview(int slot)throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x5f,slot,255);
   if(p.length!=5+15*8+768||u(p[2])!=1||u(p[3])!=slot)throw new IOException("Diagnostic non compatible");
   int[] info=new int[15],pixels=new int[768];
   for(int i=0;i<15;i++){int v=0;for(int j=0;j<8;j++){int n=u(p[4+i*8+j]);if(n>15)throw new IOException("Diagnostic invalide");v=(v<<4)|n;}info[i]=v;}
   for(int i=0;i<768;i++){int n=u(p[4+15*8+i]);if(n>15)throw new IOException("Image diagnostic invalide");pixels[i]=n*17;}
-  return new ScorePreview(info,pixels);
+  return new ScorePreview(info,pixels,32,24,false);
  }
  void reset()throws IOException{transact(0x0200,1);}
  void command(int... p)throws IOException{transact(0x0100,p);}

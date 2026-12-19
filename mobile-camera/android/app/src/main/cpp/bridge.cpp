@@ -164,3 +164,15 @@ extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_previ
  for(int i=0;i<SL_SCORE_PREVIEW_SIZE;i++)result[SL_SCORE_PREVIEW_INFO+i]=pixels[i];
  auto a=e->NewIntArray(SL_SCORE_PREVIEW_INFO+SL_SCORE_PREVIEW_SIZE);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_PREVIEW_INFO+SL_SCORE_PREVIEW_SIZE,result);return a;
 }
+
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_previewDetail(JNIEnv* e,jclass,jint slot){
+ int32_t info[SL_SCORE_DETAIL_INFO]{};
+ if(!sl_score_preview_detail(slot,info,SL_SCORE_DETAIL_INFO))return nullptr;
+ auto a=e->NewIntArray(SL_SCORE_DETAIL_INFO);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_DETAIL_INFO,reinterpret_cast<jint*>(info));return a;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_fr_soundlive_camera_Scoreboard_previewDetailPage(JNIEnv* e,jclass,jint token,jint offset){
+ uint8_t page[SL_SCORE_DETAIL_PAGE]{};
+ int n=sl_score_preview_detail_page(token,offset,page,SL_SCORE_DETAIL_PAGE);
+ if(!n)return nullptr;
+ auto a=e->NewByteArray(n);if(a)e->SetByteArrayRegion(a,0,n,reinterpret_cast<jbyte*>(page));return a;
+}

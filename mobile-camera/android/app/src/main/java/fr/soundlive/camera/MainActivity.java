@@ -662,6 +662,8 @@ public class MainActivity extends ComponentActivity {
       public boolean scoreboardSet(byte[] cfg){return Scoreboard.save(getPreferences(MODE_PRIVATE),cfg);}
       public int[] scoreboardValues(){return Scoreboard.values();}
       public int[] scoreboardPreview(int slot){return Scoreboard.preview(slot);}
+      public int[] scoreboardPreviewDetail(int slot){return Scoreboard.previewDetail(slot);}
+      public byte[] scoreboardPreviewDetailPage(int token,int offset){return Scoreboard.previewDetailPage(token,offset);}
       public int overlayFlags(){return cameraUi(()->(gridEnabled?1:0)|(histogramEnabled?2:0),-1);}
       public boolean cameraOption(int id,int value,int extra){return cameraUi(()->applyCameraOption(id,value,extra),false);}
      private int recallPanSpeed=12,recallTiltSpeed=10;

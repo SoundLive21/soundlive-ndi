@@ -111,10 +111,14 @@ l'orientation, les candidats, les seuils utilisés et les valeurs confirmées.
 
 Diagnostic détaillé (caméra Android/iOS et PTZ à jour) : après avoir enregistré
 la zone sur la caméra, sélectionner la zone puis **Diagnostic OCR** dans PTZ.
-Le diagnostic affiche la capture réellement lue (32 × 24 niveaux de gris du
-canal utilisé), le nombre et l'âge des images, les candidats et le seuil
-effectif. L'image miniature est transmise sur demande uniquement au contrôleur
-VISCA déjà autorisé ; elle n'est ni enregistrée ni envoyée au serveur de régie.
+Le diagnostic affiche un recadrage du canal utilisé jusqu'à 256 × 160 pixels,
+sans déformer la zone ni agrandir artificiellement la capture source, avec
+256 niveaux de gris. Le nombre et l'âge des images, les candidats et le seuil
+effectif restent visibles. Il s'agit d'un aperçu, pas de la grille interne
+du décodeur. L'instantané est transmis sur demande par pages au contrôleur
+VISCA déjà autorisé ; il n'est ni enregistré ni envoyé au serveur de régie.
+Avec une ancienne caméra ou un aperçu détaillé indisponible, PTZ revient
+à l'aperçu 32 × 24 et le signale. La reconnaissance reste inchangée.
 
 Pour les tableaux avec des chiffres de largeur variable (par exemple un 1
 très fin suivi d'un 0), le moteur recherche désormais les véritables espaces

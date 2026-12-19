@@ -25,6 +25,13 @@ void sl_score_diagnostics(int32_t* values, int count);
 enum { SL_SCORE_PREVIEW_W = 32, SL_SCORE_PREVIEW_H = 24, SL_SCORE_PREVIEW_SIZE = 768, SL_SCORE_PREVIEW_INFO = 15 };
 int sl_score_preview(int slot, int32_t* info, int info_count, uint8_t* pixels, int pixel_count);
 
+// Full-detail diagnostic, limited to the actual zone size and these bounds.
+// First 15 fields match the legacy snapshot; then width, height, transfer token.
+// Pages belong to one frozen snapshot and contain raw 8-bit channel samples.
+enum { SL_SCORE_DETAIL_MAX_W = 256, SL_SCORE_DETAIL_MAX_H = 160, SL_SCORE_DETAIL_MAX_PIXELS = 40960, SL_SCORE_DETAIL_INFO = 18, SL_SCORE_DETAIL_PAGE = 1024 };
+int sl_score_preview_detail(int slot, int32_t* info, int info_count);
+int sl_score_preview_detail_page(int32_t token, int offset, uint8_t* pixels, int count);
+
 // 0=RGBA, 1=BGRA, 2=UYVY, 3=YUV420 planar (Android).
 // Coordinates refer to the displayed, rotated full NDI frame.
 void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,

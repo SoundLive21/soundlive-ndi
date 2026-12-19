@@ -125,10 +125,11 @@ final class ScoreboardDialog extends Dialog {
   TextView info=new TextView(getContext());
   info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode);
   body.addView(info);
-  TextView label=new TextView(getContext());label.setText("Aperçu de la zone analysée (32 × 24)");body.addView(label);
-  int[] gray=new int[768];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
-  Bitmap bmp=Bitmap.createBitmap(gray,32,24,Bitmap.Config.ARGB_8888);
-  ImageView image=new ImageView(getContext());image.setImageBitmap(Bitmap.createScaledBitmap(bmp,320,240,false));image.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));
+  TextView label=new TextView(getContext());label.setText((preview.detailed?"Aperçu du canal utilisé · ":"Aperçu de secours (HD indisponible) · ")+preview.width+" × "+preview.height+" px");body.addView(label);
+  int[] gray=new int[preview.pixels.length];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
+  Bitmap bmp=Bitmap.createBitmap(gray,preview.width,preview.height,Bitmap.Config.ARGB_8888);
+  android.graphics.drawable.BitmapDrawable drawable=new android.graphics.drawable.BitmapDrawable(getContext().getResources(),bmp);drawable.setFilterBitmap(false);
+  ImageView image=new ImageView(getContext());image.setImageDrawable(drawable);image.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(image,new LinearLayout.LayoutParams(-1,dp(220)));
   new AlertDialog.Builder(getContext()).setTitle("Diagnostic OCR – "+NAMES[slot]).setView(body).setPositiveButton("Fermer",null).setNeutralButton("Actualiser",(d,w)->diagnostic()).show();
  }
  private void save(){
