@@ -280,6 +280,7 @@ final class Multiview extends Presentation {
   void update(){
    boolean active=slot>=0&&slot==selected;
    int state=handle==0?0:NdiReceiver.status(handle);
+   int render=handle==0?0:NdiReceiver.renderStatus(handle),phase=handle==0?0:NdiReceiver.phase(handle);
    int tally=slot>=0?tallyStates[slot]:-1;
    setBackgroundColor(active&&!high?0xfffacc15:!high&&state==1?(tally==2?0xff23794b:tally==3?0xffb72834:tally==1?0xff2563b8:0xff394b61):0xff394b61);
    if(handle!=0){long dim=NdiReceiver.dimensions(handle);int w=(int)(dim>>>32),h=(int)dim;if(w>0&&h>0){double next=(double)w/h;if(Math.abs(next-aspect)>0.001){aspect=next;fit();}}}
@@ -297,12 +298,13 @@ final class Multiview extends Presentation {
    audioMeter.setVisibility(!empty&&slot>=0&&state==1&&audioL>=0?View.VISIBLE:View.GONE);audioMeter.invalidate();
    boolean stalled=monitor!=null&&monitor.length==4&&monitor[2]>1500;
    boolean still=monitor!=null&&monitor.length==4&&monitor[3]==1;
-   boolean alert=slot>=0&&!empty&&(stalled||still||(tally==3&&state!=1));
-   warning.setText(stalled||state!=1?"SIGNAL PERDU": "IMAGE STATIQUE ?");
+   boolean displayIssue=state==1&&render!=1;
+   boolean alert=slot>=0&&!empty&&(stalled||still||displayIssue||(tally==3&&state!=1));
+   warning.setText(displayIssue?(render<0?"AFFICHAGE BLOQUÉ":"ATTENTE AFFICHAGE"):stalled||state!=1?"SIGNAL PERDU":"IMAGE STATIQUE ?");
    warning.setVisibility(alert?View.VISIBLE:View.GONE);
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
-   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(high?" • HD":NdiReceiver.consumers(handle)>1?" • PARTAGÉ":" • LOW"):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":" • Recherche du flux";
+   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(NdiReceiver.quality(handle)==1?" • HD":" • LOW")+(NdiReceiver.consumers(handle)>1?" partagé":""):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":phase==3?" • Format vidéo non pris en charge":phase==1?" • Attente images":" • Recherche NDI";
    caption.setText(high?label:label+info);
    {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
@@ -312,8 +314,8 @@ final class Multiview extends Presentation {
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
-    signal.setText(state==1?(stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":"●  Signal indisponible");
-    signal.setTextColor(state==1?(stalled?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
+    signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":"●  Recherche de la source NDI");
+    signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
     String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus};
     if(state==1&&handle!=0){
      long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] data=NdiReceiver.stats(handle);
@@ -322,7 +324,7 @@ final class Multiview extends Presentation {
       values[2]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f",data[0]/1000.0,data[1]/1000.0);
       values[4]=Long.toString(data[3]);
      }
-     values[5]="NDI HD · "+NdiReceiver.consumers(handle)+" vue(s)";
+     values[5]=(NdiReceiver.quality(handle)==1?"NDI HD":"NDI LOW")+" · "+NdiReceiver.consumers(handle)+" vue(s)";
     }
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");

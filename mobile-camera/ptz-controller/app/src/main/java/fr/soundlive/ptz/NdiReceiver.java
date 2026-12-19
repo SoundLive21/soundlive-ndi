@@ -8,6 +8,9 @@ final class NdiReceiver {
  static native long open(Surface surface,String ip,String name,boolean high);
  static native int status(long handle);
  static native int consumers(long handle);
+ static native int quality(long handle);
+ static native int phase(long handle);
+ static native int renderStatus(long handle);
  static native long dimensions(long handle);
  static native int[] monitor(long handle);
  static native long[] stats(long handle);

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cmath>
 #include <mutex>
+#include <condition_variable>
 #include <memory>
 #include <map>
 #include <vector>
@@ -27,16 +28,37 @@ struct Target {
  std::atomic<bool> active{true},histogramEnabled{false};
  std::atomic<int> previewFps{8};
  std::atomic<uint64_t> viewport{0};
+ struct Frame { int w=0,h=0; std::vector<uint8_t> pixels; };
+ std::mutex pendingMutex;
+ std::condition_variable pendingChanged;
+ Frame pending;
+ bool ready=false;
+ std::atomic<int64_t> postedAt{0};
+ std::atomic<bool> renderFailed{false};
  int bufferW=0,bufferH=0;
- Clock::time_point lastDraw{};
+ Clock::time_point lastSubmit{};
  Target(ANativeWindow* w,bool h):window(w),high(h){}
  ~Target(){ANativeWindow_release(window);}
- void draw(const NDIlib_video_frame_v2_t& f,Clock::time_point now);
+ void start(const std::shared_ptr<Target>& self){
+  // The renderer owns its surface until it exits; detaching a surface must
+  // never join an Android buffer operation on the UI or NDI receive thread.
+  std::thread([self]{self->render();}).detach();
+ }
+ void stop(){
+  active.store(false);
+  {std::lock_guard<std::mutex> g(pendingMutex);ready=false;}
+  pendingChanged.notify_one();
+ }
+ void submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now);
+ void render();
+ bool post(const Frame& f);
 };
 struct Receiver {
  std::string ip,name;
- std::atomic<bool> stop{false},wantedHigh{false};
+ std::atomic<bool> stop{false},wantedHigh{false},usingHigh{false};
  std::atomic<int> state{0};
+ // 0=discovering, 1=waiting for frames, 2=video, 3=unsupported video.
+ std::atomic<int> phase{0};
  std::atomic<uint64_t> dimensions{0};
  std::mutex targetsMutex;
  std::vector<std::shared_ptr<Target>> targets;
@@ -46,7 +68,7 @@ struct Receiver {
   wantedHigh.store(std::any_of(targets.begin(),targets.end(),[](const auto& t){return t->high;}));
  }
  void detach(const std::shared_ptr<Target>& target){
-  target->active.store(false);
+  target->stop();
   std::lock_guard<std::mutex> g(targetsMutex);
   targets.erase(std::remove(targets.begin(),targets.end(),target),targets.end());
   wantedHigh.store(std::any_of(targets.begin(),targets.end(),[](const auto& t){return t->high;}));
@@ -86,7 +108,9 @@ struct Receiver {
   NDIlib_find_create_t fc{};fc.show_local_sources=true;fc.p_extra_ips=ip.c_str();
   auto finder=NDIlib_find_create_v2(&fc);
   if(!finder){state=-1;return;}
+  bool lowUnavailable=false;
   while(!stop){
+   phase=0;
    uint32_t count=0;const auto* sources=NDIlib_find_get_current_sources(finder,&count);
    const NDIlib_source_t* chosen=nullptr;unsigned matches=0;
    for(uint32_t i=0;sources&&i<count;i++){
@@ -97,24 +121,31 @@ struct Receiver {
    }
    if(matches!=1){state=matches>1?-2:0;NDIlib_find_wait_for_sources(finder,250);continue;}
    // One source receives HD only while at least one of its windows needs HD.
-   const bool high=wantedHigh.load();
+   const bool high=wantedHigh.load()||lowUnavailable;
+   usingHigh=high;
    NDIlib_recv_create_v3_t rc{};rc.source_to_connect_to=*chosen;
    rc.color_format=NDIlib_recv_color_format_BGRX_BGRA;rc.bandwidth=high?NDIlib_recv_bandwidth_highest:NDIlib_recv_bandwidth_lowest;rc.allow_video_fields=false;
    auto recv=NDIlib_recv_create_v3(&rc);
    if(!recv){state=-1;NDIlib_find_wait_for_sources(finder,250);continue;}
+   phase=1;
    auto last=Clock::now(),sampleStart=Clock::now();
+   bool gotVideo=false;
    std::vector<std::shared_ptr<Target>> currentTargets;
    uint64_t frames=0,bytes=0,lastHash=0;bool haveHash=false;auto changed=Clock::now(),lastHashCheck=Clock::time_point{};
    audioAt=0;frameAt=0;staticImage=false;
    fpsMilli=0;nominalMilli=0;decodedBps=0;dropped=0;
-   while(!stop&&wantedHigh.load()==high){
+   while(!stop&&(wantedHigh.load()||lowUnavailable)==high){
     NDIlib_video_frame_v2_t video{};
     NDIlib_audio_frame_v3_t audio{};
     auto type=NDIlib_recv_capture_v3(recv,&video,&audio,nullptr,100);
     if(type==NDIlib_frame_type_audio){measureAudio(audio);NDIlib_recv_free_audio_v3(recv,&audio);}
     auto now=Clock::now();
     if(type==NDIlib_frame_type_video){
-     last=now;state=1;frameAt=millis();
+     last=now;gotVideo=true;
+     if(!video.p_data||video.xres<=0||video.yres<=0||video.xres>8192||video.yres>8192||video.line_stride_in_bytes<video.xres*4||(video.FourCC!=NDIlib_FourCC_video_type_BGRX&&video.FourCC!=NDIlib_FourCC_video_type_BGRA)){
+      phase=3;state=0;NDIlib_recv_free_video_v2(recv,&video);continue;
+     }
+     phase=2;state=1;frameAt=millis();
      if(video.xres>0&&video.yres>0)dimensions.store((uint64_t(uint32_t(video.xres))<<32)|uint32_t(video.yres));
      snapshot(currentTargets);
      if(now-lastHashCheck>=std::chrono::milliseconds(500)&&video.p_data&&video.xres>0&&video.yres>0&&video.line_stride_in_bytes>=video.xres*4&&(video.FourCC==NDIlib_FourCC_video_type_BGRX||video.FourCC==NDIlib_FourCC_video_type_BGRA)){
@@ -129,19 +160,23 @@ struct Receiver {
      if(video.frame_rate_D>0)nominalMilli=int(1000.0*video.frame_rate_N/video.frame_rate_D);
      const double seconds=std::chrono::duration<double>(now-sampleStart).count();
      if(seconds>=1.0){fpsMilli=int(frames*1000.0/seconds);decodedBps=uint64_t(bytes*8.0/seconds);NDIlib_recv_performance_t total{},lost{};NDIlib_recv_get_performance(recv,&total,&lost);dropped=uint64_t(std::max<int64_t>(0,lost.video_frames));frames=0;bytes=0;sampleStart=now;}
-     for(const auto& t:currentTargets)t->draw(video,now);
+     for(const auto& t:currentTargets)t->submit(video,now);
      currentTargets.clear();
      NDIlib_recv_free_video_v2(recv,&video);
     }
     if(type==NDIlib_frame_type_error||now-last>std::chrono::seconds(4))break;
    }
    NDIlib_recv_destroy(recv);state=0;audioAt=0;frameAt=0;staticImage=false;
+   // Some senders do not provide a usable LOW stream. Retry in HD, never
+   // open both bandwidths simultaneously. Keep the successful fallback.
+   if(!stop&&!high&&!gotVideo&&!wantedHigh.load())lowUnavailable=true;
+   if(!stop&&!gotVideo)NDIlib_find_wait_for_sources(finder,250);
   }
   NDIlib_find_destroy(finder);
  }
 };
-void Target::draw(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
-  if(!active.load()||now-lastDraw<std::chrono::milliseconds(high?33:1000/std::max(1,previewFps.load())))return;
+void Target::submit(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
+  if(!active.load()||now-lastSubmit<std::chrono::milliseconds(high?33:1000/std::max(1,previewFps.load())))return;
   if(!f.p_data||f.xres<=0||f.yres<=0||f.xres>8192||f.yres>8192||f.line_stride_in_bytes<f.xres*4)return;
   if(f.FourCC!=NDIlib_FourCC_video_type_BGRX&&f.FourCC!=NDIlib_FourCC_video_type_BGRA)return;
   const bool portrait=f.yres>f.xres;
@@ -153,29 +188,60 @@ void Target::draw(const NDIlib_video_frame_v2_t& f,Clock::time_point now) {
   double ratio=std::min(double(maxW)/cropW,double(maxH)/cropH);
   ratio=std::min(1.0,ratio);
   int w=std::max(1,int(cropW*ratio)),h=std::max(1,int(cropH*ratio));
-  if(w!=bufferW||h!=bufferH){if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return;bufferW=w;bufferH=h;}
-  ANativeWindow_Buffer buf{};
-  if(ANativeWindow_lock(window,&buf,nullptr)!=0)return;
-  if(buf.bits&&buf.width>=w&&buf.height>=h&&buf.stride>=w){
-   auto* dst=static_cast<uint8_t*>(buf.bits);
+  // Prepare a compact RGBA image with a bounded latest-frame queue.
+  // Never call Android Surface/BufferQueue from the NDI receive thread.
+  {
+   std::lock_guard<std::mutex> g(pendingMutex);
+   if(!active.load())return;
+   pending.w=w;pending.h=h;
+   try{pending.pixels.resize(size_t(w)*h*4);}catch(...){ready=false;renderFailed=true;return;}
    for(int y=0;y<h;y++){
     const auto* src=f.p_data+(size_t(offsetY)+size_t(y)*cropH/h)*f.line_stride_in_bytes;
-    auto* row=dst+size_t(y)*buf.stride*4;
+    auto* row=pending.pixels.data()+size_t(y)*w*4;
     for(int x=0;x<w;x++){
      const auto* p=src+(size_t(offsetX)+size_t(x)*cropW/w)*4;
      row[x*4]=p[2];row[x*4+1]=p[1];row[x*4+2]=p[0];row[x*4+3]=255;
     }
    }
+   ready=true;
   }
-  ANativeWindow_unlockAndPost(window);lastDraw=now;
+  lastSubmit=now;pendingChanged.notify_one();
  }
+void Target::render(){
+ Frame local;
+ while(active.load()){
+  {
+   std::unique_lock<std::mutex> g(pendingMutex);
+   pendingChanged.wait(g,[this]{return ready||!active.load();});
+   if(!active.load())break;
+   std::swap(local,pending);ready=false;
+  }
+  if(!active.load())break;
+  bool ok=post(local);
+  renderFailed=!ok;
+  if(ok)postedAt=Receiver::millis();
+ }
+}
+bool Target::post(const Frame& f){
+ const int w=f.w,h=f.h;
+ if(w!=bufferW||h!=bufferH){if(ANativeWindow_setBuffersGeometry(window,w,h,WINDOW_FORMAT_RGBA_8888)!=0)return false;bufferW=w;bufferH=h;}
+ ANativeWindow_Buffer buf{};
+ if(ANativeWindow_lock(window,&buf,nullptr)!=0)return false;
+ const bool valid=buf.bits&&buf.width>=w&&buf.height>=h&&buf.stride>=w;
+ if(valid){
+  auto* dst=static_cast<uint8_t*>(buf.bits);
+  for(int y=0;y<h;y++)std::memcpy(dst+size_t(y)*buf.stride*4,f.pixels.data()+size_t(y)*w*4,size_t(w)*4);
+ }
+ const int result=ANativeWindow_unlockAndPost(window);
+ return valid&&result==0;
+}
 
 // The registry is keyed by exact IP and NDI name, to avoid merging distinct
 // senders on one host. It holds weak references: the last window closes NDI.
 struct Handle {
  std::shared_ptr<Receiver> source;
  std::shared_ptr<Target> target;
- ~Handle(){if(source&&target)source->detach(target);}
+ ~Handle(){if(source&&target)source->detach(target);else if(target)target->stop();}
 };
 std::mutex registryMutex;
 std::map<std::pair<std::string,std::string>,std::weak_ptr<Receiver>> registry;
@@ -192,6 +258,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
  catch(...){ANativeWindow_release(window);return 0;}
  try{
   auto result=std::make_unique<Handle>();result->target=target;
+  target->start(target);
   std::lock_guard<std::mutex> g(registryMutex);
   for(auto it=registry.begin();it!=registry.end();){if(it->second.expired())it=registry.erase(it);else ++it;}
   const auto key=std::make_pair(address,source);
@@ -210,6 +277,15 @@ extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_open(JNIEnv
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_status(JNIEnv*,jclass,jlong h){return h?handle(h)->source->state.load():-1;}
 extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_dimensions(JNIEnv*,jclass,jlong h){return h?static_cast<jlong>(handle(h)->source->dimensions.load()):0;}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_quality(JNIEnv*,jclass,jlong h){return h&&handle(h)->source->usingHigh.load()?1:0;}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_phase(JNIEnv*,jclass,jlong h){return h?handle(h)->source->phase.load():0;}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_renderStatus(JNIEnv*,jclass,jlong h){
+ if(!h)return 0;
+ auto* t=handle(h)->target.get();
+ auto last=t->postedAt.load();
+ if(last>0&&Receiver::millis()-last<=1500)return 1;
+ return t->renderFailed.load()?-1:last>0?-2:0;
+}
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_consumers(JNIEnv*,jclass,jlong h){return h?handle(h)->source->targetCount():0;}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_previewFps(JNIEnv*,jclass,jlong h,jint fps){if(h)handle(h)->target->previewFps.store(std::max(1,std::min(10,int(fps))));}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_viewport(JNIEnv*,jclass,jlong h,jint w,jint v){if(h&&w>0&&v>0)handle(h)->target->viewport.store((uint64_t(uint32_t(w))<<32)|uint32_t(v));}
