@@ -7,12 +7,17 @@ extern "C" {
 // orientation (0 any, 1 portrait, 2 landscape), then four 17-byte zones:
 // x,y,width,height (3 nibbles each, 0..1000), digits (0 disabled), threshold
 // (2 nibbles), channel (0 luma, 1 red, 2 green, 3 blue), invert (0/1).
-enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_COUNT = 4 };
+enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_COUNT = 4, SL_SCORE_DIAGNOSTIC_SIZE = 17 };
 int sl_score_configure(const uint8_t* config, int size);
 int sl_score_config(uint8_t* config, int size);
 int sl_score_enabled(void);
 void sl_score_values(int32_t* values, int count);
 void sl_score_clear(void);
+// Frames processed, oriented width/height, rotation, status (0 no frame,
+// 1 processed, 2 orientation mismatch), 4 candidates, 4 thresholds, 4 modes
+// (0 unset, 1 manual, 2 colour contrast, 3 automatic luminance/channel,
+// -1 zone too small). Diagnostic only, never used for overlay values.
+void sl_score_diagnostics(int32_t* values, int count);
 // 0=RGBA, 1=BGRA, 2=UYVY, 3=YUV420 planar (Android).
 // Coordinates refer to the displayed, rotated full NDI frame.
 void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,

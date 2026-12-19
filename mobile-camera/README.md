@@ -65,3 +65,16 @@ Test du moteur indépendant du SDK NDI :
 g++ -std=c++17 -pthread native/scoreboard.cpp tests/test_scoreboard.cpp -o /tmp/sl-score-test
 /tmp/sl-score-test
 ```
+
+La lecture adaptative délimite les chiffres et utilise le contraste de couleur
+pour les afficheurs LED. Le seuil manuel reste utilisable, avec un seuil
+adaptatif en secours. Pour les chiffres rouges sur fond gris, sélectionner
+Rouge. Les chiffres allumés très étroits et centrés (1) sont également pris
+en charge. Aucun apprentissage ni service distant n'est utilisé.
+
+Sous Android, en cas de problème après activation de la reconnaissance :
+```sh
+adb -s IP:5555 logcat -d -s SoundLiveOCR:I
+```
+Le journal indique le nombre d'images capturées et analysées par le moteur,
+l'orientation, les candidats, les seuils utilisés et les valeurs confirmées.

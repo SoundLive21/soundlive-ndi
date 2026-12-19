@@ -17,6 +17,8 @@ std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
 std::array<Zone,SL_SCORE_COUNT> zones{};
 std::array<Reading,SL_SCORE_COUNT> readings{};
 Clock::time_point lastFrame{};
+std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
+void resetDiagnostics(){diagnostics={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
 int nibble(const uint8_t* p,int n){int x=0;for(int i=0;i<n;++i){if(p[i]>15)return -1;x=(x<<4)|p[i];}return x;}
 bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
     if(!p||size!=SL_SCORE_CONFIG_SIZE||p[0]!=1||p[1]>1||p[2]>2)return false;
@@ -52,59 +54,135 @@ struct Frame {
             r=clamp8((y8+409*cr+128)>>8);g=clamp8((y8-100*cb-208*cr+128)>>8);b=clamp8((y8+516*cb+128)>>8);
             luma=clamp8((y8+128)>>8);
         }
+        if(channel==4)return std::max(0,r-std::max(g,b));
+        if(channel==5)return std::max(0,g-std::max(r,b));
+        if(channel==6)return std::max(0,b-std::max(r,g));
         return channel==1?r:channel==2?g:channel==3?b:luma;
     }
 };
-// Segment centers, in conventional order a,b,c,d,e,f,g. Sample a small
-// patch instead of a single pixel to tolerate LED dots and minor misalignment.
-constexpr double centers[7][2]={{.50,.09},{.88,.28},{.88,.72},{.50,.91},{.12,.72},{.12,.28},{.50,.50}};
+// Fixed-size sampling makes recognition independent of the camera resolution.
+// All calculations are deterministic: colour contrast, projections, seven segments.
+constexpr int GW=40, GH=64, GS=GW*GH;
+using Cell=std::array<uint8_t,GS>;
+using Cells=std::array<Cell,4>;
 constexpr int masks[10]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
-int readZone(const Frame& f,const Zone& z,int slot){
-    if(!z.digits)return -1;
-    double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
-    // The clock has a half-digit gap for its colon before the last two digits.
-    const double cell=w/(z.digits+(slot==2?.5:0));
-    if(cell<8||h<16)return -1;
+
+int automaticThreshold(const Cells& cells,int digits,int minContrast){
+    std::array<int,256> histogram{};
+    int sum=0,total=digits*GS;
+    for(int d=0;d<digits;++d)for(auto v:cells[d]){++histogram[v];sum+=v;}
+    int lowCount=0,lowSum=0,best=-1;double bestScore=0;
+    for(int t=0;t<255;++t){
+        lowCount+=histogram[t];lowSum+=t*histogram[t];
+        int highCount=total-lowCount;
+        if(lowCount<total/50||highCount<total/50)continue;
+        double a=double(lowSum)/lowCount,b=double(sum-lowSum)/highCount;
+        if(b-a<minContrast)continue;
+        double score=double(lowCount)*highCount*(b-a)*(b-a);
+        if(score>bestScore){bestScore=score;best=std::clamp(int((a+b)/2+0.5),t+1,255);}
+    }
+    return best;
+}
+int digitFromMask(const Cell& cell,int threshold,bool invert){
+    std::array<uint8_t,GS> on{};
+    std::array<int,GW> cols{};std::array<int,GH> rows{};
+    int count=0;
+    for(int y=0;y<GH;++y)for(int x=0;x<GW;++x){
+        bool lit=invert?cell[y*GW+x]<threshold:cell[y*GW+x]>=threshold;
+        if(lit){on[y*GW+x]=1;cols[x]++;rows[y]++;count++;}
+    }
+    if(count<GS/60)return -2; // possible leading blank, never a valid last digit
+    if(count>GS*3/4)return -1;
+    int x0=0,x1=GW-1,y0=0,y1=GH-1;
+    while(x0<GW&&cols[x0]<3)++x0;
+    while(x1>=0&&cols[x1]<3)--x1;
+    while(y0<GH&&rows[y0]<2)++y0;
+    while(y1>=0&&rows[y1]<2)--y1;
+    if(x1<x0||y1<y0)return -1;
+    int w=x1-x0+1,h=y1-y0+1;
+    if(h<GH/2||w<2)return -1;
+    // Some displays centre a single vertical stroke for the digit 1.
+    if(w<=GW*0.38&&count>=w*h/4){
+        int longRows=0;
+        for(int y=y0;y<=y1;++y){int n=0;for(int x=x0;x<=x1;++x)n+=on[y*GW+x];longRows+=n>=std::max(1,w/5);}
+        if(longRows>=h*0.72)return 1;
+    }
+    if(w<GW*0.30)return -1;
+    auto box=[&](double l,double t,double r,double b){
+        return std::array<int,4>{x0+int(l*(w-1)),y0+int(t*(h-1)),x0+int(r*(w-1)),y0+int(b*(h-1))};
+    };
+    auto horizontal=[&](double top,double bottom){
+        auto a=box(.23,top,.77,bottom);int strong=0;
+        for(int y=a[1];y<=a[3];++y){int n=0;for(int x=a[0];x<=a[2];++x)n+=on[y*GW+x];strong+=n>=std::max(2,int((a[2]-a[0]+1)*.52));}
+        return strong>=2?1:strong==0?0:-1;
+    };
+    auto vertical=[&](double left,double right,double top,double bottom){
+        auto a=box(left,top,right,bottom);int strong=0;
+        for(int y=a[1];y<=a[3];++y){int n=0;for(int x=a[0];x<=a[2];++x)n+=on[y*GW+x];strong+=n>=std::max(1,int((a[2]-a[0]+1)*.16));}
+        double fraction=double(strong)/(a[3]-a[1]+1);
+        return fraction>=.60?1:fraction<=.34?0:-1;
+    };
+    std::array<int,7> segments{horizontal(0,.23),vertical(.68,1,.20,.43),vertical(.68,1,.57,.80),
+        horizontal(.77,1),vertical(0,.32,.57,.80),vertical(0,.32,.20,.43),horizontal(.35,.65)};
+    int mask=0;for(int i=0;i<7;++i){if(segments[i]<0)return -1;mask|=segments[i]<<i;}
+    for(int i=0;i<10;++i)if(mask==masks[i])return i;
+    return -1;
+}
+int decodeCells(const Cells& cells,int digits,int slot,int threshold,bool invert){
+    if(threshold<1||threshold>255)return -1;
     int result=0;
-    for(int d=0;d<z.digits;++d){
-        double left=x+(d+(slot==2&&d>=z.digits-2?.5:0))*cell;
-        int mask=0;
-        for(int s=0;s<7;++s){
-            int lit=0, samples=0;
-            const bool horizontal=(s==0||s==3||s==6);
-            const double rx=horizontal?.11:.045,ry=horizontal?.035:.09;
-            for(int j=-2;j<=2;++j)for(int k=-2;k<=2;++k){
-                int px=int(left+(centers[s][0]+k*rx/2)*cell);
-                int py=int(y+(centers[s][1]+j*ry/2)*h);
-                int val=f.sample(px,py,z.channel);
-                lit+=(z.invert?val<z.threshold:val>=z.threshold);++samples;
-            }
-            // Indeterminate segments should not produce a new score.
-            if(lit>=15)mask|=1<<s;
-            else if(lit>10)return -1;
-        }
-        int digit=-1;
-        for(int n=0;n<10;++n)if(mask==masks[n]){digit=n;break;}
-        // Leading blank on some scoreboards (never accept a blank last digit).
-        if(mask==0&&result==0&&d<z.digits-1&&slot!=2)digit=0;
+    for(int d=0;d<digits;++d){
+        int digit=digitFromMask(cells[d],threshold,invert);
+        if(digit==-2&&result==0&&d<digits-1&&slot!=2)digit=0;
         if(digit<0)return -1;
         result=result*10+digit;
     }
-    if(slot==2&&result%100>=60)return -1;
-    return result;
+    return slot==2&&result%100>=60?-1:result;
+}
+int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
+    usedThreshold=0;mode=0;
+    if(!z.digits)return -1;
+    double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
+    double cell=w/(z.digits+(slot==2?.5:0));
+    if(cell<8||h<16){mode=-1;return -1;}
+    Cells raw{},chroma{};
+    for(int d=0;d<z.digits;++d){
+        double left=x+(d+(slot==2&&d>=z.digits-2?.5:0))*cell;
+        for(int j=0;j<GH;++j)for(int k=0;k<GW;++k){
+            int px=int(left+(k+.5)*cell/GW),py=int(y+(j+.5)*h/GH);
+            raw[d][j*GW+k]=f.sample(px,py,z.channel);
+            if(z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
+        }
+    }
+    // Colour excess suppresses neutral grey backgrounds without using a model.
+    if(z.channel>0&&!z.invert){
+        int t=automaticThreshold(chroma,z.digits,25);
+        int value=decodeCells(chroma,z.digits,slot,t,false);
+        if(value>=0){usedThreshold=t;mode=2;return value;}
+    }
+    usedThreshold=z.threshold;mode=1;
+    int value=decodeCells(raw,z.digits,slot,z.threshold,z.invert);
+    if(value>=0)return value;
+    int t=automaticThreshold(raw,z.digits,25);
+    if(t>0){usedThreshold=t;mode=3;return decodeCells(raw,z.digits,slot,t,z.invert);}
+    return -1;
 }
 }
 extern "C" int sl_score_configure(const uint8_t* p,int n){
     std::array<Zone,SL_SCORE_COUNT> next{};if(!decode(p,n,next))return 0;
     std::lock_guard<std::mutex> g(mutex);
-    std::copy(p,p+n,config.begin());zones=next;readings={};lastFrame={};return 1;
+    std::copy(p,p+n,config.begin());zones=next;readings={};lastFrame={};resetDiagnostics();return 1;
 }
 extern "C" int sl_score_config(uint8_t* p,int n){
     if(!p||n<SL_SCORE_CONFIG_SIZE)return 0;
     std::lock_guard<std::mutex> g(mutex);std::copy(config.begin(),config.end(),p);return SL_SCORE_CONFIG_SIZE;
 }
 extern "C" int sl_score_enabled(){std::lock_guard<std::mutex> g(mutex);return config[1];}
-extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);readings={};lastFrame={};}
+extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);readings={};lastFrame={};resetDiagnostics();}
+extern "C" void sl_score_diagnostics(int32_t* v,int n){
+    if(!v||n<SL_SCORE_DIAGNOSTIC_SIZE)return;
+    std::lock_guard<std::mutex> g(mutex);std::copy(diagnostics.begin(),diagnostics.end(),v);
+}
 extern "C" void sl_score_values(int32_t* v,int n){
     if(!v||n<SL_SCORE_COUNT)return;
     std::lock_guard<std::mutex> g(mutex);const auto now=Clock::now();
@@ -119,9 +197,12 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
     if(!config[1])return;
     auto now=Clock::now();if(now-lastFrame<std::chrono::milliseconds(90))return;lastFrame=now;
     Frame f{p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot};
-    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};return;}
+    if(diagnostics[0]<2147483647)++diagnostics[0];
+    diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
+    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
     for(int i=0;i<SL_SCORE_COUNT;++i){
-        int value=readZone(f,zones[i],i);auto& r=readings[i];
+        int threshold=0,mode=0;int value=readZone(f,zones[i],i,threshold,mode);auto& r=readings[i];
+        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;
         if(value<0){r.candidate=-1;r.consecutive=0;continue;}
         if(value!=r.candidate){r.candidate=value;r.consecutive=1;}
         else if(r.consecutive<3)++r.consecutive;

@@ -143,7 +143,7 @@ public class MainActivity extends ComponentActivity {
  long tick=SystemClock.elapsedRealtime();if(statsTime==0)statsTime=tick;if(tick-statsTime>=1000){measuredFps=sentFrames.getAndSet(0)*1000.0/(tick-statsTime);statsTime=tick;}
  if(dockForeground&&(live||Scoreboard.enabled())&&agentEnabled&&tick-agentTick>=(Scoreboard.enabled()?500:3000)){agentTick=tick;agent.poll(agentServer,agentToken,agentCA,activeSource,machineName,sentWidth,sentHeight,measuredFps,tallyState,connections(),micLive,fastYuv?"UYVY":"BGRA");}
  if(debugEnabled&&live&&tick-debugTick>=3000){debugTick=tick;agent.event("NDI · "+activeSource+" · "+sentWidth+"×"+sentHeight+" · "+String.format(java.util.Locale.ROOT,"%.1f",measuredFps)+" FPS · "+(fastYuv?"UYVY":"BGRA")+" · Tally "+tallyState);}
- updateAgentBadge();
+ updateAgentBadge();Scoreboard.logDiagnostic();
  if(micMeter!=null){displayedPeak=micPeak.getAndSet(0);micMeter.setVisibility(live&&micLive?View.VISIBLE:View.GONE);if(live&&micLive)micMeter.bringToFront();micMeter.invalidate();}
  if(histogramView!=null&&histogramEnabled&&live){histBins=histogram();histogramView.invalidate();}updateBattery();
  ui.postDelayed(this,250);

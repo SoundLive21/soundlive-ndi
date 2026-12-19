@@ -13,6 +13,17 @@ final class Scoreboard {
  static native boolean enabled();
  static native int[] values();
  static native void clear();
+ private static native int[] diagnostics();
+ private static final java.util.concurrent.atomic.AtomicLong analyzedFrames=new java.util.concurrent.atomic.AtomicLong();
+ private static long lastLog;
+ static void logDiagnostic(){
+  if(!enabled())return;
+  long now=android.os.SystemClock.elapsedRealtime();
+  if(now-lastLog<1500)return;lastLog=now;
+  int[] d=diagnostics();
+  if(d==null||d.length<17)return;
+  android.util.Log.i("SoundLiveOCR","capture="+analyzedFrames.get()+" native="+d[0]+" image="+d[1]+"x"+d[2]+" rotation="+d[3]+" status="+d[4]+" candidats="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,5,9))+" seuils="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,9,13))+" modes="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,13,17))+" valeurs="+java.util.Arrays.toString(values()));
+ }
  private static native void frame(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int yp,int ur,int up,int vr,int vp,int fmt,int rot);
  static void restore(SharedPreferences prefs){
   try{String stored=prefs.getString("scoreboardV1","");if(!stored.isEmpty())configure(Base64.decode(stored,Base64.NO_WRAP));}catch(Exception ignored){}
@@ -23,6 +34,7 @@ final class Scoreboard {
  }
  static void analyze(ImageProxy img){
   if(!enabled())return;
+  analyzedFrames.incrementAndGet();
   ImageProxy.PlaneProxy[] a=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();
   if(a.length>=3)frame(a[0].getBuffer().slice(),a[1].getBuffer().slice(),a[2].getBuffer().slice(),w,h,a[0].getRowStride(),a[0].getPixelStride(),a[1].getRowStride(),a[1].getPixelStride(),a[2].getRowStride(),a[2].getPixelStride(),3,rot);
   else if(a.length==1)frame(a[0].getBuffer().slice(),null,null,w,h,a[0].getRowStride(),a[0].getPixelStride(),0,0,0,0,0,rot);

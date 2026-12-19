@@ -1,5 +1,6 @@
 #include "../native/scoreboard.h"
 #include <array>
+#include <cmath>
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -26,6 +27,23 @@ struct Image{
   double left=x*W/1000.,top=y*H/1000.,cell=w*W/1000./(digits+(clock?.5:0)),height=h*H/1000.;
   for(int i=digits-1;i>=0;i--){digit(left+(i+(clock&&i>=digits-2?.5:0))*cell,top,cell,height,val%10,color);val/=10;}
  }
+ // Reproduces a neutral grey display with red slanted digits and a centred 1.
+ void tiltedDigit(double x,double y,double w,double h,int d){
+  constexpr double centres[7][2]={{.50,.09},{.88,.28},{.88,.72},{.50,.91},{.12,.72},{.12,.28},{.50,.50}};
+  constexpr int masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+  for(int j=std::max(0,int(y));j<std::min(H,int(y+h));++j){
+   double ny=(j-y)/h,shift=(.5-ny)*.09;
+   for(int i=std::max(0,int(x));i<std::min(W,int(x+w));++i){
+    double nx=(i-x)/w-shift;bool on=false;
+    if(d==1){on=std::abs(nx-.5)<.055&&ny>.08&&ny<.92;}
+    else for(int k=0;k<7;++k)if(masks[d]&(1<<k)){
+     bool horiz=k==0||k==3||k==6;
+     on|=std::abs(nx-centres[k][0])<(horiz?.26:.075)&&std::abs(ny-centres[k][1])<(horiz?.062:.16);
+    }
+    if(on){auto a=(j*W+i)*4;data[a]=235;data[a+1]=65;data[a+2]=72;data[a+3]=255;}
+   }
+  }
+ }
  void process(int count=3){for(int i=0;i<count;i++){sl_score_frame(data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0);std::this_thread::sleep_for(100ms);}}
 };
 int main(){
@@ -41,6 +59,35 @@ int main(){
  Image invalid;invalid.number(250,10,400,220,4,1269,true);invalid.process();std::this_thread::sleep_for(1250ms);sl_score_values(result,4);assert(result[0]==-1&&result[2]==-1);
  // Rotation mismatch invalidates the current measurement.
  image.process();sl_score_frame(image.data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,90);sl_score_values(result,4);assert(result[0]==-1);
+ // Grey background, tilted red segments, narrow centred 1 and manual threshold
+ // above the actual luma. Colour-contrast fallback must decode 108.
+ Config grey{};grey[0]=1;grey[1]=1;grey[2]=2;zone(grey,0,100,100,450,300,3,1);put(grey,3+13,2,180);
+ assert(sl_score_configure(grey.data(),grey.size()));
+ Image board;board.rect(0,0,W,H,126,126,126);
+ double left=100*W/1000.,top=100*H/1000.,cell=450*W/1000./3,height=300*H/1000.;
+ board.tiltedDigit(left,top,cell,height,1);board.tiltedDigit(left+cell,top,cell,height,0);board.tiltedDigit(left+2*cell,top,cell,height,8);
+ board.process();sl_score_values(result,4);
+ if(result[0]!=108)std::cerr<<"grey 108 result="<<result[0]<<"\n";
+ assert(result[0]==108);
+ int32_t diag[SL_SCORE_DIAGNOSTIC_SIZE]{};sl_score_diagnostics(diag,SL_SCORE_DIAGNOSTIC_SIZE);
+ assert(diag[0]==3&&diag[4]==1&&diag[5]==108&&diag[13]==2);
+ // Test the planar YUV path also used by the Android high-speed mode.
+ std::vector<uint8_t> yy(W*H),uu(W*H/4),vv(W*H/4);
+ auto byte=[](double x){return uint8_t(std::max(0.,std::min(255.,x)));};
+ for(int j=0;j<H;++j)for(int i=0;i<W;++i){
+  auto a=(j*W+i)*4;auto r=board.data[a],g=board.data[a+1],b=board.data[a+2];
+  yy[j*W+i]=byte(16+.257*r+.504*g+.098*b);
+  if(j%2==0&&i%2==0){uu[(j/2)*(W/2)+i/2]=byte(128-.148*r-.291*g+.439*b);vv[(j/2)*(W/2)+i/2]=byte(128+.439*r-.368*g-.071*b);}
+ }
+ sl_score_clear();
+ for(int i=0;i<3;++i){sl_score_frame(yy.data(),uu.data(),vv.data(),W,H,W,1,W/2,1,W/2,1,3,0);std::this_thread::sleep_for(100ms);}
+ sl_score_values(result,4);assert(result[0]==108);
+ // A tight single-digit rectangle must be sufficient as well.
+ zone(grey,0,400,100,150,300,1,1);put(grey,3+13,2,180);assert(sl_score_configure(grey.data(),grey.size()));
+ board.process();sl_score_values(result,4);assert(result[0]==8);
+ // A uniform grey field must not be interpreted as all segments lit.
+ Image flat;flat.rect(0,0,W,H,180,180,180);flat.process();std::this_thread::sleep_for(1250ms);sl_score_values(result,4);assert(result[0]==-1);
+ assert(sl_score_configure(c.data(),c.size()));
  // Reject malformed settings without altering the installed configuration.
  Config malformed=c;malformed[3]=16;assert(!sl_score_configure(malformed.data(),malformed.size()));sl_score_config(copy.data(),copy.size());assert(copy==c);
  c[1]=0;assert(sl_score_configure(c.data(),c.size())&&!sl_score_enabled());image.process();sl_score_values(result,4);assert(result[0]==-1);

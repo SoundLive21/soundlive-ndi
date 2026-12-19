@@ -150,3 +150,8 @@ extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_Scoreboard_frame(JNIE
  auto data=[&](jobject b){return b?static_cast<const uint8_t*>(e->GetDirectBufferAddress(b)):nullptr;};
  sl_score_frame(data(yb),data(ub),data(vb),w,h,yr,yp,ur,up,vr,vp,fmt,rot);
 }
+
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_diagnostics(JNIEnv* e,jclass){
+ int32_t result[SL_SCORE_DIAGNOSTIC_SIZE]{};sl_score_diagnostics(result,SL_SCORE_DIAGNOSTIC_SIZE);
+ auto a=e->NewIntArray(SL_SCORE_DIAGNOSTIC_SIZE);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_DIAGNOSTIC_SIZE,reinterpret_cast<jint*>(result));return a;
+}
