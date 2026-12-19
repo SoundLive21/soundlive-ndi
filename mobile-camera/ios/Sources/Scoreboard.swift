@@ -35,6 +35,11 @@ enum Scoreboard {
         }
         return report
     }
+    static func diagnosticText() -> String {
+        var d = [Int32](repeating: 0, count: 17)
+        d.withUnsafeMutableBufferPointer { sl_score_diagnostics($0.baseAddress, Int32($0.count)) }
+        return "OCR : images \(d[0]) · \(d[1])×\(d[2]) · rotation \(d[3]) · état \(d[4]) · candidats \(Array(d[5..<9])) · seuils \(Array(d[9..<13])) · modes \(Array(d[13..<17])) · valeurs \(values())"
+    }
     static func command(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
         guard p.count >= 5, p.first == 0x81, p.last == 0xff, p[2] == 0x7e else { return error }
@@ -48,6 +53,24 @@ enum Scoreboard {
                 let n = value < 0 ? 65535 : Int(value)
                 for shift in [12,8,4,0] { out.append(UInt8((n >> shift) & 15)) }
             }
+            return out + [0xff]
+        }
+        if p[3] == 0x5f, type == 0x0110, p[1] == 9, p.count == 6, p[4] < 4 {
+            var info = [Int32](repeating: 0, count: 15)
+            var pixels = [UInt8](repeating: 0, count: 768)
+            let slot = p[4]
+            let ok = info.withUnsafeMutableBufferPointer { i in
+                pixels.withUnsafeMutableBufferPointer { px in
+                    sl_score_preview(Int32(slot),i.baseAddress,Int32(i.count),px.baseAddress,Int32(px.count))
+                }
+            }
+            guard ok != 0 else { return error }
+            var out: [UInt8] = [0x90,0x50,1,slot]
+            for value in info {
+                let n = UInt32(bitPattern:value)
+                for shift in stride(from:28,through:0,by:-4) { out.append(UInt8((n >> shift) & 15)) }
+            }
+            out.append(contentsOf:pixels.map { $0 >> 4 })
             return out + [0xff]
         }
         return error

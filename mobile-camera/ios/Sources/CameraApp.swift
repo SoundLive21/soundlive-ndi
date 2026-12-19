@@ -157,7 +157,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                             return [0x90,0x50,state,0xff]
                         }
                     }
-                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e) { return Scoreboard.command(type,p) }
+                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f) { return Scoreboard.command(type,p) }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -1058,7 +1058,7 @@ struct CameraScreen: View {
         }.fixedSize(horizontal:true,vertical:false)
     }
     private var debugSnapshot: String {
-        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n\n"+agent.journal.joined(separator:"\n")
+        "SoundLive Camera "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")+" · "+UIDevice.current.model+" · "+UIDevice.current.systemVersion+"\nNom configuré : "+machineName+"\nSource NDI réelle : "+(engine.sourceName.isEmpty ? "—" : engine.sourceName)+"\nDiffusion : "+(engine.live ? "active" : "arrêtée")+" · \(engine.actualWidth)×\(engine.actualHeight) · "+String(format:"%.1f",engine.actualFPS)+" FPS · "+engine.actualFormat+"\nAgent : "+agent.status+"\n"+Scoreboard.diagnosticText()+"\n\n"+agent.journal.joined(separator:"\n")
     }
     private var controls: some View {
         VStack(spacing: 6) {

@@ -71,6 +71,13 @@ int main(){
  assert(result[0]==108);
  int32_t diag[SL_SCORE_DIAGNOSTIC_SIZE]{};sl_score_diagnostics(diag,SL_SCORE_DIAGNOSTIC_SIZE);
  assert(diag[0]==3&&diag[4]==1&&diag[5]==108&&diag[13]==2);
+ int32_t info[SL_SCORE_PREVIEW_INFO]{};uint8_t crop[SL_SCORE_PREVIEW_SIZE]{};
+ assert(sl_score_preview(0,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
+ assert(info[0]==1&&info[1]==3&&info[3]==W&&info[4]==H&&info[8]==3&&info[9]==108&&info[11]==2&&info[12]==108);
+ int minimum=255,maximum=0;for(auto v:crop){minimum=std::min(minimum,int(v));maximum=std::max(maximum,int(v));}
+ assert(maximum-minimum>100);
+ assert(!sl_score_preview(4,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
+
  // Test the planar YUV path also used by the Android high-speed mode.
  std::vector<uint8_t> yy(W*H),uu(W*H/4),vv(W*H/4);
  auto byte=[](double x){return uint8_t(std::max(0.,std::min(255.,x)));};

@@ -73,7 +73,7 @@ final class ScoreboardDialog extends Dialog {
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
   LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);syncControls();}));first.addView(clear);tools.addView(first);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
-  LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));tools.addView(third);
+  LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
   tools.addView(text("Trace le rectangle autour des chiffres. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
@@ -103,6 +103,32 @@ final class ScoreboardDialog extends Dialog {
   if(ready&&!busy&&!polling){polling=true;io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){int[] v=c.scoreboardValues();ui.post(()->{if(closed)return;polling=false;values=v;reading.setText("Domicile "+formatted(v[0],0)+"  |  Extérieur "+formatted(v[1],1)+"  |  Temps "+formatted(v[2],2)+"  |  Période "+formatted(v[3],3));regions.invalidate();});}catch(Exception e){ui.post(()->{if(closed)return;polling=false;Arrays.fill(values,-1);reading.setText("Lecture caméra indisponible");regions.invalidate();});}});}
   ui.postDelayed(this,500);
  }};
+ private void diagnostic(){
+  if(!ready||busy)return;
+  if(!Arrays.equals(config,saved)){status.setText("Enregistre le cadrage sur la caméra avant le diagnostic.");return;}
+  final int slot=selected;
+  busy=true;save.setEnabled(false);status.setText("Lecture du diagnostic…");
+  io.execute(()->{
+   try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){
+    ViscaClient.ScorePreview preview=c.scoreboardPreview(slot);
+    ui.post(()->{if(closed)return;busy=false;dirty();showDiagnostic(slot,preview);});
+   }catch(Exception e){failure("Diagnostic : "+e.getMessage()+" (mets aussi à jour la caméra)");}
+  });
+ }
+ private void showDiagnostic(int slot,ViscaClient.ScorePreview preview){
+  int[] v=preview.info;
+  LinearLayout body=new LinearLayout(getContext());body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(10),dp(16),dp(10));
+  String state=v[0]==0?"Reconnaissance désactivée":v[6]==2?"Orientation différente":v[1]==0?"Aucune image analysée":v[2]>1500?"Dernière image trop ancienne":v[8]==0?"Zone non configurée":"Images analysées";
+  String mode=v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
+  TextView info=new TextView(getContext());
+  info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode);
+  body.addView(info);
+  TextView label=new TextView(getContext());label.setText("Zone réellement analysée (32 × 24)");body.addView(label);
+  int[] gray=new int[768];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
+  Bitmap bmp=Bitmap.createBitmap(gray,32,24,Bitmap.Config.ARGB_8888);
+  ImageView image=new ImageView(getContext());image.setImageBitmap(Bitmap.createScaledBitmap(bmp,320,240,false));image.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));
+  new AlertDialog.Builder(getContext()).setTitle("Diagnostic OCR – "+NAMES[slot]).setView(body).setPositiveButton("Fermer",null).setNeutralButton("Actualiser",(d,w)->diagnostic()).show();
+ }
  private void save(){
   if(!ready||busy)return;
   if(config[1]!=0&&orientation()!=0&&config[2]!=orientation()){status.setText("Orientation différente : redessine les zones");return;}

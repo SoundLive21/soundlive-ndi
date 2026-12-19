@@ -18,6 +18,11 @@ void sl_score_clear(void);
 // (0 unset, 1 manual, 2 colour contrast, 3 automatic luminance/channel,
 // -1 zone too small). Diagnostic only, never used for overlay values.
 void sl_score_diagnostics(int32_t* values, int count);
+// Read-only diagnostic snapshot of one configured zone, in the channel
+// actually used by the decoder. Fixed 32x24 raster, in-memory only.
+enum { SL_SCORE_PREVIEW_W = 32, SL_SCORE_PREVIEW_H = 24, SL_SCORE_PREVIEW_SIZE = 768, SL_SCORE_PREVIEW_INFO = 15 };
+int sl_score_preview(int slot, int32_t* info, int info_count, uint8_t* pixels, int pixel_count);
+
 // 0=RGBA, 1=BGRA, 2=UYVY, 3=YUV420 planar (Android).
 // Coordinates refer to the displayed, rotated full NDI frame.
 void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,

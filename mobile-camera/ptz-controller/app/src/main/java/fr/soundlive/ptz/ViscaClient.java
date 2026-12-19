@@ -30,7 +30,7 @@ final class ViscaClient implements AutoCloseable {
   for(int n=0;n<values.length;n++)out[8+n]=(byte)values[n];
   socket.send(new DatagramPacket(out,out.length,address,port));
   long deadline=System.nanoTime()+timeoutMs*1000000L;
-  byte[] buf=new byte[512];
+  byte[] buf=new byte[1200];
   while(System.nanoTime()<deadline){
    DatagramPacket packet=new DatagramPacket(buf,buf.length);
    try{socket.receive(packet);}catch(SocketTimeoutException e){continue;}
@@ -85,6 +85,19 @@ final class ViscaClient implements AutoCloseable {
   int[] values=new int[4];
   for(int i=0;i<4;i++){int v=0;for(int j=0;j<4;j++){int n=u(p[3+4*i+j]);if(n>15)throw new IOException("Lecture invalide");v=(v<<4)|n;}values[i]=v==65535?-1:v;}
   return values;
+ }
+ static final class ScorePreview {
+  final int[] info;final int[] pixels;
+  ScorePreview(int[] info,int[] pixels){this.info=info;this.pixels=pixels;}
+ }
+ ScorePreview scoreboardPreview(int slot)throws IOException{
+  if(slot<0||slot>=4)throw new IOException("Zone invalide");
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x5f,slot,255);
+  if(p.length!=5+15*8+768||u(p[2])!=1||u(p[3])!=slot)throw new IOException("Diagnostic non compatible");
+  int[] info=new int[15],pixels=new int[768];
+  for(int i=0;i<15;i++){int v=0;for(int j=0;j<8;j++){int n=u(p[4+i*8+j]);if(n>15)throw new IOException("Diagnostic invalide");v=(v<<4)|n;}info[i]=v;}
+  for(int i=0;i<768;i++){int n=u(p[4+15*8+i]);if(n>15)throw new IOException("Image diagnostic invalide");pixels[i]=n*17;}
+  return new ScorePreview(info,pixels);
  }
  void reset()throws IOException{transact(0x0200,1);}
  void command(int... p)throws IOException{transact(0x0100,p);}

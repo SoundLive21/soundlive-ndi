@@ -78,3 +78,10 @@ adb -s IP:5555 logcat -d -s SoundLiveOCR:I
 ```
 Le journal indique le nombre d'images capturées et analysées par le moteur,
 l'orientation, les candidats, les seuils utilisés et les valeurs confirmées.
+
+Diagnostic détaillé (caméra Android/iOS et PTZ à jour) : après avoir enregistré
+la zone sur la caméra, sélectionner la zone puis **Diagnostic OCR** dans PTZ.
+Le diagnostic affiche la capture réellement lue (32 × 24 niveaux de gris du
+canal utilisé), le nombre et l'âge des images, les candidats et le seuil
+effectif. L'image miniature est transmise sur demande uniquement au contrôleur
+VISCA déjà autorisé ; elle n'est ni enregistrée ni envoyée au serveur de régie.

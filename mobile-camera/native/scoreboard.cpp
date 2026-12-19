@@ -18,7 +18,8 @@ std::array<Zone,SL_SCORE_COUNT> zones{};
 std::array<Reading,SL_SCORE_COUNT> readings{};
 Clock::time_point lastFrame{};
 std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
-void resetDiagnostics(){diagnostics={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
+std::array<std::array<uint8_t,SL_SCORE_PREVIEW_SIZE>,SL_SCORE_COUNT> previews{};
+void resetDiagnostics(){diagnostics={};previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
 int nibble(const uint8_t* p,int n){int x=0;for(int i=0;i<n;++i){if(p[i]>15)return -1;x=(x<<4)|p[i];}return x;}
 bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
     if(!p||size!=SL_SCORE_CONFIG_SIZE||p[0]!=1||p[1]>1||p[2]>2)return false;
@@ -158,7 +159,7 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode)
     if(z.channel>0&&!z.invert){
         int t=automaticThreshold(chroma,z.digits,25);
         int value=decodeCells(chroma,z.digits,slot,t,false);
-        if(value>=0){usedThreshold=t;mode=2;return value;}
+        if(t>0){usedThreshold=t;mode=2;return value;}
     }
     usedThreshold=z.threshold;mode=1;
     int value=decodeCells(raw,z.digits,slot,z.threshold,z.invert);
@@ -167,6 +168,17 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode)
     if(t>0){usedThreshold=t;mode=3;return decodeCells(raw,z.digits,slot,t,z.invert);}
     return -1;
 }
+void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
+    auto& out=previews[slot];
+    if(!z.digits){out.fill(0);return;}
+    int channel=z.channel+(mode==2?3:0);
+    for(int j=0;j<SL_SCORE_PREVIEW_H;++j)for(int k=0;k<SL_SCORE_PREVIEW_W;++k){
+        int x=int((z.x+(k+.5)*z.w/SL_SCORE_PREVIEW_W)*f.ow()/1000.0);
+        int y=int((z.y+(j+.5)*z.h/SL_SCORE_PREVIEW_H)*f.oh()/1000.0);
+        out[j*SL_SCORE_PREVIEW_W+k]=uint8_t(f.sample(x,y,channel));
+    }
+}
+
 }
 extern "C" int sl_score_configure(const uint8_t* p,int n){
     std::array<Zone,SL_SCORE_COUNT> next{};if(!decode(p,n,next))return 0;
@@ -182,6 +194,17 @@ extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);readings={
 extern "C" void sl_score_diagnostics(int32_t* v,int n){
     if(!v||n<SL_SCORE_DIAGNOSTIC_SIZE)return;
     std::lock_guard<std::mutex> g(mutex);std::copy(diagnostics.begin(),diagnostics.end(),v);
+}
+extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int count){
+    if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_PREVIEW_INFO||!pixels||count<SL_SCORE_PREVIEW_SIZE)return 0;
+    std::lock_guard<std::mutex> g(mutex);
+    const auto now=Clock::now();
+    auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
+    const auto& z=zones[slot];const auto& r=readings[slot];
+    std::array<int32_t,SL_SCORE_PREVIEW_INFO> snapshot{config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],config[1]&&now-r.last<std::chrono::milliseconds(1200)?r.value:-1,z.channel,z.invert};
+    std::copy(snapshot.begin(),snapshot.end(),info);
+    std::copy(previews[slot].begin(),previews[slot].end(),pixels);
+    return 1;
 }
 extern "C" void sl_score_values(int32_t* v,int n){
     if(!v||n<SL_SCORE_COUNT)return;
@@ -199,10 +222,10 @@ extern "C" void sl_score_frame(const uint8_t* p,const uint8_t* u,const uint8_t* 
     Frame f{p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot};
     if(diagnostics[0]<2147483647)++diagnostics[0];
     diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
-    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
+    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
     for(int i=0;i<SL_SCORE_COUNT;++i){
         int threshold=0,mode=0;int value=readZone(f,zones[i],i,threshold,mode);auto& r=readings[i];
-        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;
+        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i,mode);
         if(value<0){r.candidate=-1;r.consecutive=0;continue;}
         if(value!=r.candidate){r.candidate=value;r.consecutive=1;}
         else if(r.consecutive<3)++r.consecutive;

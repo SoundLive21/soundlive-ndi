@@ -155,3 +155,12 @@ extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_diagn
  int32_t result[SL_SCORE_DIAGNOSTIC_SIZE]{};sl_score_diagnostics(result,SL_SCORE_DIAGNOSTIC_SIZE);
  auto a=e->NewIntArray(SL_SCORE_DIAGNOSTIC_SIZE);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_DIAGNOSTIC_SIZE,reinterpret_cast<jint*>(result));return a;
 }
+
+extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_preview(JNIEnv* e,jclass,jint slot){
+ int32_t info[SL_SCORE_PREVIEW_INFO]{};uint8_t pixels[SL_SCORE_PREVIEW_SIZE]{};
+ if(!sl_score_preview(slot,info,SL_SCORE_PREVIEW_INFO,pixels,SL_SCORE_PREVIEW_SIZE))return nullptr;
+ jint result[SL_SCORE_PREVIEW_INFO+SL_SCORE_PREVIEW_SIZE]{};
+ for(int i=0;i<SL_SCORE_PREVIEW_INFO;i++)result[i]=info[i];
+ for(int i=0;i<SL_SCORE_PREVIEW_SIZE;i++)result[SL_SCORE_PREVIEW_INFO+i]=pixels[i];
+ auto a=e->NewIntArray(SL_SCORE_PREVIEW_INFO+SL_SCORE_PREVIEW_SIZE);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_PREVIEW_INFO+SL_SCORE_PREVIEW_SIZE,result);return a;
+}

@@ -21,6 +21,7 @@ public final class ScoreboardTransportTest {
     case "scoreboardConfig":return state[0];
     case "scoreboardSet":state[0]=((byte[])params[0]).clone();return true;
     case "scoreboardValues":return new int[]{23,19,1245,-1};
+    case "scoreboardPreview":{int[] snapshot=new int[15+768];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=240;return snapshot;}
     case "stop":return null;
     default:throw new UnsupportedOperationException(method.getName());
    }
@@ -34,7 +35,9 @@ public final class ScoreboardTransportTest {
    cfg[1]=1;client.scoreboardSet(cfg);
    if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("write/read");
    if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
-   System.out.println("Scoreboard VISCA config / set / values OK");
+   ViscaClient.ScorePreview preview=client.scoreboardPreview(0);
+   if(preview.info.length!=15||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=768||preview.pixels[0]!=255)throw new AssertionError("diagnostic");
+   System.out.println("Scoreboard VISCA config / set / values / preview OK");
   }
  }
 }

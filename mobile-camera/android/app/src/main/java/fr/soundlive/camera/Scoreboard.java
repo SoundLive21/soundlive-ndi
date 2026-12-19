@@ -14,6 +14,7 @@ final class Scoreboard {
  static native int[] values();
  static native void clear();
  private static native int[] diagnostics();
+ static native int[] preview(int slot);
  private static final java.util.concurrent.atomic.AtomicLong analyzedFrames=new java.util.concurrent.atomic.AtomicLong();
  private static long lastLog;
  static void logDiagnostic(){
