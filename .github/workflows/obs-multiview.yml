@@ -48,7 +48,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake --preset windows-x64 -DENABLE_FRONTEND=OFF -DENABLE_UI=OFF -DENABLE_PLUGINS=OFF -DENABLE_BROWSER=OFF -DENABLE_SCRIPTING=OFF -DOBS_VERSION_OVERRIDE=32.0.0
+          cmake --preset windows-x64 "-DENABLE_FRONTEND=OFF" "-DENABLE_UI=OFF" "-DENABLE_PLUGINS=OFF" "-DENABLE_BROWSER=OFF" "-DENABLE_SCRIPTING=OFF" "-DOBS_VERSION_OVERRIDE:STRING=32.0.0"
           cmake --build build_x64 --config Release --target obs-frontend-api --parallel 4
           cmake --install build_x64 --config Release --component Development --prefix "$env:GITHUB_WORKSPACE/.build-deps/obs32-sdk"
       - name: Compile and test SoundLive Multiview

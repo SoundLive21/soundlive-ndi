@@ -134,6 +134,11 @@ void Receiver::run()
             NDIlib_video_frame_v2_t video{};
             // NDI audio and metadata are not needed by this independent monitor.
             const auto type = api_->recv_capture_v3(receiver, &video, nullptr, nullptr, 100);
+            if (type == NDIlib_frame_type_error) {
+                // A failed receiver may return errors immediately; recreate it
+                // after a short backoff rather than spinning the CPU.
+                break;
+            }
             if (type != NDIlib_frame_type_video) continue;
             const auto now = Clock::now();
             if (now - lastPaint >= std::chrono::milliseconds(32) &&
@@ -169,6 +174,8 @@ void Receiver::run()
             api_->recv_free_video_v2(receiver, &video);
         }
         api_->recv_destroy(receiver);
+        if (!stopping_.load() && high_.load() == high)
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
 }
 }

@@ -1,4 +1,6 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include <Processing.NDI.Lib.h>
 #include <Processing.NDI.DynamicLoad.h>
 #include <QImage>
