@@ -142,3 +142,14 @@ très fin suivi d'un 0), le moteur recherche désormais les véritables espaces
 entre les chiffres avant de lire les segments. Un cadrage de toute la valeur
 avec le nombre de chiffres exact suffit ; les séparations ambiguës ne sont
 pas utilisées pour inventer des valeurs.
+
+### Diagnostic Android : capture et émission NDI
+
+Android sépare la capture CameraX de l’envoi NDI : une seule image en attente est conservée et remplacée si le SDK prend du retard. Le SDK transmet en mode asynchrone avec deux tampons dédiés ; les FPS NDI mesurent les soumissions au SDK, pas les images effectivement reçues par OBS. Le compteur « Images remplacées » et le temps « SDK en attente » permettent d’identifier la pression sur l’émission. Le mode d’envoi iOS n’est pas modifié.
+
+Test simulé (racine du dépôt) :
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Werror -pthread -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-android-sender-test
+/tmp/sl-android-sender-test
+```

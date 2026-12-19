@@ -40,6 +40,7 @@ public class MainActivity extends ComponentActivity {
  static native void mute(boolean m);
  static native int connections();
  static native int tally();
+ static native long[] transmissionStats();
  static native void imageControls(float brightness,float contrast,float saturation,float gamma,boolean histogram);
  static native int[] histogram();
  private float colorBrightness=0,colorContrast=1,colorSaturation=1,colorGamma=1;
@@ -50,10 +51,8 @@ public class MainActivity extends ComponentActivity {
  static native boolean videoYuv(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int ur,int vr,int yp,int up,int vp,int rotation,int fps);
  private volatile boolean fastYuv=true;
  private volatile int sentWidth=0,sentHeight=0;
- private final java.util.concurrent.atomic.AtomicInteger sentFrames=new java.util.concurrent.atomic.AtomicInteger();
  private final java.util.concurrent.atomic.AtomicInteger capturedFrames=new java.util.concurrent.atomic.AtomicInteger(),sensorFrames=new java.util.concurrent.atomic.AtomicInteger(),pacedFrames=new java.util.concurrent.atomic.AtomicInteger();
- private final java.util.concurrent.atomic.AtomicInteger sendAttempts=new java.util.concurrent.atomic.AtomicInteger();
- private final java.util.concurrent.atomic.AtomicLong sendTotalNs=new java.util.concurrent.atomic.AtomicLong(),sendMaxNs=new java.util.concurrent.atomic.AtomicLong(),ocrMaxNs=new java.util.concurrent.atomic.AtomicLong();
+ private final java.util.concurrent.atomic.AtomicLong ocrMaxNs=new java.util.concurrent.atomic.AtomicLong();
  private String performance="Mesure en cours…";
  private TextView resourceStatus;
  private String resourceText="CPU app — · RAM système —";
@@ -79,17 +78,20 @@ public class MainActivity extends ComponentActivity {
   if(resourceStatus!=null)resourceStatus.setText(resourceText);
  }
  private void resetPerformance(){
-  sentFrames.set(0);capturedFrames.set(0);sensorFrames.set(0);pacedFrames.set(0);sendAttempts.set(0);
-  sendTotalNs.set(0);sendMaxNs.set(0);ocrMaxNs.set(0);performance="Mesure en cours…";
+  capturedFrames.set(0);sensorFrames.set(0);pacedFrames.set(0);
+  ocrMaxNs.set(0);performance="Mesure en cours…";
  }
  private void updatePerformance(long tick){
   if(statsTime==0)statsTime=tick;
   long elapsed=tick-statsTime;if(elapsed<1000)return;
   double scale=1000.0/elapsed;
-  measuredFps=sentFrames.getAndSet(0)*scale;
+  long[] transmission=live?transmissionStats():null;
+  long sent=0,attempts=0,total=0,max=0,dropped=0,blocked=0;
+  if(transmission!=null&&transmission.length==8){sent=transmission[0];attempts=transmission[1];total=transmission[2];max=transmission[3];dropped=transmission[4];sentWidth=(int)transmission[5];sentHeight=(int)transmission[6];blocked=transmission[7];}
+  measuredFps=sent*scale;
   double sensor=sensorFrames.getAndSet(0)*scale,capture=capturedFrames.getAndSet(0)*scale,paced=pacedFrames.getAndSet(0)*scale;
-  int attempts=sendAttempts.getAndSet(0);long total=sendTotalNs.getAndSet(0),max=sendMaxNs.getAndSet(0),ocr=ocrMaxNs.getAndSet(0);
-  performance=String.format(java.util.Locale.FRANCE,"Capteur %.1f · Capture %.1f · NDI %.1f FPS\nLimite %.1f FPS · Envoi %.1f / %.1f ms (moy./max) · OCR max %.1f ms",sensor,capture,measuredFps,paced,attempts>0?total/1e6/attempts:0,max/1e6,ocr/1e6);
+  long ocr=ocrMaxNs.getAndSet(0);
+  performance=String.format(java.util.Locale.FRANCE,"Capteur %.1f · Capture %.1f · NDI %.1f FPS\nLimite %.1f FPS · Envoi %.1f / %.1f ms (moy./max) · OCR max %.1f ms\nImages remplacées : %d%s",sensor,capture,measuredFps,paced,attempts>0?total/1e6/attempts:0,max/1e6,ocr/1e6,dropped,blocked>=200?" · SDK en attente "+blocked+" ms":"");
   statsTime=tick;
  }
  private volatile double measuredFps=0;
@@ -1094,12 +1096,9 @@ public class MainActivity extends ComponentActivity {
    capturedFrames.incrementAndGet();
    if(lastFrame==0||now>=lastFrame){
     long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;
-    ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();boolean sent=false;
-    long started=System.nanoTime();
-    if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];sent=videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
-    else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];sent=video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);}
-    long duration=System.nanoTime()-started;sendTotalNs.addAndGet(duration);sendMaxNs.accumulateAndGet(duration,Math::max);sendAttempts.incrementAndGet();
-    if(sent){sentWidth=rot%180==0?w:h;sentHeight=rot%180==0?h:w;sentFrames.incrementAndGet();}
+    ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();
+    if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
+    else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);}
    }else pacedFrames.incrementAndGet();
   }
   if(Scoreboard.enabled()){long started=System.nanoTime();Scoreboard.analyze(img);ocrMaxNs.accumulateAndGet(System.nanoTime()-started,Math::max);}

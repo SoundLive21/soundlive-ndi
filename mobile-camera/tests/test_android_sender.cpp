@@ -1,0 +1,31 @@
+#include <algorithm>
+#include <cassert>
+#include <iostream>
+#include "Processing.NDI.Lib.h"
+#include "../android/app/src/main/cpp/ndi_session.h"
+using namespace std::chrono_literals;
+template<class F> void until(F f){auto end=std::chrono::steady_clock::now()+2s;while(!f()){assert(std::chrono::steady_clock::now()<end);std::this_thread::sleep_for(5ms);}}
+int main(){
+ auto* sender=sl_open("test",nullptr);assert(sender);sl_enable_async_video(sender);
+ {
+  NdiSession session(sender);
+  auto submit=[&](uint8_t val){assert(session.submit(32,24,25,true,[&](uint8_t* pixels){std::fill_n(pixels,32*24*2,val);}));};
+  submit(1);until([&]{return asyncCalls==1;});
+  // Simulate OBS adding a preview receiver while the SDK is stalled.
+  preview=true;blockSend=true;submit(2);until([&]{return entered.load();});
+  auto start=std::chrono::steady_clock::now();
+  for(uint8_t n=3;n<=30;n++)submit(n);
+  assert(std::chrono::steady_clock::now()-start<100ms);
+  std::this_thread::sleep_for(230ms);
+  auto stats=session.stats();assert(stats[0]==1&&stats[1]==1&&stats[4]==27&&stats[7]>=200);
+  blockSend=false;until([&]{return asyncCalls==3&&lastPixel==30;});
+  until([&]{return session.tally()==1&&session.receivers()==3;});
+  auto after=session.stats();assert(after[0]==2&&after[1]==2&&after[5]==32&&after[6]==24);
+  session.imageControls(0.1,1,1,1,true);submit(95);until([&]{return asyncCalls==4;});
+ }
+ assert(flushes==1&&syncCalls==0);
+ // Non-Android callers still use the synchronous API unless explicitly opted in.
+ auto* sync=sl_open("test",nullptr);uint8_t rgba[16]{};assert(sl_video(sync,rgba,2,2,8,25));
+ sl_close(sync);assert(syncCalls==1);
+ std::cout<<"Android sender: nonblocking capture, latest-frame queue, accurate SDK statistics, stable async buffers and synchronous default OK\n";
+}

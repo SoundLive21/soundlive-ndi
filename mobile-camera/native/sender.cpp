@@ -14,6 +14,9 @@ struct sl_sender {
     bool muted = true;
     std::vector<float> planar;
     std::vector<uint8_t> corrected;
+    bool async_video=false;
+    std::array<std::vector<uint8_t>,2> async_frames;
+    unsigned async_slot=0;
     std::array<uint8_t,256> y_lut{},rgb_lut{},uv_lut{};
     std::array<uint32_t,64> histogram{};
     bool color_enabled=false,histogram_enabled=false,histogram_valid=false;
@@ -53,11 +56,13 @@ extern "C" const char* sl_source_name(sl_sender* s) {
 extern "C" void sl_close(sl_sender* s) {
     if (!s) return;
     // Caller must stop and join capture callbacks before closing.
+    if(s->async_video)NDIlib_send_send_video_v2_async(s->instance,nullptr);
     NDIlib_send_destroy(s->instance);
     delete s;
     std::lock_guard<std::mutex> guard(runtime_lock);
     if (--users == 0) NDIlib_destroy();
 }
+extern "C" void sl_enable_async_video(sl_sender* s){if(s){std::lock_guard<std::mutex> guard(s->lock);s->async_video=true;}}
 extern "C" void sl_mute(sl_sender* s, int muted) {
     if (!s) return;
     std::lock_guard<std::mutex> guard(s->lock);
@@ -97,7 +102,7 @@ static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int strid
                 for(int x=0;x<w;x+=2){dst[2*x]=s->uv_lut[src[2*x]];dst[2*x+1]=s->y_lut[src[2*x+1]];dst[2*x+2]=s->uv_lut[src[2*x+2]];dst[2*x+3]=s->y_lut[src[2*x+3]];}
             }else{
                 for(int x=0;x<w;++x){const auto* p=src+x*4;auto* q=dst+x*4;float l=0.0722f*p[0]+0.7152f*p[1]+0.2126f*p[2];
-                    for(int c=0;c<3;++c)q[c]=s->rgb_lut[clamp_byte(l+(p[c]-l)*s->saturation)];q[3]=p[3];}
+                    for(int c=0;c<3;++c){q[c]=s->rgb_lut[clamp_byte(l+(p[c]-l)*s->saturation)];}q[3]=p[3];}
             }
         }
         data=s->corrected.data();stride=w*bytes;
@@ -118,7 +123,17 @@ static int send_video(sl_sender* s, const uint8_t* data, int w, int h, int strid
     f.frame_format_type=NDIlib_frame_format_type_progressive;
     f.timecode=NDIlib_send_timecode_synthesize;
     f.p_data=const_cast<uint8_t*>(data); f.line_stride_in_bytes=stride;
-    NDIlib_send_send_video_v2(s->instance,&f);
+    if(s->async_video){
+        // The SDK retains the previous frame until the next async call.
+        // Never overwrite or resize the previous slot while it is in flight.
+        auto& dst=s->async_frames[s->async_slot];
+        try{dst.resize(size_t(w)*h*bytes);}catch(...){return 0;}
+        if(stride==w*bytes)std::memcpy(dst.data(),data,dst.size());
+        else for(int row=0;row<h;row++)std::memcpy(dst.data()+size_t(row)*w*bytes,data+size_t(row)*stride,size_t(w)*bytes);
+        f.p_data=dst.data();f.line_stride_in_bytes=w*bytes;
+        NDIlib_send_send_video_v2_async(s->instance,&f);
+        s->async_slot^=1;
+    }else NDIlib_send_send_video_v2(s->instance,&f);
     return 1;
 }
 extern "C" int sl_video(sl_sender* s, const uint8_t* data, int w, int h, int stride, int fps) {

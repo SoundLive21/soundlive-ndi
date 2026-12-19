@@ -1,5 +1,6 @@
 #include <jni.h>
-#include "sender.h"
+#include "ndi_session.h"
+#include <memory>
 #include <vector>
 #include <mutex>
 #include <cstring>
@@ -7,26 +8,38 @@
 #include <arm_neon.h>
 #endif
 static std::mutex lock;
-static sl_sender* sender=nullptr;
+static std::shared_ptr<NdiSession> session;
+static std::shared_ptr<NdiSession> current(){std::lock_guard<std::mutex> g(lock);return session;}
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_open(JNIEnv* e,jclass,jstring name,jstring configDir){
  std::lock_guard<std::mutex> g(lock);
- if(sender) return JNI_FALSE;
- const char* n=e->GetStringUTFChars(name,nullptr); if(!n)return JNI_FALSE;
+ if(session)return JNI_FALSE;
+ const char* n=e->GetStringUTFChars(name,nullptr);if(!n)return JNI_FALSE;
  const char* d=e->GetStringUTFChars(configDir,nullptr);
  if(!d){e->ReleaseStringUTFChars(name,n);return JNI_FALSE;}
- sender=sl_open(n,d); e->ReleaseStringUTFChars(configDir,d); e->ReleaseStringUTFChars(name,n); return sender!=nullptr;
+ auto* sender=sl_open(n,d);e->ReleaseStringUTFChars(configDir,d);e->ReleaseStringUTFChars(name,n);
+ if(!sender)return JNI_FALSE;
+ sl_enable_async_video(sender);
+ try{session=std::make_shared<NdiSession>(sender);}catch(...){sl_close(sender);return JNI_FALSE;}
+ return JNI_TRUE;
 }
 extern "C" JNIEXPORT jstring JNICALL Java_fr_soundlive_camera_MainActivity_sourceName(JNIEnv* e,jclass){
- std::lock_guard<std::mutex> g(lock);const char* n=sl_source_name(sender);return n?e->NewStringUTF(n):nullptr;
+ auto s=current();return s?e->NewStringUTF(s->name().c_str()):nullptr;
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_close(JNIEnv*,jclass){
- std::lock_guard<std::mutex> g(lock); sl_close(sender);sender=nullptr;
+ std::shared_ptr<NdiSession> old;
+ {std::lock_guard<std::mutex> g(lock);old=std::move(session);}
+ if(old)old->stop();
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_mute(JNIEnv*,jclass,jboolean m){
- std::lock_guard<std::mutex> g(lock); sl_mute(sender,m);
+ if(auto s=current())s->mute(m!=0);
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_connections(JNIEnv*,jclass){
- std::lock_guard<std::mutex> g(lock); return sl_connections(sender);
+ auto s=current();return s?s->receivers():0;
+}
+extern "C" JNIEXPORT jlongArray JNICALL Java_fr_soundlive_camera_MainActivity_transmissionStats(JNIEnv* e,jclass){
+ auto s=current();if(!s)return nullptr;
+ auto stats=s->stats();jlong data[8];for(int i=0;i<8;i++)data[i]=static_cast<jlong>(stats[i]);
+ auto result=e->NewLongArray(8);if(result)e->SetLongArrayRegion(result,0,8,data);return result;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_video(JNIEnv* e,jclass,jobject buffer,jint w,jint h,jint stride,jint pixel,jint rotation,jint fps){
  auto* p=(uint8_t*)e->GetDirectBufferAddress(buffer);
@@ -34,12 +47,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_vide
  if(!p||w<1||h<1||pixel<4||stride<0||cap<(int64_t)(h-1)*stride+(int64_t)(w-1)*pixel+4)return JNI_FALSE;
  if(rotation!=0&&rotation!=90&&rotation!=180&&rotation!=270)return JNI_FALSE;
  int ow=rotation%180?h:w,oh=rotation%180?w:h;
- std::lock_guard<std::mutex> g(lock); if(!sender)return JNI_FALSE;
- static std::vector<uint8_t> out;out.resize((size_t)ow*oh*4);
+ auto s=current();if(!s)return JNI_FALSE;
+ return s->submit(ow,oh,fps,false,[&](uint8_t* out){
  if(rotation==0 && pixel==4){
   for(int y=0;y<h;y++){
    const uint8_t* src=p+(size_t)y*stride;
-   uint8_t* dst=out.data()+(size_t)y*w*4;
+   uint8_t* dst=out+(size_t)y*w*4;
    int x=0;
 #if defined(__aarch64__)
    for(;x+16<=w;x+=16){
@@ -61,7 +74,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_vide
  dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];dst[3]=255;
  }
  }
- return sl_video(sender,out.data(),ow,oh,ow*4,fps)?JNI_TRUE:JNI_FALSE;
+ })?JNI_TRUE:JNI_FALSE;
 }
 // CameraX YUV_420_888: honor each plane's row/pixel stride and rotate luma/chroma
 // together. Output limited-range packed 4:2:2 (UYVY), without an RGB conversion.
@@ -76,14 +89,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_vide
  };
  if(!y||!u||!v||!valid(yb,w,h,yr,yp)||!valid(ub,w/2,h/2,ur,up)||!valid(vb,w/2,h/2,vr,vp))return JNI_FALSE;
  int ow=rotation%180?h:w,oh=rotation%180?w:h;
- std::lock_guard<std::mutex> g(lock);if(!sender)return JNI_FALSE;
- static std::vector<uint8_t> packed;
- try{packed.resize((size_t)ow*oh*2);}catch(...){return JNI_FALSE;}
+ auto s=current();if(!s)return JNI_FALSE;
+ return s->submit(ow,oh,fps,true,[&](uint8_t* packed){
  auto coordinate=[&](int dx,int dy,int& sx,int& sy){
     switch(rotation){case 90:sx=dy;sy=h-1-dx;break;case 180:sx=w-1-dx;sy=h-1-dy;break;case 270:sx=w-1-dy;sy=dx;break;default:sx=dx;sy=dy;}
  };
  for(int dy=0;dy<oh;++dy){
-    auto* out=packed.data()+(size_t)dy*ow*2;
+    auto* out=packed+(size_t)dy*ow*2;
     if(rotation==0 && yp==1){
       int dx=0;
 #if defined(__aarch64__)
@@ -107,24 +119,24 @@ extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_MainActivity_vide
       }
     }
  }
- return sl_video_uyvy(sender,packed.data(),ow,oh,ow*2,fps)?JNI_TRUE:JNI_FALSE;
+ })?JNI_TRUE:JNI_FALSE;
 }
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_audio(JNIEnv* e,jclass,jfloatArray samples,jint n){
  if(n<1||n>e->GetArrayLength(samples))return;
- std::lock_guard<std::mutex> g(lock);if(!sender)return;
+ auto s=current();if(!s)return;
  auto* p=e->GetFloatArrayElements(samples,nullptr);if(!p)return;
- sl_audio(sender,p,n,1,48000);e->ReleaseFloatArrayElements(samples,p,JNI_ABORT);
+ s->audio(p,n);e->ReleaseFloatArrayElements(samples,p,JNI_ABORT);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_camera_MainActivity_imageControls(JNIEnv*,jclass,jfloat brightness,jfloat contrast,jfloat saturation,jfloat gamma,jboolean histogram){
- std::lock_guard<std::mutex> g(lock);sl_image_controls(sender,brightness,contrast,saturation,gamma,histogram?1:0);
+ if(auto s=current())s->imageControls(brightness,contrast,saturation,gamma,histogram!=0);
 }
 extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_MainActivity_histogram(JNIEnv* e,jclass){
- std::lock_guard<std::mutex> g(lock);uint32_t bins[64]{};if(!sl_histogram(sender,bins,64))return nullptr;
+ auto s=current();uint32_t bins[64]{};if(!s||!s->histogram(bins))return nullptr;
  jint data[64];for(int i=0;i<64;i++)data[i]=static_cast<jint>(bins[i]);jintArray out=e->NewIntArray(64);if(out)e->SetIntArrayRegion(out,0,64,data);return out;
 }
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_tally(JNIEnv*,jclass){
- std::lock_guard<std::mutex> g(lock);return sl_tally(sender);
+ auto s=current();return s?s->tally():0;
 }
 
 #include "scoreboard.h"
