@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/obs-multiview
+      - feature/obs-replay
       - main
     paths:
       - 'obs-multiview/**'
@@ -78,3 +79,4 @@ jobs:
           name: SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33
           path: obs-multiview/package/
           if-no-files-found: error
+

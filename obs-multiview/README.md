@@ -156,3 +156,69 @@ ctest --test-dir obs-multiview/test-build --output-on-failure
 Le premier essai réel du plugin dans OBS avec des émetteurs NDI et plusieurs
 écrans reste indispensable avant son utilisation en production.
 
+
+
+## SoundLive Replay 0.3.0 — expérimental
+
+Cette branche ajoute un replay vidéo seul au mode Régie. Elle ne modifie pas
+les applications caméra, le PTZ, le mixage OBS ni les installations existantes.
+
+### Préparer OBS
+
+1. Créer une scène OBS nommée exactement **SoundLive Replay**.
+2. Ajouter la source **SoundLive Replay (vidéo seule)**, la laisser visible,
+   puis utiliser Transformer → Ajuster à l'écran. Elle sort en 1280 × 720.
+3. Ajouter le bandeau REPLAY et, si souhaité, le calque de score actuel.
+4. Le son doit rester indépendant : utiliser l'entrée USB de l'Ui24 comme
+   périphérique audio global OBS, ou la même source audio existante dans toutes
+   les scènes (y compris Replay). Ne pas créer un deuxième mix audio. Vérifier
+   le casque et les niveaux en conditions de test.
+5. Ouvrir Outils → SoundLive NDI Multiview et choisir Régie.
+
+### Utilisation
+
+- Cocher REPLAY. Les huit premières sources caméra configurées dans OBS
+  (ordre alphabétique), ou les huit premières découvertes si aucune n'est
+  configurée, passent en HIGH sur les récepteurs existants du multiview.
+  Le retour programme sélectionné n'est jamais enregistré.
+- Choisir une durée de buffer entre 15 et 120 s et un plafond de 25, 50 ou
+  60 images/s. Le plafond ne crée pas d'images absentes de la caméra.
+- Laisser le buffer se remplir. La durée réellement disponible est affichée.
+- Cliquer CAPTURER (5/10/15/30 s) : fige une action multiangle. Les caméras
+  sans image récente sont exclues. Une nouvelle capture remplace la précédente.
+- Choisir l'angle, la vitesse, le curseur temporel et APERÇU. PAUSE / APERÇU
+  permet de reprendre. Le bouton DIFFUSER bascule le programme OBS sur la
+  scène dédiée à partir de la position de lecture. La lecture revient à la
+  scène précédente à la fin, ou via DIRECT. Un changement manuel de scène
+  interrompt le replay sans reprendre le contrôle de l'antenne.
+- Choisir un autre angle durant la lecture : le temps relatif est conservé.
+  Les trous importants déclenchent un retour direct plutôt que de laisser
+  le programme sur une image figée. Désarmer REPLAY libère le buffer.
+  Fermer ou masquer le multiview, ou quitter le mode Régie, le désarme.
+
+### Limites et validation requise
+
+- Aucun nouveau récepteur NDI n'est créé par le Replay. **Le multiview et
+  DistroAV restent néanmoins des récepteurs distincts** : cette V1 préserve
+  le nombre de connexions actuel, mais n'unifie pas ces deux consommateurs.
+  Le passage de LOW à HIGH augmente le débit existant. Ne pas confondre
+  « pas de connexion supplémentaire » et « pas de débit supplémentaire ».
+- Compression JPEG indépendante (720p, qualité 80) sur un thread par caméra,
+  sans encodeur GPU pour le moment. Les files d'attente sont bornées et les
+  images abandonnées par le compresseur comptées. Le compteur ne mesure pas
+  les pertes réseau ni celles de la caméra.
+- Le tampon est limité à 96 Mio compressés par angle (768 Mio pour huit);
+  une action figée peut retenir jusqu'à autant en plus; ajouter la RAM des
+  images brutes/transitoires et des autres composants d'OBS. La durée
+  effective peut donc être inférieure à la durée sélectionnée. Le diagnostic
+  affiché ne mesure pas la RAM système ni le GPU.
+- Synchronisation sur l'horloge monotone de réception du PC, pas sur les
+  horodatages de capture synchronisés des smartphones. Des écarts entre
+  angles sont possibles selon la latence de chaque caméra.
+- Les changements de scène OBS, la disponibilité de l'encodeur JPEG de Qt
+  et la charge avec 2 puis 4 puis 8 appareils doivent être testés sur Windows
+  et Ubuntu avant un match. Commencer en 720p25 et vérifier l'audio global
+  Ui24, le retour direct, la perte de signal et le contrôle manuel de scènes.
+- Pas encore de liste de highlights, export MP4, télécommande PTZ, NVENC,
+  ni de synchronisation matérielle. Ne pas utiliser cette branche expérimentale
+  en production sans validation.

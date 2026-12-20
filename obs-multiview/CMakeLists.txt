@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(soundlive-ndi-multiview VERSION 0.2.0 LANGUAGES CXX)
+project(soundlive-ndi-multiview VERSION 0.3.0 LANGUAGES CXX)
 
 option(SOUNDLIVE_MULTIVIEW_TEST_ONLY "Build only SDK-independent logic tests" OFF)
 include(CTest)
@@ -8,6 +8,10 @@ if(BUILD_TESTING)
     target_compile_features(multiview-tests PRIVATE cxx_std_17)
     target_include_directories(multiview-tests PRIVATE src)
     add_test(NAME multiview-logic COMMAND multiview-tests)
+    add_executable(replay-ring-tests tests/replay_ring_test.cpp)
+    target_compile_features(replay-ring-tests PRIVATE cxx_std_17)
+    target_include_directories(replay-ring-tests PRIVATE src)
+    add_test(NAME replay-ring COMMAND replay-ring-tests)
 endif()
 if(SOUNDLIVE_MULTIVIEW_TEST_ONLY)
     return()
@@ -34,7 +38,7 @@ if(NOT EXISTS "${NDI_SDK_INCLUDE_DIR}/Processing.NDI.DynamicLoad.h")
     message(FATAL_ERROR "NDI 6 SDK headers required. Set -DNDI_SDK_INCLUDE_DIR=<SDK include directory>.")
 endif()
 
-add_library(soundlive-ndi-multiview MODULE src/plugin.cpp src/receiver.cpp)
+add_library(soundlive-ndi-multiview MODULE src/plugin.cpp src/receiver.cpp src/replay_track.cpp src/replay_output.cpp)
 target_compile_features(soundlive-ndi-multiview PRIVATE cxx_std_17)
 target_include_directories(soundlive-ndi-multiview PRIVATE "${NDI_SDK_INCLUDE_DIR}")
 target_link_libraries(soundlive-ndi-multiview PRIVATE
@@ -61,4 +65,5 @@ install(TARGETS soundlive-ndi-multiview
     RUNTIME DESTINATION soundlive-ndi-multiview/bin/64bit
     LIBRARY DESTINATION soundlive-ndi-multiview/bin/64bit)
 install(FILES README.md DESTINATION soundlive-ndi-multiview/data)
+
 

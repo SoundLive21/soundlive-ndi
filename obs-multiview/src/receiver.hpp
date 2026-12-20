@@ -1,4 +1,5 @@
 #pragma once
+#include "replay_track.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <Processing.NDI.Lib.h>
@@ -49,6 +50,7 @@ public:
     void configure(bool high, bool focused);
     Frame snapshot() const;
     void stop();
+    void attachReplay(std::shared_ptr<ReplayTrack> track);
 private:
     void run();
     void resetFrame(bool high, bool error = false);
@@ -57,6 +59,9 @@ private:
     std::atomic<bool> high_, focused_{false}, stopping_{false};
     mutable std::mutex mutex_;
     Frame frame_;
+    // Access through atomic shared_ptr operations (C++17).
+    std::shared_ptr<ReplayTrack> replay_;
     std::thread worker_;
 };
 }
+

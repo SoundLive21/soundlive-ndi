@@ -88,6 +88,11 @@ Receiver::~Receiver()
 
 void Receiver::stop() { stopping_.store(true); }
 
+void Receiver::attachReplay(std::shared_ptr<ReplayTrack> track)
+{
+    std::atomic_store(&replay_, std::move(track));
+}
+
 void Receiver::configure(bool high, bool focused)
 {
     high_.store(high);
@@ -141,14 +146,17 @@ void Receiver::run()
             }
             if (type != NDIlib_frame_type_video) continue;
             const auto now = Clock::now();
-            if (now - lastPaint >= std::chrono::milliseconds(32) &&
-                video.p_data && video.xres > 0 && video.yres > 0 &&
+            if (video.p_data && video.xres > 0 && video.yres > 0 &&
                 video.xres <= 8192 && video.yres <= 8192 &&
                 video.line_stride_in_bytes >= video.xres * 4 &&
                 (video.FourCC == NDIlib_FourCC_video_type_BGRX ||
                  video.FourCC == NDIlib_FourCC_video_type_BGRA)) {
                 const QImage view(video.p_data, video.xres, video.yres,
                                   video.line_stride_in_bytes, QImage::Format_RGB32);
+                // Replay consumes the existing HIGH receiver before preview scaling.
+                if (high)
+                    if (auto track = std::atomic_load(&replay_)) track->submit(view, now);
+                if (now - lastPaint >= std::chrono::milliseconds(32)) {
                 // Keep copies bounded; full NDI reception still uses the selected bandwidth.
                 const bool focused = focused_.load();
                 const QSize limit = focused ? QSize(1920, 1080) : QSize(960, 540);
@@ -170,6 +178,7 @@ void Receiver::run()
                     frame_ = std::move(next);
                 }
                 lastPaint = now;
+                }
             }
             api_->recv_free_video_v2(receiver, &video);
         }
@@ -179,3 +188,4 @@ void Receiver::run()
     }
 }
 }
+

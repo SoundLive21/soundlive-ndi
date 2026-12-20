@@ -1,5 +1,6 @@
 #include "layout.hpp"
 #include "receiver.hpp"
+#include "replay_panel.hpp"
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -262,6 +263,9 @@ public:
         root->addWidget(controls_);
         canvas_ = new Canvas(this);
         root->addWidget(canvas_, 1);
+        replay_ = new ReplayPanel(this, [this] { applyQuality(); });
+        root->addWidget(replay_);
+        replay_->setVisible(regie());
         status_ = new QLabel(this);
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         root->addWidget(status_);
@@ -269,6 +273,8 @@ public:
         refreshScreens();
         connect(layoutMode_, &QComboBox::currentIndexChanged, this, [this](int) {
             focused_.clear();
+            if (!regie()) replay_->disarm();
+            replay_->setVisible(regie());
             outputLabel_->setVisible(regie());
             output_->setVisible(regie());
             save();
@@ -329,6 +335,7 @@ public:
     }
 
     ~Window() override { stopMonitoring(); }
+    void shutdownReplay() { replay_->shutdown(); }
 
     void openManually()
     {
@@ -443,6 +450,7 @@ protected:
         } else if (e->key() == Qt::Key_M) {
             controls_->setVisible(!controls_->isVisible());
             status_->setVisible(controls_->isVisible());
+            replay_->setVisible(regie() && controls_->isVisible());
         } else {
             QWidget::keyPressEvent(e);
             return;
@@ -545,9 +553,25 @@ private:
     {
         const auto global = static_cast<Quality>(quality_->currentIndex());
         const auto &large = regie() ? selectedCamera_ : focused_;
+        // The replay engine shares exactly these existing NDI receivers.
+        if (replay_->armed() && regie()) {
+            QStringList candidates;
+            const auto configured = configuredSources();
+            for (const auto &[name, tile] : tiles_)
+                if (configured.contains(name) && name != outputName_) candidates << name;
+            // Where no OBS camera has been configured, use discovered camera tiles.
+            if (configured.isEmpty())
+                for (const auto &[name, tile] : tiles_)
+                    if (name != outputName_) candidates << name;
+            replay_->sync(candidates);
+        }
         for (auto &[name, tile] : tiles_) {
-            if (tile->receiver)
-                tile->receiver->configure(highBandwidth(global, tile->mode, name == large), name == large);
+            if (tile->receiver) {
+                auto track = replay_->track(name);
+                tile->receiver->attachReplay(track);
+                tile->receiver->configure(static_cast<bool>(track) ||
+                    highBandwidth(global, tile->mode, name == large), name == large);
+            }
         }
         if (programReceiver_)
             programReceiver_->configure(highBandwidth(global, Override::Global, true), true);
@@ -688,6 +712,7 @@ private:
 
     void stopMonitoring()
     {
+        replay_->disarm();
         discoverTimer_.stop();
         paintTimer_.stop();
         tallyTimer_.stop();
@@ -715,6 +740,7 @@ private:
     bool waitingForScreen_ = false;
     QWidget *controls_ = nullptr;
     Canvas *canvas_ = nullptr;
+    ReplayPanel *replay_ = nullptr;
     QLabel *status_ = nullptr;
     QComboBox *quality_ = nullptr, *screens_ = nullptr, *layoutMode_ = nullptr, *output_ = nullptr;
     QLabel *outputLabel_ = nullptr;
@@ -918,6 +944,7 @@ void frontendEvent(enum obs_frontend_event event, void *)
     if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
         if (auto *w = getWindow()) w->startup();
     } else if (event == OBS_FRONTEND_EVENT_EXIT) {
+        if (window) window->shutdownReplay();
         delete window.data();
         window.clear();
     }
@@ -927,6 +954,7 @@ void frontendEvent(enum obs_frontend_event event, void *)
 
 bool obs_module_load(void)
 {
+    sl::registerReplaySource();
     auto *a = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("SoundLive NDI Multiview"));
     if (!a) return false;
     sl::action = a;
@@ -940,8 +968,10 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
     obs_frontend_remove_event_callback(sl::frontendEvent, nullptr);
+    if (sl::window) sl::window->shutdownReplay();
     delete sl::window.data();
     sl::window.clear();
     delete sl::action.data();
     sl::action.clear();
 }
+
