@@ -141,25 +141,23 @@ def build_pack(data, defaults, default_layout):
     if pack=="sport":
         # The OBS color source sits beneath the camera. All graphic shapes
         # stay outside the actual video rectangle, leaving the feed unobscured.
-        layers=[rect("Fond",0,0,1920,1080),
-                rect("Accent",70,90,20,600,accent),
-                txt("Événement",110,90,1500,70,event.upper(),50),
-                txt("Titre",105,205,1550,135,"C'EST LA MI-TEMPS",112)]
+        layers=[rect("Fond",0,0,1920,1080),rect("Accent",110,300,20,390,accent),
+                txt("Événement",155,300,1550,105,event.upper(),58),
+                txt("Titre",155,415,1550,150,"C'EST LA MI-TEMPS",96)]
         if subtitle:
-            layers.append(txt("Sous-titre",110,345,1500,65,subtitle,38))
+            layers.append(txt("Sous-titre",155,580,1550,65,subtitle,38))
         if pause_minutes:
-            layers.extend([txt("Reprise",110,420,950,58,"REPRISE DANS",43),
-                layer("scene-countdown","Durée de pause (minutes)",100,480,1000,225,str(pause_minutes),160)])
-        label=txt("Plan large",1148,545,720,47,"•  PLAN LARGE EN DIRECT",30,"center",accent,True)
-        layers.extend([label,rect("Bordure gauche",1128,592,20,405,accent),
-                       rect("Bordure droite",1868,592,20,405,accent),
-                       rect("Bordure basse",1128,997,760,20,accent)])
-        partner_label=txt("Titre partenaires",100,810,1000,58,"NOS PARTENAIRES",34)
+            layers.append(layer("scene-countdown","Durée de pause (minutes)",155,710,800,130,str(pause_minutes),96))
+        label=txt("Plan large",1200,650,640,30,"•  PLAN LARGE EN DIRECT",24,"center",accent,True)
+        layers.extend([label,rect("Bordure gauche",1180,680,20,360,accent),
+                       rect("Bordure droite",1840,680,20,360,accent),
+                       rect("Bordure basse",1180,1040,680,20,accent)])
+        partner_label=txt("Titre partenaires",155,860,950,48,"NOS PARTENAIRES",34)
         partner_label["visible"]=bool(partner_text)
-        partner_ticker=layer("ticker","Partenaires défilants",100,880,1000,110,partner_text,45,primary,True)
+        partner_ticker=layer("ticker","Partenaires défilants",155,915,950,105,partner_text,45,primary,True)
         partner_ticker["visible"]=bool(partner_text)
         layers.extend([partner_label,partner_ticker])
-        add("Pause",layers,[camera(wide_camera-1,(1148,592,720,405))])
+        add("Pause",layers,[camera(wide_camera-1,(1200,680,640,360))])
     else:
         slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")

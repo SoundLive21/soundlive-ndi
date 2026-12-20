@@ -73,9 +73,12 @@ class TestTemplates(unittest.TestCase):
         p=self.make("sport",wide_camera=2,partners="Partenaire A\n\nPartenaire B",pause_minutes=15)
         pause=next(s for s in p["scenes"] if s["name"]=="Pause")
         self.assertEqual(pause["videos"][0]["ndi"],"CAM 2 (iPad)")
-        self.assertEqual(pause["videos"][0]["box"],(1148,592,720,405))
+        self.assertEqual(pause["videos"][0]["box"],(1200,680,640,360))
         layers=pause["overlay"]["layout"]
         self.assertTrue(any(l.get("text")=="C'EST LA MI-TEMPS" for l in layers))
+        for name,box in (("Événement",(155,300,1550,105)),("Titre",(155,415,1550,150)),("Durée de pause (minutes)",(155,710,800,130))):
+            layer=next(l for l in layers if l["name"]==name)
+            self.assertEqual(tuple(layer[k] for k in ("x","y","w","h")),box)
         ticker=next(l for l in layers if l["kind"]=="ticker")
         self.assertEqual(ticker["text"],"Partenaire A   •   Partenaire B")
         self.assertTrue(ticker["visible"])
