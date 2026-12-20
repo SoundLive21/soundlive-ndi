@@ -338,7 +338,8 @@ private:
     // the director's normal transition and existing scene overrides stay intact.
     static bool transitionActive() {
         auto *source=obs_get_output_source(0);
-        const bool active=source && obs_transition_is_active(source);
+        const float time=source?obs_transition_get_time(source):1.0f;
+        const bool active=time>0.0f && time<1.0f;
         if(source)obs_source_release(source);
         return active;
     }
@@ -419,7 +420,7 @@ private:
             auto *current = obs_frontend_get_current_scene();
             // The operator may have taken another scene manually. Never override it.
             if (current && current == replayScene_ && previousScene_ && !obs_source_removed(previousScene_)) {
-                if(entryStinger_ && transitionActive()){
+                if(entryStinger_ && (switchAge_.elapsed()<1250 || transitionActive())){
                     pendingReturn_=true;
                     pendingMessage_=message;
                     if(current)obs_source_release(current);
@@ -437,7 +438,7 @@ private:
     }
     void tick() {
         if(pendingReturn_){
-            if(!transitionActive())finish(pendingMessage_);
+            if(switchAge_.elapsed()>=1250 && !transitionActive())finish(pendingMessage_);
             return;
         }
         if (!playing_) return;
