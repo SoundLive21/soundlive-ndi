@@ -25,7 +25,7 @@ class TestTemplates(unittest.TestCase):
         for scene in plan["scenes"]: scene["overlay"]=env["overlay_validate"](scene["overlay"])
         return plan
     def test_packs(self):
-        for pack,count in (("seminaire",7),("interview",7),("sport",9)):
+        for pack,count in (("seminaire",8),("interview",7),("sport",13)):
             with self.subTest(pack=pack):
                 p=self.make(pack)
                 self.assertEqual(len(p["scenes"]),count)
@@ -49,6 +49,26 @@ class TestTemplates(unittest.TestCase):
                     scores=[l for s in p["scenes"] for l in s["overlay"]["layout"] if l["kind"]=="scoreboard"]
                     self.assertTrue(scores)
                     self.assertTrue(all(l["score_host"]=="scorecam" for l in scores))
+    def test_camera_counts_and_pause(self):
+        for count in (1,3,8):
+            for pack in ("sport","seminaire","interview"):
+                p=self.make(pack,camera_count=count,cam_name1="Plan large",pause_minutes=10)
+                roles={v["role"].split(" · ")[0] for s in p["scenes"] for v in s["videos"] if v["role"].startswith("CAM ")}
+                self.assertEqual(roles,{"CAM "+str(i) for i in range(1,count+1)})
+                pause=next(s for s in p["scenes"] if s["name"]=="Pause")
+                self.assertEqual(next(l["text"] for l in pause["overlay"]["layout"] if l["kind"]=="scene-countdown"),"10")
+                col=t.collection(p,["a"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766")
+                b=next(s for s in col["sources"] if s["name"]=="Habillage • Pause")
+                self.assertTrue(b["settings"]["url"].endswith("?scene=Pause"))
+                self.assertEqual(b["settings"]["webpage_control_level"],2)
+                if pack=="sport":
+                    self.assertEqual(len([s for s in p["scenes"] if s["name"].startswith("Direct – caméra")]),count)
+                    for name in ("coach domicile","coach extérieur","capitaine domicile","capitaine extérieur"):
+                        self.assertTrue(any(s["name"]=="Interview – "+name for s in p["scenes"]))
+        p=self.make("sport",pause_minutes=0)
+        self.assertFalse(any(l["kind"]=="scene-countdown" for s in p["scenes"] for l in s["overlay"]["layout"]))
+        for kw in (dict(camera_count=9),dict(camera_count=0),dict(pause_minutes=181),dict(pause_minutes=-1),dict(camera_count=2,interview_camera=3)):
+            with self.assertRaises(ValueError): self.make("sport",**kw)
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

@@ -26,6 +26,9 @@ jobs:
           python3 tests/test-scoreboard.py
           python3 tests/test-templates-obs.py
           python3 tests/test-overlay-groups.py
+          node tests/test-scene-countdown.js
+          python3 -c 'from pathlib import Path; s=Path("templates-obs.html").read_text(); Path("/tmp/soundlive-templates.js").write_text(s.split("<script>",1)[1].split("</script>",1)[0])'
+          node --check /tmp/soundlive-templates.js
           python3 -c 'import ast,re; from pathlib import Path; t=ast.parse(Path("tableau.py").read_text()); e={}; exec(compile(ast.Module(body=[n for n in t.body if isinstance(n,ast.Assign) and not (isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name)) and any(isinstance(x,ast.Name) and x.id in ("OVERLAY_CSS","OVERLAY_MARKUP","OVERLAY_RENDER","OVERLAY_MANAGER") for x in n.targets)],type_ignores=[]),"tableau.py","exec"),e); Path("/tmp/soundlive-overlay.js").write_text(re.search(r"<script>(.*?)</script>",e["OVERLAY_MANAGER"].decode("utf-8"),re.S)[1])'
           node --check /tmp/soundlive-overlay.js
           python3 tests/test-production-obs.py

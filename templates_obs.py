@@ -2,7 +2,7 @@
 import re
 import secrets
 import uuid
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from datetime import datetime
 
 PACKS = {"seminaire": "Séminaire", "interview": "Interview", "sport": "Sport"}
@@ -33,7 +33,17 @@ def build_pack(data, defaults, default_layout):
     logo=data.get("logo","")
     if not isinstance(logo,str) or len(logo)>350000:
         raise ValueError("Logo trop volumineux.")
-    cameras=[field("cam"+str(i),"",220) for i in range(1,5)]
+    count=data.get("camera_count",4 if data.get("cam4") else 3)
+    if type(count) is not int or not 1<=count<=8:
+        raise ValueError("Nombre de caméras invalide (1 à 8).")
+    cameras=[field("cam"+str(i),"",220) for i in range(1,count+1)]
+    camera_names=[field("cam_name"+str(i),"",35) for i in range(1,count+1)]
+    interview_camera=data.get("interview_camera",min(2,count))
+    if type(interview_camera) is not int or not 1<=interview_camera<=count:
+        raise ValueError("Caméra interview invalide.")
+    pause_minutes=data.get("pause_minutes",15)
+    if type(pause_minutes) is not int or not 0<=pause_minutes<=180:
+        raise ValueError("Durée de pause invalide (0 à 180 minutes).")
     slides=field("slides","",220)
     home=field("home","DOMICILE",25)
     away=field("away","EXTÉRIEUR",25)
@@ -52,7 +62,9 @@ def build_pack(data, defaults, default_layout):
     def txt(name,x,y,w,h,content,size=42,align="left",bg=primary,fill=False):
         return layer("text",name,x,y,w,h,content,min(size,max(12,int(w/max(1,len(content))/.65))),bg,fill,align)
     def camera(i=0,box=(0,0,1920,1080)):
-        return {"role":"CAM "+str(i+1),"ndi":cameras[i],"box":box}
+        i=min(i,count-1)
+        role="CAM "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else "")
+        return {"role":role,"ndi":cameras[i],"box":box}
     def add(name, layers, videos=(), replay=False):
         row={**defaults,"name":(event+" · "+name)[:80],"title":PACKS[pack],"text":"","background":primary,
              "accent":accent,"visible":False,"clock":False,"date":False,"logo":logo,"logo_visible":bool(logo)}
@@ -64,7 +76,9 @@ def build_pack(data, defaults, default_layout):
                 txt("Événement",155,300,1550,105,event.upper(),58),
                 txt("Titre",155,415,1550,150,title,96)]
         if subtitle: layers.append(txt("Sous-titre",155,580,1550,65,subtitle,38))
-        if timekey and data.get(timekey):
+        if timekey=="pause" and pause_minutes:
+            layers.append(layer("scene-countdown","Durée de pause (minutes)",155,710,800,130,str(pause_minutes),96))
+        elif timekey=="start" and data.get(timekey):
             layers.append(layer("countdown","Compte à rebours",155,710,800,130,data[timekey],96))
         add(name,layers)
     def lower(person,detail):
@@ -89,22 +103,29 @@ def build_pack(data, defaults, default_layout):
              txt("Intervenant",1375,750,500,65,speaker,32,"center")],
             [{"role":"Présentation","ndi":slides,"box":(45,150,1300,810)},camera(0,(1370,350,500,375))])
         add("Questions / réponses",lower("QUESTIONS / RÉPONSES",event),[camera(1)])
+        for i in range(2,count): add("Caméra "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else ""),live(),[camera(i)])
     elif pack=="interview":
         add("Plan large",live(),[camera()])
         add("Invité",lower(guest,role),[camera(1)])
         add("Interviewer",lower(speaker,"Interview"),[camera(2)])
-        add("Duo",[rect("Fond",0,0,1920,1080),txt("Événement",65,45,1790,80,event,48),
-           txt("Interviewer",65,860,870,100,speaker,44,"center"),txt("Invité",985,860,870,100,guest,44,"center")],
-            [camera(2,(65,170,870,650)),camera(1,(985,170,870,650))])
+        if count>=2:
+            add("Duo",[rect("Fond",0,0,1920,1080),txt("Événement",65,45,1790,80,event,48),
+               txt("Interviewer",65,860,870,100,speaker,44,"center"),txt("Invité",985,860,870,100,guest,44,"center")],
+                [camera(2 if count>=3 else 0,(65,170,870,650)),camera(1,(985,170,870,650))])
+        for i in range(3,count): add("Caméra "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else ""),live(),[camera(i)])
     else:
-        add("Direct – plan large",score(),[camera()])
-        add("Direct – action",score(),[camera(1)])
-        add("Direct – caméra 3",score(),[camera(2)])
-        if cameras[3]: add("Direct – caméra 4",score(),[camera(3)])
+        for i in range(count):
+            name="Direct – caméra "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else "")
+            add(name,score(),[camera(i)])
         add("SoundLive Replay",score()+[txt("Replay",1460,55,390,85,"GO REPLAY",49,"center",accent,True)],
             [{"role":"Replay","ndi":"","box":(0,0,1920,1080)}],True)
         add("Temps mort",score()+lower("TEMPS MORT",event),[camera()])
-        add("Interview",lower(guest,role),[camera(1)])
+        add("Interview",lower(guest,role),[camera(interview_camera-1)])
+        for key,team in (("home",home),("away",away)):
+            side="domicile" if key=="home" else "extérieur"
+            for title,person_key in (("Coach","coach"),("Capitaine","captain")):
+                person=field(person_key+"_"+key,title+" "+team,60)
+                add("Interview – "+title.lower()+" "+side,lower(person,title+" · "+team),[camera(interview_camera-1)])
     slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
@@ -161,9 +182,12 @@ def collection(plan, tokens, origin):
                 key=("empty",role)
                 if key not in shared: shared[key]=source("À configurer • "+role,"ndi_source",{"ndi_source_name":"","ndi_bw_mode":0,"ndi_audio":False})
             append(shared[key],video["box"])
-        append(source("Habillage • "+scene["name"],"browser_source",
-                      {"url":origin+"/overlay/"+tokens[n],"width":1920,"height":1080,"fps":30,
-                       "shutdown":False,"restart_when_active":False}))
+        url=origin+"/overlay/"+tokens[n]
+        browser={"url":url,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False}
+        if any(l["kind"]=="scene-countdown" for l in scene["overlay"]["layout"]):
+            browser["url"]+="?"+urlencode({"scene":scene["name"]})
+            browser["webpage_control_level"]=2  # Read scene state only; no OBS control.
+        append(source("Habillage • "+scene["name"],"browser_source",browser))
         source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
     order=[{"name":s["name"]} for s in plan["scenes"]]
     return {"name":plan["event"]+" - "+PACKS[plan["pack"]]+" - "+secrets.token_hex(3),
