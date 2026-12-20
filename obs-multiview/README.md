@@ -309,3 +309,7 @@ pas de piste audio. Vérifier ce comportement hors diffusion avant usage.
 ## 0.4.3 — retour au direct en mode Studio
 
 Après la transition de retour, si OBS a remis la scène SoundLive Replay vide en aperçu, le module restaure une scène de prévisualisation valide (celle préparée avant le replay, ou le programme si elle n'existe plus). Une autre prévisualisation valide choisie par le réalisateur reste intacte. Tester en mode Studio avec CAM 1 au programme et CAM 2 en aperçu, en fin de replay naturelle, par DIRECT et avec un changement manuel de scène. GO REPLAY ne change pas.
+
+## 0.4.4 — télécommande tactile
+
+Les commandes DIFFU (ou PROPOSER en mode validation réalisateur) et DIRECT sont au-dessus de la position. La mosaïque du deuxième écran suit les déplacements du curseur sans relâcher le doigt. Les requêtes de position sont cadencées à 70 ms minimum et coalescées ; DIRECT reste prioritaire. Raccourcis sur la page de commandes uniquement : Espace (aperçu/pause), D (diffuser/proposer), L (direct), 1 à 8 (caméra), flèches gauche/droite (−/+ 1 s), Maj + flèches (−/+ 5 s), virgule/point (image précédente/suivante), C (capturer la dernière durée utilisée, 10 s initialement). Pas de deuxième réception NDI. Actualiser le navigateur après installation du plugin sur le PC OBS.

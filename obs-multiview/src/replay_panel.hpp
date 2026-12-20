@@ -84,11 +84,15 @@ public:
         liveButton_ = new QPushButton("DIRECT",this);
         liveButton_->setStyleSheet("background:#18633e;");
         play->addWidget(angle_,1); play->addWidget(speed_); play->addWidget(previewButton_);
-        play->addWidget(airButton_); play->addWidget(liveButton_);
+        auto *onAir = new QHBoxLayout;
+        onAir->addWidget(airButton_,1); onAir->addWidget(liveButton_,1);
+        right->addLayout(onAir);
         airButton_->setStyleSheet("background:#a44d09;");
         for (auto *b : {previewButton_,airButton_,liveButton_}) b->setMinimumHeight(38);
         seek_ = new QSlider(Qt::Horizontal,this);
         seek_->setRange(0,1000);
+        seek_->setTracking(true);
+        for (auto *b : {airButton_,liveButton_}) b->setMinimumHeight(60);
         seek_->setMinimumHeight(52);
         seek_->setStyleSheet("QSlider::groove:horizontal{height:12px;background:#344155;border-radius:6px;}"
                              "QSlider::handle:horizontal{width:34px;margin:-12px 0;background:#ffca68;border-radius:16px;}");
