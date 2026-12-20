@@ -750,7 +750,18 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(3);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(76),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
-    add(left,label("DIFFUSION CAMÉRA",19));LinearLayout streamRow=row();streamButton=button("ÉTAT INDISPONIBLE",0xff167d57,this::toggleStream);streamButton.setTextSize(12);LinearLayout.LayoutParams streamLp=new LinearLayout.LayoutParams(0,dp(52),2.2f);streamLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamButton,streamLp);streamRenameButton=button("Options",BLUE,this::openCameraOptions);streamRenameButton.setTextSize(12);LinearLayout.LayoutParams renameLp=new LinearLayout.LayoutParams(0,dp(52),1);renameLp.setMargins(dp(4),dp(3),dp(4),dp(3));streamRow.addView(streamRenameButton,renameLp);add(left,streamRow);streamStatus=label("Sélectionne une caméra",12);add(left,streamStatus);ocrButton=button("RECONNAISSANCE OCR",BLUE,this::openScoreboard);add(left,ocrButton);refreshStreamControls();
+  add(left,label("DIFFUSION CAMÉRA",19));
+  LinearLayout streamRow=row();
+  streamButton=button("ÉTAT INDISPONIBLE",0xff167d57,this::toggleStream);
+  ocrButton=button("RECONNAISSANCE\nOCR",BLUE,this::openScoreboard);
+  streamRenameButton=button("Options",BLUE,this::openCameraOptions);
+  Button[] streamControls={streamButton,ocrButton,streamRenameButton};float[] streamWeights={2.2f,2f,1.15f};
+  for(int i=0;i<streamControls.length;i++){
+   Button b=streamControls[i];b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setMaxLines(2);
+   b.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),streamWeights[i]);lp.setMargins(dp(3),dp(3),dp(3),dp(3));streamRow.addView(b,lp);
+  }
+  add(left,streamRow);streamStatus=label("Sélectionne une caméra",12);add(left,streamStatus);refreshStreamControls();
   slowMode=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false);airLock=getPreferences(MODE_PRIVATE).getBoolean("air_lock",true);
   speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
   LinearLayout modes=row();slowButton=button(slowMode?"LENT : ON":"LENT : OFF",slowMode?0xff23794b:BLUE,()->{slowMode=!slowMode;getPreferences(MODE_PRIVATE).edit().putBoolean("slow_mode",slowMode).apply();slowButton.setText(slowMode?"LENT : ON":"LENT : OFF");slowButton.setBackground(shape(slowMode?0xff23794b:BLUE,12));});cell(modes,slowButton);cell(modes,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition));add(left,modes);
