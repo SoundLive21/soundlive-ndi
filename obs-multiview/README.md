@@ -317,3 +317,7 @@ Les commandes DIFFU (ou PROPOSER en mode validation réalisateur) et DIRECT sont
 ## 0.4.5 — libellés complets
 
 Boutons **DIFFUSION REPLAY** (ou **PROPOSER REPLAY** si validation réalisateur) et **REVENIR DIRECT**. Les boutons de sélection sont générés automatiquement pour chaque caméra disponible dans le replay capturé : huit angles disponibles donnent huit boutons, sur deux lignes de quatre sur la télécommande.
+
+## 0.4.6 — clavier AZERTY
+
+Les touches de sélection d'angle acceptent les chiffres 1 à 8 (pavé numérique ou rangée supérieure) et les caractères AZERTY & é " ' ( - è _ sans appuyer sur Maj. Les touches physiques Digit1 à Digit8 sont également reconnues. Les autres raccourcis ne changent pas.

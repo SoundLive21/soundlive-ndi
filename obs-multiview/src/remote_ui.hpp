@@ -18,13 +18,14 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 <strong>CAMÉRA SÉLECTIONNÉE</strong><div class="grid" id="angles"></div>
 <div class="grid three"><button id="back">−1 image</button><button id="preview">APERÇU</button><button id="forward">+1 image</button></div>
 <strong>VITESSE</strong><div id="speeds" class="grid"><button data-speed="25">25 %</button><button data-speed="50">50 %</button><button data-speed="75">75 %</button><button data-speed="100">100 %</button></div></div>
-<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>D</b> : diffuser / proposer · <b>L</b> : direct<br><b>1 à 8</b> : caméra · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>, / .</b> : image précédente / suivante · <b>C</b> : capturer la durée précédente (10 s par défaut)</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small></main>
+<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>D</b> : diffuser / proposer · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>, / .</b> : image précédente / suivante · <b>C</b> : capturer la durée précédente (10 s par défaut)</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small></main>
 <div id="monitor"><img id="mosaic" alt="Mosaïque distante"><div id="monitorTools"><button id="monitorFull">PLEIN ÉCRAN</button><button id="monitorControl">COMMANDES</button></div><span id="monitorStatus">Connexion…</span></div>
 <script>
 'use strict';
 const token=location.hash.slice(1), monitor=location.pathname==='/monitor';
 const $=id=>document.getElementById(id);
 let state=null, busy=false, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0, captureDuration=10;
+const azertyCameraKeys="&é\"'(-è_";
 const headers={'Authorization':'Bearer '+token};
 function full(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{});}
 $('full').onclick=full;$('monitorFull').onclick=full;
@@ -44,7 +45,7 @@ function controls(s){
  if(!seeking&&seekTimer===null&&!pending.some(x=>x.action==='seek')){$('seek').value=s.seek;$('position').textContent=s.hasClip?positionLabel(s.durationMs-s.positionMs):'DIRECT';}
  $('seek').disabled=!s.hasClip||s.air||s.ready;
  const angles=$('angles'), signature=JSON.stringify(s.angles);
- if(angles.dataset.signature!==signature){angles.replaceChildren();s.angles.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.title=name;b.onclick=()=>action('angle',i);b.title=name+' · Touche '+(i+1);angles.append(b);});angles.dataset.signature=signature;}
+ if(angles.dataset.signature!==signature){angles.replaceChildren();s.angles.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.title=name;b.onclick=()=>action('angle',i);b.title=name+' · Touche '+(i+1)+' / '+(azertyCameraKeys[i]||'');angles.append(b);});angles.dataset.signature=signature;}
  [...angles.children].forEach((b,i)=>{b.classList.toggle('active',i===s.angle);b.disabled=s.ready||s.air});
  document.querySelectorAll('[data-capture]').forEach(b=>b.disabled=!s.canCapture||s.ready||Number(b.dataset.capture)>s.bufferSeconds);
  document.querySelectorAll('[data-offset]').forEach(b=>b.disabled=!s.hasClip||s.air||s.ready);
@@ -93,15 +94,16 @@ function endSeek(){seeking=false;flushSeek();}
 window.addEventListener('pointerup',endSeek);window.addEventListener('pointercancel',endSeek);
 $('seek').oninput=()=>{if(!state||$('seek').disabled)return;const value=Number($('seek').value);showPosition(state,value);queueSeek(value);};
 $('seek').onchange=endSeek;
+function cameraShortcut(key,code){const physical=/^Digit([1-8])$/.exec(code||'');if(physical)return Number(physical[1])-1;if(/^[1-8]$/.test(key))return Number(key)-1;return key.length===1?azertyCameraKeys.indexOf(key):-1;}
 document.addEventListener('keydown',e=>{
  if(monitor||!online||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
  const target=e.target;if(target?.isContentEditable||target?.matches?.('textarea,select,input:not([type=range])'))return;
- const key=e.key.toLowerCase();let button;
- if(key===' ')button=$('preview');
+ const key=e.key.toLowerCase(),camera=cameraShortcut(key,e.code);let button;
+ if(camera>=0)button=$('angles').children[camera];
+ else if(key===' ')button=$('preview');
  else if(key==='d')button=$('air');
  else if(key==='l')button=$('live');
  else if(key==='c')button=document.querySelector('[data-capture="'+captureDuration+'"]');
- else if(/^[1-8]$/.test(key))button=$('angles').children[Number(key)-1];
  else if(key==='arrowleft'||key==='arrowright'){const offset=(key==='arrowleft'?-1:1)*(e.shiftKey?5:1);button=document.querySelector('[data-offset="'+offset+'"]');}
  else if(key===','||key===';')button=$('back');
  else if(key==='.'||key===':')button=$('forward');
