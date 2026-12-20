@@ -799,17 +799,45 @@ private:
         };
         auto valid=[](const Frame &f){return !f.image.isNull()&&Clock::now()-f.received<kLostDelay?f.image:QImage{};};
         const auto state=replay_->remoteState(remoteAutomatic_->isChecked());
-        draw(QRect(0,0,W/2,top),replay_->previewImage(),"APERÇU REPLAY",QColor("#26b972"));
+        const bool replayMode=replay_->hasClip();
+        const int remaining=std::max(0,state.value("durationMs").toInt()-state.value("positionMs").toInt());
+        const QString offset=QString("−%1 s").arg(remaining/1000.0,0,'f',1);
+        const QString status=state.value("air").toBool()?"REPLAY ANTENNE":
+            state.value("ready").toBool()?"REPLAY PRÊT":
+            state.value("playing").toBool()?"REPLAY":"REPLAY PAUSE";
+        // Keep captured cameras visible even if their live source disappears.
+        QStringList names=replay_->clipAngles();
+        for(const auto &[name,tile]:tiles_){
+            if(names.size()>=8)break;
+            if(name==outputName_ || names.contains(name))continue;
+            if(replay_->armed()&&!replay_->track(name))continue;
+            names<<name;
+        }
+        auto liveImage=[&](const QString &name){
+            const auto it=tiles_.find(name);
+            return it!=tiles_.end()&&it->second->receiver?valid(it->second->receiver->snapshot()):QImage{};
+        };
+        QString selected=replayMode?replay_->selectedAngle():selectedCamera_;
+        if(!replayMode&&!names.contains(selected))selected=names.value(0);
+        draw(QRect(0,0,W/2,top),replayMode?replay_->previewImage():liveImage(selected),
+             replayMode?QString("APERÇU · %1 · %2 · %3 %").arg(selected,offset).arg(state.value("speed").toInt()):
+                        QString("APERÇU DIRECT · %1").arg(selected),QColor("#26b972"));
         draw(QRect(W/2,0,W-W/2,top),valid(outputFrame()),
              state.value("air").toBool()?"PROGRAMME · REPLAY":"PROGRAMME · DIRECT",QColor("#ef4655"));
-        int i=0;
-        for(const auto &[name,tile]:tiles_){
-            if(i==8)break;
-            if(replay_->armed()&&!replay_->track(name))continue;
-            int col=i%4,row=i/4;const int x=col*W/4,y=top+row*(H-top)/2;
-            draw(QRect(x,y,(col+1)*W/4-x,top+(row+1)*(H-top)/2-y),valid(tile->receiver->snapshot()),
-                QString("%1 · %2").arg(i+1).arg(name),program_.contains(name)?QColor("#ef4655"):QColor("#526376"));
-            ++i;
+        const int count=static_cast<int>(names.size());
+        const int columns=std::max(1,std::min(4,count));
+        const int rows=std::max(1,(count+columns-1)/columns);
+        for(int i=0;i<count;++i){
+            const auto &name=names.at(i);
+            const int col=i%columns,row=i/columns;
+            const int x=col*W/columns,y=top+row*(H-top)/rows;
+            const QRect rect(x,y,(col+1)*W/columns-x,top+(row+1)*(H-top)/rows-y);
+            const auto img=replayMode?replay_->angleImage(name,rect.size()):liveImage(name);
+            const auto label=replayMode?QString("%1 · %2 · %3").arg(name,status,offset):
+                                        QString("%1 · DIRECT").arg(name);
+            const QColor accent=name==selected?QColor("#26b972"):replayMode?QColor("#dca13f"):
+                program_.contains(name)?QColor("#ef4655"):QColor("#526376");
+            draw(rect,img,label,accent);
         }
         p.end();
         return canvas;

@@ -53,6 +53,12 @@ public:
             [](auto t, const auto &entry) { return t < entry.time; });
         return it == clip.begin() ? nullptr : &*std::prev(it);
     }
+    // Never display a stale frame or a future frame for a synchronized angle.
+    static const Entry *atFresh(const Clip &clip, Clock::time_point time,
+                                Clock::duration maxAge) {
+        const auto *entry = at(clip,time);
+        return entry && time-entry->time <= maxAge ? entry : nullptr;
+    }
     std::size_t bytes() const { return bytes_; }
 private:
     std::size_t maxBytes_, bytes_ = 0;

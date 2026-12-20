@@ -17,6 +17,8 @@
 #include <QSlider>
 #include <QTimer>
 #include <QPixmap>
+#include <QBuffer>
+#include <QImageReader>
 #include <QStringList>
 #include <functional>
 #include <map>
@@ -49,7 +51,7 @@ public:
         fps_->addItem("50 i/s",50);
         fps_->addItem("60 i/s",60);
         duration_ = new QComboBox(this);
-        for (int n : {5,10,15,30}) duration_->addItem(QString("%1 s").arg(n),n);
+        for (int n : {5,10,15,20,30,45,60}) duration_->addItem(QString("%1 s").arg(n),n);
         duration_->setCurrentIndex(1);
         capture_ = new QPushButton("CAPTURER", this);
         setup->addWidget(enabled_); setup->addWidget(buffer_); setup->addWidget(fps_);
@@ -85,6 +87,9 @@ public:
         for (auto *b : {previewButton_,airButton_,liveButton_}) b->setMinimumHeight(38);
         seek_ = new QSlider(Qt::Horizontal,this);
         seek_->setRange(0,1000);
+        seek_->setMinimumHeight(52);
+        seek_->setStyleSheet("QSlider::groove:horizontal{height:12px;background:#344155;border-radius:6px;}"
+                             "QSlider::handle:horizontal{width:34px;margin:-12px 0;background:#ffca68;border-radius:16px;}");
         right->addWidget(seek_);
         state_ = new QLabel("Replay désactivé",this);
         info_ = new QLabel(this);
@@ -106,12 +111,12 @@ public:
         connect(airButton_, &QPushButton::clicked, this, [this] { goAir(); });
         connect(liveButton_, &QPushButton::clicked, this, [this] { finish("Retour direct"); });
         connect(angle_, &QComboBox::currentIndexChanged, this, [this](int) {
-            if (!clips_.empty() && !render()) finish("Angle indisponible à cet instant");
+            if (!clips_.empty() && !render() && air_) finish("Angle indisponible à cet instant");
         });
         connect(seek_, &QSlider::valueChanged, this, [this](int v) {
             if (clips_.empty()) return;
             position_ = span() * v / 1000.0;
-            if (!render()) finish("Image indisponible à cet instant");
+            if (!render() && air_) finish("Image indisponible à cet instant");
         });
         timer_.setInterval(15);
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
@@ -145,6 +150,32 @@ public:
         return it == tracks_.end() ? nullptr : it->second;
     }
     QImage previewImage() const { return clips_.empty() ? QImage{} : lastImage_; }
+    bool hasClip() const { return !clips_.empty(); }
+    QString selectedAngle() const { return angle_->currentText(); }
+    QStringList clipAngles() const {
+        QStringList names; for (const auto &[name,clip] : clips_) names << name;
+        return names;
+    }
+    // Read every angle at the same playhead. Only decode thumbnails on demand
+    // when the remote mosaic is being generated. Cached JPEGs avoid redecoding
+    // duplicate frames at slow speed or while paused.
+    QImage angleImage(const QString &name, const QSize &limit) const {
+        if (name==selectedAngle()) return previewImage();
+        const auto it=clips_.find(name);
+        if(it==clips_.end()) return {};
+        const auto *entry=ReplayTrack::Ring::atFresh(it->second,playhead(),std::chrono::milliseconds(300));
+        if(!entry) return {};
+        auto &cache=thumbnailCache_[name];
+        if(cache.payload!=entry->payload || cache.limit!=limit){
+            QByteArray jpeg=*entry->payload;
+            QBuffer buffer(&jpeg); buffer.open(QIODevice::ReadOnly);
+            QImageReader reader(&buffer,"JPEG");
+            const auto original=reader.size();
+            if(original.isValid() && limit.isValid()) reader.setScaledSize(original.scaled(limit,Qt::KeepAspectRatio));
+            cache.image=reader.read();cache.payload=entry->payload;cache.limit=limit;
+        }
+        return cache.image;
+    }
     QJsonObject remoteState(bool automatic) const {
         QJsonArray angles;
         for (int i=0;i<angle_->count();++i) angles.append(angle_->itemText(i));
@@ -152,6 +183,7 @@ public:
                 {"auto",automatic},{"hasClip",!clips_.empty()},{"canCapture",capture_->isEnabled()},
                 {"angles",angles},{"angle",angle_->currentIndex()},
                 {"seek",seek_->value()},{"positionMs",static_cast<int>(position_*1000)},
+                {"bufferSeconds",buffer_->currentData().toInt()},
                 {"durationMs",clips_.empty()?0:static_cast<int>(span()*1000)},
                 {"speed",speed_->currentData().toInt()},{"message",state_->text()},{"info",info_->text()}};
     }
@@ -168,6 +200,11 @@ public:
             const int i=speed_->findData(value);if(i>=0)speed_->setCurrentIndex(i);
         } else if (action=="seek" && seek_->isEnabled()) {
             playing_=false;seek_->setValue(std::clamp(value,0,1000));updateButtons();
+        } else if (action=="offset" && seek_->isEnabled() && (value==-5||value==-1||value==1||value==5)) {
+            playing_=false;
+            position_=std::clamp(position_+value,0.0,span());
+            {const QSignalBlocker block(seek_);seek_->setValue(static_cast<int>(position_/span()*1000));}
+            render();updateButtons();
         } else if (action=="step" && seek_->isEnabled() && (value==-1||value==1)) {
             playing_=false;
             const auto it=clips_.find(angle_->currentText());
@@ -179,7 +216,7 @@ public:
                 if(next!=clip.end()){
                     position_=std::clamp(std::chrono::duration<double>(next->time-begin_).count(),0.0,span());
                     {const QSignalBlocker block(seek_);seek_->setValue(static_cast<int>(position_/span()*1000));}
-                    if(!render())finish("Image indisponible");
+                    render();
                 }
             }
             updateButtons();
@@ -196,7 +233,7 @@ public:
         playing_ = false; air_ = false; ready_=false;
         timer_.stop(); statsTimer_.stop();
         releaseScenes();
-        clips_.clear(); tracks_.clear();
+        clips_.clear(); thumbnailCache_.clear(); tracks_.clear();
     }
 private:
     using Clip = ReplayTrack::Clip;
@@ -212,11 +249,21 @@ private:
         info_->clear(); updateButtons();
     }
     double span() const { return std::chrono::duration<double>(end_ - begin_).count(); }
+    Clock::time_point playhead() const {
+        return begin_+std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(position_));
+    }
+    void clearClip() {
+        clips_.clear();thumbnailCache_.clear();lastPayload_.reset();lastImage_=QImage{};
+        position_=0; begin_=Clock::time_point{}; end_=Clock::time_point{};
+        {const QSignalBlocker block(angle_);angle_->clear();}
+        {const QSignalBlocker block(seek_);seek_->setValue(0);}
+        preview_->clear();preview_->setText("Aperçu replay");
+    }
     void capture() {
         if (!armed() || air_ || ready_) return;
         playing_ = false;
         const auto now = Clock::now();
-        const auto requested = std::chrono::seconds(duration_->currentData().toInt());
+        const auto requested = std::chrono::seconds(std::min(duration_->currentData().toInt(),buffer_->currentData().toInt()));
         std::map<QString,Clip> captured;
         auto begin = now - requested;
         auto end = now;
@@ -233,7 +280,7 @@ private:
         }
         clips_ = std::move(captured);
         begin_ = begin; end_ = end; position_ = 0;
-        lastPayload_.reset();
+        lastPayload_.reset();thumbnailCache_.clear();
         {
             const QSignalBlocker block(angle_);
             angle_->clear();
@@ -249,12 +296,16 @@ private:
         if (clips_.empty()) return false;
         auto it = clips_.find(angle_->currentText());
         if (it == clips_.end()) return false;
-        auto time = begin_ + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(position_));
-        const auto *entry = ReplayTrack::Ring::at(it->second,time);
-        if (!entry || time - entry->time > std::chrono::milliseconds(300)) return false;
+        const auto time=playhead();
+        const auto *entry=ReplayTrack::Ring::atFresh(it->second,time,std::chrono::milliseconds(300));
+        if (!entry) {
+            lastPayload_.reset();lastImage_=QImage{};
+            preview_->clear();preview_->setText("Image indisponible");
+            return false;
+        }
         if (entry->payload != lastPayload_) {
             auto image = QImage::fromData(*entry->payload,"JPEG");
-            if (image.isNull()) return false;
+            if (image.isNull()) {lastPayload_.reset();lastImage_=QImage{};preview_->clear();preview_->setText("Image indisponible");return false;}
             lastPayload_ = entry->payload;
             lastImage_ = std::move(image);
             preview_->setPixmap(QPixmap::fromImage(lastImage_).scaled(preview_->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
@@ -265,7 +316,7 @@ private:
     void startPlayback() {
         if (clips_.empty()) return;
         if (position_ >= span()) position_ = 0;
-        if (!render()) { finish("Image indisponible"); return; }
+        render();
         elapsed_.restart(); playing_ = true;
         updateButtons();
     }
@@ -321,6 +372,7 @@ private:
             if (current) obs_source_release(current);
         }
         air_ = false; releaseScenes();
+        clearClip();
         state_->setText(message); updateButtons();
     }
     void tick() {
@@ -334,8 +386,11 @@ private:
         position_ += elapsed_.restart() / 1000.0 * speed_->currentData().toInt() / 100.0;
         position_ = std::min(position_,span());
         { const QSignalBlocker block(seek_); seek_->setValue(static_cast<int>(position_/span()*1000)); }
-        if (!render()) { finish("Rupture d'images : retour direct"); return; }
-        if (position_ >= span()) finish(air_ ? "Replay terminé · retour direct" : "Aperçu terminé");
+        if (!render() && air_) { finish("Rupture d'images : retour direct"); return; }
+        if (position_ >= span()) {
+            if(air_) finish("Replay terminé · retour direct");
+            else {playing_=false;state_->setText("Aperçu terminé · action conservée");updateButtons();}
+        }
     }
     void updateStats() {
         if (!armed()) return;
@@ -356,14 +411,14 @@ private:
     void updateButtons() {
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
         for(auto *b:quickButtons_)b->setEnabled(capture_->isEnabled());
-        angle_->setEnabled(!clips_.empty() && !ready_);
+        angle_->setEnabled(!clips_.empty() && !ready_ && !air_);
         speed_->setEnabled(!ready_);
         previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
         previewButton_->setText(playing_ && !air_ ? "PAUSE" : "APERÇU");
         airButton_->setEnabled(!clips_.empty() && !air_);
         airButton_->setText(ready_?"DIFFUSER · PRÊT":"DIFFUSER");
         seek_->setEnabled(!clips_.empty() && !air_ && !ready_);
-        liveButton_->setEnabled(playing_ || air_ || ready_);
+        liveButton_->setEnabled(!clips_.empty() || air_ || ready_);
     }
     std::function<void()> changed_;
     QCheckBox *enabled_;
@@ -375,6 +430,8 @@ private:
     QElapsedTimer elapsed_, switchAge_;
     std::map<QString,std::shared_ptr<ReplayTrack>> tracks_;
     std::map<QString,Clip> clips_;
+    struct Thumbnail { std::shared_ptr<const QByteArray> payload; QSize limit; QImage image; };
+    mutable std::map<QString,Thumbnail> thumbnailCache_;
     Clock::time_point begin_{},end_{};
     double position_ = 0;
     bool playing_ = false, air_ = false, ready_=false;

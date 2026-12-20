@@ -265,3 +265,20 @@ activation pour la vidéo et les commandes. Le transport HTTP n'est pas
 chiffré : uniquement sur un LAN de régie de confiance et isolé, jamais de
 redirection du port sur Internet ni de partage du lien. Arrêter le serveur
 après utilisation.
+
+## Replay distant 0.4.1 — commande tactile et aperçu multicaméra
+
+- Capture rapide des 5, 10, 15, 20, 30, 45 ou 60 dernières secondes (limitée
+  par le buffer configuré et les images réellement disponibles).
+- Curseur tactile large, temps restant en gros caractères (relatif à la fin
+  de l'action capturée), déplacements ±1/5 s et image par image. APERÇU /
+  PAUSE conserve le même instant pour tous les angles.
+- La mosaïque distante affiche tous les angles au même instant de la
+  séquence, la caméra sélectionnée en grand et le retour programme réel
+  indépendamment. Une image absente est signalée sans montrer du direct à
+  sa place. Changer d'angle pendant l'aperçu ne redémarre pas la séquence.
+- DIRECT annule l'action et retourne toutes les prévisualisations au direct ;
+  la fin d'un aperçu conserve l'action jusqu'à DIRECT ou une nouvelle capture.
+- Les vignettes sont décodées à leur taille d'affichage à la demande à partir
+  des JPEG déjà mémorisés. Il n'y a pas de nouvelle connexion NDI. La
+  synchronisation dépend des horodatages de réception des caméras.
