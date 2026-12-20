@@ -1,0 +1,75 @@
+name: OBS 33 - SoundLive NDI Multiview Windows
+
+on:
+  push:
+    branches:
+      - feature/obs-replay
+      - feature/obs-multiview
+      - main
+    paths:
+      - 'obs-multiview/**'
+      - '.github/workflows/obs-multiview-obs33-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-multiview-obs33-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows 11 x64 (OBS 33.0.3)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: OBS Studio 33 sources
+        uses: actions/checkout@v4
+        with:
+          repository: obsproject/obs-studio
+          ref: 33.0.3
+          path: .build-deps/obs33
+          submodules: recursive
+          persist-credentials: false
+      - name: NDI 6 SDK headers (DistroAV)
+        uses: actions/checkout@v4
+        with:
+          repository: DistroAV/DistroAV
+          ref: bf1e4bb8ccd938819e020c5ba20f4669ef891857
+          path: .build-deps/ndi-headers
+          sparse-checkout: lib/ndi
+          persist-credentials: false
+      - name: Compile OBS 33 development libraries
+        shell: pwsh
+        working-directory: .build-deps/obs33
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --preset windows-x64 "-DENABLE_FRONTEND=OFF" "-DENABLE_UI=OFF" "-DENABLE_PLUGINS=OFF" "-DENABLE_BROWSER=OFF" "-DENABLE_SCRIPTING=OFF" "-DOBS_VERSION_OVERRIDE:STRING=33.0.3"
+          cmake --build build_x64 --config Release --target obs-frontend-api --parallel 4
+          cmake --install build_x64 --config Release --component Development --prefix "$env:GITHUB_WORKSPACE/.build-deps/obs33-sdk"
+      - name: Compile and test SoundLive Multiview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $deps = "$env:GITHUB_WORKSPACE/.build-deps"
+          $obsDeps = @(Get-ChildItem (Join-Path $deps "obs33/.deps") -Directory | Where-Object { $_.Name -like 'obs-deps*' } | Select-Object -ExpandProperty FullName)
+          if ($obsDeps.Count -eq 0) { throw "OBS Windows SDK dependencies not found" }
+          $prefix = (@("$deps/obs33-sdk") + $obsDeps) -join ';'
+          cmake -S obs-multiview -B obs-multiview/build -G "Visual Studio 18 2026" -A "x64,version=10.0.26100.0" -T "v143,version=14.44" "-DSOUNDLIVE_OBS_MAJOR=33" "-DCMAKE_PREFIX_PATH=$prefix" "-DNDI_SDK_INCLUDE_DIR=$deps/ndi-headers/lib/ndi"
+          cmake --build obs-multiview/build --config Release --parallel 4
+          ctest --test-dir obs-multiview/build -C Release --output-on-failure
+          cmake --install obs-multiview/build --config Release --prefix "$env:GITHUB_WORKSPACE/obs-multiview/package"
+          Copy-Item obs-multiview/install-windows.ps1 obs-multiview/package/
+          Copy-Item obs-multiview/README.md obs-multiview/package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoundLive-NDI-Multiview-Windows-x64-OBS33
+          path: obs-multiview/package/
+          if-no-files-found: error
+
