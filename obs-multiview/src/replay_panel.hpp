@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QPixmap>
 #include <QBuffer>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QStringList>
 #include <functional>
@@ -332,8 +333,57 @@ private:
         },&found);
         return found;
     }
+    // OBS's per-scene transition override is read synchronously during
+    // set_current_scene (OBS 32/33). Restore private settings immediately:
+    // the director's normal transition and existing scene overrides stay intact.
+    static bool transitionActive() {
+        auto *source=obs_get_output_source(0);
+        const bool active=source && obs_transition_is_active(source);
+        if(source)obs_source_release(source);
+        return active;
+    }
+    static bool goReplayConfigured() {
+        obs_frontend_source_list list{};
+        obs_frontend_get_transitions(&list);
+        bool found=false;
+        for(size_t i=0;i<list.sources.num;++i){
+            auto *tr=list.sources.array[i];
+            if(QByteArray(obs_source_get_name(tr))!="GO REPLAY" ||
+               QByteArray(obs_source_get_unversioned_id(tr))!="obs_stinger_transition")continue;
+            auto *settings=obs_source_get_settings(tr);
+            if(settings){
+                const QFileInfo file(QString::fromUtf8(obs_data_get_string(settings,"path")));
+                found=file.isFile() && file.fileName()=="GO-Replay-1080p60.webm" &&
+                      obs_data_get_int(settings,"tp_type")==0 &&
+                      obs_data_get_int(settings,"transition_point")==600;
+                obs_data_release(settings);
+            }
+            break;
+        }
+        obs_frontend_source_list_free(&list);
+        return found;
+    }
+    static bool switchScene(obs_source_t *scene) {
+        if(!goReplayConfigured()){obs_frontend_set_current_scene(scene);return false;}
+        auto *settings=obs_source_get_private_settings(scene);
+        if(!settings){obs_frontend_set_current_scene(scene);return false;}
+        const bool hadTransition=obs_data_has_user_value(settings,"transition");
+        const bool hadDuration=obs_data_has_user_value(settings,"transition_duration");
+        const QByteArray oldTransition=obs_data_get_string(settings,"transition");
+        const auto oldDuration=obs_data_get_int(settings,"transition_duration");
+        obs_data_set_string(settings,"transition","GO REPLAY");
+        obs_data_set_int(settings,"transition_duration",1200);
+        obs_frontend_set_current_scene(scene);
+        if(hadTransition)obs_data_set_string(settings,"transition",oldTransition.constData());
+        else obs_data_unset_user_value(settings,"transition");
+        if(hadDuration)obs_data_set_int(settings,"transition_duration",oldDuration);
+        else obs_data_unset_user_value(settings,"transition_duration");
+        obs_data_release(settings);
+        return true;
+    }
     void goAir() {
         if (air_ || clips_.empty()) return;
+        if(transitionActive()){state_->setText("Transition OBS en cours · réessayez dans un instant");return;}
         ready_=false;
         playing_ = false;
         auto *target = obs_get_source_by_name("SoundLive Replay");
@@ -353,8 +403,9 @@ private:
         publishReplayImage(lastImage_);
         air_ = true; playing_ = true;
         elapsed_.restart(); switchAge_.restart();
-        obs_frontend_set_current_scene(replayScene_);
-        state_->setText("REPLAY À L'ANTENNE · retour automatique");
+        entryStinger_=switchScene(replayScene_);
+        switchAge_.restart();
+        state_->setText(entryStinger_?"GO REPLAY · lancement":"REPLAY À L'ANTENNE · retour automatique");
         updateButtons();
     }
     void releaseScenes() {
@@ -367,17 +418,35 @@ private:
         if (air_) {
             auto *current = obs_frontend_get_current_scene();
             // The operator may have taken another scene manually. Never override it.
-            if (current && current == replayScene_ && previousScene_ && !obs_source_removed(previousScene_))
-                obs_frontend_set_current_scene(previousScene_);
+            if (current && current == replayScene_ && previousScene_ && !obs_source_removed(previousScene_)) {
+                if(entryStinger_ && transitionActive()){
+                    pendingReturn_=true;
+                    pendingMessage_=message;
+                    if(current)obs_source_release(current);
+                    state_->setText("Retour direct demandé · fin de la transition");
+                    updateButtons();
+                    return;
+                }
+                switchScene(previousScene_);
+            }
             if (current) obs_source_release(current);
         }
-        air_ = false; releaseScenes();
+        air_ = false; pendingReturn_=false; entryStinger_=false; releaseScenes();
         clearClip();
         state_->setText(message); updateButtons();
     }
     void tick() {
+        if(pendingReturn_){
+            if(!transitionActive())finish(pendingMessage_);
+            return;
+        }
         if (!playing_) return;
-        if (air_ && switchAge_.elapsed() > 750) {
+        if(air_ && entryStinger_ && switchAge_.elapsed()<600){
+            elapsed_.restart();return; // preserve the first replay frame until the masked cut
+        }
+        if(air_ && entryStinger_ && switchAge_.elapsed()<650)
+            state_->setText("REPLAY À L'ANTENNE · retour automatique");
+        if (air_ && switchAge_.elapsed() > (entryStinger_?1450:750)) {
             auto *current = obs_frontend_get_current_scene();
             const bool stillAir = current && current == replayScene_;
             if (current) obs_source_release(current);
@@ -406,11 +475,12 @@ private:
         info_->setText(QString("%1/8 caméras HIGH · buffer min. %2 s · %3 Mio + action ≤ %4 Mio · %5 images abandonnées par le compresseur")
             .arg(static_cast<int>(tracks_.size())).arg(minSeconds,0,'f',1)
             .arg(static_cast<qulonglong>(bytes/1048576)).arg(static_cast<qulonglong>(clipBytes/1048576))
-            .arg(static_cast<qulonglong>(drops)));
+            .arg(static_cast<qulonglong>(drops)) + (goReplayConfigured()?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)"));
     }
     void updateButtons() {
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
         for(auto *b:quickButtons_)b->setEnabled(capture_->isEnabled());
+        enabled_->setEnabled(!air_);
         angle_->setEnabled(!clips_.empty() && !ready_ && !air_);
         speed_->setEnabled(!ready_);
         previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
@@ -435,6 +505,8 @@ private:
     Clock::time_point begin_{},end_{};
     double position_ = 0;
     bool playing_ = false, air_ = false, ready_=false;
+    bool entryStinger_=false,pendingReturn_=false;
+    QString pendingMessage_;
     std::vector<QPushButton*> quickButtons_;
     std::shared_ptr<const QByteArray> lastPayload_;
     QImage lastImage_;

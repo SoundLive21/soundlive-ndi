@@ -282,3 +282,26 @@ après utilisation.
 - Les vignettes sont décodées à leur taille d'affichage à la demande à partir
   des JPEG déjà mémorisés. Il n'y a pas de nouvelle connexion NDI. La
   synchronisation dépend des horodatages de réception des caméras.
+
+## 0.4.2 — transition GO REPLAY (optionnelle)
+
+L'archive fournit un Stinger sans son, 1920 × 1080, 60 i/s, 1,2 s avec
+transparence. Le fichier se trouve dans `soundlive-ndi-multiview/data/GO-Replay-1080p60.webm`.
+
+Une seule configuration dans OBS, sur le PC de réalisation :
+1. Installer le plugin puis ouvrir OBS. Dans Transitions de scène, ajouter
+   une transition de type **Stinger** (Transition stinger), nom exact **GO REPLAY**.
+2. Choisir le WebM fourni dans un dossier permanent, régler le type de
+   point de transition sur Temps, et sa valeur à **600 ms**. Désactiver
+   le monitoring audio ; choisir le fondu audio enchaîné (crossfade).
+3. Revenir ensuite à la transition habituelle du réalisateur.
+
+Le moteur reconnaît le stinger nommé GO REPLAY si son fichier existe et
+son point est réglé à 600 ms. Il l'applique temporairement à la scène cible
+à l'entrée et à la sortie du replay, puis restaure les paramètres de
+transition privés de cette scène. La transition habituelle du réalisateur
+n'est pas modifiée. Si la configuration est absente, le replay conserve
+la transition OBS habituelle. Les commandes DIRECT pendant le stinger
+d'entrée attendent sa fin. Le replay démarre au point de coupe (600 ms).
+Le son du direct doit rester global dans OBS (Ui24 USB) et le stinger n'a
+pas de piste audio. Vérifier ce comportement hors diffusion avant usage.
