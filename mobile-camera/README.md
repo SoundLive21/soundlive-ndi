@@ -37,13 +37,19 @@ Il faut que l'application caméra reste au premier plan.
 1. Associer l'agent de la caméra dans **Monitoring NDI** (identité de l'émetteur
    et jeton), configurer l'agent HTTPS et autoriser la tablette dans VISCA.
 2. Démarrer temporairement le flux NDI pour cadrer le tableau. Dans PTZ Controller,
-   sélectionner la caméra, puis **Reconnaissance du tableau**.
+   sélectionner la caméra, puis **RECONNAISSANCE OCR**.
 3. Choisir Domicile, Extérieur, Chronomètre ou Période, tracer la zone autour de
    tous les emplacements des chiffres (y compris les chiffres momentanément
    éteints). Régler le nombre de chiffres, le canal, le seuil et l'inversion.
    Pour les scores en police classique, le nombre est un maximum ; une zone
-   configurée à 3 chiffres peut afficher 5, 25 ou 125. Utiliser de préférence
-   Luminosité : la reconnaissance des polices classiques essaie les deux polarités.
+   configurée à 3 chiffres peut afficher 5, 25 ou 125. **Canal : Automatique
+   (contraste)** est proposé par défaut pour les nouvelles zones : le moteur
+   choisit le canal luminance/RVB, la polarité claire/sombre et le seuil adaptatif.
+   Les anciens profils gardent leur canal manuel. Pour utiliser le nouveau
+   canal, mettre à jour le PTZ (0.2.67+) et les caméras (Android 0.3.42+ /
+   iOS 0.3.37+). En manuel, Inverser désigne les chiffres foncés sur fond
+   clair. Le seuil 1–254 sépare le fond des chiffres ; le mode Police classique
+   essaie les deux polarités et calcule le seuil automatiquement.
    Le menu **Lecture** permet de choisir **Automatique**, **7 segments** ou
    **Police classique** pour chaque zone. Verrouiller le type pour les scores
    graphiques évite de tenter une reconnaissance à sept segments sur une police
@@ -81,7 +87,10 @@ g++ -std=c++17 -pthread native/scoreboard.cpp tests/test_scoreboard.cpp -o /tmp/
 ```
 
 La lecture adaptative délimite les chiffres et utilise le contraste de couleur
-pour les afficheurs LED. Le seuil manuel reste utilisable, avec un seuil
+pour les afficheurs LED. Un contrôle de deux niveaux d'intensité du premier
+plan permet de distinguer des segments faiblement visibles des segments
+réellement lumineux pour éviter les faux 8 ; une correction doit être stable
+sur plusieurs seuils, sans interdire un véritable 88. Le seuil manuel reste utilisable, avec un seuil
 adaptatif en secours. Pour les chiffres rouges sur fond gris, sélectionner
 Rouge. Les chiffres allumés très étroits et centrés (1) sont également pris
 en charge. Le moteur vérifie l'accord entre plusieurs seuils voisins et repère
@@ -131,7 +140,7 @@ la zone sur la caméra, sélectionner la zone puis **Diagnostic OCR** dans PTZ.
 Le diagnostic affiche un recadrage du canal utilisé jusqu'à 256 × 160 pixels,
 sans déformer la zone ni agrandir artificiellement la capture source, avec
 256 niveaux de gris. Le nombre et l'âge des images, les candidats et le seuil
-effectif restent visibles. Il s'agit d'un aperçu, pas de la grille interne
+effectif, le canal effectivement utilisé et la polarité restent visibles. Il s'agit d'un aperçu, pas de la grille interne
 du décodeur. L'aperçu détaillé n'est calculé qu'à la demande, sur une image suivante.
 L'instantané est transmis par pages au contrôleur
 VISCA déjà autorisé ; il n'est ni enregistré ni envoyé au serveur de régie.

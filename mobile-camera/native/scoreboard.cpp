@@ -29,6 +29,7 @@ std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
 }();
 std::array<Zone,SL_SCORE_COUNT> zones{};
 std::array<Reading,SL_SCORE_COUNT> readings{};
+std::array<int,SL_SCORE_COUNT> previewChannels{},previewInverts{};
 Clock::time_point lastFrame{};
 std::array<int32_t,SL_SCORE_DIAGNOSTIC_SIZE> diagnostics{};
 std::array<std::array<uint8_t,SL_SCORE_PREVIEW_SIZE>,SL_SCORE_COUNT> previews{};
@@ -44,7 +45,7 @@ DetailPreview detailTransfer{};
 int32_t detailToken=0,nextDetailToken=0;
 Clock::time_point detailExpires{};
 void clearDetail(){for(auto& p:detailPreviews)p.w=p.h=0;detailRequested={};detailToken=0;detailReady.notify_all();}
-void resetDiagnostics(){diagnostics={};previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
+void resetDiagnostics(){diagnostics={};previews={};previewChannels={};previewInverts={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
 int confirmedValue(int slot,Clock::time_point now){
     const auto& r=readings[slot];
     // Scores/period may remain visible briefly during unreadable live frames,
@@ -60,7 +61,7 @@ bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto r=p+3+17*i;
         Zone z{nibble(r,3),nibble(r+3,3),nibble(r+6,3),nibble(r+9,3),r[12],nibble(r+13,2),r[15],r[16]&1,r[16]>>1};
-        if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>3||r[16]>5)return false;
+        if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>4||r[16]>5)return false;
         if(z.digits && (z.w<8||z.h<8||z.threshold<1||z.threshold>254||(i==2&&z.digits<3)))return false;
         any|=z.digits!=0;
         out[i]=z;
@@ -282,10 +283,10 @@ int decodeCells(const Cells& cells,int digits,int slot,int threshold,bool invert
     }
     return slot==2&&result%100>=60?-1:result;
 }
-int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool invert,bool fullClock,int& thresholdUsed){
+int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool invert,bool fullClock,int& thresholdUsed,int step=8){
     int candidate=-1,votes=0;thresholdUsed=threshold;
     if(threshold<1||threshold>254)return -1;
-    for(int delta:{0,-8,8,-16,16}){
+    for(int delta:{0,-step,step,-2*step,2*step}){
         int t=threshold+delta;if(t<1||t>254)continue;
         int value=-1;
         if(fullClock){bool reliable=false;value=decodeProjection(cells,digits,slot,t,invert,reliable,true);}
@@ -296,6 +297,53 @@ int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool inver
         ++votes;
     }
     return votes>=2?candidate:-1;
+}
+// A dim but visible inactive LED can make every bar appear lit at a
+// permissive threshold (13 -> 88). Split the foreground only when it has
+// two well-separated intensity populations; do not ban the numeral 8.
+bool containsEight(int value){for(;value>0;value/=10)if(value%10==8)return true;return false;}
+bool changesOnlyEights(int weak,int strong){
+    if(weak<0||strong<0)return false;
+    do{if(weak%10!=strong%10&&weak%10!=8)return false;weak/=10;strong/=10;}while(weak||strong);
+    return true;
+}
+int selectiveThreshold(const Cells& cells,int digits,int threshold,bool invert){
+    const int cutoff=invert?256-threshold:threshold;
+    std::array<int,256> histogram{};int count=0,sum=0;
+    for(int d=0;d<digits;++d)for(int v:cells[d]){
+        if(invert)v=255-v;
+        if(v>=cutoff){++histogram[v];++count;sum+=v;}
+    }
+    const int minCount=std::max(digits*GS/100,count/12);
+    if(count<2*minCount)return -1;
+    int lowCount=0,lowSum=0,best=-1;double bestScore=0;
+    for(int t=cutoff;t<255;++t){
+        lowCount+=histogram[t];lowSum+=t*histogram[t];
+        int highCount=count-lowCount;
+        if(lowCount<minCount||highCount<minCount)continue;
+        double low=double(lowSum)/lowCount,high=double(sum-lowSum)/highCount;
+        if(high-low<28)continue;
+        int split=int((low+high)*.5+.5);
+        if(split<cutoff+12||split>247)continue;
+        // A valley is necessary: a continuous illumination gradient or
+        // anti-aliased edge is not evidence that entire segments are off.
+        int valley=0;for(int v=split-6;v<=split+6;++v)valley+=histogram[v];
+        if(valley>count/16)continue;
+        double score=double(lowCount)*highCount*(high-low)*(high-low);
+        if(score>bestScore){bestScore=score;best=split;}
+    }
+    return best<0?-1:invert?256-best:best;
+}
+int refineSegmentEight(const Cells& cells,int digits,int slot,int value,bool invert,bool fullClock,int& usedThreshold){
+    if(slot>=2||!containsEight(value))return value;
+    int selective=selectiveThreshold(cells,digits,usedThreshold,invert);
+    if(selective<0)return value;
+    int actual=selective;
+    int strong=stableDecode(cells,digits,slot,selective,invert,fullClock,actual,4);
+    // Only replace an 8 with a stronger, independently stable digit.
+    // If the evidence is contradictory retain the last confirmed reading.
+    if(strong<0||!changesOnlyEights(value,strong))return -1;
+    usedThreshold=actual;return strong;
 }
 // Graphic scoreboards use regular font glyphs, not necessarily seven
 // segments. This independent fallback segments connected silhouettes and
@@ -506,18 +554,41 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
         }
         if(votes<required)return -1;
     }else if(votes<2)return -1;
+    if(slot<2&&containsEight(candidate)){
+        bool invert=chosenMode==5;
+        int selective=selectiveThreshold(raw,4,chosenThreshold,invert);
+        if(selective>=0){
+            int strong=-1,strongVotes=0;
+            for(int delta:{0,-4,4,-8,8}){
+                const int t=selective+delta;if(t<1||t>254)continue;
+                int count=0;bool merged=false;
+                int v=textAtThreshold(raw,z.digits,slot,t,invert,aspectScale,count,merged);
+                if(v<0)continue;
+                if(count!=candidateDigits||!changesOnlyEights(candidate,v)||(strong>=0&&strong!=v)){
+                    usedThreshold=selective;mode=chosenMode;return -2;
+                }
+                strong=v;++strongVotes;
+            }
+            if(strongVotes>=3){candidate=strong;chosenThreshold=selective;}
+            // Real graphic text has smooth antialiasing and may not survive
+            // a more selective cutoff. Keep the existing stringent votes if
+            // the stronger mask provides no competing valid reading.
+        }
+    }
     usedThreshold=chosenThreshold;mode=chosenMode;
     return candidate;
 }
-int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked=false,bool* exclusiveGraphic=nullptr){
+int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked,bool* exclusiveGraphic,bool adaptive,bool* ambiguous=nullptr){
     usedThreshold=0;mode=0;
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     double nominal=w/(z.digits+(slot==2?.5:0));
     if(nominal<8||h<16){mode=-1;return -1;}
     if(exclusiveGraphic)*exclusiveGraphic=false;
+    if(ambiguous)*ambiguous=false;
     int text=z.engine==1?-1:recognizeText(f,z,slot,usedThreshold,mode);
     const int textThreshold=usedThreshold,textMode=mode;
+    if(text==-2&&ambiguous)*ambiguous=true;
     // Explicit mode and the confirmed automatic graphic mode cannot fall
     // through to a different classifier when the image becomes unreadable.
     if(z.engine==2||(z.engine==0&&graphicLocked)){
@@ -542,21 +613,42 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
                 }
                 int px=int(fx),py=int(fy);
                 raw[d][j*GW+k]=f.sample(px,py,z.channel);
-                if(z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
+                if(!adaptive&&z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
             }
         }
     };
+    bool correctedSegments=false;
     auto recognize=[&](bool fullClock,bool coarse)->int{
         Cells raw{},chroma{};samples(fullClock,coarse,raw,chroma);
-        if(z.channel>0&&!z.invert){
+        auto decodeAt=[&](const Cells& cells,int t,bool invert,int method){
+            usedThreshold=t;mode=method;correctedSegments=false;
+            int value=stableDecode(cells,z.digits,slot,t,invert,fullClock,usedThreshold);
+            if(value<0&&slot<2&&!fullClock){
+                // Wide threshold voting can straddle the dim/bright split
+                // and discard both candidates. Independently validate a
+                // stronger reading if the nominal mask contains an 8.
+                usedThreshold=t;
+                const int weak=decodeCells(cells,z.digits,slot,t,invert);
+                if(containsEight(weak)){
+                    const int strong=refineSegmentEight(cells,z.digits,slot,weak,invert,false,usedThreshold);
+                    if(strong>=0&&strong!=weak){correctedSegments=true;return strong;}
+                }
+                return -1;
+            }
+            int strong=refineSegmentEight(cells,z.digits,slot,value,invert,fullClock,usedThreshold);
+            correctedSegments=strong>=0&&value>=0&&strong!=value;
+            return strong;
+        };
+        if(!adaptive&&z.channel>0&&!z.invert){
             int t=automaticThreshold(chroma,z.digits,25);
-            if(t>0){usedThreshold=t;mode=2;return stableDecode(chroma,z.digits,slot,t,false,fullClock,usedThreshold);}
+            if(t>0){int value=decodeAt(chroma,t,false,2);if(value>=0)return value;}
         }
-        usedThreshold=z.threshold;mode=1;
-        int value=stableDecode(raw,z.digits,slot,z.threshold,z.invert,fullClock,usedThreshold);
-        if(value>=0)return value;
+        if(!adaptive){
+            int value=decodeAt(raw,z.threshold,z.invert,1);
+            if(value>=0)return value;
+        }
         int t=automaticThreshold(raw,z.digits,25);
-        if(t>0){usedThreshold=t;mode=3;return stableDecode(raw,z.digits,slot,t,z.invert,fullClock,usedThreshold);}
+        if(t>0)return decodeAt(raw,t,z.invert,3);
         return -1;
     };
     if(slot==2){
@@ -570,6 +662,9 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
     int value=recognize(false,false);
     if(value<0)value=recognize(false,true);
     if(text>=0){
+        // A confirmed dim-segment correction overrides an equivalent weak
+        // text mask, but not an unrelated or already latched classic font.
+        if(correctedSegments&&value>=0&&value!=text&&containsEight(text)&&changesOnlyEights(text,value))return value;
         // In auto mode, only latch the graphic family after confirmation
         // when there was evidence that the traditional decoder disagrees.
         if(exclusiveGraphic)*exclusiveGraphic=value!=text;
@@ -578,20 +673,84 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
     }
     return value;
 }
-void updatePreview(const Frame& f,const Zone& z,int slot,int mode){
+// Auto channel is a new opt-in config value (4); existing settings 0..3
+// retain their manual channel and polarity. Estimate the cleanest channel
+// and background polarity on a small grid, before running OCR.
+struct ChannelChoice {int channel,contrast,low,high,invert;};
+ChannelChoice chooseChannel(const Frame& f,const Zone& z,int channel){
+    constexpr int N=24;
+    std::array<int,256> hist{},border{};int edges=0;
+    for(int j=0;j<N;++j)for(int i=0;i<N;++i){
+        int v=f.sample(int((z.x+(i+.5)*z.w/N)*f.ow()/1000.),int((z.y+(j+.5)*z.h/N)*f.oh()/1000.),channel);
+        ++hist[v];if(i<2||j<2||i>=N-2||j>=N-2){++border[v];++edges;}
+    }
+    int low=0,high=255,n=0;
+    for(;low<255&&n+hist[low]<N*N/50;++low)n+=hist[low];
+    n=0;for(;high>0&&n+hist[high]<N*N/50;--high)n+=hist[high];
+    int bright=0;for(int v=(low+high)/2+1;v<256;++v)bright+=border[v];
+    return {channel,high-low,low,high,bright>edges/2?1:0};
+}
+int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked=false,bool* exclusiveGraphic=nullptr,int* actualChannel=nullptr,int* actualInvert=nullptr){
+    if(actualChannel)*actualChannel=z.channel==4?0:z.channel;
+    if(actualInvert)*actualInvert=z.invert;
+    if(z.channel!=4||!z.digits){
+        // No auto-selection for a previously manually configured zone.
+        Zone selected=z;if(selected.channel==4)selected.channel=0;
+        int value=readZoneSingle(f,selected,slot,usedThreshold,mode,graphicLocked,exclusiveGraphic,false);
+        if(actualChannel)*actualChannel=selected.channel+(mode==2?3:0);
+        if(actualInvert)*actualInvert=mode==4?0:mode==5?1:selected.invert;
+        return value;
+    }
+    std::array<ChannelChoice,4> choices{};
+    for(int i=0;i<4;++i)choices[i]=chooseChannel(f,z,i);
+    // Prefer luminance when it has nearly the same contrast as RGB.
+    std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){
+        return a.contrast+(a.channel==0?8:0)>b.contrast+(b.channel==0?8:0);
+    });
+    usedThreshold=0;mode=0;if(exclusiveGraphic)*exclusiveGraphic=false;
+    int tested=0;
+    for(const auto& choice:choices){
+        if(choice.contrast<25)continue;
+        // Similar monochrome channels do not warrant repeating OCR work.
+        if(tested&&std::abs(choice.low-choices[0].low)<5&&std::abs(choice.high-choices[0].high)<5&&choice.invert==choices[0].invert)continue;
+        if(tested>=2)break;
+        ++tested;
+        for(int polarity:{choice.invert,1-choice.invert}){
+            Zone selected=z;selected.channel=choice.channel;selected.invert=polarity;
+            bool exclusive=false,ambiguous=false;int t=0,m=0;
+            int value=readZoneSingle(f,selected,slot,t,m,graphicLocked,&exclusive,true,&ambiguous);
+            if(tested==1&&polarity==choice.invert){
+                usedThreshold=t;mode=m;
+                if(actualChannel)*actualChannel=choice.channel;
+                if(actualInvert)*actualInvert=m==4?0:m==5?1:polarity;
+            }
+            if(value>=0){
+                usedThreshold=t;mode=m;if(exclusiveGraphic)*exclusiveGraphic=exclusive;
+                if(actualChannel)*actualChannel=choice.channel;
+                if(actualInvert)*actualInvert=m==4?0:m==5?1:polarity;
+                return value;
+            }
+            if(ambiguous)return -1;
+            // Explicit/latched graphic OCR already checked both polarities.
+            if(z.engine==2||graphicLocked)break;
+        }
+    }
+    return -1;
+}
+void updatePreview(const Frame& f,const Zone& z,int slot){
     auto& out=previews[slot];
     if(!z.digits){out.fill(0);return;}
-    int channel=z.channel+(mode==2?3:0);
+    int channel=previewChannels[slot];
     for(int j=0;j<SL_SCORE_PREVIEW_H;++j)for(int k=0;k<SL_SCORE_PREVIEW_W;++k){
         int x=int((z.x+(k+.5)*z.w/SL_SCORE_PREVIEW_W)*f.ow()/1000.0);
         int y=int((z.y+(j+.5)*z.h/SL_SCORE_PREVIEW_H)*f.oh()/1000.0);
         out[j*SL_SCORE_PREVIEW_W+k]=uint8_t(f.sample(x,y,channel));
     }
 }
-void updateDetail(const Frame& f,const Zone& z,int slot,int mode){
+void updateDetail(const Frame& f,const Zone& z,int slot){
     auto& detail=detailPreviews[slot];
     if(!z.digits){detail.w=detail.h=0;return;}
-    const int channel=z.channel+(mode==2?3:0);
+    const int channel=previewChannels[slot];
     const double w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     const double scale=std::min({1.0,SL_SCORE_DETAIL_MAX_W/w,SL_SCORE_DETAIL_MAX_H/h});
     detail.w=std::clamp(int(std::round(w*scale)),1,int(SL_SCORE_DETAIL_MAX_W));
@@ -605,7 +764,7 @@ void updateDetail(const Frame& f,const Zone& z,int slot,int mode){
 std::array<int32_t,SL_SCORE_PREVIEW_INFO> previewInfo(int slot,Clock::time_point now){
     auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
     const auto& z=zones[slot];
-    return {config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),z.channel,z.invert};
+    return {config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),previewChannels[slot],previewInverts[slot]};
 }
 
 }
@@ -689,8 +848,8 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
-        int value=readZone(f,zones[i],i,threshold,mode,r.graphicLocked,&exclusiveGraphic);
-        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i,mode);
+        int value=readZone(f,zones[i],i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
+        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i);
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;
@@ -711,7 +870,7 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     bool publishedDetail=false;
     for(int i=0;i<SL_SCORE_COUNT;++i){
         if(!detailRequested[i])continue;
-        updateDetail(f,zones[i],i,diagnostics[13+i]);
+        updateDetail(f,zones[i],i);
         auto& detail=detailPreviews[i];
         detail.captured=lastFrame;
         detail.info=previewInfo(i,Clock::now());

@@ -522,7 +522,76 @@ void verifyScoreAmbiguity(){
  assert(diag[13]!=4&&diag[13]!=5);
  config[3+16]=6;assert(!sl_score_configure(config.data(),config.size())); // reserved
 }
+void verifyGhostSegments(){
+ Config config{};config[0]=1;config[1]=1;config[2]=2;
+ zone(config,0,100,100,400,500,2);
+ for(int channel:{0,1,4})for(int value:{13,14,88,28}){
+  config[3+15]=channel;assert(sl_score_configure(config.data(),config.size()));
+  Image image;image.rect(0,0,W,H,30,30,30);
+  double left=64,top=36,cell=128,height=180;
+  // Every unlit segment has a strong ghost (150); active segments (255)
+  // must be separated. In a genuine 88 both complete digits remain bright.
+  image.number(100,100,400,500,2,88,false,channel==1);
+  for(size_t i=0;i<image.data.size();i+=4)if(image.data[i]==255){
+   image.data[i]=150;if(channel!=1)image.data[i+1]=image.data[i+2]=150;
+  }
+  image.digit(left,top,cell,height,value/10,channel==1);
+  image.digit(left+cell,top,cell,height,value%10,channel==1);
+  image.process();int32_t values[4];sl_score_values(values,4);
+  if(values[0]!=value)std::cerr<<"Ghost channel "<<channel<<" expected "<<value<<" read "<<values[0]<<"\n";
+  assert(values[0]==value);
+ }
+}
+void verifyAutomaticColours(){
+ using RGB=std::array<int,3>;
+ const std::array<std::pair<RGB,RGB>,5> colours={{
+  {{0,0,0},{235,15,20}},{{0,0,0},{245,245,245}},
+  {{245,245,245},{15,45,220}},{{245,245,245},{235,15,20}},
+  {{245,245,245},{0,0,0}}
+ }};
+ for(const auto& [fg,bg]:colours){
+  Config c{};c[0]=1;c[1]=1;c[2]=2;
+  zone(c,0,20,20,260,300,2);zone(c,2,350,20,600,300,4);
+  for(int slot:{0,2}){c[3+slot*17+15]=4;c[3+slot*17+16]=2;} // 7 segments, auto colour
+  assert(sl_score_configure(c.data(),c.size()));
+  Image image;image.number(20,20,260,300,2,14);image.number(350,20,600,300,4,2845,true);
+  for(size_t i=0;i<image.data.size();i+=4){bool ink=image.data[i]==255;for(int k=0;k<3;++k)image.data[i+k]=uint8_t((ink?fg:bg)[k]);}
+  image.process();int32_t values[4];sl_score_values(values,4);
+  if(values[0]!=14||values[2]!=2845)std::cerr<<"Auto colours fg "<<fg[0]<<","<<fg[1]<<","<<fg[2]<<" bg "<<bg[0]<<","<<bg[1]<<","<<bg[2]<<" -> "<<values[0]<<"/"<<values[2]<<"\n";
+  assert(values[0]==14&&values[2]==2845);
+  int32_t info[SL_SCORE_PREVIEW_INFO]{};uint8_t crop[SL_SCORE_PREVIEW_SIZE]{};
+  assert(sl_score_preview(0,info,SL_SCORE_PREVIEW_INFO,crop,SL_SCORE_PREVIEW_SIZE));
+  assert(info[13]>=0&&info[13]<=3&&info[14]==(fg[0]<bg[0]?1:0));
+  // Recolour a known graphic font fixture (score 28) without changing its
+  // antialiased glyph geometry. Verify explicit graphic mode, too.
+  Image graphic;
+  for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+   char ch=ambiguityRasters[0][(y*40/H)*64+x*64/W];
+   int level=17*(ch>='a'?ch-'a'+10:ch-'0');
+   int k=(y*W+x)*4;for(int i=0;i<3;i++)graphic.data[k+i]=uint8_t(bg[i]+(fg[i]-bg[i])*level/255);
+   graphic.data[k+3]=255;
+  }
+  c={};c[0]=1;c[1]=1;c[2]=2;zone(c,0,0,0,1000,1000,3);c[3+15]=4;c[3+16]=4;
+  assert(sl_score_configure(c.data(),c.size()));graphic.process();sl_score_values(values,4);
+  if(values[0]!=28)std::cerr<<"Graphic auto colour expected 28 got "<<values[0]<<"\n";
+  assert(values[0]==28);
+  const auto& clock=graphicFixtures[2];
+  Image graphicClock;
+  for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+   char ch=clock.raster[(y*40/H)*64+x*64/W];
+   int level=255-17*(ch>='a'?ch-'a'+10:ch-'0');
+   int k=(y*W+x)*4;for(int i=0;i<3;i++)graphicClock.data[k+i]=uint8_t(bg[i]+(fg[i]-bg[i])*level/255);
+   graphicClock.data[k+3]=255;
+  }
+  c={};c[0]=1;c[1]=1;c[2]=2;zone(c,2,0,0,1000,1000,4);c[3+2*17+15]=4;c[3+2*17+16]=4;
+  assert(sl_score_configure(c.data(),c.size()));graphicClock.process();sl_score_values(values,4);
+  if(values[2]!=clock.value)std::cerr<<"Graphic auto clock expected "<<clock.value<<" got "<<values[2]<<"\n";
+  assert(values[2]==clock.value);
+ }
+}
 int main(){
+ verifyGhostSegments();
+ verifyAutomaticColours();
  verifyScoreAmbiguity();
  verifyDisplayFixtures();
  verifyGraphicFixtures();

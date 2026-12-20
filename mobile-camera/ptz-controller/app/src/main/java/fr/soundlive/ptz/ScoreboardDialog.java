@@ -45,14 +45,19 @@ final class ScoreboardDialog extends Dialog {
   }
   config[2]=(byte)orientation();
   int a=at();put(a,3,left);put(a+3,3,top);put(a+6,3,right-left);put(a+9,3,bottom-top);
-  if(config[a+12]==0){config[a+12]=(byte)(selected==2?4:selected==3?1:2);put(a+13,2,100);}
+  if(config[a+12]==0){config[a+12]=(byte)(selected==2?4:selected==3?1:2);put(a+13,2,100);config[a+15]=4;}
   syncControls();regions.invalidate();dirty();
  }
  private void dirty(){save.setEnabled(ready&&!busy);status.setText(Arrays.equals(config,saved)?"Configuration enregistrée":"Modifications non enregistrées");}
  private void edit(Runnable action){if(!ready||updating||busy)return;action.run();regions.invalidate();dirty();}
  private void syncControls(){
   updating=true;int a=at();enabled.setChecked(config[1]==1);digits.setSelection(Math.max(0,u(config[a+12])-1));threshold.setProgress(get(a+13,2));channel.setSelection(u(config[a+15]));invert.setChecked((config[a+16]&1)!=0);engine.setSelection(Math.min(2,u(config[a+16])>>1));
-  thresholdLabel.setText("Seuil : "+threshold.getProgress());updating=false;
+  refreshContrastControls();updating=false;
+ }
+ private void refreshContrastControls(){
+  boolean automatic=channel.getSelectedItemPosition()==4;
+  invert.setEnabled(!automatic);threshold.setEnabled(!automatic);
+  thresholdLabel.setText(automatic?"Seuil : auto":"Seuil : "+threshold.getProgress());
  }
  private void syncSelected(int slot){selected=slot;if(ready){syncControls();regions.invalidate();}}
  private void listener(Spinner s,IntConsumer cb){s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){if(s.getSelectedItemPosition()==i)cb.accept(i);}});}
@@ -73,17 +78,17 @@ final class ScoreboardDialog extends Dialog {
   reading=text("Domicile —  |  Extérieur —  |  Temps —  |  Période —");root.addView(reading);
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
   LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);syncControls();}));first.addView(clear);tools.addView(first);
-  LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
+  LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu","Automatique (contraste)"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
-  tools.addView(text("Trace le rectangle autour des chiffres. Police classique : choisir ce mode pour les tableaux graphiques et le nombre maximal de chiffres pour les scores. Pour le temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Si nécessaire, sélectionne la qualité HD dans le réglage HDMI du PTZ. Agent HTTPS requis pour les overlays."));
+  tools.addView(text("Trace le rectangle autour des chiffres. Canal Automatique : choisit le meilleur contraste, la polarité et le seuil (caméra à jour requise). En manuel, Inverser = chiffres sombres sur fond clair ; seuil = séparation chiffres/fond. Police classique : tableaux graphiques et nombre maximal de chiffres pour les scores. 7 segments : afficheurs LED. Temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));
-  listener(channel,i->edit(()->{if(get(at()+6,3)>0)config[at()+15]=(byte)i;}));
+  listener(channel,i->{edit(()->{if(get(at()+6,3)>0)config[at()+15]=(byte)i;});refreshContrastControls();});
   listener(engine,i->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&1)|(i<<1));}));
   invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&6)|(on?1:0));}));
-  threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){thresholdLabel.setText("Seuil : "+v);if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
+  threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){refreshContrastControls();if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
   setContentView(root);save.setEnabled(false);setCancelable(false);
   io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
   ui.post(tick);
@@ -123,8 +128,10 @@ final class ScoreboardDialog extends Dialog {
   LinearLayout body=new LinearLayout(getContext());body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(10),dp(16),dp(10));
   String state=v[0]==0?"Reconnaissance désactivée":v[6]==2?"Orientation différente":v[1]==0?"Aucune image analysée":v[2]>1500?"Dernière image trop ancienne":v[8]==0?"Zone non configurée":"Images analysées";
   String mode=v[11]==4?"police classique · clair":v[11]==5?"police classique · sombre":v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
+  String[] channels={"Luminosité","Rouge","Vert","Bleu","Contraste rouge","Contraste vert","Contraste bleu"};
+  String actualChannel=v[13]>=0&&v[13]<channels.length?channels[v[13]]:"—";
   TextView info=new TextView(getContext());
-  info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode);
+  info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode+"\nCanal utilisé : "+actualChannel+" · chiffres "+(v[14]==1?"sombres":"clairs"));
   body.addView(info);
   TextView label=new TextView(getContext());label.setText((preview.detailed?"Aperçu du canal utilisé · ":"Aperçu de secours (HD indisponible) · ")+preview.width+" × "+preview.height+" px");body.addView(label);
   int[] gray=new int[preview.pixels.length];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
