@@ -75,7 +75,7 @@ jobs:
 
 
   publish-replay-fix:
-    name: Publish Replay 0.4.4 archives
+    name: Publish Replay 0.4.5 archives
     needs: windows
     if: github.ref == 'refs/heads/feature/obs-replay' && startsWith(github.event.head_commit.message, '[replay-publish] ')
     runs-on: ubuntu-latest
@@ -91,7 +91,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=obs-replay-v0.4.4
+          tag=obs-replay-v0.4.5
           mkdir -p dist builds
           # All workflows run on the same feature-branch commit.
           for wf in obs-multiview.yml obs-multiview-obs33.yml obs-multiview-obs33-windows.yml; do
@@ -125,8 +125,8 @@ jobs:
             read -r artifact suffix <<< "$pair"
             dir="builds/SoundLive-NDI-Multiview-$artifact"
             test -d "$dir"
-            (cd "$dir" && zip -qr "../../dist/SoundLive-Replay-v0.4.4-$suffix.zip" .)
+            (cd "$dir" && zip -qr "../../dist/SoundLive-Replay-v0.4.5-$suffix.zip" .)
           done
           cp obs-multiview/assets/GO-Replay-1080p60.webm dist/
           (cd dist && sha256sum *.zip *.webm > SHA256SUMS.txt)
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "SoundLive Replay 0.4.4" --notes "Commandes Replay tactiles : aperçu synchronisé pendant le déplacement, boutons DIFFU / DIRECT au-dessus de la position, raccourcis clavier sur la télécommande web. Correction Studio et GO REPLAY conservés." --prerelease
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "SoundLive Replay 0.4.5" --notes "Libellés complets DIFFUSION REPLAY et REVENIR DIRECT, sélection dynamique des angles capturés. Aperçu tactile continu, raccourcis, correction Studio et GO REPLAY conservés." --prerelease

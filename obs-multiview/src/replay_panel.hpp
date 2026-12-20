@@ -80,8 +80,8 @@ public:
         for (int n : {25,50,75,100}) speed_->addItem(QString("%1 %").arg(n),n);
         speed_->setCurrentIndex(1);
         previewButton_ = new QPushButton("APERÇU",this);
-        airButton_ = new QPushButton("DIFFUSER",this);
-        liveButton_ = new QPushButton("DIRECT",this);
+        airButton_ = new QPushButton("DIFFUSION REPLAY",this);
+        liveButton_ = new QPushButton("REVENIR DIRECT",this);
         liveButton_->setStyleSheet("background:#18633e;");
         play->addWidget(angle_,1); play->addWidget(speed_); play->addWidget(previewButton_);
         auto *onAir = new QHBoxLayout;
@@ -552,7 +552,7 @@ private:
         previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
         previewButton_->setText(playing_ && !air_ ? "PAUSE" : "APERÇU");
         airButton_->setEnabled(!clips_.empty() && !air_);
-        airButton_->setText(ready_?"DIFFUSER · PRÊT":"DIFFUSER");
+        airButton_->setText(ready_?"DIFFUSION REPLAY · PRÊT":"DIFFUSION REPLAY");
         seek_->setEnabled(!clips_.empty() && !air_ && !ready_);
         liveButton_->setEnabled(!clips_.empty() || air_ || ready_);
     }

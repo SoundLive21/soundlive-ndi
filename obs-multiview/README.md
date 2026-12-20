@@ -313,3 +313,7 @@ Après la transition de retour, si OBS a remis la scène SoundLive Replay vide e
 ## 0.4.4 — télécommande tactile
 
 Les commandes DIFFU (ou PROPOSER en mode validation réalisateur) et DIRECT sont au-dessus de la position. La mosaïque du deuxième écran suit les déplacements du curseur sans relâcher le doigt. Les requêtes de position sont cadencées à 70 ms minimum et coalescées ; DIRECT reste prioritaire. Raccourcis sur la page de commandes uniquement : Espace (aperçu/pause), D (diffuser/proposer), L (direct), 1 à 8 (caméra), flèches gauche/droite (−/+ 1 s), Maj + flèches (−/+ 5 s), virgule/point (image précédente/suivante), C (capturer la dernière durée utilisée, 10 s initialement). Pas de deuxième réception NDI. Actualiser le navigateur après installation du plugin sur le PC OBS.
+
+## 0.4.5 — libellés complets
+
+Boutons **DIFFUSION REPLAY** (ou **PROPOSER REPLAY** si validation réalisateur) et **REVENIR DIRECT**. Les boutons de sélection sont générés automatiquement pour chaque caméra disponible dans le replay capturé : huit angles disponibles donnent huit boutons, sur deux lignes de quatre sur la télécommande.
