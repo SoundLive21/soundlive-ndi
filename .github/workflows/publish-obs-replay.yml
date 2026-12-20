@@ -1,4 +1,4 @@
-name: Publication archives OBS Replay v0.4.0
+name: Publication archives OBS Replay v0.4.1
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: publish-obs-replay-v0.4.0
+  group: publish-obs-replay-v0.4.1
   cancel-in-progress: false
 jobs:
   publish:
@@ -30,10 +30,10 @@ jobs:
             printf '%s  %s\n' "$digest" "$name" | sha256sum --check
             unzip -tq "$name"
           }
-          download 17370156990 777143d8b48c42491b8309ec22ff345890e0e792c2f819569161e07569082580 SoundLive-Replay-v0.4.0-OBS33-Windows-x64.zip
-          download 17366008170 4972674260d1a91b3f9168e0217b3b3a2713730109373f28b4f178479cfe3097 SoundLive-Replay-v0.4.0-OBS32-Windows-x64.zip
-          download 17366965207 9c9c4c7bcdf11f2f527d3c0713a98f96434616ae6bb4d12860374b914757c9ba SoundLive-Replay-v0.4.0-OBS33-Ubuntu-x64.zip
-          download 17366492148 5611b84c940aaed7a1a0158f1d19c107da100eeda6a377cded8afb0461ed6ac6 SoundLive-Replay-v0.4.0-OBS32-Ubuntu-x64.zip
+          download 17371624448 8d23b0da181f712ac5dabccd6fcc5c8c6f1e14d6a4c311ea6659740c5df8ffad SoundLive-Replay-v0.4.1-OBS33-Windows-x64.zip
+          download 17371678924 14869e737115e0840024ee92eb0039f810018cba3661bd6364e0c5eb78c0c560 SoundLive-Replay-v0.4.1-OBS32-Windows-x64.zip
+          download 17371539172 a8350351abd0bb5626edbb11830829f4f00206cb9f6dc3f3ae60f025019fd818 SoundLive-Replay-v0.4.1-OBS33-Ubuntu-x64.zip
+          download 17372071159 d9107092aca4407842500a2c5b4016da96f6a5311b2642d56100cee2068cca6e SoundLive-Replay-v0.4.1-OBS32-Ubuntu-x64.zip
           sha256sum *.zip > SHA256SUMS.txt
       - name: Publier une préversion séparée du kit régie
         env:
@@ -42,9 +42,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/replay"
-          tag=obs-replay-v0.4.0
+          tag=obs-replay-v0.4.1
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.0-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.0-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.0-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.0-OBS32-Ubuntu-x64.zip","SHA256SUMS.txt"]))' | grep -qx true
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.1-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.1-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.1-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.1-OBS32-Ubuntu-x64.zip","SHA256SUMS.txt"]))' | grep -qx true
             exit 0
           fi
-          gh release create "$tag" ./*.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 2503bb5c36e62b60f2ae9a498986c275f30501a4 --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.0 (bêta)" --notes "Plugin OBS experimental. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
+          gh release create "$tag" ./*.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 719a161f919dfc3bedac586fb58c0cfaa175932c --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.1 (bêta)" --notes "Plugin OBS experimental : apercu multicamera synchronise et commande tactile agrandie. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
