@@ -69,6 +69,31 @@ class TestTemplates(unittest.TestCase):
         self.assertFalse(any(l["kind"]=="scene-countdown" for s in p["scenes"] for l in s["overlay"]["layout"]))
         for kw in (dict(camera_count=9),dict(camera_count=0),dict(pause_minutes=181),dict(pause_minutes=-1),dict(camera_count=2,interview_camera=3)):
             with self.assertRaises(ValueError): self.make("sport",**kw)
+    def test_halftime(self):
+        p=self.make("sport",wide_camera=2,partners="Partenaire A\n\nPartenaire B",pause_minutes=15)
+        pause=next(s for s in p["scenes"] if s["name"]=="Pause")
+        self.assertEqual(pause["videos"][0]["ndi"],"CAM 2 (iPad)")
+        self.assertEqual(pause["videos"][0]["box"],(1148,592,720,405))
+        layers=pause["overlay"]["layout"]
+        self.assertTrue(any(l.get("text")=="C'EST LA MI-TEMPS" for l in layers))
+        ticker=next(l for l in layers if l["kind"]=="ticker")
+        self.assertEqual(ticker["text"],"Partenaire A   •   Partenaire B")
+        self.assertTrue(ticker["visible"])
+        x,y,w,h=pause["videos"][0]["box"]
+        for l in layers:
+            if l["id"] in ("logo","ticker"): continue
+            self.assertTrue(l["x"]+l["w"]<=x or l["x"]>=x+w or l["y"]+l["h"]<=y or l["y"]>=y+h,l["name"])
+        col=t.collection(p,["a"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766")
+        rows={s["name"]:s for s in col["sources"]}
+        items=rows["Pause"]["settings"]["items"]
+        self.assertEqual(rows[items[0]["name"]]["versioned_id"],"color_source_v3")
+        self.assertEqual(rows[items[1]["name"]]["settings"]["ndi_source_name"],"CAM 2 (iPad)")
+        self.assertEqual(rows[items[2]["name"]]["settings"]["url"].split("?")[-1],"scene=Pause")
+        p=self.make("sport")
+        pause=next(s for s in p["scenes"] if s["name"]=="Pause")
+        self.assertFalse(next(l for l in pause["overlay"]["layout"] if l["kind"]=="ticker")["visible"])
+        with self.assertRaises(ValueError): self.make("sport",wide_camera=4)
+        with self.assertRaises(ValueError): self.make("sport",partners="A"*2001)
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

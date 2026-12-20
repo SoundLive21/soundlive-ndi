@@ -41,6 +41,18 @@ def build_pack(data, defaults, default_layout):
     interview_camera=data.get("interview_camera",min(2,count))
     if type(interview_camera) is not int or not 1<=interview_camera<=count:
         raise ValueError("Caméra interview invalide.")
+    wide_camera=data.get("wide_camera",1)
+    if type(wide_camera) is not int or not 1<=wide_camera<=count:
+        raise ValueError("Caméra plan large invalide.")
+    partners=data.get("partners","")
+    if not isinstance(partners,str) or len(partners)>2000:
+        raise ValueError("Liste de partenaires invalide (2000 caractères maximum).")
+    partner_names=[name.strip() for name in partners.splitlines() if name.strip()]
+    if any(not name.isprintable() for name in partner_names):
+        raise ValueError("Nom de partenaire invalide.")
+    partner_text="   •   ".join(partner_names)
+    if len(partner_text)>4000:
+        raise ValueError("Liste de partenaires trop longue.")
     pause_minutes=data.get("pause_minutes",15)
     if type(pause_minutes) is not int or not 0<=pause_minutes<=180:
         raise ValueError("Durée de pause invalide (0 à 180 minutes).")
@@ -126,7 +138,30 @@ def build_pack(data, defaults, default_layout):
             for title,person_key in (("Coach","coach"),("Capitaine","captain")):
                 person=field(person_key+"_"+key,title+" "+team,60)
                 add("Interview – "+title.lower()+" "+side,lower(person,title+" · "+team),[camera(interview_camera-1)])
-    slate("Pause","ON SE RETROUVE BIENTÔT","pause")
+    if pack=="sport":
+        # The OBS color source sits beneath the camera. All graphic shapes
+        # stay outside the actual video rectangle, leaving the feed unobscured.
+        layers=[rect("Fond",0,0,1920,1080),
+                rect("Accent",70,90,20,600,accent),
+                txt("Événement",110,90,1500,70,event.upper(),50),
+                txt("Titre",105,205,1550,135,"C'EST LA MI-TEMPS",112)]
+        if subtitle:
+            layers.append(txt("Sous-titre",110,345,1500,65,subtitle,38))
+        if pause_minutes:
+            layers.extend([txt("Reprise",110,420,950,58,"REPRISE DANS",43),
+                layer("scene-countdown","Durée de pause (minutes)",100,480,1000,225,str(pause_minutes),160)])
+        label=txt("Plan large",1148,545,720,47,"•  PLAN LARGE EN DIRECT",30,"center",accent,True)
+        layers.extend([label,rect("Bordure gauche",1128,592,20,405,accent),
+                       rect("Bordure droite",1868,592,20,405,accent),
+                       rect("Bordure basse",1128,997,760,20,accent)])
+        partner_label=txt("Titre partenaires",100,810,1000,58,"NOS PARTENAIRES",34)
+        partner_label["visible"]=bool(partner_text)
+        partner_ticker=layer("ticker","Partenaires défilants",100,880,1000,110,partner_text,45,primary,True)
+        partner_ticker["visible"]=bool(partner_text)
+        layers.extend([partner_label,partner_ticker])
+        add("Pause",layers,[camera(wide_camera-1,(1148,592,720,405))])
+    else:
+        slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
     return {"event":event,"pack":pack,"scenes":scenes}
