@@ -1,0 +1,57 @@
+import ast
+import re
+import sys
+import unittest
+from base64 import b64decode
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import templates_obs as t
+ROOT=Path(__file__).resolve().parents[1]
+# Use the production overlay validation without binding ports or launching OBS.
+tree=ast.parse((ROOT/"tableau.py").read_text())
+nodes=[]
+for n in tree.body:
+    if isinstance(n,ast.Assign) and any(isinstance(target,ast.Name) and target.id=="OVERLAY_DEFAULT" for target in n.targets):
+        nodes.append(n)
+    if isinstance(n,ast.FunctionDef) and n.name in ("overlay_default_layout","overlay_validate_layout","overlay_validate"):
+        nodes.append(n)
+env={"re":re,"b64decode":b64decode}
+exec(compile(ast.Module(body=nodes,type_ignores=[]),str(ROOT/"tableau.py"),"exec"),env)
+class TestTemplates(unittest.TestCase):
+    def make(self,pack,**kwargs):
+        config=dict(pack=pack,event="Match de handball",cam1="CAM 1 (S21)",cam2="CAM 2 (iPad)",cam3="CAM 1 (S21)",slides="PC (SLIDES)",
+                    score_host="ScoreCam",start="2027-01-01T20:00:00+01:00",**kwargs)
+        plan=t.prepare_overlays(t.build_pack(config,env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
+        for scene in plan["scenes"]: scene["overlay"]=env["overlay_validate"](scene["overlay"])
+        return plan
+    def test_packs(self):
+        for pack,count in (("seminaire",7),("interview",7),("sport",9)):
+            with self.subTest(pack=pack):
+                p=self.make(pack)
+                self.assertEqual(len(p["scenes"]),count)
+                col=t.collection(p,["a"*47+str(i) for i in range(count)],"https://10.10.2.161:8766")
+                by_name={s["name"]:s for s in col["sources"]}
+                self.assertEqual(len(by_name),len(col["sources"]))
+                self.assertEqual(len({s["uuid"] for s in col["sources"]}),len(col["sources"]))
+                self.assertEqual(len(col["scene_order"]),count)
+                self.assertTrue(any(l["kind"]=="countdown" for l in p["scenes"][0]["overlay"]["layout"]))
+                ndi=[s for s in col["sources"] if s["id"]=="ndi_source"]
+                self.assertEqual(len(ndi),len({s["settings"]["ndi_source_name"] for s in ndi}))
+                for s in ndi: self.assertFalse(s["settings"]["ndi_audio"])
+                for s in col["sources"]:
+                    if s["id"]=="scene":
+                        for i in s["settings"]["items"]:
+                            self.assertEqual(i["source_uuid"],by_name[i["name"]]["uuid"])
+                        self.assertEqual(by_name[s["settings"]["items"][-1]["name"]]["id"],"browser_source")
+                if pack=="sport":
+                    self.assertIn("SoundLive Replay",by_name)
+                    self.assertEqual(by_name["SoundLive Replay"]["settings"]["items"][0]["name"],"Vidéo replay SoundLive")
+                    scores=[l for s in p["scenes"] for l in s["overlay"]["layout"] if l["kind"]=="scoreboard"]
+                    self.assertTrue(scores)
+                    self.assertTrue(all(l["score_host"]=="scorecam" for l in scores))
+    def test_inputs(self):
+        for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
+            with self.assertRaises(ValueError): t.validate_origin(v)
+        with self.assertRaises(ValueError): self.make("sport",primary="invalid")
+        with self.assertRaises(ValueError): self.make("bad")
+if __name__=="__main__": unittest.main()

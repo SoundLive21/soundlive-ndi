@@ -1566,3 +1566,27 @@ reste figé : aucune estimation. L'éditeur indique les valeurs conservées ; le
 calques OBS restent inchangés. Un champ jamais lu affiche « — ». Le cache est
 conservé en mémoire jusqu'au redémarrage de la régie ou à la suppression /
 réassociation de l'agent, et ne modifie pas les diagnostics de la caméra.
+
+
+### Templates OBS (régie 1.4.271)
+
+Dans la régie, ouvre **Templates OBS**, choisis Séminaire, Interview ou Sport,
+puis renseigne le nom de l'événement, les couleurs, le logo facultatif, les noms
+des sources NDI et l'adresse HTTPS de la régie accessible depuis OBS.
+L'aperçu représente les caméras par des cadres et affiche des scores fictifs.
+Les calques générés sont éditables dans **Gestion des overlays**. La création
+ajoute de nouveaux overlays, dans la limite globale de 50, sans remplacer les anciens.
+
+Le bouton **Générer la collection OBS** télécharge un JSON à importer par
+**Collection de scènes → Importer**. Le JSON ne modifie pas la collection active
+et ne change pas le profil OBS. Utiliser une résolution de base 1920 × 1080,
+installer DistroAV, configurer les flux NDI éventuellement laissés vides et
+vérifier les sources Navigateur depuis le PC OBS. Les entrées NDI sont muettes
+par défaut : ajouter ou sélectionner la console audio USB (Ui24, par exemple)
+dans la collection importée avant de diffuser.
+
+Le pack Sport relie les champs du tableau sportif à l'agent OCR sélectionné ;
+les valeurs live sont affichées dans les scènes direct, temps mort et replay.
+La scène **SoundLive Replay** utilise la source vidéo seule du plugin Replay ;
+installer ce plugin et configurer la transition GO REPLAY dans la collection.
+Les deux comptes à rebours facultatifs sont calculés à partir d'une date absolue.

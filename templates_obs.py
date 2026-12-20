@@ -1,0 +1,179 @@
+"""Generate independent OBS scene collections and editable SoundLive graphics."""
+import re
+import secrets
+import uuid
+from urllib.parse import urlsplit
+from datetime import datetime
+
+PACKS = {"seminaire": "Séminaire", "interview": "Interview", "sport": "Sport"}
+def build_pack(data, defaults, default_layout):
+    if not isinstance(data, dict) or data.get("pack") not in PACKS:
+        raise ValueError("Choisis un pack.")
+    pack = data["pack"]
+    def field(key, default="", limit=60):
+        val = data.get(key, default)
+        if not isinstance(val,str) or len(val)>limit or (val and not val.isprintable()):
+            raise ValueError("Champ invalide : "+key)
+        return val.strip() or default
+    event = field("event",PACKS[pack],50)
+    subtitle = field("subtitle","",100)
+    primary = field("primary","#10243b",7)
+    accent = field("accent","#13b9d1",7)
+    for color in (primary,accent):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}",color):
+            raise ValueError("Couleur invalide.")
+    for key in ("start","pause"):
+        t=field(key,"",40)
+        if t:
+            try:
+                dt=datetime.fromisoformat(t.replace("Z","+00:00"))
+                if dt.tzinfo is None: raise ValueError()
+            except ValueError:
+                raise ValueError("Date de compte à rebours invalide.")
+    logo=data.get("logo","")
+    if not isinstance(logo,str) or len(logo)>350000:
+        raise ValueError("Logo trop volumineux.")
+    cameras=[field("cam"+str(i),"",220) for i in range(1,5)]
+    slides=field("slides","",220)
+    home=field("home","DOMICILE",25)
+    away=field("away","EXTÉRIEUR",25)
+    host=field("score_host","",128)
+    guest=field("guest","Nom de l’invité",60)
+    speaker=field("speaker","Nom de l’intervenant",60)
+    role=field("role","Fonction / organisation",75)
+    scenes=[]
+    def layer(kind,name,x,y,w,h,content="",size=42,bg=primary,fill=False,align="left",**extra):
+        return dict(id="e"+secrets.token_hex(8),kind=kind,name=name,x=x,y=y,w=w,h=h,
+                    opacity=100,locked=False,transition="fade" if kind=="text" else "none",
+                    font="Arial",bold=True,italic=False,align=align,visible=True,fill=fill,
+                    foreground="#ffffff",background=bg,size=size,speed=130,text=content,image="",**extra)
+    def rect(name,x,y,w,h,bg=primary):
+        return layer("shape",name,x,y,w,h,bg=bg,fill=True)
+    def txt(name,x,y,w,h,content,size=42,align="left",bg=primary,fill=False):
+        return layer("text",name,x,y,w,h,content,min(size,max(12,int(w/max(1,len(content))/.65))),bg,fill,align)
+    def camera(i=0,box=(0,0,1920,1080)):
+        return {"role":"CAM "+str(i+1),"ndi":cameras[i],"box":box}
+    def add(name, layers, videos=(), replay=False):
+        row={**defaults,"name":(event+" · "+name)[:80],"title":PACKS[pack],"text":"","background":primary,
+             "accent":accent,"visible":False,"clock":False,"date":False,"logo":logo,"logo_visible":bool(logo)}
+        built=default_layout(row)
+        row["layout"]=[built[0],*layers,built[1]]
+        scenes.append({"name":name,"overlay":row,"videos":list(videos),"replay":replay})
+    def slate(name,title,timekey=None):
+        layers=[rect("Fond",0,0,1920,1080),rect("Accent",110,300,20,390,accent),
+                txt("Événement",155,300,1550,105,event.upper(),58),
+                txt("Titre",155,415,1550,150,title,96)]
+        if subtitle: layers.append(txt("Sous-titre",155,580,1550,65,subtitle,38))
+        if timekey and data.get(timekey):
+            layers.append(layer("countdown","Compte à rebours",155,710,800,130,data[timekey],96))
+        add(name,layers)
+    def lower(person,detail):
+        return [rect("Accent",65,845,20,145,accent),rect("Cartouche",85,845,1064,145),
+                txt("Nom",105,855,990,70,person,52),txt("Fonction",105,929,990,48,detail,30)]
+    def live():
+        return [txt("DIRECT",65,55,180,51,"● DIRECT",28,"center",accent,True)]
+    def score():
+        def val(key,x,y,w,h):
+            return layer("scoreboard",key,x,y,w,h,size=52,align="center",score_host=host,score_field=key)
+        return [rect("Fond score",55,45,1030,92),rect("Accent",55,45,20,92,accent),
+                txt("Domicile",78,52,240,78,home,30,"center"),
+                val("home",320,52,95,78),val("away",420,52,95,78),
+                txt("Extérieur",520,52,240,78,away,30,"center"),
+                rect("Chrono fond",770,45,315,92,accent),val("clock",775,48,210,84),
+                layer("scoreboard","Période",985,50,90,82,size=35,align="center",score_host=host,score_field="period")]
+    slate("Attente","BIENTÔT EN DIRECT","start")
+    if pack=="seminaire":
+        add("Intervenant",lower(speaker,role),[camera()])
+        add("Présentation",[],[{"role":"Présentation","ndi":slides,"box":(0,0,1920,1080)}])
+        add("Présentation + intervenant",[rect("Fond",0,0,1920,1080),txt("Événement",55,35,1770,80,event,48),
+             txt("Intervenant",1375,750,500,65,speaker,32,"center")],
+            [{"role":"Présentation","ndi":slides,"box":(45,150,1300,810)},camera(0,(1370,350,500,375))])
+        add("Questions / réponses",lower("QUESTIONS / RÉPONSES",event),[camera(1)])
+    elif pack=="interview":
+        add("Plan large",live(),[camera()])
+        add("Invité",lower(guest,role),[camera(1)])
+        add("Interviewer",lower(speaker,"Interview"),[camera(2)])
+        add("Duo",[rect("Fond",0,0,1920,1080),txt("Événement",65,45,1790,80,event,48),
+           txt("Interviewer",65,860,870,100,speaker,44,"center"),txt("Invité",985,860,870,100,guest,44,"center")],
+            [camera(2,(65,170,870,650)),camera(1,(985,170,870,650))])
+    else:
+        add("Direct – plan large",score(),[camera()])
+        add("Direct – action",score(),[camera(1)])
+        add("Direct – caméra 3",score(),[camera(2)])
+        if cameras[3]: add("Direct – caméra 4",score(),[camera(3)])
+        add("SoundLive Replay",score()+[txt("Replay",1460,55,390,85,"GO REPLAY",49,"center",accent,True)],
+            [{"role":"Replay","ndi":"","box":(0,0,1920,1080)}],True)
+        add("Temps mort",score()+lower("TEMPS MORT",event),[camera()])
+        add("Interview",lower(guest,role),[camera(1)])
+    slate("Pause","ON SE RETROUVE BIENTÔT","pause")
+    slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
+    # Full-scene backdrop must sit behind video; separate the background in OBS.
+    return {"event":event,"pack":pack,"scenes":scenes}
+
+def validate_origin(value):
+    if not isinstance(value,str) or len(value)>250:
+        raise ValueError("Adresse régie invalide.")
+    try:
+        p=urlsplit(value)
+        if p.scheme not in ("http","https") or not p.hostname or p.username or p.password or p.path not in ("","/") or p.query or p.fragment or not re.fullmatch(r"[a-zA-Z0-9.:-]+",p.netloc):
+            raise ValueError()
+        if p.port is not None and not 1<=p.port<=65535: raise ValueError()
+    except ValueError:
+        raise ValueError("Adresse régie invalide : utilise http(s)://adresse:port.")
+    return p.scheme+"://"+p.netloc
+
+def collection(plan, tokens, origin):
+    origin=validate_origin(origin)
+    sources=[]
+    shared={}
+    def source(name,kind,settings):
+        s=dict(name=name,uuid=str(uuid.uuid4()),id="color_source" if kind=="color_source_v3" else kind,versioned_id=kind,settings=settings,enabled=True,
+               muted=kind=="ndi_source",volume=1.0,monitoring_type=0)
+        sources.append(s)
+        return s
+    def item(s,box,index):
+        x,y,w,h=box
+        return dict(name=s["name"],source_uuid=s["uuid"],id=index,visible=True,locked=False,rot=0.0,
+                    pos={"x":x,"y":y},scale={"x":1.0,"y":1.0},align=5,bounds_type=2,bounds_align=0,
+                    bounds={"x":w,"y":h},crop_left=0,crop_top=0,crop_right=0,crop_bottom=0)
+    for n,scene in enumerate(plan["scenes"]):
+        items=[]
+        def append(s,box=(0,0,1920,1080)):
+            items.append(item(s,box,len(items)+1))
+        # Non-fullscreen camera layouts use an OBS color source behind video.
+        # The overlay must not cover the video windows, so the generator removes
+        # the full-frame shape from its stored overlay before exporting.
+        if any(tuple(v["box"])!=(0,0,1920,1080) for v in scene["videos"]):
+            color=scene["overlay"]["background"].lstrip("#")
+            r,g,b=(int(color[i:i+2],16) for i in (0,2,4))
+            key=("background",color)
+            if key not in shared: shared[key]=source("Fond habillage","color_source_v3",{"color":0xff000000|(b<<16)|(g<<8)|r,"width":1920,"height":1080})
+            append(shared[key])
+        for video in scene["videos"]:
+            role,ndi=video["role"],video["ndi"]
+            if role=="Replay":
+                key=("replay",)
+                if key not in shared: shared[key]=source("Vidéo replay SoundLive","soundlive_replay_video",{})
+            elif ndi:
+                key=("ndi",ndi)
+                if key not in shared: shared[key]=source("NDI • "+role+" "+str(len(shared)+1),"ndi_source",{"ndi_source_name":ndi,"ndi_bw_mode":0,"ndi_audio":False})
+            else:
+                key=("empty",role)
+                if key not in shared: shared[key]=source("À configurer • "+role,"ndi_source",{"ndi_source_name":"","ndi_bw_mode":0,"ndi_audio":False})
+            append(shared[key],video["box"])
+        append(source("Habillage • "+scene["name"],"browser_source",
+                      {"url":origin+"/overlay/"+tokens[n],"width":1920,"height":1080,"fps":30,
+                       "shutdown":False,"restart_when_active":False}))
+        source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
+    order=[{"name":s["name"]} for s in plan["scenes"]]
+    return {"name":plan["event"]+" - "+PACKS[plan["pack"]]+" - "+secrets.token_hex(3),
+            "version":1,"resolution":{"x":1920,"y":1080},"sources":sources,"scene_order":order,
+            "current_scene":order[0]["name"],"current_program_scene":order[0]["name"]}
+
+def prepare_overlays(plan):
+    """Split solid backgrounds into bars so cameras remain visible in composite scenes."""
+    for scene in plan["scenes"]:
+        if not scene["videos"]: continue
+        row=scene["overlay"]
+        row["layout"]=[l for l in row["layout"] if not (l["kind"]=="shape" and l["x"]==l["y"]==0 and l["w"]==1920 and l["h"]==1080)]
+    return plan

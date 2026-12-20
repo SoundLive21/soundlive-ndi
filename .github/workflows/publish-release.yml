@@ -24,6 +24,7 @@ jobs:
           python3 tests/test-multi-output-media.py
           python3 tests/test-battery.py
           python3 tests/test-scoreboard.py
+          python3 tests/test-templates-obs.py
           node tests/test-scoreboard-overlay.js
           node tests/test-power-alerts.js
           python3 tests/test-agent-update.py
