@@ -222,3 +222,46 @@ les applications caméra, le PTZ, le mixage OBS ni les installations existantes.
 - Pas encore de liste de highlights, export MP4, télécommande PTZ, NVENC,
   ni de synchronisation matérielle. Ne pas utiliser cette branche expérimentale
   en production sans validation.
+
+## Replay distant 0.4.0 — essai sur deux postes
+
+Sur le PC OBS : ouvrir le Multiview, sélectionner Régie et choisir la sortie
+programme DistroAV (celle déjà utilisée pour le retour réel). Créer la scène
+SoundLive Replay comme en 0.3.0. Choisir 720p / 10 i/s pour commencer, puis
+cliquer CONTRÔLE REPLAY DISTANT et choisir l'IPv4 du réseau régie (pas 127.0.0.1
+pour un autre PC). Le lien avec code aléatoire est copié dans le presse-papiers.
+L'accès distant est désactivé au démarrage ; le port TCP 8775 doit être
+accessible uniquement depuis le réseau local de production.
+
+Sur le PC tactile : ouvrir ce lien dans un navigateur récent. Cliquer
+OUVRIR MULTIVIEW, déplacer la fenêtre sur le second écran, puis cliquer
+PLEIN ÉCRAN. Garder la commande sur l'écran tactile. Aucun OBS ni SDK NDI
+supplémentaire à installer. L'interface de commande n'affiche pas la vidéo :
+seule la fenêtre Multiview récupère la mosaïque. On peut réouvrir le lien
+depuis le bouton REPLAY DISTANT ACTIF · LIEN sur le PC OBS.
+
+En mode semi-automatique (par défaut), PROPOSER REPLAY fige la position et
+l'angle ; le bouton local DIFFUSER · PRÊT autorise la diffusion.
+DIRECT annule la proposition ou termine le replay. Le réalisateur peut
+toujours changer de scène OBS manuellement. Cocher Diffusion distante
+automatique sur le PC OBS autorise le contrôleur à diffuser directement.
+La fin du clip entraîne le retour direct même si le navigateur se déconnecte.
+Fermer le multiview OBS arrête le serveur et le buffer ; le minimiser laisse
+le moteur actif tant que le serveur distant est activé.
+
+Le moteur génère une seule mosaïque 720p/1080p (5/10/15/25 i/s maximum),
+compressée en JPEG en arrière-plan, avec prévisualisation replay, retour
+programme et jusqu'à huit caméras. Le navigateur demande uniquement les
+images nouvelles. Pas de nouveau récepteur NDI sur le poste distant ni dans
+le moteur ; le débit JPEG dépend des images. H.264/NVENC, WebSocket, véritable
+client natif, stockage de plusieurs actions et sélection automatique de
+l'écran externe sont des évolutions ultérieures. Le retour programme nécessite
+la sortie NDI DistroAV déjà configurée. Le nombre de connexions NDI
+DistroAV + Multiview de la version 0.3 n'est pas réduit par cette mise à jour.
+
+Sécurité : le serveur est arrêté par défaut, écoute une seule IPv4 privée
+choisie explicitement et nécessite un code aléatoire renouvelé à chaque
+activation pour la vidéo et les commandes. Le transport HTTP n'est pas
+chiffré : uniquement sur un LAN de régie de confiance et isolé, jamais de
+redirection du port sur Internet ni de partage du lien. Arrêter le serveur
+après utilisation.

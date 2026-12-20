@@ -4,6 +4,8 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QBoxLayout>
 #include <QCheckBox>
 #include <QComboBox>
@@ -18,6 +20,8 @@
 #include <QStringList>
 #include <functional>
 #include <map>
+#include <vector>
+#include <algorithm>
 
 namespace sl {
 // UI thread only. Track workers retain compressed frames independently.
@@ -50,6 +54,19 @@ public:
         capture_ = new QPushButton("CAPTURER", this);
         setup->addWidget(enabled_); setup->addWidget(buffer_); setup->addWidget(fps_);
         setup->addWidget(duration_); setup->addWidget(capture_); setup->addStretch();
+        auto *quick = new QHBoxLayout;
+        right->addLayout(quick);
+        for (int n : {5,10,15,30}) {
+            auto *b = new QPushButton(QString("CAPTURE %1 s").arg(n), this);
+            b->setMinimumHeight(36);
+            b->setStyleSheet("background:#1b5794;");
+            quick->addWidget(b);
+            quickButtons_.push_back(b);
+            connect(b,&QPushButton::clicked,this,[this,n]{
+                if (!capture_->isEnabled()) return;
+                duration_->setCurrentIndex(duration_->findData(n)); capture();
+            });
+        }
         auto *play = new QHBoxLayout;
         right->addLayout(play);
         angle_ = new QComboBox(this);
@@ -64,6 +81,8 @@ public:
         liveButton_->setStyleSheet("background:#18633e;");
         play->addWidget(angle_,1); play->addWidget(speed_); play->addWidget(previewButton_);
         play->addWidget(airButton_); play->addWidget(liveButton_);
+        airButton_->setStyleSheet("background:#a44d09;");
+        for (auto *b : {previewButton_,airButton_,liveButton_}) b->setMinimumHeight(38);
         seek_ = new QSlider(Qt::Horizontal,this);
         seek_->setRange(0,1000);
         right->addWidget(seek_);
@@ -125,9 +144,56 @@ public:
         auto it = tracks_.find(name);
         return it == tracks_.end() ? nullptr : it->second;
     }
+    QImage previewImage() const { return clips_.empty() ? QImage{} : lastImage_; }
+    QJsonObject remoteState(bool automatic) const {
+        QJsonArray angles;
+        for (int i=0;i<angle_->count();++i) angles.append(angle_->itemText(i));
+        return {{"armed",armed()},{"air",air_},{"playing",playing_},{"ready",ready_},
+                {"auto",automatic},{"hasClip",!clips_.empty()},{"canCapture",capture_->isEnabled()},
+                {"angles",angles},{"angle",angle_->currentIndex()},
+                {"seek",seek_->value()},{"positionMs",static_cast<int>(position_*1000)},
+                {"durationMs",clips_.empty()?0:static_cast<int>(span()*1000)},
+                {"speed",speed_->currentData().toInt()},{"message",state_->text()},{"info",info_->text()}};
+    }
+    void remoteAction(const QString &action,int value,bool automatic) {
+        if (action=="direct") { finish("Retour direct prioritaire"); return; }
+        if (ready_) return; // once proposed, protect the action until accepted/cancelled
+        if (action=="arm" && !air_) { enabled_->setChecked(value==1); return; }
+        if (action=="capture" && capture_->isEnabled()) {
+            const int i=duration_->findData(value);
+            if(i>=0){duration_->setCurrentIndex(i);capture();}
+        } else if (action=="angle" && angle_->isEnabled() && value>=0 && value<angle_->count()) {
+            angle_->setCurrentIndex(value);
+        } else if (action=="speed" && !clips_.empty()) {
+            const int i=speed_->findData(value);if(i>=0)speed_->setCurrentIndex(i);
+        } else if (action=="seek" && seek_->isEnabled()) {
+            playing_=false;seek_->setValue(std::clamp(value,0,1000));updateButtons();
+        } else if (action=="step" && seek_->isEnabled() && (value==-1||value==1)) {
+            playing_=false;
+            const auto it=clips_.find(angle_->currentText());
+            if(it!=clips_.end()){
+                const auto t=begin_+std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(position_));
+                const auto &clip=it->second;
+                auto next=std::upper_bound(clip.begin(),clip.end(),t,[](auto x,const auto &e){return x<e.time;});
+                if(value<0){if(next!=clip.begin())--next;if(next!=clip.begin())--next;}
+                if(next!=clip.end()){
+                    position_=std::clamp(std::chrono::duration<double>(next->time-begin_).count(),0.0,span());
+                    {const QSignalBlocker block(seek_);seek_->setValue(static_cast<int>(position_/span()*1000));}
+                    if(!render())finish("Image indisponible");
+                }
+            }
+            updateButtons();
+        } else if (action=="preview" && previewButton_->isEnabled()) {
+            previewButton_->click();
+        } else if (action=="air" && airButton_->isEnabled()) {
+            if(automatic)goAir();
+            else {playing_=false;ready_=true;state_->setText("REPLAY PRÊT · valider DIFFUSER ou annuler DIRECT");updateButtons();}
+        }
+    }
+    void cancelProposal() { if(ready_)finish("Proposition annulée"); }
     // Do not call OBS scene switching during application shutdown.
     void shutdown() {
-        playing_ = false; air_ = false;
+        playing_ = false; air_ = false; ready_=false;
         timer_.stop(); statsTimer_.stop();
         releaseScenes();
         clips_.clear(); tracks_.clear();
@@ -140,14 +206,14 @@ private:
     }
     void reset() {
         finish("Replay désactivé");
-        clips_.clear(); tracks_.clear();
+        clips_.clear(); tracks_.clear(); lastImage_=QImage{}; lastPayload_.reset();
         { const QSignalBlocker block(angle_); angle_->clear(); }
         preview_->clear(); preview_->setText("Aperçu replay");
         info_->clear(); updateButtons();
     }
     double span() const { return std::chrono::duration<double>(end_ - begin_).count(); }
     void capture() {
-        if (!armed() || air_) return;
+        if (!armed() || air_ || ready_) return;
         playing_ = false;
         const auto now = Clock::now();
         const auto requested = std::chrono::seconds(duration_->currentData().toInt());
@@ -217,6 +283,7 @@ private:
     }
     void goAir() {
         if (air_ || clips_.empty()) return;
+        ready_=false;
         playing_ = false;
         auto *target = obs_get_source_by_name("SoundLive Replay");
         auto *previous = obs_frontend_get_current_scene();
@@ -245,7 +312,7 @@ private:
         previousScene_ = replayScene_ = nullptr;
     }
     void finish(const QString &message) {
-        playing_ = false;
+        playing_ = false; ready_=false;
         if (air_) {
             auto *current = obs_frontend_get_current_scene();
             // The operator may have taken another scene manually. Never override it.
@@ -287,13 +354,16 @@ private:
             .arg(static_cast<qulonglong>(drops)));
     }
     void updateButtons() {
-        capture_->setEnabled(armed() && !tracks_.empty() && !air_);
-        angle_->setEnabled(!clips_.empty());
-        previewButton_->setEnabled(!clips_.empty() && !air_);
+        capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
+        for(auto *b:quickButtons_)b->setEnabled(capture_->isEnabled());
+        angle_->setEnabled(!clips_.empty() && !ready_);
+        speed_->setEnabled(!ready_);
+        previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
         previewButton_->setText(playing_ && !air_ ? "PAUSE" : "APERÇU");
         airButton_->setEnabled(!clips_.empty() && !air_);
-        seek_->setEnabled(!clips_.empty() && !air_);
-        liveButton_->setEnabled(playing_ || air_);
+        airButton_->setText(ready_?"DIFFUSER · PRÊT":"DIFFUSER");
+        seek_->setEnabled(!clips_.empty() && !air_ && !ready_);
+        liveButton_->setEnabled(playing_ || air_ || ready_);
     }
     std::function<void()> changed_;
     QCheckBox *enabled_;
@@ -307,7 +377,8 @@ private:
     std::map<QString,Clip> clips_;
     Clock::time_point begin_{},end_{};
     double position_ = 0;
-    bool playing_ = false, air_ = false;
+    bool playing_ = false, air_ = false, ready_=false;
+    std::vector<QPushButton*> quickButtons_;
     std::shared_ptr<const QByteArray> lastPayload_;
     QImage lastImage_;
     obs_source_t *previousScene_ = nullptr, *replayScene_ = nullptr;

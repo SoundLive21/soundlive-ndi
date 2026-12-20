@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(soundlive-ndi-multiview VERSION 0.3.0 LANGUAGES CXX)
+project(soundlive-ndi-multiview VERSION 0.4.0 LANGUAGES CXX)
 
 option(SOUNDLIVE_MULTIVIEW_TEST_ONLY "Build only SDK-independent logic tests" OFF)
 include(CTest)
@@ -23,8 +23,16 @@ if(NOT SOUNDLIVE_OBS_MAJOR MATCHES "^(32|33)$")
 endif()
 find_package(libobs ${SOUNDLIVE_OBS_MAJOR} CONFIG REQUIRED)
 find_package(obs-frontend-api ${SOUNDLIVE_OBS_MAJOR} CONFIG REQUIRED)
-find_package(Qt6 6.2 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
+find_package(Qt6 6.2 CONFIG REQUIRED COMPONENTS Core Gui Widgets Network)
 find_package(Threads REQUIRED)
+if(BUILD_TESTING AND NOT WIN32)
+    add_executable(remote-server-tests tests/remote_server_test.cpp)
+    target_compile_features(remote-server-tests PRIVATE cxx_std_17)
+    target_include_directories(remote-server-tests PRIVATE src)
+    target_link_libraries(remote-server-tests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Threads::Threads)
+    add_test(NAME remote-server COMMAND remote-server-tests)
+    set_tests_properties(remote-server PROPERTIES TIMEOUT 20)
+endif()
 
 set(NDI_SDK_INCLUDE_DIR "" CACHE PATH "Directory containing Processing.NDI.Lib.h")
 if(NOT NDI_SDK_INCLUDE_DIR)
@@ -42,7 +50,7 @@ add_library(soundlive-ndi-multiview MODULE src/plugin.cpp src/receiver.cpp src/r
 target_compile_features(soundlive-ndi-multiview PRIVATE cxx_std_17)
 target_include_directories(soundlive-ndi-multiview PRIVATE "${NDI_SDK_INCLUDE_DIR}")
 target_link_libraries(soundlive-ndi-multiview PRIVATE
-    OBS::libobs Qt6::Core Qt6::Gui Qt6::Widgets Threads::Threads)
+    OBS::libobs Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Threads::Threads)
 
 if(TARGET OBS::obs-frontend-api)
     target_link_libraries(soundlive-ndi-multiview PRIVATE OBS::obs-frontend-api)

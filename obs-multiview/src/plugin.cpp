@@ -1,6 +1,11 @@
 #include "layout.hpp"
 #include "receiver.hpp"
 #include "replay_panel.hpp"
+#include "remote_server.hpp"
+#include <QClipboard>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QNetworkInterface>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -266,6 +271,24 @@ public:
         replay_ = new ReplayPanel(this, [this] { applyQuality(); });
         root->addWidget(replay_);
         replay_->setVisible(regie());
+        auto *remoteRow = new QHBoxLayout;
+        remoteButton_ = new QPushButton("CONTRÔLE REPLAY DISTANT", controls_);
+        remoteAutomatic_ = new QCheckBox("Diffusion distante automatique", controls_);
+        remoteResolution_ = new QComboBox(controls_);
+        remoteResolution_->addItems({"720p","1080p"});
+        remoteFps_ = new QComboBox(controls_);
+        for(int n:{5,10,15,25})remoteFps_->addItem(QString("%1 i/s").arg(n),n);
+        remoteFps_->setCurrentIndex(1);
+        remoteRow->addWidget(remoteButton_);remoteRow->addWidget(remoteResolution_);
+        remoteRow->addWidget(remoteFps_);remoteRow->addWidget(remoteAutomatic_);
+        remoteRow->addStretch();controlRows->addLayout(remoteRow);
+        remote_ = new RemoteServer(this,
+            [this]{return replay_->remoteState(remoteAutomatic_->isChecked());},
+            [this](const QString &action,int value){if(regie())replay_->remoteAction(action,value,remoteAutomatic_->isChecked());},
+            [this](QSize size){return remoteMosaic(size);});
+        connect(remoteButton_,&QPushButton::clicked,this,[this]{toggleRemote();});
+        remoteButton_->setEnabled(regie());
+        connect(remoteAutomatic_,&QCheckBox::toggled,this,[this](bool){replay_->cancelProposal();});
         status_ = new QLabel(this);
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
         root->addWidget(status_);
@@ -273,7 +296,8 @@ public:
         refreshScreens();
         connect(layoutMode_, &QComboBox::currentIndexChanged, this, [this](int) {
             focused_.clear();
-            if (!regie()) replay_->disarm();
+            if (!regie()) { stopRemote(); replay_->disarm(); }
+            remoteButton_->setEnabled(regie());
             replay_->setVisible(regie());
             outputLabel_->setVisible(regie());
             output_->setVisible(regie());
@@ -335,7 +359,7 @@ public:
     }
 
     ~Window() override { stopMonitoring(); }
-    void shutdownReplay() { replay_->shutdown(); }
+    void shutdownReplay() { stopRemote(); replay_->shutdown(); }
 
     void openManually()
     {
@@ -426,7 +450,7 @@ protected:
         // Qt can emit hide/show when changing fullscreen state; only release
         // sessions if the widget actually stays hidden.
         QTimer::singleShot(0, this, [this] {
-            if (!isVisible()) stopMonitoring();
+            if (!isVisible() && !remote_->running()) stopMonitoring();
         });
     }
     void closeEvent(QCloseEvent *e) override
@@ -710,8 +734,89 @@ private:
         canvas_->update();
     }
 
+    void stopRemote(){
+        if(remote_ && remote_->running())remote_->stop();
+        if(replay_)replay_->cancelProposal();
+        if(remoteButton_)remoteButton_->setText("CONTRÔLE REPLAY DISTANT");
+        if(remoteResolution_)remoteResolution_->setEnabled(true);
+        if(remoteFps_)remoteFps_->setEnabled(true);
+    }
+    void toggleRemote(){
+        if(remote_->running()){
+            QMessageBox box(this);
+            box.setWindowTitle("SoundLive Replay distant");
+            box.setText("Contrôleur actif sur le réseau local. Le lien contient un code d'accès privé.");
+            box.setInformativeText(remote_->url());
+            auto *copy=box.addButton("Copier le lien",QMessageBox::AcceptRole);
+            auto *stop=box.addButton("Arrêter",QMessageBox::DestructiveRole);
+            box.addButton("Fermer",QMessageBox::RejectRole);box.exec();
+            if(box.clickedButton()==copy)QApplication::clipboard()->setText(remote_->url());
+            if(box.clickedButton()==stop)stopRemote();
+            return;
+        }
+        QStringList addresses;
+        for(const auto &address:QNetworkInterface::allAddresses()){
+            if(address.protocol()!=QAbstractSocket::IPv4Protocol||address.isNull())continue;
+            const auto ip=address.toIPv4Address();
+            // Only private RFC1918 addresses or loopback, not a public interface.
+            if((ip>>24)==10||(ip>>20)==0xac1||(ip>>16)==0xc0a8||(ip>>24)==127)
+                addresses<<address.toString();
+        }
+        addresses.removeDuplicates();
+        if(addresses.isEmpty()) {QMessageBox::warning(this,"Replay distant","Aucune interface IPv4 privée disponible.");return;}
+        bool ok=false;
+        const auto address=QInputDialog::getItem(this,"Replay distant","Adresse IPv4 du réseau régie (privé uniquement)",addresses,0,false,&ok);
+        if(!ok)return;
+        const auto size=remoteResolution_->currentIndex()==0?QSize(1280,720):QSize(1920,1080);
+        if(!remote_->start(QHostAddress(address),remoteFps_->currentData().toInt(),size)){
+            QMessageBox::warning(this,"Replay distant",remote_->error());return;
+        }
+        remoteAutomatic_->setChecked(false);
+        remoteResolution_->setEnabled(false);remoteFps_->setEnabled(false);
+        remoteButton_->setText("REPLAY DISTANT ACTIF · LIEN");
+        if(!replay_->armed())replay_->remoteAction("arm",1,false);
+        QApplication::clipboard()->setText(remote_->url());
+        QMessageBox::information(this,"Replay distant","Lien copié. Ouvrez-le sur le PC tactile. Le transport HTTP est réservé à votre réseau privé.\n\n"+remote_->url());
+    }
+    QImage remoteMosaic(QSize size) const {
+        QImage canvas(size,QImage::Format_RGB32);canvas.fill(QColor("#0c1018"));
+        QPainter p(&canvas);p.setRenderHint(QPainter::TextAntialiasing);
+        const int W=size.width(),H=size.height(),gap=6,top=H*53/100;
+        auto draw=[&](QRect rect,const QImage &img,const QString &label,QColor accent){
+            rect.adjust(gap,gap,-gap,-gap);
+            p.fillRect(rect,accent);
+            const QRect in=rect.adjusted(2,2,-2,-2);
+            p.fillRect(in,QColor("#171f2d"));
+            const int bar=std::max(19,H/40);
+            const QRect picture(in.x(),in.y(),in.width(),in.height()-bar);
+            if(!img.isNull()){
+                const QSize fitted=img.size().scaled(picture.size(),Qt::KeepAspectRatio);
+                p.drawImage(QRect(QPoint(picture.x()+(picture.width()-fitted.width())/2,picture.y()+(picture.height()-fitted.height())/2),fitted),img);
+            } else {p.setPen(QColor("#9aa9bb"));p.drawText(picture,Qt::AlignCenter,"Aucune image");}
+            const QRect textRect(in.x()+5,picture.bottom()+1,in.width()-10,bar);
+            QFont f=p.font();f.setPixelSize(std::max(13,H/50));f.setBold(true);p.setFont(f);
+            p.setPen(Qt::white);p.drawText(textRect,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(label,Qt::ElideMiddle,textRect.width()));
+        };
+        auto valid=[](const Frame &f){return !f.image.isNull()&&Clock::now()-f.received<kLostDelay?f.image:QImage{};};
+        const auto state=replay_->remoteState(remoteAutomatic_->isChecked());
+        draw(QRect(0,0,W/2,top),replay_->previewImage(),"APERÇU REPLAY",QColor("#26b972"));
+        draw(QRect(W/2,0,W-W/2,top),valid(outputFrame()),
+             state.value("air").toBool()?"PROGRAMME · REPLAY":"PROGRAMME · DIRECT",QColor("#ef4655"));
+        int i=0;
+        for(const auto &[name,tile]:tiles_){
+            if(i==8)break;
+            if(replay_->armed()&&!replay_->track(name))continue;
+            int col=i%4,row=i/4;const int x=col*W/4,y=top+row*(H-top)/2;
+            draw(QRect(x,y,(col+1)*W/4-x,top+(row+1)*(H-top)/2-y),valid(tile->receiver->snapshot()),
+                QString("%1 · %2").arg(i+1).arg(name),program_.contains(name)?QColor("#ef4655"):QColor("#526376"));
+            ++i;
+        }
+        p.end();
+        return canvas;
+    }
     void stopMonitoring()
     {
+        stopRemote();
         replay_->disarm();
         discoverTimer_.stop();
         paintTimer_.stop();
@@ -747,6 +852,10 @@ private:
     QCheckBox *onlyObs_ = nullptr, *autoStart_ = nullptr, *stats_ = nullptr;
     QPushButton *fullscreen_ = nullptr;
     QTimer discoverTimer_, paintTimer_, tallyTimer_;
+    RemoteServer *remote_=nullptr;
+    QPushButton *remoteButton_=nullptr;
+    QComboBox *remoteResolution_=nullptr,*remoteFps_=nullptr;
+    QCheckBox *remoteAutomatic_=nullptr;
 };
 
 Canvas::Canvas(Window *owner) : QWidget(owner), owner_(owner)
