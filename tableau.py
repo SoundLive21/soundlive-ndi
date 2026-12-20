@@ -19,6 +19,7 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import templates_obs
+import production_obs
 import re
 import secrets
 import shutil
@@ -55,7 +56,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.271"
+SOFTWARE_VERSION = "1.4.272"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -96,6 +97,8 @@ PERSONAL_ROOT = ROOT / ".soundlive-personal-medias"
 # Habillage OBS : brouillon local au navigateur, publication explicite et URL de lecture seule.
 OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
 OVERLAY_LOCK = threading.RLock()
+PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
+PRODUCTION_OBS_LOCK = threading.RLock()
 OVERLAY_DEFAULT = {"name":"Ticker INFO","title":"INFO","text":"Bienvenue !","background":"#111111",
                    "accent":"#d50925","foreground":"#ffffff","title_foreground":"#ffffff","speed":130,"size":34,"clock":False,"date":False,"visible":True,
                    "scroll":True,"logo":"","logo_visible":False,"logo_size":180}
@@ -3614,7 +3617,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/retour", "/audio")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3658,7 +3661,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -3859,6 +3862,28 @@ class Request(BaseHTTPRequestHandler):
             else:
                 with RETURN_LOCK:
                     self.reply(200,self.return_view(return_read(),admin=True))
+            return
+        if path in ("/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                if path=="/production-obs":
+                    self.reply(200,(ROOT/"production-obs.html").read_bytes())
+                else:
+                    with PRODUCTION_OBS_LOCK:
+                        state=production_obs.read(PRODUCTION_OBS_FILE)
+                        if path in ("/production-obs/replay","/production-obs/multiview"):
+                            self.reply(303,b"",location=production_obs.target(state,path.endswith("/multiview")))
+                        else:
+                            key=parse_qs(url.query).get("collection",[""])[0]
+                            if key:
+                                collection=state["collections"].get(key)
+                                self.reply(200,collection["collection"]) if collection else self.reply(404,{"error":"Collection introuvable."})
+                            else:
+                                self.reply(200,production_obs.public(state))
+            except (ValueError,OSError):
+                self.reply(400,{"error":"Configuration de production indisponible ou lien non renseigné."})
             return
         if path in ("/templates-obs", "/api/templates-obs"):
             if getattr(self,"grants",None) is not None:
@@ -4336,7 +4361,7 @@ class Request(BaseHTTPRequestHandler):
             limit = 256 * 1024
         elif path in ("/api/emetteur/poll", "/api/poll"):
             limit = 128 * 1024
-        elif path in ("/api/overlays","/api/templates-obs"):
+        elif path in ("/api/overlays","/api/templates-obs","/api/production-obs"):
             limit = 1200 * 1024
         elif path == "/api/preview-result":
             limit = 4 * ((PREVIEW_HD_LIMIT + 2) // 3) + 1024
@@ -4382,6 +4407,21 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                 else:
                     self.return_command(value)
+                return
+            if path == "/api/production-obs":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                else:
+                    try:
+                        with PRODUCTION_OBS_LOCK:
+                            state=production_obs.read(PRODUCTION_OBS_FILE)
+                            production_obs.mutation(state,value)
+                            production_obs.save(PRODUCTION_OBS_FILE,state)
+                            self.reply(200,production_obs.public(state))
+                    except (ValueError,TypeError) as error:
+                        self.reply(400,{"error":str(error)})
+                    except OSError:
+                        self.reply(500,{"error":"Enregistrement impossible."})
                 return
             if path == "/api/templates-obs":
                 if getattr(self,"grants",None) is not None:

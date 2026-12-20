@@ -1590,3 +1590,16 @@ les valeurs live sont affichées dans les scènes direct, temps mort et replay.
 La scène **SoundLive Replay** utilise la source vidéo seule du plugin Replay ;
 installer ce plugin et configurer la transition GO REPLAY dans la collection.
 Les deux comptes à rebours facultatifs sont calculés à partir d'une date absolue.
+
+### Production OBS (régie 1.4.272)
+
+La page **Production OBS** est accessible aux administrateurs de la régie.
+Depuis le PC OBS, colle une fois le lien complet généré par Contrôle Replay distant.
+Les postes distants ouvrent la même page et cliquent Replay ou Multiview : le navigateur
+est redirigé vers le serveur du plugin, sans nouvelle connexion NDI. Le lien doit être
+remis à jour lorsque le serveur Replay est réactivé et génère un nouveau token.
+L'accès Replay reste limité au LAN de confiance et utilise HTTP comme précédemment.
+Les collections générées sont proposées en téléchargement sur tous les postes autorisés,
+et les fichiers JSON existants peuvent être ajoutés manuellement. Aucun import automatique
+ni agent Windows n'est requis. Les collections stockées sont des copies : supprimer une
+copie de la régie ne modifie pas OBS ni les overlays.
