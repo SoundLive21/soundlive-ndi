@@ -1,7 +1,7 @@
 {
   "display_name": "SoundLive NDI Multiview",
   "id": "soundlive-ndi-multiview",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "os_arch": "linux-x86_64",
   "name": "soundlive-ndi-multiview",
   "description": "Multiview NDI indépendant",

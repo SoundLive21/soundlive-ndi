@@ -305,3 +305,7 @@ la transition OBS habituelle. Les commandes DIRECT pendant le stinger
 d'entrée attendent sa fin. Le replay démarre au point de coupe (600 ms).
 Le son du direct doit rester global dans OBS (Ui24 USB) et le stinger n'a
 pas de piste audio. Vérifier ce comportement hors diffusion avant usage.
+
+## 0.4.3 — retour au direct en mode Studio
+
+Après la transition de retour, si OBS a remis la scène SoundLive Replay vide en aperçu, le module restaure une scène de prévisualisation valide (celle préparée avant le replay, ou le programme si elle n'existe plus). Une autre prévisualisation valide choisie par le réalisateur reste intacte. Tester en mode Studio avec CAM 1 au programme et CAM 2 en aperçu, en fin de replay naturelle, par DIRECT et avec un changement manuel de scène. GO REPLAY ne change pas.

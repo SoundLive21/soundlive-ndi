@@ -1,6 +1,7 @@
 #pragma once
 #include "replay_track.hpp"
 #include "replay_output.hpp"
+#include "replay_preview_policy.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
@@ -119,6 +120,12 @@ public:
             position_ = span() * v / 1000.0;
             if (!render() && air_) finish("Image indisponible à cet instant");
         });
+        previewRestoreTimer_.setSingleShot(true);
+        connect(&previewRestoreTimer_, &QTimer::timeout, this, [this] {
+            if (transitionActive()) previewRestoreTimer_.start(100);
+            else restorePreviewAfterReplay();
+        });
+        obs_frontend_add_event_callback(frontendEvent, this);
         timer_.setInterval(15);
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
         timer_.start();
@@ -127,7 +134,11 @@ public:
         statsTimer_.start();
         updateButtons();
     }
-    ~ReplayPanel() override { releaseScenes(); }
+    ~ReplayPanel() override {
+        obs_frontend_remove_event_callback(frontendEvent, this);
+        clearPreviewRestore();
+        releaseScenes();
+    }
     bool armed() const { return enabled_->isChecked(); }
     void disarm() {
         if (armed()) enabled_->setChecked(false);
@@ -233,6 +244,7 @@ public:
     void shutdown() {
         playing_ = false; air_ = false; ready_=false;
         timer_.stop(); statsTimer_.stop();
+        clearPreviewRestore();
         releaseScenes();
         clips_.clear(); thumbnailCache_.clear(); tracks_.clear();
     }
@@ -382,6 +394,41 @@ private:
         obs_data_release(settings);
         return true;
     }
+    // Studio mode may swap the outgoing Program scene into Preview when a
+    // transition stops. Never leave the now-empty replay there. Preserve any
+    // non-replay Preview still selected by the director.
+    static void frontendEvent(enum obs_frontend_event event, void *data) {
+        auto *self=static_cast<ReplayPanel *>(data);
+        if (event==OBS_FRONTEND_EVENT_TRANSITION_STOPPED && self->restoreReplay_)
+            self->restorePreviewAfterReplay();
+    }
+    void clearPreviewRestore() {
+        previewRestoreTimer_.stop();
+        if (savedPreview_) obs_source_release(savedPreview_);
+        if (restoreReplay_) obs_source_release(restoreReplay_);
+        savedPreview_=restoreReplay_=nullptr;
+    }
+    void rememberPreview(obs_source_t *replay, obs_source_t *direct, bool duringReplay) {
+        if (!obs_frontend_preview_program_mode_active()) return;
+        auto *preview=obs_frontend_get_current_preview_scene();
+        if (preview && preview!=replay && (!duringReplay || preview!=direct) &&
+            !obs_source_removed(preview)) {
+            if (savedPreview_) obs_source_release(savedPreview_);
+            savedPreview_=preview;
+        } else if (preview) obs_source_release(preview);
+    }
+    void restorePreviewAfterReplay() {
+        if (!restoreReplay_) return;
+        if (!obs_frontend_preview_program_mode_active()) { clearPreviewRestore(); return; }
+        auto *program=obs_frontend_get_current_scene();
+        auto *preview=obs_frontend_get_current_preview_scene();
+        auto *safe=replayPreviewReplacement(program,preview,restoreReplay_,savedPreview_,
+                                              savedPreview_ && !obs_source_removed(savedPreview_));
+        if (safe) obs_frontend_set_current_preview_scene(safe);
+        if (preview) obs_source_release(preview);
+        if (program) obs_source_release(program);
+        clearPreviewRestore();
+    }
     void goAir() {
         if (air_ || clips_.empty()) return;
         if(transitionActive()){state_->setText("Transition OBS en cours · réessayez dans un instant");return;}
@@ -400,6 +447,8 @@ private:
             obs_source_release(target); obs_source_release(previous);
             finish("Image indisponible"); return;
         }
+        clearPreviewRestore();
+        rememberPreview(target,previous,false);
         previousScene_ = previous; replayScene_ = target;
         publishReplayImage(lastImage_);
         air_ = true; playing_ = true;
@@ -420,7 +469,7 @@ private:
             auto *current = obs_frontend_get_current_scene();
             // The operator may have taken another scene manually. Never override it.
             if (current && current == replayScene_ && previousScene_ && !obs_source_removed(previousScene_)) {
-                if(entryStinger_ && (switchAge_.elapsed()<1250 || transitionActive())){
+                if((entryStinger_ && switchAge_.elapsed()<1250) || transitionActive()){
                     pendingReturn_=true;
                     pendingMessage_=message;
                     if(current)obs_source_release(current);
@@ -428,7 +477,19 @@ private:
                     updateButtons();
                     return;
                 }
+                // Save anything the director selected while the replay was
+                // running. The return transition can overwrite Preview.
+                rememberPreview(replayScene_,previousScene_,true);
+                restoreReplay_=obs_source_get_ref(replayScene_);
+                previewRestoreTimer_.start(1500);
                 switchScene(previousScene_);
+            } else if (current && current!=replayScene_ && replayScene_) {
+                // A manual scene change also swaps the outgoing Replay into Preview.
+                restoreReplay_=obs_source_get_ref(replayScene_);
+                if (transitionActive()) previewRestoreTimer_.start(1500);
+                else restorePreviewAfterReplay();
+            } else {
+                clearPreviewRestore();
             }
             if (current) obs_source_release(current);
         }
@@ -438,7 +499,7 @@ private:
     }
     void tick() {
         if(pendingReturn_){
-            if(switchAge_.elapsed()>=1250 && !transitionActive())finish(pendingMessage_);
+            if((!entryStinger_ || switchAge_.elapsed()>=1250) && !transitionActive())finish(pendingMessage_);
             return;
         }
         if (!playing_) return;
@@ -497,7 +558,7 @@ private:
     QPushButton *capture_, *previewButton_, *airButton_, *liveButton_;
     QLabel *preview_, *state_, *info_;
     QSlider *seek_;
-    QTimer timer_, statsTimer_;
+    QTimer timer_, statsTimer_, previewRestoreTimer_;
     QElapsedTimer elapsed_, switchAge_;
     std::map<QString,std::shared_ptr<ReplayTrack>> tracks_;
     std::map<QString,Clip> clips_;
@@ -512,5 +573,6 @@ private:
     std::shared_ptr<const QByteArray> lastPayload_;
     QImage lastImage_;
     obs_source_t *previousScene_ = nullptr, *replayScene_ = nullptr;
+    obs_source_t *savedPreview_ = nullptr, *restoreReplay_ = nullptr;
 };
 }

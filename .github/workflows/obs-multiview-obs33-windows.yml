@@ -73,3 +73,60 @@ jobs:
           path: obs-multiview/package/
           if-no-files-found: error
 
+
+  publish-replay-fix:
+    name: Publish Replay 0.4.3 archives
+    needs: windows
+    if: github.ref == 'refs/heads/feature/obs-replay' && startsWith(github.event.head_commit.message, '[replay-publish] ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gather four tested platform builds and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=obs-replay-v0.4.3
+          mkdir -p dist builds
+          # All workflows run on the same feature-branch commit.
+          for wf in obs-multiview.yml obs-multiview-obs33.yml obs-multiview-obs33-windows.yml; do
+            run=""
+            for attempt in $(seq 1 240); do
+              run=$(gh run list --workflow "$wf" --commit "$GITHUB_SHA" --event push --json databaseId,status,conclusion --jq '.[0].databaseId // empty')
+              if [[ -n "$run" ]]; then
+                state=$(gh run view "$run" --json status,conclusion --jq '.status + ":" + (.conclusion // "")')
+                # This workflow is itself running; its Windows build has already succeeded.
+                if [[ "$wf" == "obs-multiview-obs33-windows.yml" ]]; then break; fi
+                if [[ "$state" == "completed:success" ]]; then break; fi
+                if [[ "$state" == completed:* ]]; then echo "Build failed: $wf $state"; exit 1; fi
+              fi
+              sleep 10
+            done
+            [[ -n "$run" ]] || exit 1
+            if [[ "$wf" != "obs-multiview-obs33-windows.yml" ]]; then
+              [[ "$(gh run view "$run" --json conclusion --jq .conclusion)" == "success" ]] || exit 1
+            fi
+            case "$wf" in
+              obs-multiview.yml) artifacts="Windows-x64-OBS32 Ubuntu24-x64-OBS32" ;;
+              obs-multiview-obs33.yml) artifacts="Ubuntu26-x64-OBS33" ;;
+              obs-multiview-obs33-windows.yml) artifacts="Windows-x64-OBS33" ;;
+            esac
+            for artifact in $artifacts; do
+              name="SoundLive-NDI-Multiview-$artifact"
+              gh run download "$run" --name "$name" --dir "builds/$name"
+            done
+          done
+          for pair in "Windows-x64-OBS33 OBS33-Windows-x64" "Windows-x64-OBS32 OBS32-Windows-x64" "Ubuntu26-x64-OBS33 OBS33-Ubuntu-x64" "Ubuntu24-x64-OBS32 OBS32-Ubuntu-x64"; do
+            read -r artifact suffix <<< "$pair"
+            dir="builds/SoundLive-NDI-Multiview-$artifact"
+            test -d "$dir"
+            (cd "$dir" && zip -qr "../../dist/SoundLive-Replay-v0.4.3-$suffix.zip" .)
+          done
+          cp obs-multiview/assets/GO-Replay-1080p60.webm dist/
+          (cd dist && sha256sum *.zip *.webm > SHA256SUMS.txt)
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "SoundLive Replay 0.4.3" --notes "Correction du retour d'aperçu en mode Studio après un replay. Le Programme reste inchangé. Conserve une scène de prévisualisation valide ; GO REPLAY inchangé." --prerelease
