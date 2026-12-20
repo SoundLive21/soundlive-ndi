@@ -79,6 +79,19 @@ final class ViscaClient implements AutoCloseable {
   int[] p=new int[76];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[75]=255;command(p);
  }
+ int scoreboardEnabled()throws IOException{return u(scoreboardConfig()[1]);}
+ /** Use the current camera config, toggling only the enable bit, then confirm by rereading. */
+ int setScoreboardEnabled(boolean enabled)throws IOException{
+  byte[] cfg=scoreboardConfig();int wanted=enabled?1:0;
+  if(u(cfg[1])==wanted)return wanted;
+  if(enabled){
+   boolean any=false;for(int i=0;i<4;i++)if(u(cfg[3+17*i+12])!=0)any=true;
+   if(!any)throw new IOException("configure au moins une zone dans RECONNAISSANCE OCR");
+  }
+  cfg[1]=(byte)wanted;scoreboardSet(cfg);
+  int actual=scoreboardEnabled();if(actual!=wanted)throw new IOException("état OCR non confirmé");
+  return actual;
+ }
  int[] scoreboardValues()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x5e,255);
   if(p.length!=20||u(p[2])!=1)throw new IOException("Lecture indisponible");

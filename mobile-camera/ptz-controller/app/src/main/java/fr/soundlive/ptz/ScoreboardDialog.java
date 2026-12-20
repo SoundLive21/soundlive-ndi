@@ -16,7 +16,7 @@ import java.util.function.IntConsumer;
 final class ScoreboardDialog extends Dialog {
  private static final String[] NAMES={"Score domicile","Score extérieur","Chronomètre","Période"};
  private final String ip,source;
- private final boolean receiveHigh;
+ private final boolean receiveHigh;private final IntConsumer onOcrState;
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private byte[] config,saved;private int selected=0;private boolean ready,updating,busy,closed;
@@ -26,7 +26,7 @@ final class ScoreboardDialog extends Dialog {
  private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
  private int[] values={-1,-1,-1,-1};
  private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9};
- ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;}
+ ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh,IntConsumer onOcrState){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;this.onOcrState=onOcrState;}
  private int dp(float s){return Math.round(s*getContext().getResources().getDisplayMetrics().density);}
  private TextView text(String t){TextView v=new TextView(getContext());v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(15);return v;}
  private Button button(String t,Runnable action){Button b=new Button(getContext());b.setText(t);b.setTypeface(null,Typeface.BOLD);b.setOnClickListener(v->action.run());return b;}
@@ -59,7 +59,7 @@ final class ScoreboardDialog extends Dialog {
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setBackgroundDrawableResource(android.R.color.black);
   LinearLayout root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xff151b25);
-  TextView title=text("RECONNAISSANCE DU TABLEAU · "+ip);title.setTypeface(null,Typeface.BOLD);root.addView(title);
+  TextView title=text("RECONNAISSANCE OCR · "+ip);title.setTypeface(null,Typeface.BOLD);root.addView(title);
   status=text("Lecture de la configuration caméra…");root.addView(status);
   frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
   video=new SurfaceView(getContext());frame.addView(video,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
@@ -85,7 +85,7 @@ final class ScoreboardDialog extends Dialog {
   invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&6)|(on?1:0));}));
   threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){thresholdLabel.setText("Seuil : "+v);if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
   setContentView(root);save.setEnabled(false);setCancelable(false);
-  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();ready=true;syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
+  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
   ui.post(tick);
  }
  @Override public void show(){super.show();getWindow().setLayout(-1,-1);}
@@ -138,7 +138,7 @@ final class ScoreboardDialog extends Dialog {
   if(config[1]!=0&&orientation()!=0&&config[2]!=orientation()){status.setText("Orientation différente : redessine les zones");return;}
   if(config[1]!=0){boolean any=false;for(int i=0;i<4;i++){int a=3+17*i;if(config[a+12]!=0){any=true;if(i==2&&u(config[a+12])<3){status.setText("Chronomètre : choisir 3 ou 4 chiffres");return;}}}if(!any){status.setText("Trace au moins une zone avant l’activation");return;}}
   byte[] next=config.clone();busy=true;save.setEnabled(false);status.setText("Enregistrement…");
-  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){c.scoreboardSet(next);byte[] actual=c.scoreboardConfig();if(!Arrays.equals(actual,next))throw new java.io.IOException("Configuration non confirmée");ui.post(()->{if(closed)return;busy=false;saved=actual;dirty();});}catch(Exception e){failure("Enregistrement refusé : "+e.getMessage());}});
+  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){c.scoreboardSet(next);byte[] actual=c.scoreboardConfig();if(!Arrays.equals(actual,next))throw new java.io.IOException("Configuration non confirmée");ui.post(()->{if(closed)return;busy=false;saved=actual;onOcrState.accept(actual[1]);dirty();});}catch(Exception e){failure("Enregistrement refusé : "+e.getMessage());}});
  }
  private android.content.SharedPreferences profiles(){return getContext().getSharedPreferences("scoreboard_profiles",Context.MODE_PRIVATE);}
  private void profile(){if(!ready||busy)return;EditText name=new EditText(getContext());name.setSingleLine(true);name.setHint("Nom de la salle / du profil");new AlertDialog.Builder(getContext()).setTitle("Sauvegarder le cadrage").setView(name).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=name.getText().toString().trim();if(!n.isEmpty()){profiles().edit().putString(n,android.util.Base64.encodeToString(config,android.util.Base64.NO_WRAP)).apply();status.setText("Profil enregistré : "+n);}}).show();}
