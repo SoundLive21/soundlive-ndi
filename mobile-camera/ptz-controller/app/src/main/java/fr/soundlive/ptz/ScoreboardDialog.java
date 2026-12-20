@@ -21,7 +21,27 @@ final class ScoreboardDialog extends Dialog {
  private final ExecutorService io=Executors.newSingleThreadExecutor();
  private byte[] config,saved;private int selected=0;private boolean ready,updating,busy,closed;
  private long receiver;private int videoW,videoH;
- private SurfaceView video;private FrameLayout frame;private Regions regions;
+ private TextureView video;private Surface previewSurface;private FrameLayout frame;private Regions regions;
+ private int perspectiveEdit=0; // 0 zones, 1 board corners, 2 selected zone corners
+ private float[] editPoints;
+ private Button boardPerspective,zonePerspective,perspectiveReset;
+ private float calibrationZoom=1f,zoomCenterX=500f,zoomCenterY=500f;
+ private TextView zoomLabel;
+ private void resetCalibrationZoom(){calibrationZoom=1f;zoomCenterX=zoomCenterY=500f;refreshCalibrationZoom();}
+ private void refreshCalibrationZoom(){
+  if(zoomLabel!=null)zoomLabel.setText(String.format(java.util.Locale.FRANCE,"Zoom ×%.1f",calibrationZoom));
+  applyVideoTransform();if(regions!=null)regions.invalidate();
+ }
+ private void zoomAt(float next,float fromX,float fromY,float toX,float toY){
+  if(video==null||video.getWidth()<=0||video.getHeight()<=0)return;
+  float w=video.getWidth(),h=video.getHeight(),cx=video.getLeft()+w/2,cy=video.getTop()+h/2;
+  float anchorX=OcrGeometry.normalized(fromX,zoomCenterX,w,calibrationZoom,cx),anchorY=OcrGeometry.normalized(fromY,zoomCenterY,h,calibrationZoom,cy);
+  calibrationZoom=OcrGeometry.clamp(next,1f,5f);
+  zoomCenterX=OcrGeometry.zoomCenter(anchorX,toX,w,calibrationZoom,cx);
+  zoomCenterY=OcrGeometry.zoomCenter(anchorY,toY,h,calibrationZoom,cy);
+  refreshCalibrationZoom();
+ }
+ private void zoomStep(float scale){if(video==null)return;float x=video.getLeft()+video.getWidth()/2f,y=video.getTop()+video.getHeight()/2f;zoomAt(calibrationZoom*scale,x,y,x,y);}
  private Switch enabled,invert;private Spinner zone,digits,channel,engine;private SeekBar threshold;
  private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
  private int[] values={-1,-1,-1,-1};
@@ -37,18 +57,81 @@ final class ScoreboardDialog extends Dialog {
  private int get(int i,int n){int v=0;for(int j=0;j<n;j++)v=(v<<4)|u(config[i+j]);return v;}
  private void put(int i,int n,int v){for(int j=n-1;j>=0;j--){config[i+j]=(byte)(v&15);v>>=4;}}
  private int orientation(){return videoW==0?0:videoH>videoW?1:2;}
+ private boolean boardEnabled(){return OcrGeometry.enabled(config,OcrGeometry.BOARD)&&orientation()!=0&&config[2]==orientation();}
+ private boolean correctedView(){return boardEnabled()&&perspectiveEdit!=1;}
+ private boolean hasZones(){for(int i=0;i<4;i++)if(config[3+17*i+12]!=0)return true;return false;}
+ private void clearZones(){
+  Arrays.fill(config,3,71,(byte)0);
+  if(config.length==OcrGeometry.V2)Arrays.fill(config,OcrGeometry.zone(0),config.length,(byte)0);
+  config=OcrGeometry.compact(config);
+ }
+ private void prepareOrientation(){
+  if(config[2]!=0&&config[2]!=orientation()){
+   Arrays.fill(config,3,config.length,(byte)0);config=OcrGeometry.compact(config);
+   status.setText("L’orientation a changé : redessine toutes les zones.");
+  }
+  config[2]=(byte)orientation();
+ }
+ private void updatePerspectiveControls(){
+  if(boardPerspective==null||!ready)return;
+  boolean editing=perspectiveEdit!=0;
+  boardPerspective.setText(perspectiveEdit==1?"Valider les coins":OcrGeometry.enabled(config,OcrGeometry.BOARD)?"Perspective tableau ✓":"Perspective tableau");
+  zonePerspective.setText(perspectiveEdit==2?"Valider la zone":OcrGeometry.enabled(config,OcrGeometry.zone(selected))?"Quadrilatère ✓":"Quadrilatère zone");
+  perspectiveReset.setText(editing?"Annuler":"Retirer perspective");
+  boardPerspective.setEnabled(!busy&&perspectiveEdit!=2);zonePerspective.setEnabled(!busy&&perspectiveEdit!=1);
+  perspectiveReset.setEnabled(!busy&&(editing||OcrGeometry.enabled(config,OcrGeometry.BOARD)));
+  zone.setEnabled(!editing);clear.setEnabled(!editing);saveProfile.setEnabled(!editing);loadProfile.setEnabled(!editing);save.setEnabled(!editing&&!busy);
+ }
+ private void beginPerspective(int mode){
+  if(!ready||busy||orientation()==0)return;
+  if(perspectiveEdit==mode){confirmCorners();return;}
+  if(perspectiveEdit!=0)return;
+  if(config[2]!=0&&config[2]!=orientation()&&(hasZones()||OcrGeometry.enabled(config,OcrGeometry.BOARD))){
+   new AlertDialog.Builder(getContext()).setTitle("Orientation différente").setMessage("La calibration précédente devra être redessinée. Continuer ?").setNegativeButton("Annuler",null).setPositiveButton("Continuer",(d,w)->{prepareOrientation();startCorners(mode);}).show();return;
+  }
+  prepareOrientation();startCorners(mode);
+ }
+ private void startCorners(int mode){
+  perspectiveEdit=mode;if(mode==1)resetCalibrationZoom();int offset=mode==1?OcrGeometry.BOARD:OcrGeometry.zone(selected);
+  if(OcrGeometry.enabled(config,offset))editPoints=OcrGeometry.corners(config,offset);
+  else if(mode==2&&config[at()+12]!=0){int a=at();editPoints=OcrGeometry.rectangle(get(a,3),get(a+3,3),get(a,3)+get(a+6,3),get(a+3,3)+get(a+9,3));}
+  else editPoints=mode==1?OcrGeometry.rectangle(100,100,900,900):OcrGeometry.rectangle(300,350,700,650);
+  fit();updatePerspectiveControls();regions.invalidate();status.setText("Déplace les 4 coins : haut gauche, haut droit, bas droit, bas gauche. Pince pour zoomer, déplace à deux doigts.");
+ }
+ private void confirmCorners(){
+  if(perspectiveEdit==0||editPoints==null)return;
+  if(orientation()==0||config[2]!=orientation()){status.setText("Image indisponible ou orientation modifiée : annule et recommence.");return;}
+  float[] points=OcrGeometry.rounded(editPoints);
+  if(!OcrGeometry.valid(points)){status.setText("Coins invalides : évite le croisement ou une zone trop étroite.");return;}
+  if(perspectiveEdit==1&&!OcrGeometry.enabled(config,OcrGeometry.BOARD)&&hasZones()){
+   new AlertDialog.Builder(getContext()).setTitle("Redessiner les zones OCR ?").setMessage("Le nouveau repère redressé remplace le repère image. Les anciennes zones seront effacées dans cette édition ; la caméra ne changera qu’à l’enregistrement.").setNegativeButton("Annuler",null).setPositiveButton("Valider",(d,w)->{clearZones();applyCorners(points);}).show();
+  }else applyCorners(points);
+ }
+ private void applyCorners(float[] points){
+  int editing=perspectiveEdit;
+  if(editing==1)config=OcrGeometry.write(config,OcrGeometry.BOARD,points);
+  else {
+   int l=1000,t=1000,r=0,b=0;for(int i=0;i<8;i+=2){l=Math.min(l,(int)points[i]);r=Math.max(r,(int)points[i]);t=Math.min(t,(int)points[i+1]);b=Math.max(b,(int)points[i+1]);}
+   setZoneRect(l,t,r,b);config=OcrGeometry.write(config,OcrGeometry.zone(selected),points);
+  }
+  perspectiveEdit=0;editPoints=null;if(editing==1)resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();
+ }
+ private void resetPerspective(){
+  if(perspectiveEdit!=0){boolean board=perspectiveEdit==1;perspectiveEdit=0;editPoints=null;if(board)resetCalibrationZoom();fit();dirty();regions.invalidate();return;}
+  if(!OcrGeometry.enabled(config,OcrGeometry.BOARD))return;
+  new AlertDialog.Builder(getContext()).setTitle("Retirer le redressement ?").setMessage("Les zones doivent être redessinées sur l’image brute. La modification ne sera envoyée qu’à l’enregistrement.").setNegativeButton("Annuler",null).setPositiveButton("Retirer",(d,w)->{clearZones();config=OcrGeometry.clear(config,OcrGeometry.BOARD);resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();}).show();
+ }
  private void drawRect(int left,int top,int right,int bottom){
   if(!ready||busy||orientation()==0)return;
   if(right-left<8||bottom-top<8)return;
-  if(config[2]!=0&&config[2]!=orientation()){
-   status.setText("L’orientation a changé : redessine toutes les zones.");Arrays.fill(config,3,config.length,(byte)0);
-  }
-  config[2]=(byte)orientation();
+  prepareOrientation();config=OcrGeometry.clear(config,OcrGeometry.zone(selected));
+  setZoneRect(left,top,right,bottom);syncControls();regions.invalidate();dirty();
+ }
+ private void setZoneRect(int left,int top,int right,int bottom){
   int a=at();put(a,3,left);put(a+3,3,top);put(a+6,3,right-left);put(a+9,3,bottom-top);
   if(config[a+12]==0){config[a+12]=(byte)(selected==2?4:selected==3?1:2);put(a+13,2,100);config[a+15]=4;}
-  syncControls();regions.invalidate();dirty();
  }
- private void dirty(){save.setEnabled(ready&&!busy);status.setText(Arrays.equals(config,saved)?"Configuration enregistrée":"Modifications non enregistrées");}
+ private void dirty(){updatePerspectiveControls();status.setText(Arrays.equals(config,saved)?"Configuration enregistrée":"Modifications non enregistrées");}
  private void edit(Runnable action){if(!ready||updating||busy)return;action.run();regions.invalidate();dirty();}
  private void syncControls(){
   updating=true;int a=at();enabled.setChecked(config[1]==1);digits.setSelection(Math.max(0,u(config[a+12])-1));threshold.setProgress(get(a+13,2));channel.setSelection(u(config[a+15]));invert.setChecked((config[a+16]&1)!=0);engine.setSelection(Math.min(2,u(config[a+16])>>1));
@@ -59,7 +142,7 @@ final class ScoreboardDialog extends Dialog {
   invert.setEnabled(!automatic);threshold.setEnabled(!automatic);
   thresholdLabel.setText(automatic?"Seuil : auto":"Seuil : "+threshold.getProgress());
  }
- private void syncSelected(int slot){selected=slot;if(ready){syncControls();regions.invalidate();}}
+ private void syncSelected(int slot){selected=slot;if(ready){syncControls();updatePerspectiveControls();regions.invalidate();}}
  private void listener(Spinner s,IntConsumer cb){s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){if(s.getSelectedItemPosition()==i)cb.accept(i);}});}
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setBackgroundDrawableResource(android.R.color.black);
@@ -67,21 +150,28 @@ final class ScoreboardDialog extends Dialog {
   TextView title=text("RECONNAISSANCE OCR · "+ip);title.setTypeface(null,Typeface.BOLD);root.addView(title);
   status=text("Lecture de la configuration caméra…");root.addView(status);
   frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
-  video=new SurfaceView(getContext());frame.addView(video,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
+  video=new TextureView(getContext());frame.addView(video,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
   regions=new Regions(getContext());frame.addView(regions,new FrameLayout.LayoutParams(-1,-1));
-  video.getHolder().addCallback(new SurfaceHolder.Callback(){
-   public void surfaceCreated(SurfaceHolder h){if(!closed&&NdiReceiver.AVAILABLE)receiver=NdiReceiver.open(h.getSurface(),ip,source,true,receiveHigh);}
-   public void surfaceChanged(SurfaceHolder h,int format,int w,int ht){}
-   public void surfaceDestroyed(SurfaceHolder h){closePreview();}
+  video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+   public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){if(!closed&&NdiReceiver.AVAILABLE){previewSurface=new Surface(t);receiver=NdiReceiver.open(previewSurface,ip,source,true,receiveHigh);}}
+   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){applyVideoTransform();}
+   public boolean onSurfaceTextureDestroyed(SurfaceTexture t){closePreview();return true;}
+   public void onSurfaceTextureUpdated(SurfaceTexture t){}
   });
+  video.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->applyVideoTransform());
   frame.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->fit());
+  LinearLayout zoomRow=row();zoomRow.addView(button("−",()->zoomStep(.8f)));zoomLabel=text("Zoom ×1,0");zoomLabel.setGravity(Gravity.CENTER);zoomRow.addView(zoomLabel,new LinearLayout.LayoutParams(0,-2,1));zoomRow.addView(button("+",()->zoomStep(1.25f)));zoomRow.addView(button("1×",this::resetCalibrationZoom));root.addView(zoomRow);
+  zoomLabel.setContentDescription("Zoom local de calibration ; pincer ou déplacer à deux doigts");
   reading=text("Domicile —  |  Extérieur —  |  Temps —  |  Période —");root.addView(reading);
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
-  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);syncControls();}));first.addView(clear);tools.addView(first);
+  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);config=OcrGeometry.clear(config,OcrGeometry.zone(selected));syncControls();}));first.addView(clear);tools.addView(first);
+  LinearLayout perspective=row();boardPerspective=button("Perspective tableau",()->beginPerspective(1));zonePerspective=button("Quadrilatère zone",()->beginPerspective(2));perspectiveReset=button("Retirer perspective",this::resetPerspective);
+  perspective.addView(boardPerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(zonePerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(perspectiveReset,new LinearLayout.LayoutParams(0,-2,1));tools.addView(perspective);
+  boardPerspective.setEnabled(false);zonePerspective.setEnabled(false);perspectiveReset.setEnabled(false);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu","Automatique (contraste)"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
-  tools.addView(text("Trace le rectangle autour des chiffres. Canal Automatique : choisit le meilleur contraste, la polarité et le seuil (caméra à jour requise). En manuel, Inverser = chiffres sombres sur fond clair ; seuil = séparation chiffres/fond. Police classique : tableaux graphiques et nombre maximal de chiffres pour les scores. 7 segments : afficheurs LED. Temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
+  tools.addView(text("Trace le rectangle autour des chiffres. Zoom −/+ ou pince ; déplace à deux doigts ; 1× revient à la vue entière. Canal Automatique : choisit le meilleur contraste, la polarité et le seuil (caméra à jour requise). En manuel, Inverser = chiffres sombres sur fond clair ; seuil = séparation chiffres/fond. Police classique : tableaux graphiques et nombre maximal de chiffres pour les scores. 7 segments : afficheurs LED. Temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));
@@ -90,23 +180,39 @@ final class ScoreboardDialog extends Dialog {
   invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&6)|(on?1:0));}));
   threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){refreshContrastControls();if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
   setContentView(root);save.setEnabled(false);setCancelable(false);
-  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
+  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;fit();syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
   ui.post(tick);
  }
  @Override public void show(){super.show();getWindow().setLayout(-1,-1);}
- private void failure(String message){ui.post(()->{if(!closed){status.setText(message);busy=false;save.setEnabled(ready);}});}
+ private void failure(String message){ui.post(()->{if(!closed){status.setText(message);busy=false;updatePerspectiveControls();}});}
  private void fit(){
   if(frame==null||videoW<=0||videoH<=0)return;
-  float scale=Math.min(frame.getWidth()/(float)videoW,frame.getHeight()/(float)videoH);if(scale<=0)return;
-  FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();int w=Math.max(1,(int)(videoW*scale)),h=Math.max(1,(int)(videoH*scale));
-  if(p.width!=w||p.height!=h){p.width=w;p.height=h;video.setLayoutParams(p);}regions.invalidate();
+  float[] dims=correctedView()?OcrGeometry.dimensions(OcrGeometry.corners(config,OcrGeometry.BOARD),videoW,videoH):new float[]{videoW,videoH};
+  float scale=Math.min(frame.getWidth()/dims[0],frame.getHeight()/dims[1]);if(scale<=0)return;
+  FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)video.getLayoutParams();int w=Math.max(1,(int)(dims[0]*scale)),h=Math.max(1,(int)(dims[1]*scale));
+  if(p.width!=w||p.height!=h){p.width=w;p.height=h;video.setLayoutParams(p);}applyVideoTransform();regions.invalidate();
  }
- private void closePreview(){if(receiver!=0){long handle=receiver;receiver=0;NdiReceiver.close(handle);}}
+ private void applyVideoTransform(){
+  if(video==null||video.getWidth()<=0||video.getHeight()<=0)return;
+  Matrix transform=new Matrix();
+  if(correctedView()){
+   float w=video.getWidth(),h=video.getHeight();float[] source=OcrGeometry.corners(config,OcrGeometry.BOARD);
+   for(int i=0;i<8;i++)source[i]*=(i%2==0?w:h)/1000f;
+   transform.setPolyToPoly(source,0,new float[]{0,0,w,0,w,h,0,h},0,4);
+  }
+  // Zoom is display-only, in the rectified (or raw) coordinate system.
+  // Multiply AFTER the board homography so the overlay uses the same mapping.
+  float w=video.getWidth(),h=video.getHeight();
+  Matrix zoom=new Matrix();zoom.setScale(calibrationZoom,calibrationZoom);
+  zoom.postTranslate(w/2-zoomCenterX*w*calibrationZoom/1000,h/2-zoomCenterY*h*calibrationZoom/1000);
+  Matrix composed=new Matrix();composed.setConcat(zoom,transform);video.setTransform(composed);
+ }
+ private void closePreview(){if(receiver!=0){long handle=receiver;receiver=0;NdiReceiver.close(handle);}if(previewSurface!=null){previewSurface.release();previewSurface=null;}}
  private String formatted(int n,int i){return n<0?"—":i==2?String.format(java.util.Locale.ROOT,"%02d:%02d",n/100,n%100):String.valueOf(n);}
  private boolean polling;
  private final Runnable tick=new Runnable(){public void run(){
   if(closed)return;
-  if(receiver!=0&&NdiReceiver.status(receiver)==1){long dims=NdiReceiver.dimensions(receiver);int w=(int)(dims>>>32),h=(int)dims;if(w>0&&h>0&&(w!=videoW||h!=videoH)){videoW=w;videoH=h;fit();}}
+  if(receiver!=0&&NdiReceiver.status(receiver)==1){long dims=NdiReceiver.dimensions(receiver);int w=(int)(dims>>>32),h=(int)dims;if(w>0&&h>0&&(w!=videoW||h!=videoH)){boolean changed=videoW>0&&((videoW>videoH)!=(w>h));videoW=w;videoH=h;if(changed)resetCalibrationZoom();fit();}}
   else if(videoW!=0){videoW=videoH=0;regions.invalidate();}
   if(ready&&!busy&&!polling){polling=true;io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){int[] v=c.scoreboardValues();ui.post(()->{if(closed)return;polling=false;values=v;reading.setText("Domicile "+formatted(v[0],0)+"  |  Extérieur "+formatted(v[1],1)+"  |  Temps "+formatted(v[2],2)+"  |  Période "+formatted(v[3],3));regions.invalidate();});}catch(Exception e){ui.post(()->{if(closed)return;polling=false;Arrays.fill(values,-1);reading.setText("Lecture caméra indisponible");regions.invalidate();});}});}
   ui.postDelayed(this,500);
@@ -141,7 +247,7 @@ final class ScoreboardDialog extends Dialog {
   new AlertDialog.Builder(getContext()).setTitle("Diagnostic OCR – "+NAMES[slot]).setView(body).setPositiveButton("Fermer",null).setNeutralButton("Actualiser",(d,w)->diagnostic()).show();
  }
  private void save(){
-  if(!ready||busy)return;
+  if(!ready||busy||perspectiveEdit!=0)return;
   if(config[1]!=0&&orientation()!=0&&config[2]!=orientation()){status.setText("Orientation différente : redessine les zones");return;}
   if(config[1]!=0){boolean any=false;for(int i=0;i<4;i++){int a=3+17*i;if(config[a+12]!=0){any=true;if(i==2&&u(config[a+12])<3){status.setText("Chronomètre : choisir 3 ou 4 chiffres");return;}}}if(!any){status.setText("Trace au moins une zone avant l’activation");return;}}
   byte[] next=config.clone();busy=true;save.setEnabled(false);status.setText("Enregistrement…");
@@ -149,17 +255,74 @@ final class ScoreboardDialog extends Dialog {
  }
  private android.content.SharedPreferences profiles(){return getContext().getSharedPreferences("scoreboard_profiles",Context.MODE_PRIVATE);}
  private void profile(){if(!ready||busy)return;EditText name=new EditText(getContext());name.setSingleLine(true);name.setHint("Nom de la salle / du profil");new AlertDialog.Builder(getContext()).setTitle("Sauvegarder le cadrage").setView(name).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=name.getText().toString().trim();if(!n.isEmpty()){profiles().edit().putString(n,android.util.Base64.encodeToString(config,android.util.Base64.NO_WRAP)).apply();status.setText("Profil enregistré : "+n);}}).show();}
- private void load(){if(!ready||busy)return;String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);if(names.length==0){status.setText("Aucun profil enregistré");return;}new AlertDialog.Builder(getContext()).setTitle("Charger un profil").setItems(names,(d,w)->{try{byte[] next=android.util.Base64.decode(profiles().getString(names[w],""),android.util.Base64.NO_WRAP);if(next.length!=71||next[0]!=1)throw new IllegalArgumentException();config=next;syncControls();dirty();regions.invalidate();}catch(Exception e){status.setText("Profil incompatible");}}).setNegativeButton("Annuler",null).show();}
- private void requestClose(){if(busy)return;if(ready&&!Arrays.equals(config,saved))new AlertDialog.Builder(getContext()).setTitle("Abandonner les modifications ?").setNegativeButton("Annuler",null).setPositiveButton("Fermer",(d,w)->dismiss()).show();else dismiss();}
+ private void load(){if(!ready||busy)return;String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);if(names.length==0){status.setText("Aucun profil enregistré");return;}new AlertDialog.Builder(getContext()).setTitle("Charger un profil").setItems(names,(d,w)->{try{byte[] next=android.util.Base64.decode(profiles().getString(names[w],""),android.util.Base64.NO_WRAP);if(!OcrGeometry.validConfig(next))throw new IllegalArgumentException();config=next;resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();}catch(Exception e){status.setText("Profil incompatible");}}).setNegativeButton("Annuler",null).show();}
+ private void requestClose(){if(busy)return;if(perspectiveEdit!=0){resetPerspective();return;}if(ready&&!Arrays.equals(config,saved))new AlertDialog.Builder(getContext()).setTitle("Abandonner les modifications ?").setNegativeButton("Annuler",null).setPositiveButton("Fermer",(d,w)->dismiss()).show();else dismiss();}
  @Override public void onBackPressed(){requestClose();}
  @Override protected void onStop(){closed=true;ui.removeCallbacks(tick);closePreview();io.shutdownNow();super.onStop();}
  private final class Regions extends View{
-  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float sx,sy,ex,ey;boolean dragging;
+  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float sx,sy,ex,ey;boolean dragging,multiTouch;int handle=-1;float lastSpan,lastFocusX,lastFocusY,handleOffsetX,handleOffsetY;float[] beforeCornerDrag;
   Regions(Context c){super(c);}
   private RectF bounds(){return new RectF(video.getLeft(),video.getTop(),video.getRight(),video.getBottom());}
-  private RectF rect(int a){RectF b=bounds();float x=b.left+get(a,3)*b.width()/1000,y=b.top+get(a+3,3)*b.height()/1000;return new RectF(x,y,x+get(a+6,3)*b.width()/1000,y+get(a+9,3)*b.height()/1000);}
-  @Override protected void onDraw(Canvas c){super.onDraw(c);if(!ready||videoW<=0){p.setColor(Color.WHITE);p.setTextSize(dp(14));c.drawText("Aperçu NDI indisponible",dp(12),dp(24),p);return;}for(int i=0;i<4;i++){int a=3+17*i;if(config[a+12]==0)continue;RectF r=rect(a);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(i==selected?3:1));p.setColor(colors[i]);c.drawRect(r,p);p.setStyle(Paint.Style.FILL);p.setTextSize(dp(13));c.drawText(NAMES[i]+" : "+formatted(values[i],i),r.left,Math.max(dp(14),r.top-3),p);}if(dragging){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(colors[selected]);c.drawRect(Math.min(sx,ex),Math.min(sy,ey),Math.max(sx,ex),Math.max(sy,ey),p);p.setStyle(Paint.Style.FILL);}}
-  @Override public boolean onTouchEvent(android.view.MotionEvent e){if(!ready||busy||videoW<=0)return false;RectF b=bounds();if(b.width()<2||b.height()<2)return false;float x=Math.max(b.left,Math.min(b.right,e.getX())),y=Math.max(b.top,Math.min(b.bottom,e.getY()));if(e.getAction()==MotionEvent.ACTION_DOWN){if(!b.contains(e.getX(),e.getY()))return false;sx=ex=x;sy=ey=y;dragging=true;}else if(e.getAction()==MotionEvent.ACTION_MOVE&&dragging){ex=x;ey=y;}else if(e.getAction()==MotionEvent.ACTION_UP&&dragging){dragging=false;ex=x;ey=y;drawRect(Math.round((Math.min(sx,ex)-b.left)*1000/b.width()),Math.round((Math.min(sy,ey)-b.top)*1000/b.height()),Math.round((Math.max(sx,ex)-b.left)*1000/b.width()),Math.round((Math.max(sy,ey)-b.top)*1000/b.height()));performClick();}else if(e.getAction()==MotionEvent.ACTION_CANCEL)dragging=false;invalidate();return true;}
+  private float[] pointsForZone(int i){
+   int a=3+17*i;
+   return OcrGeometry.enabled(config,OcrGeometry.zone(i))?OcrGeometry.corners(config,OcrGeometry.zone(i)):OcrGeometry.rectangle(get(a,3),get(a+3,3),get(a,3)+get(a+6,3),get(a+3,3)+get(a+9,3));
+  }
+  private float[] display(float[] pts){RectF b=bounds();float[] result=pts.clone();for(int i=0;i<8;i+=2){result[i]=OcrGeometry.display(result[i],zoomCenterX,b.width(),calibrationZoom,b.centerX());result[i+1]=OcrGeometry.display(result[i+1],zoomCenterY,b.height(),calibrationZoom,b.centerY());}return result;}
+  private float normalizedX(float x,RectF b){return OcrGeometry.clamp(OcrGeometry.normalized(x,zoomCenterX,b.width(),calibrationZoom,b.centerX()),0,1000);}
+  private float normalizedY(float y,RectF b){return OcrGeometry.clamp(OcrGeometry.normalized(y,zoomCenterY,b.height(),calibrationZoom,b.centerY()),0,1000);}
+  private boolean onPinch(MotionEvent e){
+   int action=e.getActionMasked();
+   if(action==MotionEvent.ACTION_DOWN){multiTouch=false;lastSpan=0;return false;}
+   if(e.getPointerCount()>=2&&(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_MOVE)){
+    // Two-finger gestures never commit a rectangle or move a corner.
+    if(!multiTouch&&beforeCornerDrag!=null)editPoints=beforeCornerDrag;beforeCornerDrag=null;dragging=false;handle=-1;multiTouch=true;
+    float fx=(e.getX(0)+e.getX(1))/2,fy=(e.getY(0)+e.getY(1))/2;
+    float span=(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));
+    if(action==MotionEvent.ACTION_MOVE&&lastSpan>dp(8)&&span>dp(8))
+     zoomAt(calibrationZoom*span/lastSpan,lastFocusX,lastFocusY,fx,fy);
+    lastSpan=span;lastFocusX=fx;lastFocusY=fy;invalidate();return true;
+   }
+   if(multiTouch){if(action==MotionEvent.ACTION_POINTER_UP)lastSpan=0;else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){multiTouch=false;lastSpan=0;}return true;}
+   return false;
+  }
+  private void outline(Canvas c,float[] pts,int color,boolean handles){
+   float[] q=display(pts);Path path=new Path();path.moveTo(q[0],q[1]);for(int i=2;i<8;i+=2)path.lineTo(q[i],q[i+1]);path.close();
+   p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(handles?3:2));c.drawPath(path,p);p.setStyle(Paint.Style.FILL);
+   if(handles)for(int i=0;i<4;i++){c.drawCircle(q[i*2],q[i*2+1],dp(9),p);p.setColor(Color.BLACK);p.setTextSize(dp(11));c.drawText(String.valueOf(i+1),q[i*2]-dp(3),q[i*2+1]+dp(4),p);p.setColor(color);}
+  }
+  @Override protected void onDraw(Canvas c){
+   super.onDraw(c);if(!ready||videoW<=0){p.setColor(Color.WHITE);p.setTextSize(dp(14));c.drawText("Aperçu NDI indisponible",dp(12),dp(24),p);return;}
+   if(config[2]!=0&&config[2]!=orientation()&&perspectiveEdit==0){p.setColor(Color.WHITE);p.setTextSize(dp(14));c.drawText("Orientation différente : redessine les zones.",dp(12),dp(24),p);return;}
+   c.save();c.clipRect(bounds());
+   if(perspectiveEdit!=0&&editPoints!=null){
+    outline(c,editPoints,OcrGeometry.valid(OcrGeometry.rounded(editPoints))?(perspectiveEdit==1?0xff4ade80:colors[selected]):Color.RED,true);c.restore();return;
+   }
+   for(int i=0;i<4;i++){
+    int a=3+17*i;if(config[a+12]==0)continue;float[] pts=pointsForZone(i);outline(c,pts,colors[i],false);
+    float[] screen=display(pts);p.setColor(colors[i]);p.setTextSize(dp(13));c.drawText(NAMES[i]+" : "+formatted(values[i],i),screen[0],Math.max(dp(14),screen[1]-3),p);
+   }
+   if(dragging){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(colors[selected]);c.drawRect(Math.min(sx,ex),Math.min(sy,ey),Math.max(sx,ex),Math.max(sy,ey),p);p.setStyle(Paint.Style.FILL);}
+   c.restore();
+  }
+  @Override public boolean onTouchEvent(MotionEvent e){
+   if(!ready||busy||videoW<=0)return false;RectF b=bounds();if(b.width()<2||b.height()<2)return false;
+   if(onPinch(e))return true;
+   float x=Math.max(b.left,Math.min(b.right,e.getX())),y=Math.max(b.top,Math.min(b.bottom,e.getY()));int action=e.getActionMasked();
+   if(perspectiveEdit!=0&&editPoints!=null){
+    if(action==MotionEvent.ACTION_DOWN){
+     handle=-1;beforeCornerDrag=null;float[] q=display(editPoints);double best=dp(42);for(int i=0;i<4;i++){double d=Math.hypot(e.getX()-q[2*i],e.getY()-q[2*i+1]);if(d<best){best=d;handle=i;}}
+     if(handle>=0){beforeCornerDrag=editPoints.clone();handleOffsetX=q[handle*2]-x;handleOffsetY=q[handle*2+1]-y;}
+    }else if((action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)&&handle>=0){
+     editPoints[handle*2]=normalizedX(x+handleOffsetX,b);editPoints[handle*2+1]=normalizedY(y+handleOffsetY,b);
+     if(action==MotionEvent.ACTION_UP){handle=-1;beforeCornerDrag=null;performClick();}
+    }else if(action==MotionEvent.ACTION_CANCEL){if(beforeCornerDrag!=null)editPoints=beforeCornerDrag;beforeCornerDrag=null;handle=-1;}
+    invalidate();return true;
+   }
+   if(action==MotionEvent.ACTION_DOWN){if(!b.contains(e.getX(),e.getY()))return false;sx=ex=x;sy=ey=y;dragging=true;}
+   else if(action==MotionEvent.ACTION_MOVE&&dragging){ex=x;ey=y;}
+   else if(action==MotionEvent.ACTION_UP&&dragging){dragging=false;ex=x;ey=y;drawRect(Math.round(normalizedX(Math.min(sx,ex),b)),Math.round(normalizedY(Math.min(sy,ey),b)),Math.round(normalizedX(Math.max(sx,ex),b)),Math.round(normalizedY(Math.max(sy,ey),b)));performClick();}
+   else if(action==MotionEvent.ACTION_CANCEL)dragging=false;invalidate();return true;
+  }
   @Override public boolean performClick(){super.performClick();return true;}
  }
 }

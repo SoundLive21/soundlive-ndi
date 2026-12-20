@@ -41,7 +41,7 @@ final class ViscaServer implements AutoCloseable {
   // Private SoundLive scoreboard extension. Configuration and snapshot.
   if(a==0x7e&&b==0x5d){
    if(type==0x0110&&c==9&&p.length==5){byte[] cfg=control.scoreboardConfig();byte[] out=new byte[cfg.length+3];out[0]=(byte)0x90;out[1]=0x50;System.arraycopy(cfg,0,out,2,cfg.length);out[out.length-1]=(byte)255;return out;}
-   if(type==0x0100&&c==1&&p.length==76)return control.scoreboardSet(Arrays.copyOfRange(p,4,p.length-1))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+   if(type==0x0100&&c==1&&(p.length==76||p.length==201))return control.scoreboardSet(Arrays.copyOfRange(p,4,p.length-1))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
   }
   if(a==0x7e&&b==0x5e&&type==0x0110&&c==9&&p.length==5){
    int[] values=control.scoreboardValues();java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();out.write(0x90);out.write(0x50);out.write(1);
@@ -147,7 +147,8 @@ final class ViscaServer implements AutoCloseable {
    DatagramPacket packet=new DatagramPacket(buf,buf.length);socket.receive(packet);
    if(!packet.getAddress().equals(allowed)||packet.getLength()<9)continue;
    byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
-   if(size<1||size>115||size!=raw.length-8)continue;
+   if(size<1||size!=raw.length-8)continue;
+   if(size>115&&!(size==201&&type==0x0100&&u(raw[8])==0x81&&u(raw[9])==1&&u(raw[10])==0x7e&&u(raw[11])==0x5d))continue;
    if(size>16&&!(type==0x0110&&size==21&&u(raw[8])==0x81&&u(raw[9])==9&&u(raw[10])==0x7e&&u(raw[11])==0x61)&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
    if(type==0x0200&&size==1&&u(raw[8])==1){cache.clear();send(packet,raw,0x0201,bytes(1));continue;}
    if(type!=0x0100&&type!=0x0110)continue;

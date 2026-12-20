@@ -56,6 +56,23 @@ Il faut que l'application caméra reste au premier plan.
    classique. Les anciens profils restent en mode automatique.
    Le chronomètre comporte 3 ou 4 chiffres (M:SS ou MM:SS). Inclure les deux points
    si le tableau en comporte. Privilégier un cadrage frontal et serré.
+   Si la caméra filme le tableau de biais, choisir **Perspective tableau** :
+   déplacer ses quatre coins dans l'ordre haut gauche, haut droit, bas droit,
+   bas gauche, puis **Valider les coins**. Le PTZ redresse l'aperçu ; tracer
+   ensuite les zones dans ce nouveau repère. Pour une zone isolée oblique,
+   choisir **Quadrilatère zone**, déplacer ses quatre poignées et valider.
+   Ce quadrilatère peut se combiner avec le redressement global. Un nouveau
+   rectangle remplace le quadrilatère de la zone. Modifier une perspective
+   existante conserve les zones dans le repère du tableau ; l'activer pour
+   la première fois ou la retirer impose de redessiner les zones (confirmation).
+   Pour un cadrage précis, utiliser les boutons **− / +** ou pincer l'aperçu
+   jusqu'à 5× ; déplacer la vue à deux doigts et revenir à la vue entière
+   avec **1×**. Le zoom de calibration est uniquement visuel : les coordonnées
+   des zones et la diffusion NDI restent inchangées.
+   Le profil conserve les coins et l'orientation. Compatible avec les anciens
+   profils rectangulaires ; la perspective nécessite PTZ 0.2.68+,
+   Android 0.3.43+ ou iOS 0.3.38+. Le moteur ne transforme que les coordonnées
+   des échantillons OCR : aucun changement de diffusion NDI ni flux supplémentaire.
 4. Activer la reconnaissance et enregistrer sur la caméra. Vérifier les valeurs
    dans la fenêtre PTZ. Les profils peuvent être enregistrés/chargés localement
    sur la tablette ; les zones appliquées sont conservées sur la caméra.
@@ -75,8 +92,8 @@ régie ou à la suppression / réassociation de l'agent. Tout déplacement, zoom
 changement d'objectif impose de vérifier le cadrage.
 
 Limites : sept segments lumineux ou sombres, ou chiffres graphiques dans des
-polices classiques, alignés sur une même ligne, sans correction de perspective
-automatique. Les chiffres doivent être suffisamment séparés et lisibles ; les
+polices classiques, alignés sur une même ligne, avec correction de perspective
+manuelle. Un angle extrême ou des chiffres masqués ne peuvent pas être récupérés. Les chiffres doivent être suffisamment séparés et lisibles ; les
 polices ornementales ou ambiguës peuvent nécessiter une adaptation. Tester la luminosité, la cadence et l'exposition sur les tableaux LED
 réels avant toute diffusion.
 

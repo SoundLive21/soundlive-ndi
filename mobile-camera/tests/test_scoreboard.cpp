@@ -589,7 +589,64 @@ void verifyAutomaticColours(){
   assert(values[2]==clock.value);
  }
 }
+using Quad=std::array<int,8>;
+void setQuad(std::vector<uint8_t>& cfg,int block,const Quad& q){
+ int k=SL_SCORE_CONFIG_SIZE+25*block;cfg[k]=1;
+ for(int i=0;i<8;i++){int v=q[i];cfg[k+1+i*3]=(v>>8)&15;cfg[k+2+i*3]=(v>>4)&15;cfg[k+3+i*3]=v&15;}
+}
+// Independent inverse projection, solved by Gaussian elimination from
+// four raw image points to the unit square. Used only to synthesize input.
+Image warpImage(const Image& logical,const Quad& q){
+ double m[8][9]{};
+ const double uv[4][2]={{0,0},{1,0},{1,1},{0,1}};
+ for(int i=0;i<4;i++){
+  double x=q[2*i]/1000.,y=q[2*i+1]/1000.,u=uv[i][0],v=uv[i][1];
+  m[2*i][0]=x;m[2*i][1]=y;m[2*i][2]=1;m[2*i][6]=-u*x;m[2*i][7]=-u*y;m[2*i][8]=u;
+  m[2*i+1][3]=x;m[2*i+1][4]=y;m[2*i+1][5]=1;m[2*i+1][6]=-v*x;m[2*i+1][7]=-v*y;m[2*i+1][8]=v;
+ }
+ for(int i=0;i<8;i++){
+  int pivot=i;for(int j=i+1;j<8;j++)if(std::abs(m[j][i])>std::abs(m[pivot][i]))pivot=j;
+  for(int j=0;j<9;j++)std::swap(m[i][j],m[pivot][j]);
+  double div=m[i][i];assert(std::abs(div)>1e-10);for(int j=i;j<9;j++)m[i][j]/=div;
+  for(int k=0;k<8;k++)if(k!=i){double a=m[k][i];for(int j=i;j<9;j++)m[k][j]-=a*m[i][j];}
+ }
+ Image result;result.rect(0,0,W,H,30,30,30);
+ for(int j=0;j<H;j++)for(int i=0;i<W;i++){
+  double x=(i+.5)/W,y=(j+.5)/H,denom=m[6][8]*x+m[7][8]*y+1;
+  double u=(m[0][8]*x+m[1][8]*y+m[2][8])/denom,v=(m[3][8]*x+m[4][8]*y+m[5][8])/denom;
+  if(u>=0&&u<1&&v>=0&&v<1){int from=(int(v*H)*W+int(u*W))*4,to=(j*W+i)*4;std::copy_n(logical.data.begin()+from,4,result.data.begin()+to);}
+ }
+ return result;
+}
+void verifyPerspective(){
+ Quad board={150,110,880,210,760,880,240,760};
+ Config legacy{};legacy[0]=1;legacy[1]=1;legacy[2]=2;
+ zone(legacy,0,100,100,300,400,2);zone(legacy,1,600,100,300,400,2);zone(legacy,2,280,600,440,300,4);
+ for(int slot:{0,1,2})legacy[3+17*slot+16]=2;
+ std::vector<uint8_t> v2(legacy.begin(),legacy.end());v2.resize(SL_SCORE_CONFIG_V2_SIZE);v2[0]=2;setQuad(v2,0,board);
+ assert(sl_score_configure(v2.data(),v2.size()));std::vector<uint8_t> copy(v2.size());assert(sl_score_config(copy.data(),copy.size())==int(v2.size())&&copy==v2);
+ assert(sl_score_config(copy.data(),71)==0);
+ Image logical;logical.number(100,100,300,400,2,13);logical.number(600,100,300,400,2,14);logical.number(280,600,440,300,4,1945,true);
+ auto raw=warpImage(logical,board);raw.digit(0,0,50,80,8);raw.digit(590,280,50,80,8);raw.process();
+ int32_t values[4];sl_score_values(values,4);if(values[0]!=13||values[1]!=14||values[2]!=1945)std::cerr<<"Board projective OCR "<<values[0]<<","<<values[1]<<","<<values[2]<<"\n";
+ assert(values[0]==13&&values[1]==14&&values[2]==1945);
+ // Compose one independent skewed zone inside a board plane.
+ Quad local={100,100,530,155,475,560,135,515};
+ legacy={};legacy[0]=1;legacy[1]=1;legacy[2]=2;zone(legacy,0,100,100,430,460,2);legacy[3+16]=2;
+ v2.assign(legacy.begin(),legacy.end());v2.resize(SL_SCORE_CONFIG_V2_SIZE);v2[0]=2;setQuad(v2,0,board);setQuad(v2,1,local);
+ assert(sl_score_configure(v2.data(),v2.size()));
+ Image digits;digits.number(0,0,1000,1000,2,26);
+ auto composed=warpImage(warpImage(digits,local),board);composed.process();sl_score_values(values,4);
+ if(values[0]!=26)std::cerr<<"Composed quadrilateral OCR "<<values[0]<<"\n";
+ assert(values[0]==26);
+ // The same local-only quadrilateral on the raw preview needs no board.
+ v2[71]=0;assert(sl_score_configure(v2.data(),v2.size()));auto only=warpImage(digits,local);only.process();sl_score_values(values,4);assert(values[0]==26);
+ auto invalid=v2;setQuad(invalid,1,{100,100,530,560,475,155,135,515});assert(!sl_score_configure(invalid.data(),invalid.size()));
+ assert(sl_score_config(copy.data(),copy.size())==int(v2.size())&&copy==v2);
+ assert(sl_score_configure(legacy.data(),legacy.size()));assert(sl_score_config(copy.data(),copy.size())==int(legacy.size()));assert(std::equal(legacy.begin(),legacy.end(),copy.begin()));
+}
 int main(){
+ verifyPerspective();
  verifyGhostSegments();
  verifyAutomaticColours();
  verifyScoreAmbiguity();

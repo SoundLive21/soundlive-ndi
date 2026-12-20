@@ -52,6 +52,17 @@ public final class ScoreboardTransportTest {
    try{client.setScoreboardEnabled(true);throw new AssertionError("reject unconfirmed change");}catch(java.io.IOException expected){}
    ignoreWrite[0]=false;
    if(client.scoreboardEnabled()!=0)throw new AssertionError("state after refused changes");
+   byte[] extended=Arrays.copyOf(cfg,196);extended[0]=2;
+   int[][] corners={{100,100,900,175,800,900,200,825},{100,100,350,120,330,450,125,430}};
+   for(int block=0;block<2;block++){int a=71+25*block;extended[a]=1;
+    for(int i=0;i<8;i++){int v=corners[block][i];extended[a+1+3*i]=(byte)(v>>8);extended[a+2+3*i]=(byte)((v>>4)&15);extended[a+3+3*i]=(byte)(v&15);}
+   }
+   client.scoreboardSet(extended);if(!Arrays.equals(client.scoreboardConfig(),extended))throw new AssertionError("V2 roundtrip");
+   if(client.setScoreboardEnabled(true)!=1)throw new AssertionError("V2 enable");
+   extended[1]=1;if(!Arrays.equals(client.scoreboardConfig(),extended))throw new AssertionError("V2 toggling preserves perspective");
+   if(client.setScoreboardEnabled(false)!=0)throw new AssertionError("V2 disable");
+   extended[1]=0;if(!Arrays.equals(client.scoreboardConfig(),extended))throw new AssertionError("V2 disabling preserves perspective");
+   client.scoreboardSet(cfg);if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("legacy roundtrip");
    if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
    ViscaClient.ScorePreview preview=client.scoreboardPreview(0);
    if(!preview.detailed||preview.width!=65||preview.height!=49||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=65*49)throw new AssertionError("detail metadata");

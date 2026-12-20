@@ -19,14 +19,30 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 struct Zone { int x,y,w,h,digits,threshold,channel,invert; int engine=0; };
+struct Point {double x=0,y=0;};
+struct Perspective {
+    bool enabled=false;
+    std::array<Point,4> points{};
+    // Unit-square to quadrilateral homography, last coefficient fixed at 1.
+    double a=1,b=0,c=0,d=0,e=1,f=0,g=0,h=0;
+    Point map(double x,double y)const{
+        double denom=g*x+h*y+1;
+        return {(a*x+b*y+c)/denom,(d*x+e*y+f)/denom};
+    }
+    int width(int w,int h)const{return std::max(1,int(std::lround((distance(0,1,w,h)+distance(3,2,w,h))*.5)));}
+    int height(int w,int h)const{return std::max(1,int(std::lround((distance(0,3,w,h)+distance(1,2,w,h))*.5)));}
+    double distance(int i,int j,int w,int h)const{return std::hypot((points[i].x-points[j].x)*w,(points[i].y-points[j].y)*h);}
+};
+std::array<Perspective,5> geometry{};
 struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{}; };
 std::mutex mutex;
 std::atomic<bool> enabledFast{false};
 std::atomic<uint64_t> generation{1};
 std::condition_variable detailReady;
-std::array<uint8_t,SL_SCORE_CONFIG_SIZE> config=[]{
-    std::array<uint8_t,SL_SCORE_CONFIG_SIZE> a{}; a[0]=1; return a;
+std::array<uint8_t,SL_SCORE_CONFIG_V2_SIZE> config=[]{
+    std::array<uint8_t,SL_SCORE_CONFIG_V2_SIZE> a{}; a[0]=1; return a;
 }();
+int configSize=SL_SCORE_CONFIG_SIZE;
 std::array<Zone,SL_SCORE_COUNT> zones{};
 std::array<Reading,SL_SCORE_COUNT> readings{};
 std::array<int,SL_SCORE_COUNT> previewChannels{},previewInverts{};
@@ -55,14 +71,44 @@ int confirmedValue(int slot,Clock::time_point now){
 }
 
 int nibble(const uint8_t* p,int n){int x=0;for(int i=0;i<n;++i){if(p[i]>15)return -1;x=(x<<4)|p[i];}return x;}
-bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out){
-    if(!p||size!=SL_SCORE_CONFIG_SIZE||p[0]!=1||p[1]>1||p[2]>2)return false;
+bool decodePerspective(const uint8_t* p,Perspective& out){
+    if(p[0]>1)return false;
+    if(!p[0])return true;
+    auto& q=out.points;
+    for(int i=0;i<4;i++){
+        int x=nibble(p+1+i*6,3),y=nibble(p+4+i*6,3);
+        if(x<0||y<0||x>1000||y>1000)return false;
+        q[i]={x/1000.,y/1000.};
+    }
+    // Reject crossing, collapsed, reversed or nearly collinear polygons.
+    for(int i=0;i<4;i++){
+        const auto& a=q[i];const auto& b=q[(i+1)%4];const auto& c=q[(i+2)%4];
+        if(std::hypot(b.x-a.x,b.y-a.y)<.008||
+           (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)<=.00001)return false;
+    }
+    const double dx1=q[1].x-q[2].x,dx2=q[3].x-q[2].x,dx3=q[0].x-q[1].x+q[2].x-q[3].x;
+    const double dy1=q[1].y-q[2].y,dy2=q[3].y-q[2].y,dy3=q[0].y-q[1].y+q[2].y-q[3].y;
+    const double determinant=dx1*dy2-dx2*dy1;
+    if(std::abs(determinant)<1e-8)return false;
+    out.g=(dx3*dy2-dx2*dy3)/determinant;out.h=(dx1*dy3-dx3*dy1)/determinant;
+    if(1+out.g<.02||1+out.h<.02||1+out.g+out.h<.02)return false;
+    out.a=q[1].x-q[0].x+out.g*q[1].x;out.b=q[3].x-q[0].x+out.h*q[3].x;out.c=q[0].x;
+    out.d=q[1].y-q[0].y+out.g*q[1].y;out.e=q[3].y-q[0].y+out.h*q[3].y;out.f=q[0].y;
+    out.enabled=true;return true;
+}
+bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out,std::array<Perspective,5>& geom){
+    if(!p||!((size==SL_SCORE_CONFIG_SIZE&&p[0]==1)||(size==SL_SCORE_CONFIG_V2_SIZE&&p[0]==2))||p[1]>1||p[2]>2)return false;
+    if(size==SL_SCORE_CONFIG_V2_SIZE){
+        for(int i=0;i<5;i++)if(!decodePerspective(p+SL_SCORE_CONFIG_SIZE+i*25,geom[i]))return false;
+        if(!p[2]&&std::any_of(geom.begin(),geom.end(),[](auto& g){return g.enabled;}))return false;
+    }
     bool any=false;
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto r=p+3+17*i;
         Zone z{nibble(r,3),nibble(r+3,3),nibble(r+6,3),nibble(r+9,3),r[12],nibble(r+13,2),r[15],r[16]&1,r[16]>>1};
         if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>4||r[16]>5)return false;
         if(z.digits && (z.w<8||z.h<8||z.threshold<1||z.threshold>254||(i==2&&z.digits<3)))return false;
+        if(geom[i+1].enabled&&!z.digits)return false;
         any|=z.digits!=0;
         out[i]=z;
     }
@@ -72,8 +118,18 @@ int clamp8(int x){return std::clamp(x,0,255);}
 struct Frame {
     const uint8_t *p,*u,*v;
     int w,h,row,pixel,ur,up,vr,vp,fmt,rot;
-    int ow()const{return rot%180?h:w;} int oh()const{return rot%180?w:h;}
+    const Perspective* board=nullptr;const Perspective* local=nullptr;
+    int virtualW=0,virtualH=0;
+    int rawW()const{return rot%180?h:w;} int rawH()const{return rot%180?w:h;}
+    int ow()const{return virtualW?virtualW:rawW();} int oh()const{return virtualH?virtualH:rawH();}
     int sample(int x,int y,int channel)const{
+        if(board||local){
+            Point point{(x+.5)/ow(),(y+.5)/oh()};
+            if(local)point=local->map(point.x,point.y);
+            if(board)point=board->map(point.x,point.y);
+            x=std::clamp(int(point.x*rawW()),0,rawW()-1);
+            y=std::clamp(int(point.y*rawH()),0,rawH()-1);
+        }
         int sx=x,sy=y;
         if(rot==90){sx=y;sy=h-1-x;}else if(rot==180){sx=w-1-x;sy=h-1-y;}else if(rot==270){sx=w-1-y;sy=x;}
         sx=std::clamp(sx,0,w-1);sy=std::clamp(sy,0,h-1);
@@ -95,6 +151,20 @@ struct Frame {
         return channel==1?r:channel==2?g:channel==3?b:luma;
     }
 };
+// Only transform the sample coordinates, never allocate a rectified video
+// frame or change the NDI sender. Local quadrilaterals compose with the board.
+Frame boardFrame(Frame raw){
+    if(geometry[0].enabled){raw.board=&geometry[0];raw.virtualW=raw.board->width(raw.rawW(),raw.rawH());raw.virtualH=raw.board->height(raw.rawW(),raw.rawH());}
+    return raw;
+}
+Frame zoneFrame(Frame board,int slot,Zone& z){
+    if(geometry[slot+1].enabled){
+        const auto& q=geometry[slot+1];int w=q.width(board.ow(),board.oh()),h=q.height(board.ow(),board.oh());
+        board.local=&q;board.virtualW=w;board.virtualH=h;
+        z.x=z.y=0;z.w=z.h=1000;
+    }
+    return board;
+}
 // Fixed-size sampling makes recognition independent of the camera resolution.
 // All calculations are deterministic: colour contrast, projections, seven segments.
 constexpr int GW=40, GH=64, GS=GW*GH;
@@ -769,16 +839,16 @@ std::array<int32_t,SL_SCORE_PREVIEW_INFO> previewInfo(int slot,Clock::time_point
 
 }
 extern "C" int sl_score_configure(const uint8_t* p,int n){
-    std::array<Zone,SL_SCORE_COUNT> next{};if(!decode(p,n,next))return 0;
+    std::array<Zone,SL_SCORE_COUNT> next{};std::array<Perspective,5> nextGeometry{};if(!decode(p,n,next,nextGeometry))return 0;
     std::lock_guard<std::mutex> g(mutex);
     ++generation;
     enabledFast.store(false,std::memory_order_release);
-    std::copy(p,p+n,config.begin());zones=next;readings={};lastFrame={};resetDiagnostics();
+    config.fill(0);std::copy(p,p+n,config.begin());configSize=n;zones=next;geometry=nextGeometry;readings={};lastFrame={};resetDiagnostics();
     enabledFast.store(config[1]!=0,std::memory_order_release);return 1;
 }
 extern "C" int sl_score_config(uint8_t* p,int n){
-    if(!p||n<SL_SCORE_CONFIG_SIZE)return 0;
-    std::lock_guard<std::mutex> g(mutex);std::copy(config.begin(),config.end(),p);return SL_SCORE_CONFIG_SIZE;
+    if(!p)return 0;
+    std::lock_guard<std::mutex> g(mutex);if(n<configSize)return 0;std::copy_n(config.begin(),configSize,p);return configSize;
 }
 extern "C" int sl_score_enabled(){return enabledFast.load(std::memory_order_acquire);}
 extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);++generation;readings={};lastFrame={};resetDiagnostics();}
@@ -846,10 +916,12 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     if(diagnostics[0]<2147483647)++diagnostics[0];
     diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
     if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
+    Frame board=boardFrame(f);
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
-        int value=readZone(f,zones[i],i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
-        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(f,zones[i],i);
+        Zone z=zones[i];Frame view=zoneFrame(board,i,z);
+        int value=readZone(view,z,i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
+        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(view,z,i);
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;
@@ -870,7 +942,7 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     bool publishedDetail=false;
     for(int i=0;i<SL_SCORE_COUNT;++i){
         if(!detailRequested[i])continue;
-        updateDetail(f,zones[i],i);
+        Zone z=zones[i];Frame view=zoneFrame(board,i,z);updateDetail(view,z,i);
         auto& detail=detailPreviews[i];
         detail.captured=lastFrame;
         detail.info=previewInfo(i,Clock::now());

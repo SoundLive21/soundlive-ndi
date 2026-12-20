@@ -47,7 +47,7 @@ final class Scoreboard {
  /** Toggle only the enabled bit; keep all remotely configured zones. */
  static synchronized boolean setEnabled(SharedPreferences prefs,boolean on){
   byte[] cfg=config();
-  if(cfg==null||cfg.length!=71)return false;
+  if(cfg==null||!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)))return false;
   byte wanted=(byte)(on?1:0);
   if(cfg[1]==wanted)return true;
   cfg[1]=wanted;

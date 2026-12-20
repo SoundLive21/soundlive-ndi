@@ -3,7 +3,8 @@ import CoreVideo
 
 /// Device-local recognition, configured by the existing authorized VISCA peer.
 enum Scoreboard {
-    static let size = 71
+    static let legacySize = 71
+    static let size = 196
     static let preference = "scoreboardV1"
     private static let configLock = NSLock()
     static func restore() {
@@ -11,8 +12,8 @@ enum Scoreboard {
         let defaults = UserDefaults.standard
         // Reactivate a saved calibration once, not after every deliberate stop.
         let reactivate = !defaults.bool(forKey: "scoreboardReenabledV1")
-        if let data = defaults.data(forKey: preference), data.count == size {
-            let restored = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(size)) }
+        if let data = defaults.data(forKey: preference), (data.count == legacySize || data.count == size) {
+            let restored = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(data.count)) }
             if restored != 0 && reactivate && !enabled {
                 var cfg = config()
                 cfg[1] = 1
@@ -24,8 +25,8 @@ enum Scoreboard {
     }
     static func config() -> [UInt8] {
         var data = [UInt8](repeating: 0, count: size)
-        _ = data.withUnsafeMutableBufferPointer { sl_score_config($0.baseAddress, Int32(size)) }
-        return data
+        let count = data.withUnsafeMutableBufferPointer { sl_score_config($0.baseAddress, Int32(size)) }
+        return Array(data.prefix(Int(count)))
     }
     static func set(_ config: [UInt8]) -> Bool {
         configLock.lock(); defer { configLock.unlock() }
@@ -36,12 +37,13 @@ enum Scoreboard {
         configLock.lock(); defer { configLock.unlock() }
         var cfg = config()
         let wanted: UInt8 = on ? 1 : 0
+        guard cfg.count >= legacySize else { return false }
         if cfg[1] == wanted { return true }
         cfg[1] = wanted
         return setLocked(cfg)
     }
     private static func setLocked(_ config: [UInt8]) -> Bool {
-        guard config.count == size, config.withUnsafeBufferPointer({ sl_score_configure($0.baseAddress, Int32(size)) }) != 0 else { return false }
+        guard (config.count == legacySize || config.count == size), config.withUnsafeBufferPointer({ sl_score_configure($0.baseAddress, Int32(config.count)) }) != 0 else { return false }
         UserDefaults.standard.set(Data(config), forKey: preference)
         return true
     }
@@ -70,7 +72,7 @@ enum Scoreboard {
         guard p.count >= 5, p.first == 0x81, p.last == 0xff, p[2] == 0x7e else { return error }
         if p[3] == 0x5d {
             if type == 0x0110, p[1] == 9, p.count == 5 { return [0x90,0x50] + config() + [0xff] }
-            if type == 0x0100, p[1] == 1, p.count == size + 5, set(Array(p[4..<p.count-1])) { return [0x90,0x51,0xff] }
+            if type == 0x0100, p[1] == 1, (p.count == legacySize + 5 || p.count == size + 5), set(Array(p[4..<p.count-1])) { return [0x90,0x51,0xff] }
         }
         if p[3] == 0x5e, type == 0x0110, p[1] == 9, p.count == 5 {
             var out: [UInt8] = [0x90,0x50,1]

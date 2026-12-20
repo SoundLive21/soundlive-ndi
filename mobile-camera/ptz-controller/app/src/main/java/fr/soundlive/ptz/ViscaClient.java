@@ -71,13 +71,13 @@ final class ViscaClient implements AutoCloseable {
  }
  byte[] scoreboardConfig()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x5d,255);
-  if(p.length!=74||u(p[2])!=1||u(p[3])>1||u(p[4])>2)throw new IOException("Reconnaissance non compatible");
+  if(!((p.length==74&&u(p[2])==1)||(p.length==199&&u(p[2])==2))||u(p[3])>1||u(p[4])>2)throw new IOException("Reconnaissance non compatible");
   return Arrays.copyOfRange(p,2,p.length-1);
  }
  void scoreboardSet(byte[] cfg)throws IOException{
-  if(cfg.length!=71)throw new IOException("Configuration invalide");
-  int[] p=new int[76];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
-  for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[75]=255;command(p);
+  if(!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)))throw new IOException("Configuration invalide");
+  int[] p=new int[cfg.length+5];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
+  for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
  int scoreboardEnabled()throws IOException{return u(scoreboardConfig()[1]);}
  /** Use the current camera config, toggling only the enable bit, then confirm by rereading. */
