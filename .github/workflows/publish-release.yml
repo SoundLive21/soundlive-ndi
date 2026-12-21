@@ -28,6 +28,7 @@ jobs:
           python3 tests/test-sports-live.py
           python3 -c 'from pathlib import Path; s=Path("sports-live.html").read_text(); Path("/tmp/soundlive-sports.js").write_text(s.split("<script>",1)[1].split("</script>",1)[0])'
           node --check /tmp/soundlive-sports.js
+          node tests/test-sports-ui.js
           python3 tests/test-overlay-groups.py
           node tests/test-scene-countdown.js
           python3 -c 'from pathlib import Path; s=Path("templates-obs.html").read_text(); Path("/tmp/soundlive-templates.js").write_text(s.split("<script>",1)[1].split("</script>",1)[0])'

@@ -112,6 +112,57 @@ class Live(unittest.TestCase):
         self.assertEqual(self.state["teams"][0]["staff"][0]["name"],"Ancien coach")
         self.assertEqual(self.state["referees"],[])
         self.assertEqual(self.state["teams"][0]["players"][0]["birth_date"],"")
+    def test_optional_height_and_officials(self):
+        image="data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoQABAAAUAmJaACdLoAA5gA/u/9w/8Q50OdDmYz/uNbc/WIAAA="
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0]["height_cm"]=192
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]
+        officials=[{"name":"Officiel A","role":"Chronométreur","photo":image},
+                   {"name":"Officiel B","role":"Secrétaire"},
+                   {"name":"Officiel C","role":"Police de terrain"}]
+        self.action("save_teams",teams=teams,officials=officials,roster_revision=1)
+        self.assertEqual(self.state["teams"][0]["players"][0]["height_cm"],192)
+        self.assertIsNone(self.state["teams"][1]["players"][0]["height_cm"])
+        self.assertIn("officials",s.view(self.state,"admin"))
+        self.assertNotIn("officials",s.view(self.state,"operator"))
+        self.action("prepare",kind="officials",portrait_mode="photos")
+        graphic=copy.deepcopy(self.state["preview"]["graphic"])
+        self.assertEqual([p["role"] for p in graphic["people"]],["Chronométreur","Secrétaire","Police de terrain"])
+        self.assertEqual(graphic["people"][0]["photo"],image)
+        self.assertNotIn("photo",graphic["people"][1])
+        self.assertIsNone(s.view(self.state,"display")["graphic"])
+        self.action("publish",id=self.state["preview"]["id"],duration=5)
+        self.assertEqual(s.view(self.state,"display")["graphic"],graphic)
+        self.action("prepare",kind="officials",portrait_mode="none")
+        self.assertNotIn("photo",self.state["preview"]["graphic"]["people"][0])
+        for kind in ("roster","formation","stats"):
+            for show in (True,False):
+                self.action("prepare",kind=kind,team=0,player=self.pid,show_height=show)
+                graphic=self.state["preview"]["graphic"]
+                p=graphic["player"] if kind=="stats" else graphic["players"][0]
+                self.assertEqual(p.get("height_cm"),192 if show else None)
+        self.action("prepare",kind="comparison",home_player=self.pid,away_player=self.state["teams"][1]["players"][0]["id"])
+        players=self.state["preview"]["graphic"]["players"]
+        self.assertEqual(players[0]["player"]["height_cm"],192)
+        self.assertNotIn("height_cm",players[1]["player"])
+        with self.assertRaises(ValueError): self.action("prepare",kind="roster",team=0,show_height="true")
+        for value in (True,49,251,1.92,"192",[]):
+            with self.assertRaises(ValueError): s.height_cm(value)
+        # Old clients omit these fields; preserve saved information.
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0].pop("height_cm")
+        self.action("save_teams",teams=teams,roster_revision=2)
+        self.assertEqual(self.state["teams"][0]["players"][0]["height_cm"],192)
+        self.assertEqual(len(self.state["officials"]),3)
+        with self.assertRaises(ValueError): self.action("save_teams",teams=teams,officials=officials*5,roster_revision=3)
+        teams=copy.deepcopy(self.state["teams"]);teams[0]["players"][0]["height_cm"]=None
+        self.action("save_teams",teams=teams,officials=[],roster_revision=3)
+        self.assertIsNone(self.state["teams"][0]["players"][0]["height_cm"])
+        with self.assertRaises(ValueError): self.action("prepare",kind="officials")
+        self.state.pop("officials");self.state["teams"][0]["players"][0].pop("height_cm")
+        s.match_defaults(self.state)
+        self.assertEqual(self.state["officials"],[])
+        self.assertIsNone(self.state["teams"][0]["players"][0]["height_cm"])
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

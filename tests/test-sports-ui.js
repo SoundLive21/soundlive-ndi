@@ -1,0 +1,76 @@
+/* DOM-level regression tests for the handball graphics and quick choices. */
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync(path.join(__dirname,'..','sports-live.html'),'utf8');
+class Element {
+ constructor(tag='div'){
+  this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.hidden=false;this.className='';
+  this.style={setProperty:(name,value)=>{this.style[name]=value;}};
+  this.classList={add:cls=>{this.className+=' '+cls;}};
+ }
+ set textContent(value){this._text=String(value);this.children=[];}
+ get textContent(){return (this._text||'')+this.children.map(c=>c.textContent).join('');}
+ append(...children){this.children.push(...children);}
+ replaceChildren(...children){this.children=children;this._text='';}
+ setAttribute(name,value){this.attributes[name]=String(value);}
+ getAttribute(name){return this.attributes[name];}
+ querySelectorAll(selector){
+  assert.equal(selector,'button[data-value]');
+  return this.children.filter(c=>c.tagName==='button'&&c.dataset.value!==undefined);
+ }
+ querySelector(selector){assert.equal(selector,'legend');return this.legend||(this.legend=new Element('legend'));}
+}
+const elements=new Map();
+const doc={
+ getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},
+ createElement(tag){return new Element(tag);}
+};
+const script=html.split('<script>')[1].split('</script>')[0];
+const logic=script.slice(0,script.indexOf('document.documentElement.classList.add(mode);'));
+assert.ok(logic.length>0);
+const sandbox={document:doc,location:{pathname:'/sport-control'},assert,console};
+vm.runInNewContext(logic+`
+const mockPlayer=(i)=>({id:'player'+i,number:i,name:'Joueur '+i,position:'ARG',height_cm:187,age:25,starter:true});
+const mockTeam={name:'Domicile',color:'#1689bb',players:Array.from({length:20},(_,i)=>mockPlayer(i+1))};
+const stage=node('div','stage');
+for(const count of [1,2,5,6,9,12,13,20]){
+ render(stage,{kind:'roster',team:mockTeam,players:mockTeam.players.slice(0,count),portrait_mode:'avatars'});
+ const r=stage.children[0].children[2];
+ assert.equal(r.children.length,count);
+ assert.equal(r.style['--rows'],String(Math.max(6,Math.ceil(count/2))));
+ assert.equal(r.children[0].style.gridColumn,'1');
+ if(count>1)assert.equal(r.children[Math.ceil(count/2)].style.gridColumn,'2');
+ assert.ok(r.children[0].textContent.includes('Arrière gauche · 25 ans · 187 cm'));
+}
+for(const kind of ['staff','referees','officials']){
+ for(const count of [1,3,8,12]){
+  render(stage,{kind,team:mockTeam,people:Array.from({length:count},(_,i)=>({name:'Personne '+i,role:'Chronométreur'})),portrait_mode:'avatars'});
+  const g=stage.children[0],grid=g.children[2];
+  assert.equal(grid.style['--rows'],'6');assert.equal(grid.children.length,count);
+  assert.ok(grid.children[0].textContent.includes('Chronométreur'));
+ }
+}
+assert.equal(playerMeta({position:'DC'}),'Demi-centre');
+assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 190 cm');
+const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};
+state={teams:[mockTeam,away]};
+q('teamSelect').value='0';q('kind').value='stats';
+syncAdmin();
+assert.equal(q('playerSelectButtons').children.length,20);
+assert.equal(q('playerSelectButtons').children[0].textContent,'1Joueur 1Arrière gauche');
+const second=q('playerSelectButtons').children[1];second.onclick();
+assert.equal(q('playerSelect').value,'player2');assert.equal(second.getAttribute('aria-pressed'),'true');
+syncAdmin();assert.equal(q('playerSelect').value,'player2');assert.equal(q('playerSelectButtons').children[1],second);
+q('teamSelectButtons').children[1].onclick();
+assert.equal(q('teamSelect').value,'1');assert.equal(q('playerSelect').value,'away1');
+assert.ok(q('playerSelectButtons').children[0].textContent.includes('Ailier droit'));
+q('kind').value='comparison';syncAdmin();
+assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,false);
+assert.equal(q('homePlayerButtons').children.length,20);assert.equal(q('awayPlayerButtons').children.length,1);
+q('kind').value='officials';syncAdmin();
+assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
+assert.equal(q('heightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);
+q('displayDuration').value='0';choiceButtons('displayDuration',[{value:'0',label:'Jusqu’à MASQUER'},{value:'5',label:'5 secondes'}]);
+q('displayDurationButtons').children[1].onclick();assert.equal(q('displayDuration').value,'5');
+`,sandbox);
+console.log('sports UI: fixed twelve-place graphics, full positions, heights and touch selection OK');

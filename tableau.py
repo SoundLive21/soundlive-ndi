@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.288"
+SOFTWARE_VERSION = "1.4.289"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -4493,7 +4493,7 @@ class Request(BaseHTTPRequestHandler):
         retour_command = re.fullmatch(r"/retour-conduite/([0-9a-f]{48})/state",path)
         limit = 16384
         if path=="/api/sport-control":
-            limit = 1024 * 1024  # 40 player + 16 staff + 4 referee miniatures (bounded) and metadata.
+            limit = 2 * 1024 * 1024  # 40 joueurs + 16 staff + 4 arbitres + 12 officiels, miniatures bornées et métadonnées.
         elif path=="/api/retour" or retour_command or sport_command:
             limit = 256 * 1024
         elif path in ("/api/emetteur/poll", "/api/poll"):
