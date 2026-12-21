@@ -86,3 +86,28 @@ def mutation(state,data):
         del state["collections"][key]
     else: raise ValueError("Action invalide.")
     return None
+
+
+def seven_remote(state,action=None,camera=None):
+    """Only the fixed, authenticated OBS LAN endpoint; never relay arbitrary URLs."""
+    from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+    from urllib.error import URLError
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs): return None
+    r=state.get("replay")
+    if not r: raise ValueError("Enregistre le lien Replay dans Production OBS.")
+    r=replay_link(f'http://{r["host"]}:8775/#{r["token"]}')
+    if action not in (None,"seven_start","seven_direct","seven_angle"): raise ValueError("Action 7 m invalide.")
+    if action in ("seven_start","seven_angle") and (type(camera) is not int or not 1<=camera<=2147483647):
+        raise ValueError("Caméra invalide.")
+    body=None if action is None else json.dumps({"action":action,"value":camera or 0}).encode()
+    request=Request(f'http://{r["host"]}:8775/api/'+("state" if action is None else "action"),data=body,
+                    headers={"Authorization":"Bearer "+r["token"],"Content-Type":"application/json"})
+    try:
+        with build_opener(ProxyHandler({}),NoRedirect()).open(request,timeout=2) as response:
+            result=json.loads(response.read(65536))
+    except (OSError,URLError,ValueError) as error:
+        raise ValueError("OBS injoignable · vérifie le lien Replay et le réseau.") from error
+    if not isinstance(result,dict) or not isinstance(result.get("sevenCameras"),list):
+        raise ValueError("Installe le plugin SoundLive Replay compatible 7 mètres sur le PC OBS.")
+    return {key:result.get(key) for key in ("sevenAir","sevenCameras","sevenMessage","sevenBusy","sevenBlocked")}

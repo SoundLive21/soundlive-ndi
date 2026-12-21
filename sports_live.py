@@ -57,6 +57,9 @@ def match_defaults(state):
             p.setdefault("birth_date","")
             p.setdefault("height_cm",None)
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
+    state.setdefault("seven",{"preview":None,"graphic":None,"revision":0,"default_camera":0})
+    for team in state["teams"]:
+        for p in team["players"]: p.setdefault("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))
     state.setdefault("possession",{"seconds":[0.0,0.0],"active":None,"started_at":None})
 
 def possession_view(state,now=None):
@@ -90,7 +93,7 @@ def token(): return secrets.token_hex(24)
 def new_state():
     return {"referees":[],"officials":[],"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
-            "preview":None,"program":None,"program_expires_at":None,
+            "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
             "possession":{"seconds":[0.0,0.0],"active":None,"started_at":None}}
 
@@ -206,7 +209,7 @@ def roster(data,state):
             photo=clean_photo(p.get("photo",old.get(pid,{}).get("photo","")))
             born=birth_date(p.get("birth_date",old.get(pid,{}).get("birth_date","")))
             height=height_cm(p.get("height_cm",old.get(pid,{}).get("height_cm")))
-            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"photo":photo,"birth_date":born,"height_cm":height})
+            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"seven_stats":copy.deepcopy(old.get(pid,{}).get("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))),"photo":photo,"birth_date":born,"height_cm":height})
         old_team=state["teams"][index]
         staff=people(row.get("staff",old_team["staff"]),8)
         if "staff" in row:
@@ -230,7 +233,7 @@ def player(state,side,pid):
 def snapshot(state,data):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
-    if kind not in ("roster","formation","stats","staff","referees","officials","comparison"): raise ValueError("Habillage invalide.")
+    if kind not in ("roster","formation","stats","staff","referees","officials","comparison","seven"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
     show_age=data.get("show_age",False)
@@ -252,6 +255,11 @@ def snapshot(state,data):
         label="arbitres" if kind=="referees" else "officiels"
         if not state[kind]: raise ValueError(f"Ajoute les {label} avant de préparer l’habillage.")
         return {**result,"people":[person(p) for p in state[kind]]}
+    if kind=="seven":
+        side=team_index(data.get("team"))
+        shooter=player(state,side,data.get("shooter"));keeper=player(state,1-side,data.get("keeper"))
+        if keeper["position"] not in ("GB",""): raise ValueError("Sélectionne un gardien adverse (ou renseigne son poste).")
+        return {**result,"players":[{"team":team_info(state["teams"][i]),"player":{**portrait(p),"seven_stats":copy.deepcopy(p["seven_stats"])}} for i,p in ((side,shooter),(1-side,keeper))]}
     if kind=="comparison":
         return {**result,"players":[{"team":team_info(state["teams"][side]),
                      "player":stat_player(player(state,side,data.get(key)))}
@@ -274,13 +282,18 @@ def snapshot(state,data):
 def mutate(state,data,operator=False):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
-    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust"): raise PermissionError("Saisie statistique uniquement.")
+    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat"): raise PermissionError("Saisie statistique uniquement.")
     match_defaults(state)
     if action=="stat":
         side=team_index(data.get("team"));p=player(state,side,data.get("player"))
         key,delta=data.get("key"),data.get("delta")
         if key not in STATS or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique invalide.")
         p["stats"][key]=max(0,min(999,p["stats"][key]+delta))
+    elif action=="seven_stat":
+        p=player(state,team_index(data.get("team")),data.get("player"))
+        key,delta=data.get("key"),data.get("delta")
+        if key not in ("scored","missed","saved","conceded") or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique 7 m invalide.")
+        p["seven_stats"][key]=max(0,min(999,p["seven_stats"][key]+delta))
     elif action=="shot":
         p=player(state,team_index(data.get("team")),data.get("player"))
         result,delta=data.get("result"),data.get("delta")
@@ -315,7 +328,14 @@ def mutate(state,data,operator=False):
         clock["seconds"][side]=max(0.0,clock["seconds"][side]+delta)
     elif action=="save_teams":
         roster(data,state)
+    elif action=="seven_prepare":
+        state["seven"]["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,{**data,"kind":"seven"})}
+    elif action=="seven_default":
+        camera=data.get("camera")
+        if type(camera) is not int or not 1<=camera<=2147483647: raise ValueError("Caméra invalide.")
+        state["seven"]["default_camera"]=camera
     elif action=="prepare":
+        if data.get("kind")=="seven": raise ValueError("Utilise le pupitre dédié 7 m.")
         state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data)}
     elif action=="publish":
         if not state["preview"] or data.get("id")!=state["preview"]["id"]: raise ValueError("Prévisualisation obsolète. Prépare à nouveau.")
@@ -330,7 +350,10 @@ def mutate(state,data,operator=False):
         state["program_revision"]+=1
     elif action=="reset_stats":
         for team in state["teams"]:
-            for p in team["players"]: p["stats"]=dict.fromkeys(STATS,0)
+            for p in team["players"]:
+                p["stats"]=dict.fromkeys(STATS,0)
+                p["seven_stats"]=dict.fromkeys(("scored","missed","saved","conceded"),0)
+        state["seven"]["preview"]=None
         state["team_stats"]=[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)]
         state["possession"]={"seconds":[0.0,0.0],"active":None,"started_at":None}
         state["preview"]=None # an earlier preview must not be sent accidentally
@@ -340,6 +363,7 @@ def mutate(state,data,operator=False):
     state["revision"]+=1
 
 def view(state,mode):
+    if mode=="seven": return {"revision":state["seven"]["revision"],"graphic":state["seven"]["graphic"]}
     if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"],"program_remaining":program_remaining(state)}
     possession=possession_view(state)
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
@@ -347,5 +371,5 @@ def view(state,mode):
     if mode=="operator":
         data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date")} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
+        data.update(seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data

@@ -26,7 +26,7 @@ class TestTemplates(unittest.TestCase):
         for scene in plan["scenes"]: scene["overlay"]=env["overlay_validate"](scene["overlay"])
         return plan
     def test_packs(self):
-        for pack,count in (("seminaire",8),("interview",7),("sport",13)):
+        for pack,count in (("seminaire",8),("interview",7),("sport",14)):
             with self.subTest(pack=pack):
                 p=self.make(pack)
                 self.assertEqual(len(p["scenes"]),count)
@@ -108,8 +108,17 @@ class TestTemplates(unittest.TestCase):
         col=t.collection(p,["a"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766","b"*48)
         shared=next(s for s in col["sources"] if s["name"]=="SoundLive · Équipes et statistiques")
         self.assertTrue(shared["settings"]["url"].endswith("/sport-live/"+"b"*48))
+        duel=next(s for s in col["sources"] if s["name"]=="SoundLive · Duel 7 mètres")
+        self.assertTrue(duel["settings"]["url"].endswith("/sport-seven/"+"b"*48))
         for scene in [s for s in col["sources"] if s["id"]=="scene"]:
-            self.assertEqual(scene["settings"]["items"][-1]["source_uuid"],shared["uuid"])
+            self.assertEqual(scene["settings"]["items"][-1]["source_uuid"],duel["uuid"] if scene["name"]=="SoundLive 7 mètres" else shared["uuid"])
+        seven=next(s for s in col["sources"] if s["name"]=="SoundLive 7 mètres")
+        by_id={s["uuid"]:s for s in col["sources"]}
+        videos=[i for i in seven["settings"]["items"] if by_id[i["source_uuid"]]["id"]=="ndi_source"]
+        self.assertEqual(len(videos),3)
+        self.assertEqual(sum(v["visible"] for v in videos),1)
+        self.assertEqual(col["transitions"][1]["name"],"JET DE 7 MÈTRES")
+        self.assertEqual(col["transitions"][1]["settings"]["transition_point"],600)
         with self.assertRaises(ValueError): self.make("sport",show_event_date=True,event_date="")
         plan=t.prepare_overlays(t.build_pack({"pack":"sport","event":"A"*120},env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
         for scene in plan["scenes"]: env["overlay_validate"](scene["overlay"])
@@ -119,7 +128,7 @@ class TestTemplates(unittest.TestCase):
         for scene in plan["scenes"]:
             layers=scene["overlay"]["layout"]
             self.assertFalse(any(l.get("score_field")=="period" for l in layers))
-            if scene["name"].startswith("Direct") or scene["name"] in ("SoundLive Replay","Temps mort"):
+            if scene["name"].startswith("Direct") or scene["name"] in ("SoundLive Replay","Temps mort","SoundLive 7 mètres"):
                 self.assertEqual([l["score_field"] for l in layers if l.get("score_field","").startswith("penalty_")],["penalty_home","penalty_away"])
         col=t.collection(plan,["a"*46+f"{i:02}" for i in range(len(plan["scenes"]))],"https://regie:8766")
         tr=col["transitions"][0]

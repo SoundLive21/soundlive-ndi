@@ -15,6 +15,29 @@ class Live(unittest.TestCase):
         s.mutate(self.state,{"action":"save_teams","teams":teams,"roster_revision":0})
         self.pid=self.state["teams"][0]["players"][0]["id"]
     def action(self,action,**kw): s.mutate(self.state,{"action":action,**kw})
+    def test_seven_duel_and_dedicated_graphic(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[1]["players"]=[{"id":"","name":"Gardien B","number":12,"position":"GB","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        keeper=self.state["teams"][1]["players"][0]["id"]
+        s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":"scored","delta":1},operator=True)
+        s.mutate(self.state,{"action":"seven_stat","team":1,"player":keeper,"key":"saved","delta":1},operator=True)
+        self.action("seven_prepare",team=0,shooter=self.pid,keeper=keeper,portrait_mode="photos_or_avatar")
+        graphic=self.state["seven"]["preview"]["graphic"]
+        self.assertEqual(graphic["kind"],"seven")
+        self.assertEqual(graphic["players"][0]["player"]["seven_stats"]["scored"],1)
+        self.assertEqual(graphic["players"][1]["player"]["seven_stats"]["saved"],1)
+        self.assertIsNone(s.view(self.state,"display")["graphic"])
+        self.assertIsNone(s.view(self.state,"seven")["graphic"])
+        self.assertIsNone(self.state["preview"])
+        with self.assertRaises(PermissionError):
+            s.mutate(self.state,{"action":"seven_prepare"},operator=True)
+        with self.assertRaises(ValueError):
+            self.action("seven_prepare",team=0,shooter=self.pid,keeper=self.pid)
+        self.action("seven_default",camera=2)
+        self.assertEqual(s.view(self.state,"admin")["seven"]["default_camera"],2)
+        self.action("reset_stats")
+        self.assertEqual(self.state["teams"][0]["players"][0]["seven_stats"]["scored"],0)
     def test_shot_buttons_do_not_reuse_goal_court_class(self):
         html=(Path(__file__).resolve().parents[1]/"sports-live.html").read_text()
         self.assertIn("node('div','shot-group shot-'+result)",html)

@@ -50,6 +50,11 @@ for(const kind of ['staff','referees','officials']){
   assert.ok(grid.children[0].textContent.includes('Chronométreur'));
  }
 }
+render(stage,{kind:'seven',portrait_mode:'avatars',players:[{team:mockTeam,player:{...mockPlayer(7),seven_stats:{scored:3,missed:1}}},{team:{name:'Extérieur',color:'#b23445'},player:{...mockPlayer(12),position:'GB',seven_stats:{saved:2,conceded:3}}}]});
+assert.ok(stage.textContent.includes('JET DE 7 MÈTRES'));
+assert.ok(stage.textContent.includes('3/4 · 75 %'));
+assert.ok(stage.textContent.includes('2/5 · 40 %'));
+assert.ok(stage.textContent.includes('VS'));
 assert.equal(playerMeta({position:'DC'}),'Demi-centre');
 assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 190 cm');
 const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};

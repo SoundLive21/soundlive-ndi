@@ -48,6 +48,8 @@ def build_pack(data, defaults, default_layout):
     interview_camera=data.get("interview_camera",min(2,count))
     if type(interview_camera) is not int or not 1<=interview_camera<=count:
         raise ValueError("Caméra interview invalide.")
+    seven_camera=data.get("seven_camera",1)
+    if type(seven_camera) is not int or not 1<=seven_camera<=count: raise ValueError("Caméra 7 m invalide.")
     wide_camera=data.get("wide_camera",1)
     if type(wide_camera) is not int or not 1<=wide_camera<=count:
         raise ValueError("Caméra plan large invalide.")
@@ -70,6 +72,9 @@ def build_pack(data, defaults, default_layout):
         stinger_path=stinger_path.replace("\\","/")
         if not (re.match(r"^(?:[A-Za-z]:/|/)",stinger_path) and stinger_path.rsplit("/",1)[-1]=="GO-Replay-1080p60.webm"):
             raise ValueError("Indique le chemin absolu du fichier GO-Replay-1080p60.webm sur le PC OBS.")
+    seven_stinger_path=field("seven_stinger_path","C:/SoundLive/JET-7M-1080p60.webm",500).replace("\\","/")
+    if pack=="sport" and use_stinger and not (re.match(r"^(?:[A-Za-z]:/|/)",seven_stinger_path) and seven_stinger_path.rsplit("/",1)[-1]=="JET-7M-1080p60.webm"):
+        raise ValueError("Indique le chemin absolu du fichier JET-7M-1080p60.webm sur le PC OBS.")
     pause_minutes=data.get("pause_minutes",15)
     if type(pause_minutes) is not int or not 0<=pause_minutes<=180:
         raise ValueError("Durée de pause invalide (0 à 180 minutes).")
@@ -179,6 +184,9 @@ def build_pack(data, defaults, default_layout):
             add(name,score(),[camera(i)])
         add("SoundLive Replay",score()+[txt("Replay",1460,55,390,85,"GO REPLAY",49,"center",accent,True)],
             [{"role":"Replay","ndi":"","box":(0,0,1920,1080)}],True)
+        add("SoundLive 7 mètres",score(),[camera(i) for i in range(count)])
+        scenes[-1]["seven"]=True
+        scenes[-1]["seven_camera"]=seven_camera
         add("Temps mort",score()+lower("TEMPS MORT",event),[camera()])
         add("Interview",lower(guest,role),[camera(interview_camera-1)])
         for key,team in (("home",home),("away",away)):
@@ -190,7 +198,7 @@ def build_pack(data, defaults, default_layout):
     else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
-    return {"event":event,"pack":pack,"scenes":scenes,"stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
+    return {"event":event,"pack":pack,"scenes":scenes,"seven_stinger_path":seven_stinger_path if pack=="sport" and use_stinger else "","stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
 
 def validate_origin(value):
     if not isinstance(value,str) or len(value)>250:
@@ -243,6 +251,7 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
                 key=("empty",role)
                 if key not in shared: shared[key]=source("À configurer • "+role,"ndi_source",{"ndi_source_name":"","ndi_bw_mode":0,"ndi_audio":False})
             append(shared[key],video["box"])
+            if scene.get("seven"): items[-1]["visible"]=(len(items)==scene["seven_camera"])
         url=origin+"/overlay/"+tokens[n]
         browser={"url":url,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False}
         if any(l["kind"]=="scene-countdown" for l in scene["overlay"]["layout"]):
@@ -251,8 +260,8 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
         append(source("Habillage • "+scene["name"],"browser_source",browser))
         if plan["pack"]=="sport" and sport_graphics_token:
             if not re.fullmatch(r"[a-f0-9]{48}",sport_graphics_token): raise ValueError("Lien graphique Sport invalide.")
-            key=("sport-graphics",)
-            if key not in shared: shared[key]=source("SoundLive · Équipes et statistiques","browser_source",{"url":origin+"/sport-live/"+sport_graphics_token,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False})
+            key=("seven-graphics",) if scene.get("seven") else ("sport-graphics",)
+            if key not in shared: shared[key]=source("SoundLive · Duel 7 mètres" if scene.get("seven") else "SoundLive · Équipes et statistiques","browser_source",{"url":origin+("/sport-seven/" if scene.get("seven") else "/sport-live/")+sport_graphics_token,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False})
             append(shared[key])
         source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
     order=[{"name":s["name"]} for s in plan["scenes"]]
@@ -265,6 +274,8 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
         result["transitions"]=[{"name":"GO REPLAY","id":"obs_stinger_transition","versioned_id":"obs_stinger_transition",
             "uuid":str(uuid.uuid4()),"settings":{"path":plan["stinger_path"],"tp_type":0,"transition_point":600,
             "audio_fade_style":1,"enable_monitoring":False,"track_matte_enabled":False}}]
+    if plan.get("seven_stinger_path"):
+        result.setdefault("transitions",[]).append({"name":"JET DE 7 MÈTRES","id":"obs_stinger_transition","versioned_id":"obs_stinger_transition","uuid":str(uuid.uuid4()),"settings":{"path":plan["seven_stinger_path"],"tp_type":0,"transition_point":600,"audio_fade_style":1,"enable_monitoring":False,"track_matte_enabled":False}})
     return result
 
 def prepare_overlays(plan):

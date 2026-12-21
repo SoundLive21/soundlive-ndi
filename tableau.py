@@ -102,6 +102,7 @@ PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
 PRODUCTION_OBS_LOCK = threading.RLock()
 SPORT_LIVE_FILE = REMOTE_ACCESS / "sport-live.json"
 SPORT_LIVE_LOCK = threading.RLock()
+SEVEN_CONTROL_LOCK = threading.Lock()
 OVERLAY_DEFAULT = {"name":"Ticker INFO","title":"INFO","text":"Bienvenue !","background":"#111111",
                    "accent":"#d50925","foreground":"#ffffff","title_foreground":"#ffffff","speed":130,"size":34,"clock":False,"date":False,"visible":True,
                    "scroll":True,"logo":"","logo_visible":False,"logo_size":180}
@@ -3861,7 +3862,7 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(500,{"error":"Enregistrement impossible."})
 
     def sport_view(self,state,mode,since=None):
-        revision=state["program_revision"] if mode=="display" else state["revision"]
+        revision=state["program_revision"] if mode=="display" else state["seven"]["revision"] if mode=="seven" else state["revision"]
         if since==str(revision): return {"revision":revision,"unchanged":True}
         view=sports_live.view(state,mode)
         if mode=="admin":
@@ -3881,7 +3882,7 @@ class Request(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
-        sport_match=re.fullmatch(r"/sport-(live|stats)/([0-9a-f]{48})(/state)?",path)
+        sport_match=re.fullmatch(r"/sport-(live|stats|seven)/([0-9a-f]{48})(/state)?",path)
         if sport_match:
             operator=sport_match[1]=="stats"
             if not self.return_link_allowed(remote,conductor=operator): return
@@ -3891,7 +3892,7 @@ class Request(BaseHTTPRequestHandler):
                     if not hmac.compare_digest(state["operator" if operator else "display"],sport_match[2]):
                         self.reply(404,{"error":"Lien Sport invalide ou révoqué."})
                     elif sport_match[3]:
-                        self.reply(200,self.sport_view(state,"operator" if operator else "display",parse_qs(url.query).get("since",[None])[0]))
+                        self.reply(200,self.sport_view(state,"operator" if operator else "seven" if sport_match[1]=="seven" else "display",parse_qs(url.query).get("since",[None])[0]))
                     else: self.reply(200,(ROOT/"sports-live.html").read_bytes())
             except (OSError,ValueError):
                 self.reply(500,{"error":"Données Sport indisponibles."})
@@ -4566,11 +4567,45 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                     return
                 try:
-                    with SPORT_LIVE_LOCK:
-                        state=sports_live.read(SPORT_LIVE_FILE)
-                        sports_live.mutate(state,value)
-                        sports_live.save(SPORT_LIVE_FILE,state)
-                        self.reply(200,self.sport_view(state,"admin"))
+                    action=value.get("action")
+                    if action in ("seven_status","seven_start","seven_direct","seven_angle"):
+                        with SEVEN_CONTROL_LOCK:
+                            with PRODUCTION_OBS_LOCK:
+                                production=production_obs.read(PRODUCTION_OBS_FILE)
+                            if action=="seven_start":
+                                status=production_obs.seven_remote(production)
+                                if status["sevenAir"] or status["sevenBusy"] or status["sevenBlocked"]:
+                                    raise ValueError("OBS occupé · termine le jet ou le replay en cours.")
+                                camera=value.get("camera")
+                                if type(camera) is not int or not any(c["id"]==camera for c in status["sevenCameras"]):
+                                    raise ValueError("Caméra 7 m indisponible.")
+                                with SPORT_LIVE_LOCK:
+                                    state=sports_live.read(SPORT_LIVE_FILE)
+                                    seven=state["seven"]
+                                    if not seven["preview"] or value.get("id")!=seven["preview"]["id"]:
+                                        raise ValueError("Prévisualise le duel avant la diffusion.")
+                                    # Persist the private browser layer before calling OBS.
+                                    # Do not hold the sports lock during LAN calls.
+                                    seven["graphic"]=seven["preview"]["graphic"]
+                                    seven["revision"]+=1
+                                    state["revision"]+=1
+                                    sports_live.save(SPORT_LIVE_FILE,state)
+                            status=production_obs.seven_remote(production,None if action=="seven_status" else action,value.get("camera"))
+                            if not status["sevenAir"] and not status["sevenBusy"]:
+                                with SPORT_LIVE_LOCK:
+                                    state=sports_live.read(SPORT_LIVE_FILE)
+                                    if state["seven"]["graphic"] is not None:
+                                        state["seven"]["graphic"]=None
+                                        state["seven"]["revision"]+=1
+                                        state["revision"]+=1
+                                        sports_live.save(SPORT_LIVE_FILE,state)
+                            self.reply(200,status)
+                    else:
+                        with SPORT_LIVE_LOCK:
+                            state=sports_live.read(SPORT_LIVE_FILE)
+                            sports_live.mutate(state,value)
+                            sports_live.save(SPORT_LIVE_FILE,state)
+                            self.reply(200,self.sport_view(state,"admin"))
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
                 except OSError: self.reply(500,{"error":"Enregistrement impossible."})
                 return
