@@ -546,7 +546,7 @@ void verifyScoreAmbiguity(){
 void verifyGhostSegments(){
  Config config{};config[0]=1;config[1]=1;config[2]=2;
  zone(config,0,100,100,400,500,2);
- for(int channel:{0,1,4})for(int value:{13,14,88,28}){
+ for(int channel:{0,1,4})for(int value:{13,14,88,28,21,81}){
   config[3+15]=channel;assert(sl_score_configure(config.data(),config.size()));
   Image image;image.rect(0,0,W,H,30,30,30);
   double left=64,top=36,cell=128,height=180;
@@ -560,6 +560,27 @@ void verifyGhostSegments(){
   image.digit(left+cell,top,cell,height,value%10,channel==1);
   image.process();int32_t values[4];sl_score_values(values,4);
   if(values[0]!=value)std::cerr<<"Ghost channel "<<channel<<" expected "<<value<<" read "<<values[0]<<"\n";
+  assert(values[0]==value);
+ }
+}
+void verifyUneven21(){
+ Config config{};config[0]=1;config[1]=1;config[2]=2;
+ zone(config,0,100,100,400,500,2);
+ for(int engine:{0,1})for(int value:{21,81}){
+  config[3+16]=engine<<1;
+  assert(sl_score_configure(config.data(),config.size()));
+  Image image;image.rect(0,0,W,H,30,30,30);
+  double left=64,top=36,cell=128,height=180;
+  image.digit(left,top,cell,height,8);
+  for(size_t i=0;i<image.data.size();i+=4)if(image.data[i]==255)
+      image.data[i]=image.data[i+1]=image.data[i+2]=110;
+  image.digit(left,top,cell,height,value/10);
+  // First digit is dimmer than the adjacent 1; inactive bars ghost into 8.
+  for(size_t i=0;i<image.data.size();i+=4)if(image.data[i]==255)
+      image.data[i]=image.data[i+1]=image.data[i+2]=180;
+  image.digit(left+cell,top,cell,height,1);
+  image.process();int32_t values[4];sl_score_values(values,4);
+  if(values[0]!=value)std::cerr<<"Uneven LED "<<value<<" read "<<values[0]<<" engine "<<engine<<"\n";
   assert(values[0]==value);
  }
 }
@@ -688,6 +709,7 @@ void verifyDimTrailingZero(){
  }
 }
 int main(){
+ verifyUneven21();
  verifyDistantClock();
  verifyDimTrailingZero();
  verifyPerspective();

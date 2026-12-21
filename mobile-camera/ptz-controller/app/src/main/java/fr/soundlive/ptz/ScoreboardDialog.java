@@ -236,11 +236,11 @@ final class ScoreboardDialog extends Dialog {
   int[] v=preview.info;
   LinearLayout body=new LinearLayout(getContext());body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(10),dp(16),dp(10));
   String state=v[0]==0?"Reconnaissance désactivée":v[6]==2?"Orientation différente":v[1]==0?"Aucune image analysée":v[2]>1500?"Dernière image trop ancienne":v[8]==0?"Zone non configurée":"Images analysées";
-  String mode=v[11]==4?"police classique · clair":v[11]==5?"police classique · sombre":v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
+  String mode=v[11]==6?"seuil adaptatif par chiffre":v[11]==4?"police classique · clair":v[11]==5?"police classique · sombre":v[11]==2?"contraste couleur":v[11]==3?"seuil adaptatif":v[11]==1?"seuil manuel":v[11]==-1?"zone trop petite":"—";
   String[] channels={"Luminosité","Rouge","Vert","Bleu","Contraste rouge","Contraste vert","Contraste bleu"};
   String actualChannel=v[13]>=0&&v[13]<channels.length?channels[v[13]]:"—";
   TextView info=new TextView(getContext());
-  info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode+"\nCanal utilisé : "+actualChannel+" · chiffres "+(v[14]==1?"sombres":"clairs"));
+  info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+(v[11]==6?"individuel":String.valueOf(v[10]))+" · "+mode+"\nCanal utilisé : "+actualChannel+" · chiffres "+(v[14]==1?"sombres":"clairs"));
   if(draft){TextView note=new TextView(getContext());note.setText("Cadrage enregistré sur la caméra (modifications locales non appliquées). Enregistre pour tester le nouveau cadrage.");body.addView(note);}
   body.addView(info);
   TextView label=new TextView(getContext());label.setText((preview.detailed?"Aperçu du canal utilisé · ":"Aperçu de secours (HD indisponible) · ")+preview.width+" × "+preview.height+" px");body.addView(label);

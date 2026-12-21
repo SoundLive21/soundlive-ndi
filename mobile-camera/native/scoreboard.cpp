@@ -436,6 +436,42 @@ int refineSegmentEight(const Cells& cells,int digits,int slot,int value,bool inv
     if(strong<0||!changesOnlyEights(value,strong))return -1;
     usedThreshold=actual;return strong;
 }
+// A single global cutoff can mistake a dim 2 with ghosted upper-left
+// and lower-right bars for 8, especially beside a brighter 1. Validate
+// each fixed physical digit independently instead of guessing a number.
+int localSegmentScore(const Cells& cells,int digits,int weak,bool invert){
+    if(digits<2||digits>3||weak<0)return -1;
+    int result=0;
+    for(int d=0;d<digits;++d){
+        Cells single{};single[0]=cells[d];
+        const int cutoff=automaticThreshold(single,1,35);
+        if(cutoff<=0)return -1;
+        int actual=cutoff;
+        int value=stableDecode(single,1,0,cutoff,invert,false,actual);
+        if(value<0){
+            // The threshold votes may straddle the dim/bright split.
+            // Only retry if the nominal mask is a valid 8.
+            if(decodeCells(single,1,0,cutoff,invert)!=8)return -1;
+            actual=cutoff;
+            value=refineSegmentEight(single,1,0,8,invert,false,actual);
+            if(value==8)return -1;
+        }else value=refineSegmentEight(single,1,0,value,invert,false,actual);
+        if(value<0)return -1;
+        // A physically blank or split cell never implies a digit.
+        if(d==0&&value==0)return -1;
+        result=result*10+value;
+    }
+    if(result==weak)return -1;
+    // The local reading must explain every already identified digit.
+    // A missing leading digit or a ghosted 8 may change, nothing else.
+    int a=weak,b=result;
+    while(a>0){
+        if(a%10!=b%10&&a%10!=8)return -1;
+        a/=10;b/=10;
+    }
+    if(weak==0)return -1;
+    return result;
+}
 // Graphic scoreboards use regular font glyphs, not necessarily seven
 // segments. This independent fallback segments connected silhouettes and
 // compares them against fixed, freely rendered numeral bitmaps. No model,
@@ -796,6 +832,23 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     int value=recognize(false,false);
     if(value<0)value=recognize(false,true);
     if(value<0&&distantClock)value=recognize(false,false,true);
+    if(slot<2&&z.engine!=2&&!graphicLocked){
+        // Independently validate a fixed-width display only if the global
+        // read contains an 8 or has lost a leading digit. Keep real 81.
+        const int weak=text>=0?text:value;
+        int limit=1;for(int d=1;d<z.digits;++d)limit*=10;
+        if(weak>=0&&(containsEight(weak)||weak<limit)){
+            Cells raw{},chroma{};samples(false,false,false,raw,chroma);
+            int local=localSegmentScore(raw,z.digits,weak,z.invert);
+            if(local>=0){
+                // If a second global decoder saw a different intact digit,
+                // require the local reading to agree with it as well.
+                if(value<0||value==local||value==weak||changesOnlyEights(value,local)){
+                    usedThreshold=0;mode=6;return local;
+                }
+            }
+        }
+    }
     if(text>=0){
         // A confirmed dim-segment correction overrides an equivalent weak
         // text mask, but not an unrelated or already latched classic font.
