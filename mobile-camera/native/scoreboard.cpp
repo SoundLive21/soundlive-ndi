@@ -134,6 +134,23 @@ struct Frame {
             x=std::clamp(int(point.x*rawW()),0,rawW()-1);
             y=std::clamp(int(point.y*rawH()),0,rawH()-1);
         }
+        return rawSample(x,y,channel);
+    }
+    // A small, distant display loses strokes when a rectified coordinate
+    // is rounded twice. Interpolate directly in the original sensor frame.
+    int linearSample(double x,double y,int channel)const{
+        Point point{x/ow(),y/oh()};
+        if(local)point=local->map(point.x,point.y);
+        if(board)point=board->map(point.x,point.y);
+        double px=std::clamp(point.x*rawW()-.5,0.,double(rawW()-1));
+        double py=std::clamp(point.y*rawH()-.5,0.,double(rawH()-1));
+        int ix=int(px),iy=int(py),jx=std::min(ix+1,rawW()-1),jy=std::min(iy+1,rawH()-1);
+        double dx=px-ix,dy=py-iy;
+        double a=rawSample(ix,iy,channel)*(1-dx)+rawSample(jx,iy,channel)*dx;
+        double b=rawSample(ix,jy,channel)*(1-dx)+rawSample(jx,jy,channel)*dx;
+        return int(std::lround(a*(1-dy)+b*dy));
+    }
+    int rawSample(int x,int y,int channel)const{
         int sx=x,sy=y;
         if(rot==90){sx=y;sy=h-1-x;}else if(rot==180){sx=w-1-x;sy=h-1-y;}else if(rot==270){sx=w-1-y;sy=x;}
         sx=std::clamp(sx,0,w-1);sy=std::clamp(sy,0,h-1);
@@ -611,13 +628,13 @@ int recoverTrailingZero(const Cells& raw,int maxDigits,int slot,int threshold,bo
     }
     return votes>=3?(enoughContrast?10:-2):-1;
 }
-int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
+int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool interpolate=false){
     // Use the entire zone with equal physical sampling even when the score
     // has fewer digits than the configured maximum.
     Cells raw{};
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     for(int j=0;j<TH;++j)for(int k=0;k<TW;++k)
-        raw[k/GW][j*GW+k%GW]=f.sample(int(x+(k+.5)*w/TW),int(y+(j+.5)*h/TH),z.channel);
+        raw[k/GW][j*GW+k%GW]=interpolate?f.linearSample(x+(k+.5)*w/TW,y+(j+.5)*h/TH,z.channel):f.sample(int(x+(k+.5)*w/TW),int(y+(j+.5)*h/TH),z.channel);
     int threshold=automaticThreshold(raw,4,slot<2?45:25,200);if(threshold<=0)return -1;
     int candidate=-1,votes=0,chosenMode=0,chosenThreshold=threshold,candidateDigits=0,selectiveVotes=0;
     int widestCount[2]={},mergedCount[2]={};
@@ -690,10 +707,16 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
     double nominal=w/(z.digits+(slot==2?.5:0));
-    if(nominal<8||h<16){mode=-1;return -1;}
+    // Do not pretend to recover information that is absent from the source.
+    // The full clock projection includes the real separator, so it can also
+    // use a wider range of distant, tightly framed 3/4 digit displays.
+    const bool distantClock=slot==2&&(nominal<12||h<28);
+    if(slot==2?(nominal<6||h<14):(nominal<8||h<16)){mode=-1;return -1;}
     if(exclusiveGraphic)*exclusiveGraphic=false;
     if(ambiguous)*ambiguous=false;
     int text=z.engine==1?-1:recognizeText(f,z,slot,usedThreshold,mode);
+    if(distantClock&&text==-1&&z.engine!=1)
+        text=recognizeText(f,z,slot,usedThreshold,mode,true);
     const int textThreshold=usedThreshold,textMode=mode;
     if(text==-2&&ambiguous)*ambiguous=true;
     // Explicit mode and the confirmed automatic graphic mode cannot fall
@@ -704,7 +727,7 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     }
     if(text==-2)return -1;
     if(text>=0&&slot>=2)return text;
-    auto samples=[&](bool fullClock,bool coarse,Cells& raw,Cells& chroma){
+    auto samples=[&](bool fullClock,bool coarse,bool interpolate,Cells& raw,Cells& chroma){
         double cell=fullClock?w/z.digits:nominal;
         for(int d=0;d<z.digits;++d){
             double left=x+(d+(!fullClock&&slot==2&&d>=z.digits-2?.5:0))*cell;
@@ -719,14 +742,14 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
                     fy=y+(sy+.5)*h/SL_SCORE_PREVIEW_H;
                 }
                 int px=int(fx),py=int(fy);
-                raw[d][j*GW+k]=f.sample(px,py,z.channel);
-                if(!adaptive&&z.channel>0&&!z.invert)chroma[d][j*GW+k]=f.sample(px,py,z.channel+3);
+                raw[d][j*GW+k]=interpolate?f.linearSample(fx,fy,z.channel):f.sample(px,py,z.channel);
+                if(!adaptive&&z.channel>0&&!z.invert)chroma[d][j*GW+k]=interpolate?f.linearSample(fx,fy,z.channel+3):f.sample(px,py,z.channel+3);
             }
         }
     };
     bool correctedSegments=false;
-    auto recognize=[&](bool fullClock,bool coarse)->int{
-        Cells raw{},chroma{};samples(fullClock,coarse,raw,chroma);
+    auto recognize=[&](bool fullClock,bool coarse,bool interpolate=false)->int{
+        Cells raw{},chroma{};samples(fullClock,coarse,interpolate,raw,chroma);
         auto decodeAt=[&](const Cells& cells,int t,bool invert,int method){
             usedThreshold=t;mode=method;correctedSegments=false;
             int value=stableDecode(cells,z.digits,slot,t,invert,fullClock,usedThreshold);
@@ -763,11 +786,16 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
         if(value>=0)return value;
         value=recognize(true,true);
         if(value>=0)return value;
+        if(distantClock){
+            value=recognize(true,false,true);
+            if(value>=0)return value;
+        }
     }
     // Backward-compatible layout for scoreboards with fixed-width positions
     // and clocks whose colon is blank or whose dots cannot be isolated.
     int value=recognize(false,false);
     if(value<0)value=recognize(false,true);
+    if(value<0&&distantClock)value=recognize(false,false,true);
     if(text>=0){
         // A confirmed dim-segment correction overrides an equivalent weak
         // text mask, but not an unrelated or already latched classic font.
@@ -970,6 +998,16 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         // Score changes in graphic mode need one additional confirming frame.
         // Clocks/periods and initial observations retain their former cadence.
         int required=i<2&&r.value>=0&&value!=r.value&&(zones[i].engine==2||r.graphicLocked)?4:3;
+        // A running clock advances or recedes by seconds. A large apparent
+        // jump (e.g. 19:46 -> 79:46) is more likely a transient LED read.
+        // Confirm it with extra observations without assuming a direction
+        // or synthesizing a clock. A real reset is still accepted.
+        if(i==2&&r.value>=0&&value!=r.value&&now-r.last<std::chrono::milliseconds(1500)){
+            const auto seconds=[](int v){return (v/100)*60+v%100;};
+            const double elapsed=std::chrono::duration<double>(now-r.last).count();
+            if(std::abs(seconds(value)-seconds(r.value))>std::max(2,int(std::ceil(elapsed))+1))
+                required=4;
+        }
         if(value!=r.candidate||now-r.candidateSeen>std::chrono::milliseconds(500)||
            (r.consecutive<required&&now-r.candidateStart>std::chrono::milliseconds(900))){
             r.candidate=value;r.consecutive=1;r.candidateStart=now;

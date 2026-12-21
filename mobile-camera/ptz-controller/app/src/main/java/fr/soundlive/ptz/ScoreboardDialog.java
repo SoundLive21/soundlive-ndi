@@ -244,6 +244,14 @@ final class ScoreboardDialog extends Dialog {
   if(draft){TextView note=new TextView(getContext());note.setText("Cadrage enregistré sur la caméra (modifications locales non appliquées). Enregistre pour tester le nouveau cadrage.");body.addView(note);}
   body.addView(info);
   TextView label=new TextView(getContext());label.setText((preview.detailed?"Aperçu du canal utilisé · ":"Aperçu de secours (HD indisponible) · ")+preview.width+" × "+preview.height+" px");body.addView(label);
+  if(preview.detailed&&(slot==2||slot>=4)&&v[8]>=3){
+   float pxPerDigit=preview.width/(v[8]+.5f);
+   if(preview.height<32||pxPerDigit<12){
+    TextView quality=new TextView(getContext());
+    quality.setText("Chronomètre éloigné : détail limité ("+String.format(java.util.Locale.FRANCE,"%.1f",pxPerDigit)+" px/chiffre). Le zoom PTZ n’ajoute pas de pixels. Si possible, augmente la résolution de capture de la caméra (1080p) ou rapproche le cadrage optique.");
+    quality.setTextColor(0xffc77716);body.addView(quality);
+   }
+  }
   int[] gray=new int[preview.pixels.length];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
   Bitmap bmp=Bitmap.createBitmap(gray,preview.width,preview.height,Bitmap.Config.ARGB_8888);
   android.graphics.drawable.BitmapDrawable drawable=new android.graphics.drawable.BitmapDrawable(getContext().getResources(),bmp);drawable.setFilterBitmap(false);

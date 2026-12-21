@@ -173,6 +173,26 @@ void verifyDisplayFixtures(){
   assert(values[fixture.slot]==fixture.value);
  }
 }
+// The same captured clock, but now 32 x 24 *real source pixels* in a
+// wide camera shot, not a crop first enlarged to fill the whole frame.
+void verifyDistantClock(){
+ Config c{};c[0]=1;c[1]=1;c[2]=2;zone(c,2,100,100,50,67,4);
+ assert(sl_score_configure(c.data(),c.size()));
+ Image image;
+ const char* raster=displayFixtures[2].raster;
+ for(int y=0;y<24;++y)for(int x=0;x<32;++x){
+  char v=raster[y*32+x];int level=17*(v>='a'?v-'a'+10:v-'0');
+  image.rect(64+x,36+y,1,1,level,level,level);
+ }
+ image.process();int32_t values[4];sl_score_values(values,4);
+ if(values[2]!=1946)std::cerr<<"Distant 32x24 clock 19:46 read "<<values[2]<<"\n";
+ assert(values[2]==1946);
+ // A uniform region or too few source pixels must not invent a time.
+ sl_score_clear();Image blank;blank.rect(64,36,32,24,80,80,80);
+ blank.process();sl_score_values(values,4);assert(values[2]==-1);
+ zone(c,2,100,100,25,30,4);assert(sl_score_configure(c.data(),c.size()));
+ image.process();sl_score_values(values,4);assert(values[2]==-1);
+}
 // Cropped, quantized glyph rasters of the graphical score display; no
 // full screenshot, scoreboard artwork or camera metadata is included.
 struct GraphicFixture {int slot,digits,value;const char* raster;};
@@ -668,6 +688,7 @@ void verifyDimTrailingZero(){
  }
 }
 int main(){
+ verifyDistantClock();
  verifyDimTrailingZero();
  verifyPerspective();
  verifyGhostSegments();
