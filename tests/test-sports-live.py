@@ -1,6 +1,7 @@
 import copy
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -56,6 +57,66 @@ class Live(unittest.TestCase):
         with self.assertRaises(ValueError): self.action("prepare",team=0,kind="roster",portrait_mode="invalid")
         for invalid in ("https://example.com/image.jpg","data:image/svg+xml;base64,abc","data:image/webp;base64,!!!!","data:image/webp;base64,"+"A"*16000):
             with self.assertRaises(ValueError): s.clean_photo(invalid)
+    def test_match_stats_and_possession(self):
+        def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
+        with patch.object(s.time,"time",return_value=100):
+            op("possession",team=0)
+        with patch.object(s.time,"time",return_value=130):
+            op("possession",team=0)  # repeat does not reset elapsed time
+        with patch.object(s.time,"time",return_value=160):
+            op("possession",team=1)
+        with patch.object(s.time,"time",return_value=190):
+            self.assertEqual(s.view(self.state,"operator")["possession"],{"seconds":[60.0,30.0],"active":1})
+            op("possession",team=None)
+        with patch.object(s.time,"time",return_value=240):
+            self.assertEqual(s.possession_view(self.state)["seconds"],[60,30])
+            op("possession_adjust",team=1,delta=-5)
+            op("possession_adjust",team=0,delta=5)
+            op("team_stat",team=0,key="turnovers",delta=1)
+            op("team_stat",team=1,key="seven_scored",delta=1)
+            op("team_stat",team=1,key="seven_missed",delta=1)
+            op("team_stat",team=0,key="seven_missed",delta=-1)
+            op("stat",team=0,player=self.pid,key="goals",delta=1)
+            self.action("prepare",kind="match")
+            preview=copy.deepcopy(self.state["preview"])
+            self.assertEqual(preview["graphic"]["teams"][0]["possession_seconds"],65)
+            self.assertEqual(preview["graphic"]["teams"][1]["possession_seconds"],25)
+            self.assertEqual(preview["graphic"]["teams"][0]["stats"]["goals"],1)
+            self.assertEqual(preview["graphic"]["teams"][0]["collective"]["turnovers"],1)
+            self.assertEqual(preview["graphic"]["teams"][1]["collective"]["seven_scored"],1)
+            self.assertEqual(preview["graphic"]["teams"][1]["collective"]["seven_missed"],1)
+            self.assertEqual(preview["graphic"]["teams"][0]["collective"]["seven_missed"],0)
+            op("team_stat",team=0,key="turnovers",delta=1)
+            self.action("publish",id=preview["id"])
+            self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        for bad in ({"action":"possession","team":2},{"action":"possession_adjust","team":0,"delta":100},{"action":"team_stat","team":1,"key":"unknown","delta":1}):
+            with self.assertRaises(ValueError): s.mutate(self.state,bad,operator=True)
+        self.action("reset_stats")
+        self.assertEqual(s.possession_view(self.state),{"seconds":[0.0,0.0],"active":None})
+        self.assertEqual(self.state["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
+        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+    def test_atomic_shots(self):
+        def shot(result,delta):
+            s.mutate(self.state,{"action":"shot","team":0,"player":self.pid,"result":result,"delta":delta},operator=True)
+        p=self.state["teams"][0]["players"][0]
+        shot("goal",1);shot("miss",1);shot("goal",1)
+        self.assertEqual((p["stats"]["goals"],p["stats"]["shots"]),(2,3))
+        shot("miss",-1)
+        self.assertEqual((p["stats"]["goals"],p["stats"]["shots"]),(2,2))
+        with self.assertRaises(ValueError): shot("miss",-1)
+        shot("goal",-1)
+        self.assertEqual((p["stats"]["goals"],p["stats"]["shots"]),(1,1))
+        self.action("prepare",kind="match")
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["stats"]["shots"],1)
+        with self.assertRaises(ValueError): shot("invalid",1)
+        self.assertEqual((p["stats"]["goals"],p["stats"]["shots"]),(1,1))
+    def test_match_legacy_state(self):
+        self.state.pop("team_stats"); self.state.pop("possession")
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"legacy.json";s.save(p,self.state);restored=s.read(p)
+        self.assertEqual(restored["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
+        self.assertEqual(s.possession_view(restored),{"seconds":[0.0,0.0],"active":None})
+        self.assertEqual(restored["teams"][0]["players"][0]["id"],self.pid)
     def test_preview_frozen_until_publish(self):
         self.action("prepare",team=0,kind="stats",player=self.pid)
         p=self.state["preview"]["id"]

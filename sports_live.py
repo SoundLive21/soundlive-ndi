@@ -4,6 +4,7 @@ import copy
 import json
 import re
 import secrets
+import time
 from pathlib import Path
 
 PHOTO_PREFIX="data:image/webp;base64,"
@@ -43,18 +44,55 @@ def clean_photo(value):
 
 POSITIONS=("GB","AG","ARG","DC","ARD","AD","P")
 STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions","suspensions":"Exclusions 2 min"}
+TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués"}
+
+def match_defaults(state):
+    state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
+    state.setdefault("possession",{"seconds":[0.0,0.0],"active":None,"started_at":None})
+
+def possession_view(state,now=None):
+    """Server-authoritative, manual possession clock; neutral time is excluded."""
+    match_defaults(state)
+    now=time.time() if now is None else now
+    clock=state["possession"]
+    seconds=list(clock["seconds"])
+    active=clock["active"]
+    if active is not None and clock["started_at"] is not None:
+        seconds[active]+=max(0.0,now-clock["started_at"])
+    return {"seconds":seconds,"active":active}
+
+def settle_possession(state,now):
+    clock=state["possession"]
+    clock["seconds"]=possession_view(state,now)["seconds"]
+    clock["started_at"]=now if clock["active"] is not None else None
+    return clock
+
+def match_snapshot(state):
+    possession=possession_view(state)
+    teams=[]
+    for i,team in enumerate(state["teams"]):
+        totals={key:sum(p["stats"].get(key,0) for p in team["players"]) for key in STATS}
+        teams.append({"name":team["name"],"color":team["color"],"stats":totals,
+                      "collective":copy.deepcopy(state["team_stats"][i]),
+                      "possession_seconds":max(0,int(possession["seconds"][i]))})
+    return {"kind":"match","teams":teams}
+
 def token(): return secrets.token_hex(24)
 def new_state():
     return {"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","players":[]},{"name":"Extérieur","color":"#c73448","coach":"","players":[]}],
-            "preview":None,"program":None}
+            "preview":None,"program":None,
+            "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
+            "possession":{"seconds":[0.0,0.0],"active":None,"started_at":None}}
 
 def read(path):
     if not path.exists():
         state=new_state()
         save(path,state)
         return state
-    return json.loads(path.read_text(encoding="utf-8"))
+    state=json.loads(path.read_text(encoding="utf-8"))
+    match_defaults(state)
+    return state
 
 def save(path,state):
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -119,6 +157,7 @@ def player(state,side,pid):
 
 def snapshot(state,data):
     kind=data.get("kind")
+    if kind=="match": return match_snapshot(state)
     if kind not in ("roster","formation","stats"): raise ValueError("Habillage invalide.")
     side=team_index(data.get("team"))
     team=state["teams"][side]
@@ -142,12 +181,45 @@ def snapshot(state,data):
 def mutate(state,data,operator=False):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
-    if operator and action!="stat": raise PermissionError("Saisie statistique uniquement.")
+    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust"): raise PermissionError("Saisie statistique uniquement.")
+    match_defaults(state)
     if action=="stat":
         side=team_index(data.get("team"));p=player(state,side,data.get("player"))
         key,delta=data.get("key"),data.get("delta")
         if key not in STATS or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique invalide.")
         p["stats"][key]=max(0,min(999,p["stats"][key]+delta))
+    elif action=="shot":
+        p=player(state,team_index(data.get("team")),data.get("player"))
+        result,delta=data.get("result"),data.get("delta")
+        if result not in ("goal","miss") or type(delta) is not int or delta not in (-1,1):
+            raise ValueError("Tir invalide.")
+        stats=p["stats"]; shots,goals=stats["shots"],stats["goals"]
+        if delta==1:
+            if shots>=999 or (result=="goal" and goals>=999):
+                raise ValueError("Compteur de tirs maximal atteint.")
+        elif shots<=0 or (result=="goal" and goals<=0) or (result=="miss" and shots<=goals):
+            raise ValueError("Aucun tir de ce type à retirer.")
+        stats["shots"]+=delta
+        if result=="goal": stats["goals"]+=delta
+    elif action=="team_stat":
+        side=team_index(data.get("team"))
+        key,delta=data.get("key"),data.get("delta")
+        if key not in TEAM_STATS or type(delta) is not int or delta not in (-1,1):
+            raise ValueError("Statistique collective invalide.")
+        counts=state["team_stats"][side]
+        counts[key]=max(0,min(999,counts[key]+delta))
+    elif action=="possession":
+        side=data.get("team")
+        if side is not None: side=team_index(side)
+        now=time.time()
+        clock=settle_possession(state,now)
+        clock["active"]=side
+        clock["started_at"]=now if side is not None else None
+    elif action=="possession_adjust":
+        side=team_index(data.get("team")); delta=data.get("delta")
+        if type(delta) is not int or delta not in (-5,5): raise ValueError("Correction de possession invalide.")
+        clock=settle_possession(state,time.time())
+        clock["seconds"][side]=max(0.0,clock["seconds"][side]+delta)
     elif action=="save_teams":
         roster(data,state)
     elif action=="prepare":
@@ -162,6 +234,8 @@ def mutate(state,data,operator=False):
     elif action=="reset_stats":
         for team in state["teams"]:
             for p in team["players"]: p["stats"]=dict.fromkeys(STATS,0)
+        state["team_stats"]=[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)]
+        state["possession"]={"seconds":[0.0,0.0],"active":None,"started_at":None}
         state["preview"]=None # an earlier preview must not be sent accidentally
     elif action=="rotate_operator":
         state["operator"]=token()
@@ -170,7 +244,9 @@ def mutate(state,data,operator=False):
 
 def view(state,mode):
     if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"]}
-    data={k:state[k] for k in ("revision","roster_revision","teams")}
+    possession=possession_view(state)
+    data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
+    data["possession"]=possession
     if mode=="operator":
         data["teams"]=[{**t,"players":[{k:v for k,v in p.items() if k!="photo"} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
