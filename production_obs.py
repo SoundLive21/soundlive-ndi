@@ -4,12 +4,20 @@ import json
 import os
 import re
 import secrets
+import shutil
+import threading
+import unicodedata
 import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
 MAX_COLLECTIONS=20
 MAX_COLLECTION_BYTES=750_000
+MAX_WEBM_BYTES=128*1024*1024
+MAX_WEBM_TOTAL=1024*1024*1024
+MAX_WEBM_FILES=100
+WEBM_LOCK=threading.Lock()
+WEBM_STORED=re.compile(r'([0-9a-f]{32})--(.+\.webm)',re.IGNORECASE)
 
 def replay_link(value):
     if not isinstance(value,str):
@@ -87,6 +95,120 @@ def mutation(state,data):
     else: raise ValueError("Action invalide.")
     return None
 
+
+
+def webm_name(name):
+    """Preserve the browser's filename, but reject traversal/control characters."""
+    if not isinstance(name,str):
+        raise ValueError("Nom de fichier WebM invalide.")
+    name=unicodedata.normalize("NFC",name)
+    if (not name or name!=name.strip() or len(name.encode("utf-8"))>180 or
+            not name.lower().endswith(".webm") or not name[:-5].strip() or
+            name.startswith(".") or any(c in name for c in '/\\:*?"<>|') or
+            any(unicodedata.category(c).startswith("C") for c in name) or
+            re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",name.split(".")[0])):
+        raise ValueError("Sélectionne un fichier .webm avec un nom compatible Windows.")
+    return name
+
+def _webm_entries(root):
+    if not root.exists(): return []
+    entries=[]
+    for path in root.iterdir():
+        match=WEBM_STORED.fullmatch(path.name)
+        if not match or path.is_symlink(): continue
+        try:
+            if not path.is_file(): continue
+            stat=path.stat()
+        except FileNotFoundError:
+            continue
+        entries.append((path,{"id":match[1],"name":match[2],"size":stat.st_size,
+                              "created":datetime.fromtimestamp(stat.st_mtime,timezone.utc).isoformat()}))
+    return sorted(entries,key=lambda item:(item[1]["name"].casefold(),item[1]["id"]))
+
+def webm_library(root):
+    rows=[row for _,row in _webm_entries(root)]
+    return {"files":rows,"used":sum(row["size"] for row in rows),
+            "max_bytes":MAX_WEBM_BYTES,"max_total":MAX_WEBM_TOTAL,"max_files":MAX_WEBM_FILES}
+
+def _webm_path(root,identifier):
+    if not isinstance(identifier,str) or not re.fullmatch(r"[a-f0-9]{32}",identifier):
+        raise ValueError("Identifiant de transition invalide.")
+    for path,row in _webm_entries(root):
+        if row["id"]==identifier: return path,row
+    raise FileNotFoundError("Transition introuvable.")
+
+def open_webm(root,identifier):
+    path,row=_webm_path(root,identifier)
+    # The name passed to the filesystem comes only from the private library.
+    return path.open("rb"),row
+
+def delete_webm(root,identifier):
+    with WEBM_LOCK:
+        path,_=_webm_path(root,identifier)
+        path.unlink()
+
+def _webm_header(data):
+    """Recognize the EBML header, WebM DocType, and Segment marker; no decoder."""
+    def vint(pos,strip):
+        if pos>=len(data): raise ValueError("En-tête WebM tronqué.")
+        first=data[pos]
+        width=next((i for i in range(1,9) if first & (1<<(8-i))),0)
+        if not width or pos+width>len(data): raise ValueError("En-tête WebM invalide.")
+        value=int.from_bytes(data[pos:pos+width],"big")
+        if strip: value &= (1<<(7*width))-1
+        return value,pos+width
+    if data[:4]!=bytes.fromhex("1a45dfa3"):
+        raise ValueError("Ce fichier n’est pas un WebM.")
+    size,start=vint(4,True)
+    end=start+size
+    if end+4>len(data) or data[end:end+4]!=bytes.fromhex("18538067"):
+        raise ValueError("En-tête WebM ou segment invalide.")
+    found=False
+    pos=start
+    while pos<end:
+        tag,pos=vint(pos,False)
+        count,pos=vint(pos,True)
+        if pos+count>end: raise ValueError("En-tête WebM invalide.")
+        if tag==0x4282:
+            if found or data[pos:pos+count]!=b"webm":
+                raise ValueError("Le fichier doit utiliser le conteneur WebM.")
+            found=True
+        pos+=count
+    if not found: raise ValueError("Type de conteneur WebM absent.")
+
+def store_webm(root,name,stream,length):
+    name=webm_name(name)
+    if type(length) is not int or not 0<length<=MAX_WEBM_BYTES:
+        raise ValueError("Envoie un fichier WebM non vide de 128 Mio maximum.")
+    with WEBM_LOCK:
+        root.mkdir(mode=0o700,parents=True,exist_ok=True)
+        library=webm_library(root)
+        if len(library["files"])>=MAX_WEBM_FILES or library["used"]+length>MAX_WEBM_TOTAL:
+            raise ValueError("Bibliothèque WebM pleine. Supprime une transition inutilisée.")
+        # Leave space for the OS and live recording. Stream independently of OBS control.
+        if length>max(0,shutil.disk_usage(root).free-256*1024*1024):
+            raise ValueError("Espace disque insuffisant sur la régie.")
+        staged=None
+        try:
+            with tempfile.NamedTemporaryFile(dir=root,prefix=".upload-",delete=False) as out:
+                staged=Path(out.name)
+                head=stream.read(min(length,65536))
+                if len(head)!=min(length,65536): raise ValueError("Transfert WebM interrompu.")
+                _webm_header(head)
+                out.write(head)
+                remaining=length-len(head)
+                while remaining:
+                    chunk=stream.read(min(remaining,1024*1024))
+                    if not chunk: raise ValueError("Transfert WebM interrompu.")
+                    out.write(chunk)
+                    remaining-=len(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            identifier=secrets.token_hex(16)
+            os.replace(staged,root/(identifier+"--"+name))
+            return identifier
+        finally:
+            if staged is not None: staged.unlink(missing_ok=True)
 
 def seven_remote(state,action=None,camera=None):
     """Only the fixed, authenticated OBS LAN endpoint; never relay arbitrary URLs."""

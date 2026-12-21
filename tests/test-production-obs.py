@@ -1,4 +1,5 @@
 import json
+import io
 import sys
 import tempfile
 import unittest
@@ -43,6 +44,43 @@ class ProductionTests(unittest.TestCase):
             with self.assertRaises(ValueError): p.seven_remote(state,"air",2)
             with self.assertRaises(ValueError): p.seven_remote(state,"seven_start",True)
             with self.assertRaises(ValueError): p.seven_remote({"replay":{"host":"8.8.8.8","token":"a"*32}})
+    def test_webm_storage_download_delete_and_duplicate_names(self):
+        media=bytes.fromhex("1a45dfa3874282847765626d1853806780")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"production-obs-webm"
+            name="JET DE 7 MÈTRES.webm"
+            self.assertEqual(p.webm_library(root)["files"],[])
+            a=p.store_webm(root,name,io.BytesIO(media),len(media))
+            b=p.store_webm(root,name,io.BytesIO(media),len(media))
+            self.assertNotEqual(a,b)
+            library=p.webm_library(root)
+            self.assertEqual(library["used"],len(media)*2)
+            self.assertEqual([x["name"] for x in library["files"]],[name,name])
+            self.assertEqual(library["files"][0]["size"],len(media))
+            f,row=p.open_webm(root,a)
+            with f: self.assertEqual(f.read(),media)
+            self.assertEqual(row["name"],name)
+            self.assertNotIn(str(root),json.dumps(library))
+            p.delete_webm(root,a)
+            with self.assertRaises(FileNotFoundError): p.open_webm(root,a)
+            self.assertEqual(len(p.webm_library(root)["files"]),1)
+            p.delete_webm(root,b)
+            self.assertEqual(p.webm_library(root)["used"],0)
+    def test_webm_rejects_bad_names_and_containers(self):
+        for name in ("../escape.webm",r"C:\test.webm","test.mp4","bad\n.webm","CON.webm",".webm","x"*200+".webm"):
+            with self.subTest(name=name), self.assertRaises(ValueError): p.webm_name(name)
+        valid=bytes.fromhex("1a45dfa3874282847765626d1853806780")
+        matroska=bytes.fromhex("1a45dfa38b4282886d6174726f736b611853806780")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for data,length in ((b"not webm",8),(matroska,len(matroska)),(valid,len(valid)+1)):
+                with self.assertRaises(ValueError): p.store_webm(root,"test.webm",io.BytesIO(data),length)
+                self.assertEqual(list(root.iterdir()),[])
+            with self.assertRaises(ValueError): p.store_webm(root,"test.webm",io.BytesIO(valid),p.MAX_WEBM_BYTES+1)
+            with self.assertRaises(ValueError): p.open_webm(root,"../bad")
+            with patch.object(p,"MAX_WEBM_TOTAL",len(valid)-1):
+                with self.assertRaises(ValueError): p.store_webm(root,"test.webm",io.BytesIO(valid),len(valid))
+            self.assertEqual(list(root.iterdir()),[])
     def test_collections(self):
         state={"replay":None,"collections":{},"notes":""}
         col={"name":"Test","sources":[],"scene_order":[],"private_token":"secret"}

@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from tempfile import NamedTemporaryFile
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import ZipFile
 
 from acces_regie import (PORT as REMOTE_PORT, SESSION_COOKIE, SESSION_WARNING, USERNAME,
@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.290"
+SOFTWARE_VERSION = "1.4.291"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -99,6 +99,7 @@ PERSONAL_ROOT = ROOT / ".soundlive-personal-medias"
 OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
 OVERLAY_LOCK = threading.RLock()
 PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
+PRODUCTION_WEBM_ROOT = REMOTE_ACCESS / "production-obs-webm"
 PRODUCTION_OBS_LOCK = threading.RLock()
 SPORT_LIVE_FILE = REMOTE_ACCESS / "sport-live.json"
 SPORT_LIVE_LOCK = threading.RLock()
@@ -3751,7 +3752,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -3984,6 +3985,34 @@ class Request(BaseHTTPRequestHandler):
             else:
                 with RETURN_LOCK:
                     self.reply(200,self.return_view(return_read(),admin=True))
+            return
+        if path == "/api/production-obs/webm":
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                query=parse_qs(url.query,max_num_fields=2)
+                if "id" not in query:
+                    self.reply(200,production_obs.webm_library(PRODUCTION_WEBM_ROOT))
+                else:
+                    file,row=production_obs.open_webm(PRODUCTION_WEBM_ROOT,query["id"][0])
+                    with file:
+                        self.send_response(200)
+                        self.send_header("Content-Type","video/webm")
+                        self.send_header("Content-Length",str(os.fstat(file.fileno()).st_size))
+                        self.send_header("Content-Disposition","attachment; filename=transition.webm; filename*=UTF-8''"+quote(row["name"],safe=""))
+                        self.send_header("Cache-Control","no-store")
+                        self.send_header("X-Content-Type-Options","nosniff")
+                        self.send_header("X-Frame-Options","DENY")
+                        self.end_headers()
+                        try: shutil.copyfileobj(file,self.wfile,1024*1024)
+                        except OSError: self.close_connection=True
+            except FileNotFoundError:
+                self.reply(404,{"error":"Transition introuvable."})
+            except ValueError as error:
+                self.reply(400,{"error":str(error)})
+            except OSError:
+                self.reply(500,{"error":"Bibliothèque WebM indisponible."})
             return
         if path in ("/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs"):
             if getattr(self,"grants",None) is not None:
@@ -4457,6 +4486,32 @@ class Request(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
+        if path in ("/api/production-obs/webm","/api/production-obs/webm/delete"):
+            # Raw transfer rather than JSON/base64; close after the request so
+            # unread bytes from a refused upload cannot become another request.
+            self.close_connection=True
+            if not self.dashboard(path,write=True):
+                return
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                query=parse_qs(url.query,max_num_fields=2)
+                if path.endswith("/delete"):
+                    production_obs.delete_webm(PRODUCTION_WEBM_ROOT,query["id"][0])
+                else:
+                    if self.headers.get_content_type()!="application/octet-stream":
+                        raise ValueError("Envoie le fichier WebM en binaire.")
+                    self.connection.settimeout(30)
+                    production_obs.store_webm(PRODUCTION_WEBM_ROOT,query["name"][0],self.rfile,length)
+                self.reply(200,production_obs.webm_library(PRODUCTION_WEBM_ROOT))
+            except FileNotFoundError:
+                self.reply(404,{"error":"Transition introuvable."})
+            except (ValueError,KeyError) as error:
+                self.reply(400,{"error":str(error) if isinstance(error,ValueError) else "Paramètre manquant."})
+            except OSError:
+                self.reply(500,{"error":"Transfert ou enregistrement WebM impossible."})
+            return
         if path == "/api/audio-upload":
             if self.dashboard(path,write=True):
                 try:
