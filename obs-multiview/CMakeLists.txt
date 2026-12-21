@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(soundlive-ndi-multiview VERSION 0.4.10 LANGUAGES CXX)
+project(soundlive-ndi-multiview VERSION 0.4.11 LANGUAGES CXX)
 
 option(SOUNDLIVE_MULTIVIEW_TEST_ONLY "Build only SDK-independent logic tests" OFF)
 include(CTest)
@@ -80,4 +80,4 @@ install(FILES README.md DESTINATION soundlive-ndi-multiview/data)
 
 
 
-install(FILES assets/GO-Replay-1080p60.webm DESTINATION soundlive-ndi-multiview/data)
+install(FILES assets/GO-Replay-1080p60.webm assets/JET-7M-1080p60.webm DESTINATION soundlive-ndi-multiview/data)

@@ -160,6 +160,7 @@ public:
         obs_frontend_remove_event_callback(frontendEvent, this);
         clearPreviewRestore();
         releaseScenes();
+        releaseSeven();
     }
     bool armed() const { return enabled_->isChecked(); }
     void disarm() {
@@ -219,10 +220,15 @@ public:
                 {"seek",seek_->value()},{"positionMs",static_cast<int>(position_*1000)},
                 {"bufferSeconds",buffer_->currentData().toInt()},
                 {"durationMs",clips_.empty()?0:static_cast<int>(span()*1000)},
-                {"speed",speed_->currentData().toInt()},{"message",state_->text()},{"info",info_->text()}};
+                {"speed",speed_->currentData().toInt()},{"message",state_->text()},{"info",info_->text()},
+                {"sevenAir",sevenScene_!=nullptr},{"sevenCameras",sevenCameras()},{"sevenMessage",sevenMessage_},{"sevenBusy",transitionActive()||(sevenScene_&&sevenAge_.elapsed()<1250)},{"sevenBlocked",air_||ready_}};
     }
     void remoteAction(const QString &action,int value,bool automatic) {
+        if (action=="seven_start") { startSeven(value); return; }
+        if (action=="seven_direct") { returnSeven(); return; }
+        if (action=="seven_angle") { changeSeven(value); return; }
         if (action=="direct") { finish("Retour direct prioritaire"); return; }
+        if (action=="air" && sevenScene_) {state_->setText("Jet de 7 mètres à l’antenne");return;}
         if (ready_) return; // once proposed, protect the action until accepted/cancelled
         if (action=="arm" && !air_) { enabled_->setChecked(value==1); return; }
         if (action=="capture" && capture_->isEnabled()) {
@@ -268,6 +274,7 @@ public:
         timer_.stop(); statsTimer_.stop();
         clearPreviewRestore();
         releaseScenes();
+        releaseSeven();
         clips_.clear(); thumbnailCache_.clear(); tracks_.clear();
     }
 protected:
@@ -403,18 +410,18 @@ private:
         if(source)obs_source_release(source);
         return active;
     }
-    static bool goReplayConfigured() {
+    static bool stingerConfigured(const char *name,const char *filename) {
         obs_frontend_source_list list{};
         obs_frontend_get_transitions(&list);
         bool found=false;
         for(size_t i=0;i<list.sources.num;++i){
             auto *tr=list.sources.array[i];
-            if(QByteArray(obs_source_get_name(tr))!="GO REPLAY" ||
+            if(QByteArray(obs_source_get_name(tr))!=name ||
                QByteArray(obs_source_get_unversioned_id(tr))!="obs_stinger_transition")continue;
             auto *settings=obs_source_get_settings(tr);
             if(settings){
                 const QFileInfo file(QString::fromUtf8(obs_data_get_string(settings,"path")));
-                found=file.isFile() && file.fileName()=="GO-Replay-1080p60.webm" &&
+                found=file.isFile() && file.fileName()==QString::fromUtf8(filename) &&
                       obs_data_get_int(settings,"tp_type")==0 &&
                       obs_data_get_int(settings,"transition_point")==600;
                 obs_data_release(settings);
@@ -424,15 +431,15 @@ private:
         obs_frontend_source_list_free(&list);
         return found;
     }
-    static bool switchScene(obs_source_t *scene) {
-        if(!goReplayConfigured()){obs_frontend_set_current_scene(scene);return false;}
+    static bool switchScene(obs_source_t *scene,const char *name="GO REPLAY",const char *filename="GO-Replay-1080p60.webm") {
+        if(!stingerConfigured(name,filename)){obs_frontend_set_current_scene(scene);return false;}
         auto *settings=obs_source_get_private_settings(scene);
         if(!settings){obs_frontend_set_current_scene(scene);return false;}
         const bool hadTransition=obs_data_has_user_value(settings,"transition");
         const bool hadDuration=obs_data_has_user_value(settings,"transition_duration");
         const QByteArray oldTransition=obs_data_get_string(settings,"transition");
         const auto oldDuration=obs_data_get_int(settings,"transition_duration");
-        obs_data_set_string(settings,"transition","GO REPLAY");
+        obs_data_set_string(settings,"transition",name);
         obs_data_set_int(settings,"transition_duration",1200);
         obs_frontend_set_current_scene(scene);
         if(hadTransition)obs_data_set_string(settings,"transition",oldTransition.constData());
@@ -476,15 +483,101 @@ private:
         if (preview) obs_source_release(preview);
         if (program) obs_source_release(program);
         clearPreviewRestore();
+        updateButtons();
+    }
+    // Seven-metre shots are live, not a second capture or NDI receiver.
+    static bool sevenVideo(obs_sceneitem_t *item) {
+        const auto *id=obs_source_get_unversioned_id(obs_sceneitem_get_source(item));
+        return id && QByteArray(id)=="ndi_source";
+    }
+    static QJsonArray sevenCameras() {
+        QJsonArray result;
+        auto *source=obs_get_source_by_name("SoundLive 7 mètres");
+        if (!source) return result;
+        auto *scene=obs_scene_from_source(source);
+        if(scene)obs_scene_enum_items(scene,[](obs_scene_t *,obs_sceneitem_t *item,void *data){
+            if(sevenVideo(item)){
+                auto *out=static_cast<QJsonArray *>(data);
+                out->append(QJsonObject{{"id",static_cast<int>(obs_sceneitem_get_id(item))},
+                    {"label",QString::fromUtf8(obs_source_get_name(obs_sceneitem_get_source(item)))},
+                    {"selected",obs_sceneitem_visible(item)}});
+            }
+            return true;
+        },&result);
+        obs_source_release(source);return result;
+    }
+    static bool selectSevenCamera(obs_source_t *source,int id) {
+        auto *scene=obs_scene_from_source(source);if(!scene)return false;
+        auto *selected=obs_scene_find_sceneitem_by_id(scene,id);
+        if(!selected||!sevenVideo(selected))return false;
+        obs_scene_enum_items(scene,[](obs_scene_t *,obs_sceneitem_t *item,void *data){
+            if(sevenVideo(item))obs_sceneitem_set_visible(item,item==data);
+            return true;
+        },selected);
+        return true;
+    }
+    void releaseSeven() {
+        if(sevenScene_)obs_source_release(sevenScene_);
+        if(sevenPrevious_)obs_source_release(sevenPrevious_);
+        sevenScene_=sevenPrevious_=nullptr;
+    }
+    void startSeven(int camera) {
+        if(sevenScene_||air_||ready_||transitionActive()||restoreReplay_){
+            sevenMessage_="OBS occupé · termine le replay ou la transition";return;
+        }
+        auto *target=obs_get_source_by_name("SoundLive 7 mètres");
+        auto *current=obs_frontend_get_current_scene();
+        if(!target||!current||target==current||QByteArray(obs_source_get_name(current))=="SoundLive Replay"||
+           !selectSevenCamera(target,camera)){
+            if(target)obs_source_release(target);if(current)obs_source_release(current);
+            sevenMessage_="Scène 7 mètres ou caméra indisponible · reviens sur une scène de direct";return;
+        }
+        clearPreviewRestore();rememberPreview(target,current,false);
+        sevenScene_=target;sevenPrevious_=current;
+        sevenAge_.start();
+        switchScene(target,"JET DE 7 MÈTRES","JET-7M-1080p60.webm");
+        sevenMessage_="JET DE 7 MÈTRES · À L’ANTENNE";updateButtons();
+    }
+    void changeSeven(int camera) {
+        if(!sevenScene_||transitionActive()){sevenMessage_="Attends la fin de la transition";return;}
+        if(!selectSevenCamera(sevenScene_,camera)){sevenMessage_="Caméra indisponible";return;}
+        sevenMessage_="Angle 7 mètres modifié";
+    }
+    void returnSeven() {
+        if(!sevenScene_){sevenMessage_="Déjà en direct";return;}
+        if(transitionActive()||sevenAge_.elapsed()<1250){sevenMessage_="Attends la fin de la transition";return;}
+        auto *current=obs_frontend_get_current_scene();
+        if(current==sevenScene_&&sevenPrevious_&&!obs_source_removed(sevenPrevious_)){
+            rememberPreview(sevenScene_,sevenPrevious_,true);
+            restoreReplay_=obs_source_get_ref(sevenScene_);
+            previewRestoreTimer_.start(1500);
+            switchScene(sevenPrevious_,"JET DE 7 MÈTRES","JET-7M-1080p60.webm");
+        }else if(current!=sevenScene_){
+            restoreReplay_=obs_source_get_ref(sevenScene_);
+            if(transitionActive())previewRestoreTimer_.start(1500);else restorePreviewAfterReplay();
+        }else{
+            if(current)obs_source_release(current);
+            sevenMessage_="Scène précédente indisponible · sélectionne le direct dans OBS";return;
+        }
+        if(current)obs_source_release(current);
+        releaseSeven();sevenMessage_="Retour direct";updateButtons();
+    }
+    void tickSeven() {
+        if(!sevenScene_||sevenAge_.elapsed()<1500||transitionActive())return;
+        auto *current=obs_frontend_get_current_scene();
+        const bool changed=current!=sevenScene_;
+        if(current)obs_source_release(current);
+        if(changed)returnSeven();
     }
     void goAir() {
+        if (sevenScene_) {state_->setText("Jet de 7 mètres à l’antenne");return;}
         if (air_ || clips_.empty()) return;
         if(transitionActive()){state_->setText("Transition OBS en cours · réessayez dans un instant");return;}
         ready_=false;
         playing_ = false;
         auto *target = obs_get_source_by_name("SoundLive Replay");
         auto *previous = obs_frontend_get_current_scene();
-        if (!target || !previous || previous == target || !hasReplay(obs_scene_from_source(target))) {
+        if (!target || !previous || previous == target || QByteArray(obs_source_get_name(previous))=="SoundLive 7 mètres" || !hasReplay(obs_scene_from_source(target))) {
             if (target) obs_source_release(target);
             if (previous) obs_source_release(previous);
             state_->setText("Créez la scène « SoundLive Replay » avec la source vidéo SoundLive Replay visible, puis revenez sur une scène de direct.");
@@ -546,6 +639,7 @@ private:
         state_->setText(message); updateButtons();
     }
     void tick() {
+        tickSeven();
         if(pendingReturn_){
             if((!entryStinger_ || switchAge_.elapsed()>=1250) && !transitionActive())finish(pendingMessage_);
             return;
@@ -585,7 +679,7 @@ private:
         info_->setText(QString("%1/8 caméras HIGH · buffer min. %2 s · %3 Mio + action ≤ %4 Mio · %5 images abandonnées par le compresseur")
             .arg(static_cast<int>(tracks_.size())).arg(minSeconds,0,'f',1)
             .arg(static_cast<qulonglong>(bytes/1048576)).arg(static_cast<qulonglong>(clipBytes/1048576))
-            .arg(static_cast<qulonglong>(drops)) + (goReplayConfigured()?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)"));
+            .arg(static_cast<qulonglong>(drops)) + (stingerConfigured("GO REPLAY","GO-Replay-1080p60.webm")?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)"));
     }
     void updateButtons() {
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
@@ -595,7 +689,7 @@ private:
         speed_->setEnabled(!ready_);
         previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
         previewButton_->setText(playing_ && !air_ ? "PAUSE" : "APERÇU");
-        airButton_->setEnabled(!clips_.empty() && !air_);
+        airButton_->setEnabled(!clips_.empty() && !air_ && !sevenScene_);
         airButton_->setText(ready_?"DIFFUSION REPLAY · PRÊT":"DIFFUSION REPLAY");
         seek_->setEnabled(!clips_.empty() && !air_ && !ready_);
         liveButton_->setEnabled(!clips_.empty() || air_ || ready_);
@@ -623,5 +717,8 @@ private:
     QString lastRenderedAngle_;
     obs_source_t *previousScene_ = nullptr, *replayScene_ = nullptr;
     obs_source_t *savedPreview_ = nullptr, *restoreReplay_ = nullptr;
+    obs_source_t *sevenScene_=nullptr,*sevenPrevious_=nullptr;
+    QElapsedTimer sevenAge_;
+    QString sevenMessage_="Prêt · jet de 7 mètres";
 };
 }
