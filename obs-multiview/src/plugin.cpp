@@ -820,7 +820,7 @@ private:
         QString selected=replayMode?replay_->selectedAngle():selectedCamera_;
         if(!replayMode&&!names.contains(selected))selected=names.value(0);
         draw(QRect(0,0,W/2,top),replayMode?replay_->previewImage():liveImage(selected),
-             replayMode?QString("APERÇU · %1 · %2 · %3 %").arg(selected,offset).arg(state.value("speed").toInt()):
+             replayMode?QString("%1 · %2 · %3 · %4 %").arg(state.value("air").toBool()?"ANGLE DIFFUSÉ":"APERÇU",selected,offset).arg(state.value("speed").toInt()):
                         QString("APERÇU DIRECT · %1").arg(selected),QColor("#26b972"));
         draw(QRect(W/2,0,W-W/2,top),valid(outputFrame()),
              state.value("air").toBool()?"PROGRAMME · REPLAY":"PROGRAMME · DIRECT",QColor("#ef4655"));
@@ -835,7 +835,7 @@ private:
             const auto img=replayMode?replay_->angleImage(name,rect.size()):liveImage(name);
             const auto label=replayMode?QString("%1 · %2 · %3").arg(name,status,offset):
                                         QString("%1 · DIRECT").arg(name);
-            const QColor accent=name==selected?QColor("#26b972"):replayMode?QColor("#dca13f"):
+            const QColor accent=name==selected?QColor(state.value("air").toBool()?"#ef4655":"#26b972"):replayMode?QColor("#dca13f"):
                 program_.contains(name)?QColor("#ef4655"):QColor("#526376");
             draw(rect,img,label,accent);
         }

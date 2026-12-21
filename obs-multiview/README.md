@@ -321,3 +321,8 @@ Boutons **DIFFUSION REPLAY** (ou **PROPOSER REPLAY** si validation réalisateur)
 ## 0.4.6 — clavier AZERTY
 
 Les touches de sélection d'angle acceptent les chiffres 1 à 8 (pavé numérique ou rangée supérieure) et les caractères AZERTY & é " ' ( - è _ sans appuyer sur Maj. Les touches physiques Digit1 à Digit8 sont également reconnues. Les autres raccourcis ne changent pas.
+
+
+## 0.4.7 — changement d’angle à l’antenne
+
+Les boutons de caméra et les raccourcis 1–8 / AZERTY restent actifs pendant la diffusion. Le changement utilise le même point de lecture, la même vitesse et la même scène OBS, sans stinger supplémentaire ni flux NDI supplémentaire. Si une image du nouvel angle manque à cet instant, l’angle courant reste diffusé. La sélection est verrouillée pendant une proposition non validée ou un retour direct en attente. Tester les changements d’angle pendant le ralenti, notamment au milieu et à la fin de la séquence.

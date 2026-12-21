@@ -117,7 +117,17 @@ public:
         connect(airButton_, &QPushButton::clicked, this, [this] { goAir(); });
         connect(liveButton_, &QPushButton::clicked, this, [this] { finish("Retour direct"); });
         connect(angle_, &QComboBox::currentIndexChanged, this, [this](int) {
-            if (!clips_.empty() && !render() && air_) finish("Angle indisponible à cet instant");
+            if (clips_.empty()) return;
+            if (!air_) { render(); return; }
+            // Validate the new angle at the current playhead before replacing
+            // the frame on air. A missing/corrupt frame must not end the replay.
+            if (pendingReturn_ || !render(true)) {
+                const QSignalBlocker block(angle_);
+                angle_->setCurrentIndex(angle_->findText(lastRenderedAngle_));
+                if (!pendingReturn_) state_->setText("Angle indisponible · angle diffusé conservé");
+                return;
+            }
+            state_->setText("REPLAY À L'ANTENNE · "+selectedAngle());
         });
         connect(seek_, &QSlider::valueChanged, this, [this](int v) {
             if (clips_.empty()) return;
@@ -197,7 +207,7 @@ public:
         for (int i=0;i<angle_->count();++i) angles.append(angle_->itemText(i));
         return {{"armed",armed()},{"air",air_},{"playing",playing_},{"ready",ready_},
                 {"auto",automatic},{"hasClip",!clips_.empty()},{"canCapture",capture_->isEnabled()},
-                {"angles",angles},{"angle",angle_->currentIndex()},
+                {"angles",angles},{"angle",angle_->currentIndex()},{"canSelectAngle",angle_->isEnabled()},
                 {"seek",seek_->value()},{"positionMs",static_cast<int>(position_*1000)},
                 {"bufferSeconds",buffer_->currentData().toInt()},
                 {"durationMs",clips_.empty()?0:static_cast<int>(span()*1000)},
@@ -309,25 +319,27 @@ private:
             .arg(span(),0,'f',1).arg(static_cast<int>(clips_.size())).arg(static_cast<int>(tracks_.size())));
         render(); updateButtons();
     }
-    bool render() {
+    bool render(bool preserveOnFailure = false) {
         if (clips_.empty()) return false;
         auto it = clips_.find(angle_->currentText());
         if (it == clips_.end()) return false;
         const auto time=playhead();
         const auto *entry=ReplayTrack::Ring::atFresh(it->second,time,std::chrono::milliseconds(300));
         if (!entry) {
+            if (preserveOnFailure) return false;
             lastPayload_.reset();lastImage_=QImage{};
             preview_->clear();preview_->setText("Image indisponible");
             return false;
         }
         if (entry->payload != lastPayload_) {
             auto image = QImage::fromData(*entry->payload,"JPEG");
-            if (image.isNull()) {lastPayload_.reset();lastImage_=QImage{};preview_->clear();preview_->setText("Image indisponible");return false;}
+            if (image.isNull()) {if (preserveOnFailure) return false;lastPayload_.reset();lastImage_=QImage{};preview_->clear();preview_->setText("Image indisponible");return false;}
             lastPayload_ = entry->payload;
             lastImage_ = std::move(image);
             preview_->setPixmap(QPixmap::fromImage(lastImage_).scaled(preview_->size(),Qt::KeepAspectRatio,Qt::SmoothTransformation));
             if (air_) publishReplayImage(lastImage_);
         }
+        lastRenderedAngle_=selectedAngle();
         return true;
     }
     void startPlayback() {
@@ -547,7 +559,7 @@ private:
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
         for(auto *b:quickButtons_)b->setEnabled(capture_->isEnabled());
         enabled_->setEnabled(!air_);
-        angle_->setEnabled(!clips_.empty() && !ready_ && !air_);
+        angle_->setEnabled(!clips_.empty() && !ready_ && !pendingReturn_);
         speed_->setEnabled(!ready_);
         previewButton_->setEnabled(!clips_.empty() && !air_ && !ready_);
         previewButton_->setText(playing_ && !air_ ? "PAUSE" : "APERÇU");
@@ -576,6 +588,7 @@ private:
     std::vector<QPushButton*> quickButtons_;
     std::shared_ptr<const QByteArray> lastPayload_;
     QImage lastImage_;
+    QString lastRenderedAngle_;
     obs_source_t *previousScene_ = nullptr, *replayScene_ = nullptr;
     obs_source_t *savedPreview_ = nullptr, *restoreReplay_ = nullptr;
 };
