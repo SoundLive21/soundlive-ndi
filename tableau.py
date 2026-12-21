@@ -385,6 +385,7 @@ function makeGraphics(stage){
  }
  drawLayers.reset=reset;
  drawLayers.updateScores=updateScores;
+ drawLayers.clearPenalties=()=>{for(const node of nodes.values())if(penaltyField(node.dataset.scoreField))scoreText(node,'');};
  drawLayers.sceneActive=on=>{sceneCountdown.active(on);updateTime();};
  return drawLayers;
 }
@@ -415,6 +416,7 @@ function makeTicker(stage){
  new ResizeObserver(()=>{if(settings)draw(settings,true)}).observe(stage);setInterval(time,1000);
  draw.replay=()=>{graphics.reset();if(settings)draw(settings,true);};
  draw.updateScores=graphics.updateScores;
+ draw.clearPenalties=graphics.clearPenalties;
  draw.sceneActive=graphics.sceneActive;
  return draw;
 }
@@ -448,7 +450,7 @@ window.addEventListener('obsSourceVisibleChanged',e=>visibleChanged(e.detail?.vi
 window.addEventListener('obsSceneChanged',e=>{const name=e.detail?.name;if(typeof name!=='string'||name===lastScene)return;lastScene=name;syncSceneCountdown();if(obsActive!==false&&obsVisible!==false)queueReplay();});
 if(window.obsstudio){window.obsstudio.onActiveChange=activeChanged;window.obsstudio.onVisibilityChange=visibleChanged;if(countdownScene&&typeof window.obsstudio.getCurrentScene==='function')window.obsstudio.getCurrentScene(scene=>{if(lastScene===null&&typeof scene?.name==='string'){lastScene=scene.name;syncSceneCountdown();}});}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendReplay();else queueReplay();});
-async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});draw.updateScores({});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else if(r.status>=400&&r.status<500)draw.updateScores({});}catch(e){/* Retain the last rendered values during a temporary network outage. */}finally{busy=false;}}
+async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});draw.updateScores({});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else if(r.status>=400&&r.status<500)draw.updateScores({});else draw.clearPenalties?.();}catch(e){/* Keep scores, but never freeze expired exclusion clocks. */draw.clearPenalties?.();}finally{busy=false;}}
 refresh();setInterval(refresh,500);
 </script></html>""").encode("utf-8")
 
@@ -2209,7 +2211,10 @@ def scoreboard_live(now=None, with_status=False):
             # Accept only recent, confirmed observations from the current report.
             for team in ("home","away"):
                 field="penalty_"+team
-                slots=[data.get(f"{field}_{i}") for i in range(1,4)] if recent else []
+                keys=[f"{field}_{i}" for i in range(1,4)]
+                if not any(k in stored or (isinstance(data,dict) and k in data) for k in keys):
+                    continue  # Keep the original API shape for legacy cameras.
+                slots=[data.get(k) for k in keys] if recent else []
                 times=[f"{v//100}:{v%100:02d}" for v in slots if type(v) is int and 0<v<=200 and v%100<60]
                 values[host][field]="\\n".join(times)
                 fresh[host][field]=bool(times)
