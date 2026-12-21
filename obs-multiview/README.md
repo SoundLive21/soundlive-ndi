@@ -326,3 +326,7 @@ Les touches de sélection d'angle acceptent les chiffres 1 à 8 (pavé numériqu
 ## 0.4.7 — changement d’angle à l’antenne
 
 Les boutons de caméra et les raccourcis 1–8 / AZERTY restent actifs pendant la diffusion. Le changement utilise le même point de lecture, la même vitesse et la même scène OBS, sans stinger supplémentaire ni flux NDI supplémentaire. Si une image du nouvel angle manque à cet instant, l’angle courant reste diffusé. La sélection est verrouillée pendant une proposition non validée ou un retour direct en attente. Tester les changements d’angle pendant le ralenti, notamment au milieu et à la fin de la séquence.
+
+## 0.4.8 — commandes tactiles en bas
+
+La barre de diffusion reste en bas de l’écran : DIFFUSION REPLAY et REVENIR DIRECT au-dessus du curseur de position. Les captures, angles, vitesses et pas image se trouvent au-dessus. La sélection des angles à l’antenne de la 0.4.7 est conservée.
