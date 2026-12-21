@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import templates_obs
 import production_obs
+import sports_live
 import re
 import secrets
 import shutil
@@ -56,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.276"
+SOFTWARE_VERSION = "1.4.277"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -99,6 +100,8 @@ OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
 OVERLAY_LOCK = threading.RLock()
 PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
 PRODUCTION_OBS_LOCK = threading.RLock()
+SPORT_LIVE_FILE = REMOTE_ACCESS / "sport-live.json"
+SPORT_LIVE_LOCK = threading.RLock()
 OVERLAY_DEFAULT = {"name":"Ticker INFO","title":"INFO","text":"Bienvenue !","background":"#111111",
                    "accent":"#d50925","foreground":"#ffffff","title_foreground":"#ffffff","speed":130,"size":34,"clock":False,"date":False,"visible":True,
                    "scroll":True,"logo":"","logo_visible":False,"logo_size":180}
@@ -3679,7 +3682,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/retour", "/audio")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/sport-control", "/sport-statistics", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3695,7 +3698,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3723,7 +3726,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -3833,10 +3836,40 @@ class Request(BaseHTTPRequestHandler):
             except OSError:
                 self.reply(500,{"error":"Enregistrement impossible."})
 
+    def sport_view(self,state,mode):
+        view=sports_live.view(state,mode)
+        if mode=="admin":
+            view["access_origin"]=self.sport_origin()
+        return view
+
+    def sport_origin(self):
+        remote=getattr(self.server,"remote_dashboard",False)
+        tls=getattr(self.server,"tls_listener",None)
+        if remote: return "https://"+self.headers.get("Host","")
+        if tls is not None:
+            host=tls.certificate_name or tls.server_address[0]
+            return "https://"+(f"[{host}]" if ":" in host else host)+":"+str(tls.server_port)
+        return f"http://127.0.0.1:{self.server.server_port}"
+
     def do_GET(self):
         url = urlsplit(self.path)
         path = url.path
         remote = getattr(self.server, "remote_dashboard", False)
+        sport_match=re.fullmatch(r"/sport-(live|stats)/([0-9a-f]{48})(/state)?",path)
+        if sport_match:
+            operator=sport_match[1]=="stats"
+            if not self.return_link_allowed(remote,conductor=operator): return
+            try:
+                with SPORT_LIVE_LOCK:
+                    state=sports_live.read(SPORT_LIVE_FILE)
+                    if not hmac.compare_digest(state["operator" if operator else "display"],sport_match[2]):
+                        self.reply(404,{"error":"Lien Sport invalide ou révoqué."})
+                    elif sport_match[3]:
+                        self.reply(200,self.sport_view(state,"operator" if operator else "display"))
+                    else: self.reply(200,(ROOT/"sports-live.html").read_bytes())
+            except (OSError,ValueError):
+                self.reply(500,{"error":"Données Sport indisponibles."})
+            return
         retour_match = re.fullmatch(r"/retour-(ecran|conduite)/([0-9a-f]{48})(/state)?", path)
         if retour_match:
             if not self.return_link_allowed(remote,conductor=retour_match[1]=="conduite"):
@@ -3946,6 +3979,19 @@ class Request(BaseHTTPRequestHandler):
                                 self.reply(200,production_obs.public(state))
             except (ValueError,OSError):
                 self.reply(400,{"error":"Configuration de production indisponible ou lien non renseigné."})
+            return
+        if path in ("/sport-control","/sport-statistics","/api/sport-control"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement. Demande le lien dédié de saisie."})
+                return
+            try:
+                with SPORT_LIVE_LOCK:
+                    state=sports_live.read(SPORT_LIVE_FILE)
+                    if path=="/sport-control": self.reply(200,(ROOT/"sports-live.html").read_bytes())
+                    elif path=="/sport-statistics": self.reply(303,b"",location=self.sport_origin()+"/sport-stats/"+state["operator"])
+                    else: self.reply(200,self.sport_view(state,"admin"))
+            except (OSError,ValueError):
+                self.reply(500,{"error":"Données Sport indisponibles."})
             return
         if path in ("/templates-obs", "/api/templates-obs"):
             if getattr(self,"grants",None) is not None:
@@ -4417,9 +4463,10 @@ class Request(BaseHTTPRequestHandler):
                     print(error, flush=True)
                     self.reply(500, {"error": "Le fichier n’a pas pu être reçu ou enregistré par la régie."})
             return
+        sport_command=re.fullmatch(r"/sport-stats/([0-9a-f]{48})/state",path)
         retour_command = re.fullmatch(r"/retour-conduite/([0-9a-f]{48})/state",path)
         limit = 16384
-        if path == "/api/retour" or retour_command:
+        if path in ("/api/retour","/api/sport-control") or retour_command or sport_command:
             limit = 256 * 1024
         elif path in ("/api/emetteur/poll", "/api/poll"):
             limit = 128 * 1024
@@ -4437,6 +4484,22 @@ class Request(BaseHTTPRequestHandler):
         if self.reject_legacy_http(path):
             return
         payload = self.rfile.read(length)
+        if sport_command:
+            if not self.return_link_allowed(remote,write=True,conductor=True): return
+            try:
+                value=json.loads(payload)
+                with SPORT_LIVE_LOCK:
+                    state=sports_live.read(SPORT_LIVE_FILE)
+                    if not hmac.compare_digest(state["operator"],sport_command[1]):
+                        self.reply(404,{"error":"Lien de saisie révoqué."})
+                        return
+                    sports_live.mutate(state,value,operator=True)
+                    sports_live.save(SPORT_LIVE_FILE,state)
+                    self.reply(200,self.sport_view(state,"operator"))
+            except PermissionError as error: self.reply(403,{"error":str(error)})
+            except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
+            except OSError: self.reply(500,{"error":"Enregistrement impossible."})
+            return
         if retour_command:
             if not self.return_link_allowed(remote,write=True,conductor=True):
                 return
@@ -4469,6 +4532,19 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                 else:
                     self.return_command(value)
+                return
+            if path=="/api/sport-control":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                try:
+                    with SPORT_LIVE_LOCK:
+                        state=sports_live.read(SPORT_LIVE_FILE)
+                        sports_live.mutate(state,value)
+                        sports_live.save(SPORT_LIVE_FILE,state)
+                        self.reply(200,self.sport_view(state,"admin"))
+                except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
+                except OSError: self.reply(500,{"error":"Enregistrement impossible."})
                 return
             if path == "/api/production-obs":
                 if getattr(self,"grants",None) is not None:
@@ -4513,7 +4589,11 @@ class Request(BaseHTTPRequestHandler):
                                     rows[token]={**scene["overlay"],"group_id":group_id,"group_name":group_name}
                                 result={"count":len(tokens)}
                                 if action=="collection":
-                                    result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""))
+                                    sport_token=None
+                                    if plan["pack"]=="sport":
+                                        with SPORT_LIVE_LOCK:
+                                            sport_token=sports_live.read(SPORT_LIVE_FILE)["display"]
+                                    result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""),sport_token)
                                 overlay_save(rows)
                             self.reply(200,result)
                         else:

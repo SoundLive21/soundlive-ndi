@@ -76,7 +76,7 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(pause["videos"][0]["box"],(1200,680,640,360))
         layers=pause["overlay"]["layout"]
         self.assertTrue(any(l.get("text")=="C'EST LA MI-TEMPS" for l in layers))
-        for name,box in (("Événement",(155,300,1550,105)),("Titre",(155,415,1550,150)),("Durée de pause (minutes)",(155,710,800,130))):
+        for name,box in (("Événement",(155,125,1500,145)),("Titre",(155,285,1550,135)),("Durée de pause (minutes)",(155,550,800,130))):
             layer=next(l for l in layers if l["name"]==name)
             self.assertEqual(tuple(layer[k] for k in ("x","y","w","h")),box)
         ticker=next(l for l in layers if l["kind"]=="ticker")
@@ -97,6 +97,21 @@ class TestTemplates(unittest.TestCase):
         self.assertFalse(next(l for l in pause["overlay"]["layout"] if l["kind"]=="ticker")["visible"])
         with self.assertRaises(ValueError): self.make("sport",wide_camera=4)
         with self.assertRaises(ValueError): self.make("sport",partners="A"*2001)
+    def test_waiting_and_sport_live(self):
+        p=self.make("sport",wide_camera=2,partners="Partenaire A",show_event_date=True,event_date="2026-12-21")
+        waiting=next(s for s in p["scenes"] if s["name"]=="Attente")
+        self.assertEqual(waiting["videos"][0]["ndi"],"CAM 2 (iPad)")
+        self.assertEqual(waiting["videos"][0]["box"],(1200,680,640,360))
+        self.assertTrue(any(l.get("text")=="21/12/2026" for l in waiting["overlay"]["layout"]))
+        self.assertTrue(any(l["kind"]=="ticker" and l["visible"] for l in waiting["overlay"]["layout"]))
+        col=t.collection(p,["a"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766","b"*48)
+        shared=next(s for s in col["sources"] if s["name"]=="SoundLive · Équipes et statistiques")
+        self.assertTrue(shared["settings"]["url"].endswith("/sport-live/"+"b"*48))
+        for scene in [s for s in col["sources"] if s["id"]=="scene"]:
+            self.assertEqual(scene["settings"]["items"][-1]["source_uuid"],shared["uuid"])
+        with self.assertRaises(ValueError): self.make("sport",show_event_date=True,event_date="")
+        plan=t.prepare_overlays(t.build_pack({"pack":"sport","event":"A"*120},env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
+        for scene in plan["scenes"]: env["overlay_validate"](scene["overlay"])
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

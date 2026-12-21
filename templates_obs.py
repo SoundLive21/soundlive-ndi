@@ -2,6 +2,7 @@
 import re
 import secrets
 import uuid
+import textwrap
 from urllib.parse import urlsplit, urlencode
 from datetime import datetime
 
@@ -15,7 +16,13 @@ def build_pack(data, defaults, default_layout):
         if not isinstance(val,str) or len(val)>limit or (val and not val.isprintable()):
             raise ValueError("Champ invalide : "+key)
         return val.strip() or default
-    event = field("event",PACKS[pack],50)
+    event = field("event",PACKS[pack],120)
+    show_event_date=data.get("show_event_date",False)
+    if type(show_event_date) is not bool: raise ValueError("Affichage de la date invalide.")
+    event_date=field("event_date","",10)
+    if show_event_date:
+        try: event_date=datetime.strptime(event_date,"%Y-%m-%d").strftime("%d/%m/%Y")
+        except ValueError: raise ValueError("Renseigne la date de l’événement.")
     subtitle = field("subtitle","",100)
     primary = field("primary","#10243b",7)
     accent = field("accent","#13b9d1",7)
@@ -107,7 +114,31 @@ def build_pack(data, defaults, default_layout):
                 txt("Extérieur",520,52,240,78,away,30,"center"),
                 rect("Chrono fond",770,45,315,92,accent),val("clock",775,48,210,84),
                 layer("scoreboard","Période",985,50,90,82,size=35,align="center",score_host=host,score_field="period")]
-    slate("Attente","BIENTÔT EN DIRECT","start")
+    def sport_slate(name,title,timekey):
+        # Long names wrap over two lines, while both new slates share the original style.
+        event_lines=textwrap.fill(event.upper(),width=48)
+        event_font=min(58,int(1500/(max(map(len,event_lines.splitlines()))*.70)),int(145/(len(event_lines.splitlines())*1.15)))
+        layers=[rect("Fond",0,0,1920,1080),rect("Accent",110,125,20,530,accent),
+                layer("text","Événement",155,125,1500,145,event_lines,event_font),
+                txt("Titre",155,285,1550,135,title,96)]
+        if subtitle: layers.append(txt("Sous-titre",155,425,1500,55,subtitle,38))
+        if show_event_date: layers.append(txt("Date",155,485,950,50,event_date,38))
+        if timekey=="pause" and pause_minutes:
+            layers.append(layer("scene-countdown","Durée de pause (minutes)",155,550,800,130,str(pause_minutes),96))
+        elif timekey=="start" and data.get("start"):
+            layers.append(layer("countdown","Compte à rebours",155,550,800,130,data["start"],96))
+        layers.extend([txt("Plan large",1200,650,640,30,"•  PLAN LARGE EN DIRECT",24,"center",accent,True),
+                       rect("Bordure gauche",1180,680,20,360,accent),
+                       rect("Bordure droite",1840,680,20,360,accent),
+                       rect("Bordure basse",1180,1040,680,20,accent)])
+        partner_label=txt("Titre partenaires",155,860,950,48,"NOS PARTENAIRES",34)
+        partner_label["visible"]=bool(partner_text)
+        partner_ticker=layer("ticker","Partenaires défilants",155,915,950,105,partner_text,45,primary,True)
+        partner_ticker["visible"]=bool(partner_text)
+        layers.extend([partner_label,partner_ticker])
+        add(name,layers,[camera(wide_camera-1,(1200,680,640,360))])
+    if pack=="sport": sport_slate("Attente","BIENTÔT EN DIRECT","start")
+    else: slate("Attente","BIENTÔT EN DIRECT","start")
     if pack=="seminaire":
         add("Intervenant",lower(speaker,role),[camera()])
         add("Présentation",[],[{"role":"Présentation","ndi":slides,"box":(0,0,1920,1080)}])
@@ -138,28 +169,8 @@ def build_pack(data, defaults, default_layout):
             for title,person_key in (("Coach","coach"),("Capitaine","captain")):
                 person=field(person_key+"_"+key,title+" "+team,60)
                 add("Interview – "+title.lower()+" "+side,lower(person,title+" · "+team),[camera(interview_camera-1)])
-    if pack=="sport":
-        # The OBS color source sits beneath the camera. All graphic shapes
-        # stay outside the actual video rectangle, leaving the feed unobscured.
-        layers=[rect("Fond",0,0,1920,1080),rect("Accent",110,300,20,390,accent),
-                txt("Événement",155,300,1550,105,event.upper(),58),
-                txt("Titre",155,415,1550,150,"C'EST LA MI-TEMPS",96)]
-        if subtitle:
-            layers.append(txt("Sous-titre",155,580,1550,65,subtitle,38))
-        if pause_minutes:
-            layers.append(layer("scene-countdown","Durée de pause (minutes)",155,710,800,130,str(pause_minutes),96))
-        label=txt("Plan large",1200,650,640,30,"•  PLAN LARGE EN DIRECT",24,"center",accent,True)
-        layers.extend([label,rect("Bordure gauche",1180,680,20,360,accent),
-                       rect("Bordure droite",1840,680,20,360,accent),
-                       rect("Bordure basse",1180,1040,680,20,accent)])
-        partner_label=txt("Titre partenaires",155,860,950,48,"NOS PARTENAIRES",34)
-        partner_label["visible"]=bool(partner_text)
-        partner_ticker=layer("ticker","Partenaires défilants",155,915,950,105,partner_text,45,primary,True)
-        partner_ticker["visible"]=bool(partner_text)
-        layers.extend([partner_label,partner_ticker])
-        add("Pause",layers,[camera(wide_camera-1,(1200,680,640,360))])
-    else:
-        slate("Pause","ON SE RETROUVE BIENTÔT","pause")
+    if pack=="sport": sport_slate("Pause","C'EST LA MI-TEMPS","pause")
+    else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
     return {"event":event,"pack":pack,"scenes":scenes}
@@ -176,7 +187,7 @@ def validate_origin(value):
         raise ValueError("Adresse régie invalide : utilise http(s)://adresse:port.")
     return p.scheme+"://"+p.netloc
 
-def collection(plan, tokens, origin):
+def collection(plan, tokens, origin, sport_graphics_token=None):
     origin=validate_origin(origin)
     sources=[]
     shared={}
@@ -221,6 +232,11 @@ def collection(plan, tokens, origin):
             browser["url"]+="?"+urlencode({"scene":scene["name"]})
             browser["webpage_control_level"]=2  # Read scene state only; no OBS control.
         append(source("Habillage • "+scene["name"],"browser_source",browser))
+        if plan["pack"]=="sport" and sport_graphics_token:
+            if not re.fullmatch(r"[a-f0-9]{48}",sport_graphics_token): raise ValueError("Lien graphique Sport invalide.")
+            key=("sport-graphics",)
+            if key not in shared: shared[key]=source("SoundLive · Équipes et statistiques","browser_source",{"url":origin+"/sport-live/"+sport_graphics_token,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False})
+            append(shared[key])
         source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
     order=[{"name":s["name"]} for s in plan["scenes"]]
     return {"name":plan["event"]+" - "+PACKS[plan["pack"]]+" - "+secrets.token_hex(3),
