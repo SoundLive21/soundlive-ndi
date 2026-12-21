@@ -26,10 +26,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/replay"
           cd "$RUNNER_TEMP/replay"
           # Wait for the exact release commit, rather than selecting any previous build.
-          for run in 50795000844 50795000936 50795000713; do
+          for run in 50796813651 50796813641 50796813657; do
             for attempt in $(seq 1 270); do
               details=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
-              test "$(jq -r .head_sha <<< "$details")" = "94477a890a8d7aa721b32a583585b02635b2af28"
+              test "$(jq -r .head_sha <<< "$details")" = "9eb53c08c1e817e56849c48e2cec6a63740bb126"
               status=$(jq -r .status <<< "$details")
               if [[ "$status" == completed ]]; then
                 test "$(jq -r .conclusion <<< "$details")" = success
@@ -51,10 +51,10 @@ jobs:
             unzip -p "$name" soundlive-ndi-multiview/data/GO-Replay-1080p60.webm > GO-Replay-1080p60.webm
             printf '%s  %s\n' d48ec77b0eea6085761363ec177a0fc8e824153601d5db9b967985923a5e1f41 GO-Replay-1080p60.webm | sha256sum --check
           }
-          download 50795000844 SoundLive-NDI-Multiview-Windows-x64-OBS33 SoundLive-Replay-v0.4.10-OBS33-Windows-x64.zip
-          download 50795000936 SoundLive-NDI-Multiview-Windows-x64-OBS32 SoundLive-Replay-v0.4.10-OBS32-Windows-x64.zip
-          download 50795000713 SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 SoundLive-Replay-v0.4.10-OBS33-Ubuntu-x64.zip
-          download 50795000936 SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 SoundLive-Replay-v0.4.10-OBS32-Ubuntu-x64.zip
+          download 50796813651 SoundLive-NDI-Multiview-Windows-x64-OBS33 SoundLive-Replay-v0.4.10-OBS33-Windows-x64.zip
+          download 50796813641 SoundLive-NDI-Multiview-Windows-x64-OBS32 SoundLive-Replay-v0.4.10-OBS32-Windows-x64.zip
+          download 50796813657 SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 SoundLive-Replay-v0.4.10-OBS33-Ubuntu-x64.zip
+          download 50796813641 SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 SoundLive-Replay-v0.4.10-OBS32-Ubuntu-x64.zip
           sha256sum *.zip GO-Replay-1080p60.webm > SHA256SUMS.txt
       - name: Publier une préversion séparée du kit régie
         env:
@@ -68,7 +68,7 @@ jobs:
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.10-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.10-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.10-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.10-OBS32-Ubuntu-x64.zip","GO-Replay-1080p60.webm","SHA256SUMS.txt"]))' | grep -qx true
             exit 0
           fi
-          gh release create "$tag" ./*.zip GO-Replay-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 94477a890a8d7aa721b32a583585b02635b2af28 --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.10 (bêta)" --notes "Plugin OBS experimental : transition GO REPLAY avec WebM transparent, apercu multicamera synchronise et flèches haut/bas image suivante/précédente et Entrée Replay/Direct, raccourcis X/C/V 5/10/15 secondes, clavier et tactile. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
+          gh release create "$tag" ./*.zip GO-Replay-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target 9eb53c08c1e817e56849c48e2cec6a63740bb126 --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.10 (bêta)" --notes "Plugin OBS experimental : transition GO REPLAY avec WebM transparent, apercu multicamera synchronise et flèches haut/bas image suivante/précédente et Entrée Replay/Direct, raccourcis X/C/V 5/10/15 secondes, clavier et tactile. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
       - name: Actualiser les téléchargements de la régie après publication
         uses: actions/checkout@v4
         with:
