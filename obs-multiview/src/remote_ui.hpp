@@ -18,7 +18,8 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 <output class="positionValue" id="position" for="seek">DIRECT</output>
 <div class="timeline"><input id="seek" aria-label="Position dans le replay" type="range" min="0" max="1000" value="0" disabled><div class="timeScale"><span id="timeStart">Début</span><span>Fin de l’action · 0 s</span></div></div>
 </section></main>
-<div id="monitor"><img id="mosaic" alt="Mosaïque distante"><div id="monitorTools"><button id="monitorFull">PLEIN ÉCRAN</button><button id="monitorControl">COMMANDES</button></div><span id="monitorStatus">Connexion…</span></div>
+<div id="monitor"><img id="mosaic" alt="Mosaïque distante"><div id="monitorTools"><button id="monitorFull">PLEIN ÉCRAN</button><button id="monitorControl">COMMANDES</button></div><span id="monitorStatus">Connexion…</span></div>)SLHTML"
+R"SLHTML(
 <script>
 'use strict';
 const token=location.hash.slice(1), monitor=location.pathname==='/monitor';
