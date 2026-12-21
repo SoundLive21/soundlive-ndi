@@ -1,4 +1,5 @@
 import ast
+import threading
 import re
 import sys
 import unittest
@@ -13,9 +14,9 @@ nodes=[]
 for n in tree.body:
     if isinstance(n,ast.Assign) and any(isinstance(target,ast.Name) and target.id=="OVERLAY_DEFAULT" for target in n.targets):
         nodes.append(n)
-    if isinstance(n,ast.FunctionDef) and n.name in ("overlay_default_layout","overlay_validate_layout","overlay_validate"):
+    if isinstance(n,ast.FunctionDef) and n.name in ("overlay_default_layout","overlay_validate_layout","overlay_validate","scoreboard_report","scoreboard_live","overlay_score_values"):
         nodes.append(n)
-env={"re":re,"b64decode":b64decode}
+env={"re":re,"b64decode":b64decode,"LOCK":threading.RLock(),"EMITTER_SCOREBOARDS":{},"EMITTER_REPORTS":{}}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(ROOT/"tableau.py"),"exec"),env)
 class TestTemplates(unittest.TestCase):
     def make(self,pack,**kwargs):
@@ -113,6 +114,37 @@ class TestTemplates(unittest.TestCase):
         plan=t.prepare_overlays(t.build_pack({"pack":"sport","event":"A"*120},env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
         for scene in plan["scenes"]: env["overlay_validate"](scene["overlay"])
         self.assertEqual(len({s["overlay"]["name"] for s in plan["scenes"]}),len(plan["scenes"]))
+    def test_sport_options(self):
+        plan=self.make("sport",show_period=False,show_penalties=True,stinger_path=r"C:\SoundLive\GO-Replay-1080p60.webm")
+        for scene in plan["scenes"]:
+            layers=scene["overlay"]["layout"]
+            self.assertFalse(any(l.get("score_field")=="period" for l in layers))
+            if scene["name"].startswith("Direct") or scene["name"] in ("SoundLive Replay","Temps mort"):
+                self.assertEqual([l["score_field"] for l in layers if l.get("score_field","").startswith("penalty_")],["penalty_home","penalty_away"])
+        col=t.collection(plan,["a"*46+f"{i:02}" for i in range(len(plan["scenes"]))],"https://regie:8766")
+        tr=col["transitions"][0]
+        self.assertEqual(tr["name"],"GO REPLAY")
+        self.assertEqual(tr["settings"]["path"],"C:/SoundLive/GO-Replay-1080p60.webm")
+        self.assertEqual(tr["settings"]["transition_point"],600)
+        self.assertNotEqual(col.get("current_transition"),"GO REPLAY")
+        plan=self.make("sport",use_stinger=False)
+        self.assertNotIn("transitions",t.collection(plan,["a"*48]*len(plan["scenes"]),"https://regie:8766"))
+        with self.assertRaises(ValueError): self.make("sport",stinger_path="wrong.webm")
+        with self.assertRaises(ValueError): self.make("sport",show_penalties="true")
+    def test_exclusion_clocks(self):
+        data=env["scoreboard_report"]({"enabled":True,"home":20,"away":19,"clock":2540,"period":2,
+            "penalty_home_1":142,"penalty_home_2":0,"penalty_home_3":38,"penalty_away_1":116,
+            "penalty_away_2":160,"penalty_away_3":201})
+        self.assertIsNone(data["penalty_away_2"])
+        self.assertIsNone(data["penalty_away_3"])
+        env["EMITTER_SCOREBOARDS"]["cam"]=data
+        env["EMITTER_REPORTS"]["cam"]={"seen":100,"metrics":{"scoreboard":data}}
+        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"1:42\\n0:38")
+        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_away"],"1:16")
+        self.assertEqual(env["scoreboard_live"](104)["cam"]["penalty_home"],"")
+        self.assertEqual(env["scoreboard_live"](104)["cam"]["home"],"20")
+        env["EMITTER_REPORTS"]["cam"]["metrics"]["scoreboard"]=env["scoreboard_report"]({"enabled":True,"home":20})
+        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"")
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

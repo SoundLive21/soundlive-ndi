@@ -60,6 +60,16 @@ def build_pack(data, defaults, default_layout):
     partner_text="   •   ".join(partner_names)
     if len(partner_text)>4000:
         raise ValueError("Liste de partenaires trop longue.")
+    show_period=data.get("show_period",True)
+    show_penalties=data.get("show_penalties",False)
+    use_stinger=data.get("use_stinger",True)
+    if any(type(v) is not bool for v in (show_period,show_penalties,use_stinger)):
+        raise ValueError("Options Sport invalides.")
+    stinger_path=field("stinger_path","C:/SoundLive/GO-Replay-1080p60.webm",500)
+    if pack=="sport" and use_stinger:
+        stinger_path=stinger_path.replace("\\","/")
+        if not (re.match(r"^(?:[A-Za-z]:/|/)",stinger_path) and stinger_path.rsplit("/",1)[-1]=="GO-Replay-1080p60.webm"):
+            raise ValueError("Indique le chemin absolu du fichier GO-Replay-1080p60.webm sur le PC OBS.")
     pause_minutes=data.get("pause_minutes",15)
     if type(pause_minutes) is not int or not 0<=pause_minutes<=180:
         raise ValueError("Durée de pause invalide (0 à 180 minutes).")
@@ -109,12 +119,18 @@ def build_pack(data, defaults, default_layout):
     def score():
         def val(key,x,y,w,h):
             return layer("scoreboard",key,x,y,w,h,size=52,align="center",score_host=host,score_field=key)
-        return [rect("Fond score",55,45,1030,92),rect("Accent",55,45,20,92,accent),
+        layers=[rect("Fond score",55,45,1030,92),rect("Accent",55,45,20,92,accent),
                 txt("Domicile",78,52,240,78,home,30,"center"),
                 val("home",320,52,95,78),val("away",420,52,95,78),
                 txt("Extérieur",520,52,240,78,away,30,"center"),
-                rect("Chrono fond",770,45,315,92,accent),val("clock",775,48,210,84),
-                layer("scoreboard","Période",985,50,90,82,size=35,align="center",score_host=host,score_field="period")]
+                rect("Chrono fond",770,45,315,92,accent),val("clock",775,48,210 if show_period else 305,84)]
+        if show_period:
+            layers.append(layer("scoreboard","Période",985,50,90,82,size=35,align="center",score_host=host,score_field="period"))
+        if show_penalties:
+            for team,x in (("home",78),("away",520)):
+                layers.append(layer("scoreboard","2 minutes "+("domicile" if team=="home" else "extérieur"),
+                    x,139,240,125,size=29,align="center",bg="#ad5620",fill=True,score_host=host,score_field="penalty_"+team))
+        return layers
     def sport_slate(name,title,timekey):
         # Long names wrap over two lines, while both new slates share the original style.
         event_lines=textwrap.fill(event.upper(),width=48)
@@ -174,7 +190,7 @@ def build_pack(data, defaults, default_layout):
     else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
-    return {"event":event,"pack":pack,"scenes":scenes}
+    return {"event":event,"pack":pack,"scenes":scenes,"stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
 
 def validate_origin(value):
     if not isinstance(value,str) or len(value)>250:
@@ -240,9 +256,16 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
             append(shared[key])
         source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
     order=[{"name":s["name"]} for s in plan["scenes"]]
-    return {"name":plan["event"]+" - "+PACKS[plan["pack"]]+" - "+secrets.token_hex(3),
+    result={"name":plan["event"]+" - "+PACKS[plan["pack"]]+" - "+secrets.token_hex(3),
             "version":1,"resolution":{"x":1920,"y":1080},"sources":sources,"scene_order":order,
             "current_scene":order[0]["name"],"current_program_scene":order[0]["name"]}
+    if plan.get("stinger_path"):
+        # Keep the regular scene transition selected. The replay plugin applies
+        # this named private transition only when entering/leaving replay.
+        result["transitions"]=[{"name":"GO REPLAY","id":"obs_stinger_transition","versioned_id":"obs_stinger_transition",
+            "uuid":str(uuid.uuid4()),"settings":{"path":plan["stinger_path"],"tp_type":0,"transition_point":600,
+            "audio_fade_style":1,"enable_monitoring":False,"track_matte_enabled":False}}]
+    return result
 
 def prepare_overlays(plan):
     """Split solid backgrounds into bars so cameras remain visible in composite scenes."""
