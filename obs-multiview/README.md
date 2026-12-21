@@ -330,3 +330,7 @@ Les boutons de caméra et les raccourcis 1–8 / AZERTY restent actifs pendant l
 ## 0.4.8 — commandes tactiles en bas
 
 La barre de diffusion reste en bas de l’écran : DIFFUSION REPLAY et REVENIR DIRECT au-dessus du curseur de position. Les captures, angles, vitesses et pas image se trouvent au-dessus. La sélection des angles à l’antenne de la 0.4.7 est conservée.
+
+## 0.4.9 — raccourcis clavier Replay
+
+Sur le pupitre web, ↑ avance d’une image, ↓ recule d’une image. Entrée diffuse (ou propose en mode validation réalisateur) le replay préparé, puis revient au direct (ou annule une proposition) lorsque le replay est actif/prêt. Maintenir Entrée enfoncée ne redéclenche pas la commande ; une nouvelle pression attend l’état confirmé par OBS. Les autres raccourcis restent disponibles.

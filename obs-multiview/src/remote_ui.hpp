@@ -14,7 +14,7 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 <strong>CAMÉRA SÉLECTIONNÉE</strong><div class="grid" id="angles"></div>
 <div class="grid three"><button id="back">−1 image</button><button id="preview">APERÇU</button><button id="forward">+1 image</button></div>
 <strong>VITESSE</strong><div id="speeds" class="grid"><button data-speed="25">25 %</button><button data-speed="50">50 %</button><button data-speed="75">75 %</button><button data-speed="100">100 %</button></div></div>
-<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>D</b> : diffuser / proposer · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>, / .</b> : image précédente / suivante · <b>C</b> : capturer la durée précédente (10 s par défaut)</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small><section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid two"><button id="air" class="air">DIFFUSION REPLAY</button><button id="live" class="live">REVENIR DIRECT</button></div><div class="positionHeading"><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div>
+<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>Entrée</b> : diffuser / proposer, puis retour direct · <b>D</b> : diffuser · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>↑ / ↓</b> : image suivante / précédente (ou . / ,) · <b>C</b> : capturer la durée précédente (10 s par défaut)</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small><section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid two"><button id="air" class="air">DIFFUSION REPLAY</button><button id="live" class="live">REVENIR DIRECT</button></div><div class="positionHeading"><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div>
 <output class="positionValue" id="position" for="seek">DIRECT</output>
 <div class="timeline"><input id="seek" aria-label="Position dans le replay" type="range" min="0" max="1000" value="0" disabled><div class="timeScale"><span id="timeStart">Début</span><span>Fin de l’action · 0 s</span></div></div>
 </section></main>
@@ -23,7 +23,7 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 'use strict';
 const token=location.hash.slice(1), monitor=location.pathname==='/monitor';
 const $=id=>document.getElementById(id);
-let state=null, busy=false, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0, captureDuration=10;
+let state=null, busy=false, inFlightAction=null, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0, captureDuration=10;
 const azertyCameraKeys="&é\"'(-è_";
 const headers={'Authorization':'Bearer '+token};
 function full(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{});}
@@ -52,7 +52,7 @@ function controls(s){
  $('preview').textContent=s.playing&&!s.air?'PAUSE':'APERÇU';
  $('preview').disabled=!s.hasClip||s.air||s.ready;
  $('back').disabled=$('forward').disabled=!s.hasClip||s.air||s.ready;
- $('air').textContent=s.auto?'DIFFUSION REPLAY':'PROPOSER REPLAY';$('air').title=s.auto?'Diffuser le replay (D)':'Proposer le replay au réalisateur (D)';$('air').disabled=!s.hasClip||s.air||s.ready;
+ $('air').textContent=s.auto?'DIFFUSION REPLAY':'PROPOSER REPLAY';$('air').title=s.auto?'Diffuser le replay (Entrée / D)':'Proposer le replay au réalisateur (Entrée / D)';$('air').disabled=!s.hasClip||s.air||s.ready;
  $('live').disabled=!s.hasClip&&!s.air&&!s.ready;
 }
 function disconnected(){
@@ -73,8 +73,8 @@ async function action(action,value=0){
   else if(action==='air'){pending.push({action,value});}
   return;
  }
- busy=true;generation++;
- try{const r=await request('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});controls(await r.json());}catch(e){disconnected();}finally{busy=false;const next=pending.shift();if(next&&online)void windowAction(next.action,next.value);}
+ busy=true;inFlightAction=action;generation++;
+ try{const r=await request('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});controls(await r.json());}catch(e){disconnected();}finally{busy=false;inFlightAction=null;const next=pending.shift();if(next&&online)void windowAction(next.action,next.value);}
 
 }
 const windowAction=action;
@@ -100,17 +100,23 @@ document.addEventListener('keydown',e=>{
  const key=e.key.toLowerCase(),camera=cameraShortcut(key,e.code);let button;
  if(camera>=0)button=$('angles').children[camera];
  else if(key===' ')button=$('preview');
+ else if(key==='enter'){
+  // One deliberate press per transition; await confirmed state before toggling again.
+  e.preventDefault();
+  if(e.repeat||!state||inFlightAction==='air'||inFlightAction==='direct'||pending.some(x=>x.action==='air'||x.action==='direct'))return;
+  button=state.air||state.ready?$('live'):$('air');
+ }
  else if(key==='d')button=$('air');
  else if(key==='l')button=$('live');
  else if(key==='c')button=document.querySelector('[data-capture="'+captureDuration+'"]');
  else if(key==='arrowleft'||key==='arrowright'){const offset=(key==='arrowleft'?-1:1)*(e.shiftKey?5:1);button=document.querySelector('[data-offset="'+offset+'"]');}
- else if(key===','||key===';')button=$('back');
- else if(key==='.'||key===':')button=$('forward');
+ else if(key==='arrowdown'||key===','||key===';')button=$('back');
+ else if(key==='arrowup'||key==='.'||key===':')button=$('forward');
  else return;
  e.preventDefault();if(!button||button.disabled)return;
- if(e.repeat&&!['arrowleft','arrowright',',',';','.',':'].includes(key))return;
+ if(e.repeat&&!['arrowleft','arrowright','arrowup','arrowdown',',',';','.',':'].includes(key))return;
  button.click();
-});$('air').title='Diffuser / proposer (D)';$('live').title='Retour direct (L)';$('preview').title='Aperçu / pause (Espace)';
+});$('air').title='Diffuser / proposer (Entrée / D)';$('live').title='Retour direct (Entrée / L)';$('preview').title='Aperçu / pause (Espace)';$('back').title='Image précédente (↓)';$('forward').title='Image suivante (↑)';
 if(monitor){document.body.classList.add('monitor');video();}else{disconnected();poll();}
 </script></body></html>)SLHTML";
 }
