@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.280"
+SOFTWARE_VERSION = "1.4.281"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3860,7 +3860,9 @@ class Request(BaseHTTPRequestHandler):
             except OSError:
                 self.reply(500,{"error":"Enregistrement impossible."})
 
-    def sport_view(self,state,mode):
+    def sport_view(self,state,mode,since=None):
+        revision=state["program_revision"] if mode=="display" else state["revision"]
+        if since==str(revision): return {"revision":revision,"unchanged":True}
         view=sports_live.view(state,mode)
         if mode=="admin":
             view["access_origin"]=self.sport_origin()
@@ -3889,7 +3891,7 @@ class Request(BaseHTTPRequestHandler):
                     if not hmac.compare_digest(state["operator" if operator else "display"],sport_match[2]):
                         self.reply(404,{"error":"Lien Sport invalide ou révoqué."})
                     elif sport_match[3]:
-                        self.reply(200,self.sport_view(state,"operator" if operator else "display"))
+                        self.reply(200,self.sport_view(state,"operator" if operator else "display",parse_qs(url.query).get("since",[None])[0]))
                     else: self.reply(200,(ROOT/"sports-live.html").read_bytes())
             except (OSError,ValueError):
                 self.reply(500,{"error":"Données Sport indisponibles."})
@@ -4013,7 +4015,7 @@ class Request(BaseHTTPRequestHandler):
                     state=sports_live.read(SPORT_LIVE_FILE)
                     if path=="/sport-control": self.reply(200,(ROOT/"sports-live.html").read_bytes())
                     elif path=="/sport-statistics": self.reply(303,b"",location=self.sport_origin()+"/sport-stats/"+state["operator"])
-                    else: self.reply(200,self.sport_view(state,"admin"))
+                    else: self.reply(200,self.sport_view(state,"admin",parse_qs(url.query).get("since",[None])[0]))
             except (OSError,ValueError):
                 self.reply(500,{"error":"Données Sport indisponibles."})
             return
@@ -4490,7 +4492,9 @@ class Request(BaseHTTPRequestHandler):
         sport_command=re.fullmatch(r"/sport-stats/([0-9a-f]{48})/state",path)
         retour_command = re.fullmatch(r"/retour-conduite/([0-9a-f]{48})/state",path)
         limit = 16384
-        if path in ("/api/retour","/api/sport-control") or retour_command or sport_command:
+        if path=="/api/sport-control":
+            limit = 1024 * 1024  # 40 compressed player miniatures plus roster metadata.
+        elif path=="/api/retour" or retour_command or sport_command:
             limit = 256 * 1024
         elif path in ("/api/emetteur/poll", "/api/poll"):
             limit = 128 * 1024

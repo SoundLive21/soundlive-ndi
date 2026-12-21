@@ -1,9 +1,45 @@
 """Handball roster, manual statistics and explicit preview/program graphics."""
+import base64
 import copy
 import json
 import re
 import secrets
 from pathlib import Path
+
+PHOTO_PREFIX="data:image/webp;base64,"
+PHOTO_LIMIT=16000
+PORTRAIT_MODES=("none","photos","photos_or_avatar","avatars")
+
+def clean_photo(value):
+    """Only bounded, locally re-encoded WebP miniatures, never remote URLs."""
+    if value=="": return ""
+    if not isinstance(value,str) or len(value)>PHOTO_LIMIT or not value.startswith(PHOTO_PREFIX):
+        raise ValueError("Photo invalide ou trop volumineuse.")
+    try: raw=base64.b64decode(value[len(PHOTO_PREFIX):],validate=True)
+    except ValueError: raise ValueError("Photo invalide.")
+    if len(raw)<20 or raw[:4]!=b"RIFF" or raw[8:12]!=b"WEBP" or int.from_bytes(raw[4:8],"little")!=len(raw)-8:
+        raise ValueError("Photo WebP invalide.")
+    # Check chunk boundaries and actual image dimensions without dependencies.
+    i=12
+    has_image=False
+    while i+8<=len(raw):
+        kind=raw[i:i+4]; size=int.from_bytes(raw[i+4:i+8],"little"); start=i+8; end=start+size
+        if end>len(raw): raise ValueError("Photo WebP invalide.")
+        payload=raw[start:end]
+        width=height=None
+        if kind==b"VP8X" and size==10:
+            if payload[0]&2: raise ValueError("Photo animée non autorisée.")
+            width=int.from_bytes(payload[4:7],"little")+1; height=int.from_bytes(payload[7:10],"little")+1
+        elif kind==b"VP8 " and size>=10 and payload[3:6]==bytes((0x9d,0x01,0x2a)):
+            width=int.from_bytes(payload[6:8],"little")&0x3fff; height=int.from_bytes(payload[8:10],"little")&0x3fff; has_image=True
+        elif kind==b"VP8L" and size>=5 and payload[0]==0x2f:
+            bits=int.from_bytes(payload[1:5],"little")
+            width=(bits&0x3fff)+1; height=((bits>>14)&0x3fff)+1; has_image=True
+        if width is not None and not (1<=width<=192 and 1<=height<=192):
+            raise ValueError("Miniature limitée à 192 × 192 pixels.")
+        i=end+(size&1)
+    if i!=len(raw) or not has_image: raise ValueError("Photo WebP invalide.")
+    return value
 
 POSITIONS=("GB","AG","ARG","DC","ARD","AD","P")
 STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions","suspensions":"Exclusions 2 min"}
@@ -69,7 +105,8 @@ def roster(data,state):
                 if not pos or pos in starters: raise ValueError("Un seul titulaire par poste (7 maximum).")
                 starters.add(pos)
             stats=copy.deepcopy(old[pid]["stats"]) if pid in old else dict.fromkeys(STATS,0)
-            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats})
+            photo=clean_photo(p.get("photo",old.get(pid,{}).get("photo","")))
+            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"photo":photo})
         result.append({"name":name,"color":color,"coach":clean(row.get("coach",""),60),"players":out})
     state["teams"]=result
     state["roster_revision"]+=1
@@ -86,12 +123,20 @@ def snapshot(state,data):
     side=team_index(data.get("team"))
     team=state["teams"][side]
     if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
-    result={"kind":kind,"team":{"name":team["name"],"coach":team["coach"],"color":team["color"]}}
-    if kind=="stats": result["player"]=copy.deepcopy(player(state,side,data.get("player")))
+    mode=data.get("portrait_mode","none")
+    if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
+    result={"kind":kind,"portrait_mode":mode,"team":{"name":team["name"],"coach":team["coach"],"color":team["color"]}}
+    def portrait(p):
+        fields={k:p[k] for k in ("name","number","position","starter")}
+        if mode in ("photos","photos_or_avatar") and p.get("photo"): fields["photo"]=p["photo"]
+        return fields
+    if kind=="stats":
+        p=player(state,side,data.get("player"))
+        result["player"]={**portrait(p),"id":p["id"],"stats":copy.deepcopy(p["stats"])}
     else:
         players=team["players"] if kind=="roster" else [p for p in team["players"] if p["starter"]]
         if kind=="formation" and not players: raise ValueError("Sélectionne les titulaires et leurs postes.")
-        result["players"]=[{k:p[k] for k in ("name","number","position","starter")} for p in players]
+        result["players"]=[portrait(p) for p in players]
     return result
 
 def mutate(state,data,operator=False):
@@ -126,6 +171,8 @@ def mutate(state,data,operator=False):
 def view(state,mode):
     if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"]}
     data={k:state[k] for k in ("revision","roster_revision","teams")}
+    if mode=="operator":
+        data["teams"]=[{**t,"players":[{k:v for k,v in p.items() if k!="photo"} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
         data.update(preview=state["preview"],program=state["program"],program_revision=state["program_revision"],display=state["display"],operator=state["operator"])
     return data

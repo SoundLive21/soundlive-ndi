@@ -23,6 +23,39 @@ class Live(unittest.TestCase):
         self.assertRegex(html,r"\.stage\.output-stage\{[^}]*background:transparent")
         self.assertIn("document.documentElement.classList.add(mode);",html)
         self.assertIn("if(!graphic)return;",html)
+    def test_player_portraits(self):
+        image="data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoQABAAAUAmJaACdLoAA5gA/u/9w/8Q50OdDmYz/uNbc/WIAAA="
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0]["photo"]=image
+        teams[0]["players"].append({"id":"","name":"Joueur B","number":9,"position":"AG","starter":True})
+        self.action("save_teams",teams=teams,roster_revision=1)
+        self.assertEqual(self.state["teams"][0]["players"][0]["photo"],image)
+        self.assertNotIn("photo",s.view(self.state,"operator")["teams"][0]["players"][0])
+        for kind in ("roster","formation","stats"):
+            for mode in s.PORTRAIT_MODES:
+                self.action("prepare",team=0,kind=kind,player=self.pid,portrait_mode=mode)
+                graphic=self.state["preview"]["graphic"]
+                self.assertEqual(graphic["portrait_mode"],mode)
+                player=graphic["player"] if kind=="stats" else graphic["players"][0]
+                self.assertEqual(player.get("photo"),image if mode in ("photos","photos_or_avatar") else None)
+                if kind!="stats": self.assertNotIn("photo",graphic["players"][1])
+        self.action("prepare",team=0,kind="stats",player=self.pid,portrait_mode="photos")
+        ident=self.state["preview"]["id"]
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0].pop("photo")
+        self.action("save_teams",teams=teams,roster_revision=2)
+        self.assertEqual(self.state["teams"][0]["players"][0]["photo"],image)
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0]["photo"]=""
+        self.action("save_teams",teams=teams,roster_revision=3)
+        self.action("publish",id=ident)
+        self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["photo"],image)
+        self.action("prepare",team=0,kind="stats",player=self.pid,portrait_mode="photos_or_avatar")
+        self.action("publish",id=self.state["preview"]["id"])
+        self.assertNotIn("photo",s.view(self.state,"display")["graphic"]["player"])
+        with self.assertRaises(ValueError): self.action("prepare",team=0,kind="roster",portrait_mode="invalid")
+        for invalid in ("https://example.com/image.jpg","data:image/svg+xml;base64,abc","data:image/webp;base64,!!!!","data:image/webp;base64,"+"A"*16000):
+            with self.assertRaises(ValueError): s.clean_photo(invalid)
     def test_preview_frozen_until_publish(self):
         self.action("prepare",team=0,kind="stats",player=self.pid)
         p=self.state["preview"]["id"]
