@@ -33,16 +33,20 @@ struct Perspective {
     int height(int w,int h)const{return std::max(1,int(std::lround((distance(0,3,w,h)+distance(1,2,w,h))*.5)));}
     double distance(int i,int j,int w,int h)const{return std::hypot((points[i].x-points[j].x)*w,(points[i].y-points[j].y)*h);}
 };
-std::array<Perspective,5> geometry{};
+std::array<Perspective,11> geometry{};
 struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{}; };
 std::mutex mutex;
 std::atomic<bool> enabledFast{false};
 std::atomic<uint64_t> generation{1};
 std::condition_variable detailReady;
-std::array<uint8_t,SL_SCORE_CONFIG_V2_SIZE> config=[]{
-    std::array<uint8_t,SL_SCORE_CONFIG_V2_SIZE> a{}; a[0]=1; return a;
+std::array<uint8_t,SL_SCORE_CONFIG_V3_SIZE> config=[]{
+    std::array<uint8_t,SL_SCORE_CONFIG_V3_SIZE> a{}; a[0]=3; return a;
 }();
-int configSize=SL_SCORE_CONFIG_SIZE;
+int configSize=SL_SCORE_CONFIG_V3_SIZE;
+int zoneCount(int size){return size==SL_SCORE_CONFIG_V3_SIZE?10:4;}
+int zoneOffset(int slot){return slot<4?3+17*slot:196+17*(slot-4);}
+int geomOffset(int block){return block<5?71+25*block:298+25*(block-5);}
+int diagIndex(int group,int slot){return slot<4?5+4*group+slot:17+6*group+slot-4;}
 std::array<Zone,SL_SCORE_COUNT> zones{};
 std::array<Reading,SL_SCORE_COUNT> readings{};
 std::array<int,SL_SCORE_COUNT> previewChannels{},previewInverts{};
@@ -61,12 +65,12 @@ DetailPreview detailTransfer{};
 int32_t detailToken=0,nextDetailToken=0;
 Clock::time_point detailExpires{};
 void clearDetail(){for(auto& p:detailPreviews)p.w=p.h=0;detailRequested={};detailToken=0;detailReady.notify_all();}
-void resetDiagnostics(){diagnostics={};previews={};previewChannels={};previewInverts={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);}
+void resetDiagnostics(){diagnostics={};previews={};previewChannels={};previewInverts={};clearDetail();for(int i=0;i<SL_SCORE_COUNT;++i)diagnostics[diagIndex(0,i)]=-1;}
 int confirmedValue(int slot,Clock::time_point now){
     const auto& r=readings[slot];
     // Scores/period may remain visible briefly during unreadable live frames,
     // but no value survives loss of live frames or an orientation change.
-    auto hold=slot==2?std::chrono::milliseconds(1500):std::chrono::milliseconds(5000);
+    auto hold=(slot==2||slot>=4)?std::chrono::milliseconds(1500):std::chrono::milliseconds(5000);
     return config[1]&&diagnostics[4]==1&&now-lastFrame<std::chrono::milliseconds(1200)&&now-r.last<hold?r.value:-1;
 }
 
@@ -96,18 +100,18 @@ bool decodePerspective(const uint8_t* p,Perspective& out){
     out.d=q[1].y-q[0].y+out.g*q[1].y;out.e=q[3].y-q[0].y+out.h*q[3].y;out.f=q[0].y;
     out.enabled=true;return true;
 }
-bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out,std::array<Perspective,5>& geom){
-    if(!p||!((size==SL_SCORE_CONFIG_SIZE&&p[0]==1)||(size==SL_SCORE_CONFIG_V2_SIZE&&p[0]==2))||p[1]>1||p[2]>2)return false;
-    if(size==SL_SCORE_CONFIG_V2_SIZE){
-        for(int i=0;i<5;i++)if(!decodePerspective(p+SL_SCORE_CONFIG_SIZE+i*25,geom[i]))return false;
+bool decode(const uint8_t* p,int size,std::array<Zone,SL_SCORE_COUNT>& out,std::array<Perspective,11>& geom){
+    if(!p||!((size==SL_SCORE_CONFIG_SIZE&&p[0]==1)||(size==SL_SCORE_CONFIG_V2_SIZE&&p[0]==2)||(size==SL_SCORE_CONFIG_V3_SIZE&&p[0]==3))||p[1]>1||p[2]>2)return false;
+    if(size>=SL_SCORE_CONFIG_V2_SIZE){
+        for(int i=0;i<zoneCount(size)+1;i++)if(!decodePerspective(p+geomOffset(i),geom[i]))return false;
         if(!p[2]&&std::any_of(geom.begin(),geom.end(),[](auto& g){return g.enabled;}))return false;
     }
     bool any=false;
-    for(int i=0;i<SL_SCORE_COUNT;++i){
-        auto r=p+3+17*i;
+    for(int i=0;i<zoneCount(size);++i){
+        auto r=p+zoneOffset(i);
         Zone z{nibble(r,3),nibble(r+3,3),nibble(r+6,3),nibble(r+9,3),r[12],nibble(r+13,2),r[15],r[16]&1,r[16]>>1};
         if(z.x<0||z.y<0||z.w<0||z.h<0||z.x+z.w>1000||z.y+z.h>1000||z.digits>4||z.threshold<0||z.channel>4||r[16]>5)return false;
-        if(z.digits && (z.w<8||z.h<8||z.threshold<1||z.threshold>254||(i==2&&z.digits<3)))return false;
+        if(z.digits && (z.w<8||z.h<8||z.threshold<1||z.threshold>254||((i==2||i>=4)&&z.digits<3)))return false;
         if(geom[i+1].enabled&&!z.digits)return false;
         any|=z.digits!=0;
         out[i]=z;
@@ -868,12 +872,12 @@ void updateDetail(const Frame& f,const Zone& z,int slot){
 std::array<int32_t,SL_SCORE_PREVIEW_INFO> previewInfo(int slot,Clock::time_point now){
     auto age=diagnostics[0]?std::chrono::duration_cast<std::chrono::milliseconds>(now-lastFrame).count():-1;
     const auto& z=zones[slot];
-    return {config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[5+slot],diagnostics[9+slot],diagnostics[13+slot],confirmedValue(slot,now),previewChannels[slot],previewInverts[slot]};
+    return {config[1],diagnostics[0],int32_t(std::clamp<int64_t>(age,-1,2147483647)),diagnostics[1],diagnostics[2],diagnostics[3],diagnostics[4],config[2],z.digits,diagnostics[diagIndex(0,slot)],diagnostics[diagIndex(1,slot)],diagnostics[diagIndex(2,slot)],confirmedValue(slot,now),previewChannels[slot],previewInverts[slot]};
 }
 
 }
 extern "C" int sl_score_configure(const uint8_t* p,int n){
-    std::array<Zone,SL_SCORE_COUNT> next{};std::array<Perspective,5> nextGeometry{};if(!decode(p,n,next,nextGeometry))return 0;
+    std::array<Zone,SL_SCORE_COUNT> next{};std::array<Perspective,11> nextGeometry{};if(!decode(p,n,next,nextGeometry))return 0;
     std::lock_guard<std::mutex> g(mutex);
     ++generation;
     enabledFast.store(false,std::memory_order_release);
@@ -887,12 +891,13 @@ extern "C" int sl_score_config(uint8_t* p,int n){
 extern "C" int sl_score_enabled(){return enabledFast.load(std::memory_order_acquire);}
 extern "C" void sl_score_clear(){std::lock_guard<std::mutex> g(mutex);++generation;readings={};lastFrame={};resetDiagnostics();}
 extern "C" void sl_score_diagnostics(int32_t* v,int n){
-    if(!v||n<SL_SCORE_DIAGNOSTIC_SIZE)return;
-    std::lock_guard<std::mutex> g(mutex);std::copy(diagnostics.begin(),diagnostics.end(),v);
+    if(!v||n<17)return;
+    std::lock_guard<std::mutex> g(mutex);std::copy_n(diagnostics.begin(),std::min(n,int(SL_SCORE_DIAGNOSTIC_SIZE)),v);
 }
 extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int count){
     if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_PREVIEW_INFO||!pixels||count<SL_SCORE_PREVIEW_SIZE)return 0;
     std::lock_guard<std::mutex> g(mutex);
+    if(slot>=zoneCount(configSize))return 0;
     const auto snapshot=previewInfo(slot,Clock::now());
     std::copy(snapshot.begin(),snapshot.end(),info);
     std::copy(previews[slot].begin(),previews[slot].end(),pixels);
@@ -901,7 +906,7 @@ extern "C" int sl_score_preview(int slot,int32_t* info,int n,uint8_t* pixels,int
 extern "C" int sl_score_preview_detail(int slot,int32_t* info,int n){
     if(slot<0||slot>=SL_SCORE_COUNT||!info||n<SL_SCORE_DETAIL_INFO)return 0;
     std::unique_lock<std::mutex> g(mutex);
-    if(!config[1]||!zones[slot].digits)return 0;
+    if(slot>=zoneCount(configSize)||!config[1]||!zones[slot].digits)return 0;
     const auto epoch=generation.load();
     const auto& detail=detailPreviews[slot];
     // Generate the high-resolution preview only when PTZ requests it.
@@ -930,9 +935,9 @@ extern "C" int sl_score_preview_detail_page(int32_t token,int offset,uint8_t* pi
     return length;
 }
 extern "C" void sl_score_values(int32_t* v,int n){
-    if(!v||n<SL_SCORE_COUNT)return;
+    if(!v||n<4)return;
     std::lock_guard<std::mutex> g(mutex);const auto now=Clock::now();
-    for(int i=0;i<SL_SCORE_COUNT;++i)v[i]=confirmedValue(i,now);
+    for(int i=0;i<std::min(n,int(SL_SCORE_COUNT));++i)v[i]=confirmedValue(i,now);
 }
 namespace {
 bool validFrame(const uint8_t* p,int w,int h,int row,int pixel,int fmt,int rot){
@@ -949,13 +954,15 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     Frame f{p,u,v,w,h,row,pixel,ur,up,vr,vp,fmt,rot};
     if(diagnostics[0]<2147483647)++diagnostics[0];
     diagnostics[1]=f.ow();diagnostics[2]=f.oh();diagnostics[3]=rot;diagnostics[4]=1;
-    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};clearDetail();std::fill(diagnostics.begin()+5,diagnostics.begin()+9,-1);return;}
+    if(config[2]&&config[2]!=(f.oh()>f.ow()?1:2)){readings={};diagnostics[4]=2;previews={};clearDetail();for(int i=0;i<SL_SCORE_COUNT;++i)diagnostics[diagIndex(0,i)]=-1;return;}
     Frame board=boardFrame(f);
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
         Zone z=zones[i];Frame view=zoneFrame(board,i,z);
-        int value=readZone(view,z,i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
-        diagnostics[5+i]=value;diagnostics[9+i]=threshold;diagnostics[13+i]=mode;updatePreview(view,z,i);
+        int value=readZone(view,z,i>=4?2:i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
+        if(i>=4&&value>200)value=-1;
+        if(i>=4&&value<0){r.value=-1;r.last={};}
+        diagnostics[diagIndex(0,i)]=value;diagnostics[diagIndex(1,i)]=threshold;diagnostics[diagIndex(2,i)]=mode;updatePreview(view,z,i);
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;

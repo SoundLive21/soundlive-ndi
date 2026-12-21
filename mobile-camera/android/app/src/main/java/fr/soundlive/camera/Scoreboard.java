@@ -34,11 +34,15 @@ final class Scoreboard {
   boolean reactivate=!prefs.getBoolean("scoreboardReenabledV1",false);
   try{
    String stored=prefs.getString("scoreboardV1","");
-   if(!stored.isEmpty()&&configure(Base64.decode(stored,Base64.NO_WRAP))&&reactivate&&!enabled()){
+   if(!stored.isEmpty()&&configure(upgrade(Base64.decode(stored,Base64.NO_WRAP)))&&reactivate&&!enabled()){
     setEnabled(prefs,true);
    }
   }catch(Exception ignored){}
   if(reactivate)prefs.edit().putBoolean("scoreboardReenabledV1",true).apply();
+ }
+ private static byte[] upgrade(byte[] cfg){
+  if((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)){cfg=java.util.Arrays.copyOf(cfg,448);cfg[0]=3;}
+  return cfg;
  }
  static synchronized boolean save(SharedPreferences prefs,byte[] cfg){
   if(!configure(cfg))return false;
@@ -47,7 +51,7 @@ final class Scoreboard {
  /** Toggle only the enabled bit; keep all remotely configured zones. */
  static synchronized boolean setEnabled(SharedPreferences prefs,boolean on){
   byte[] cfg=config();
-  if(cfg==null||!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)))return false;
+  if(cfg==null||!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)||(cfg.length==448&&cfg[0]==3)))return false;
   byte wanted=(byte)(on?1:0);
   if(cfg[1]==wanted)return true;
   cfg[1]=wanted;
@@ -62,7 +66,7 @@ final class Scoreboard {
  }
  static JSONObject report()throws org.json.JSONException{
   JSONObject o=new JSONObject();o.put("enabled",enabled());int[] v=values();
-  String[] keys={"home","away","clock","period"};
+  String[] keys={"home","away","clock","period","penalty_home_1","penalty_home_2","penalty_home_3","penalty_away_1","penalty_away_2","penalty_away_3"};
   for(int i=0;i<keys.length;i++)o.put(keys[i],v[i]<0?JSONObject.NULL:v[i]);
   return o;
  }

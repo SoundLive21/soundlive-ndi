@@ -47,7 +47,7 @@ final class IOSViscaServer {
         let size = Int(raw[2]) << 8 | Int(raw[3])
         guard size == count - 8 else { return }
         // Only the authorized scoreboard V2 set can exceed the old limit.
-        guard size <= 115 || (type == 0x0100 && size == 201 && raw[8] == 0x81 && raw[9] == 1 && raw[10] == 0x7e && raw[11] == 0x5d) else { return }
+        guard size <= 115 || (type == 0x0100 && (size == 201 || size == 453) && raw[8] == 0x81 && raw[9] == 1 && raw[10] == 0x7e && raw[11] == 0x5d) else { return }
         let payload = Array(raw.dropFirst(8))
         let seq = raw[4..<8].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
         func reply(_ kind: UInt16, _ p: [UInt8]) {

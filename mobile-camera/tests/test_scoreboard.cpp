@@ -823,5 +823,17 @@ int main(){
  assert(sl_score_config(copy.data(),copy.size())==int(c.size())&&copy==enabledConfig);
  Config noZones{};noZones[0]=1;noZones[1]=1;assert(!sl_score_configure(noZones.data(),noZones.size()));
  assert(sl_score_config(copy.data(),copy.size())==int(c.size())&&copy==enabledConfig);
- std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable OK\n";
+ // V3: six independent exclusion clocks, same decoder as the match clock.
+ std::vector<uint8_t> v3(SL_SCORE_CONFIG_V3_SIZE);v3[0]=3;v3[1]=1;v3[2]=2;
+ Config exclusion{};zone(exclusion,2,100,100,600,300,3);
+ for(int i=0;i<6;i++)std::copy_n(exclusion.data()+3+17*2,17,v3.data()+196+17*i);
+ assert(sl_score_configure(v3.data(),v3.size()));
+ std::vector<uint8_t> readV3(v3.size());assert(sl_score_config(readV3.data(),readV3.size())==int(v3.size())&&readV3==v3);
+ Image exclusionTime;exclusionTime.number(100,100,600,300,3,158,true);
+ exclusionTime.process();int32_t all[10]{};sl_score_values(all,10);
+ for(int i=4;i<10;i++)assert(all[i]==158);
+ Image invalidTime;invalidTime.number(100,100,600,300,3,347,true);
+ invalidTime.process();sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==-1);
+ auto malformedV3=v3;malformedV3[196+12]=2;assert(!sl_score_configure(malformedV3.data(),malformedV3.size()));
+ std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable and exclusions OK\n";
 }

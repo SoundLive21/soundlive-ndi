@@ -71,11 +71,11 @@ final class ViscaClient implements AutoCloseable {
  }
  byte[] scoreboardConfig()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x5d,255);
-  if(!((p.length==74&&u(p[2])==1)||(p.length==199&&u(p[2])==2))||u(p[3])>1||u(p[4])>2)throw new IOException("Reconnaissance non compatible");
+  if(!((p.length==74&&u(p[2])==1)||(p.length==199&&u(p[2])==2)||(p.length==451&&u(p[2])==3))||u(p[3])>1||u(p[4])>2)throw new IOException("Reconnaissance non compatible");
   return Arrays.copyOfRange(p,2,p.length-1);
  }
  void scoreboardSet(byte[] cfg)throws IOException{
-  if(!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)))throw new IOException("Configuration invalide");
+  if(!((cfg.length==71&&cfg[0]==1)||(cfg.length==196&&cfg[0]==2)||(cfg.length==448&&cfg[0]==3)))throw new IOException("Configuration invalide");
   int[] p=new int[cfg.length+5];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
@@ -85,7 +85,7 @@ final class ViscaClient implements AutoCloseable {
   byte[] cfg=scoreboardConfig();int wanted=enabled?1:0;
   if(u(cfg[1])==wanted)return wanted;
   if(enabled){
-   boolean any=false;for(int i=0;i<4;i++)if(u(cfg[3+17*i+12])!=0)any=true;
+   boolean any=false;for(int i=0;i<(cfg.length==448?10:4);i++)if(u(cfg[(i<4?3+17*i:196+17*(i-4))+12])!=0)any=true;
    if(!any)throw new IOException("configure au moins une zone dans RECONNAISSANCE OCR");
   }
   cfg[1]=(byte)wanted;scoreboardSet(cfg);
@@ -94,9 +94,9 @@ final class ViscaClient implements AutoCloseable {
  }
  int[] scoreboardValues()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x5e,255);
-  if(p.length!=20||u(p[2])!=1)throw new IOException("Lecture indisponible");
-  int[] values=new int[4];
-  for(int i=0;i<4;i++){int v=0;for(int j=0;j<4;j++){int n=u(p[3+4*i+j]);if(n>15)throw new IOException("Lecture invalide");v=(v<<4)|n;}values[i]=v==65535?-1:v;}
+  if((p.length!=20&&p.length!=44)||u(p[2])!=1)throw new IOException("Lecture indisponible");
+  int[] values=new int[(p.length-4)/4];
+  for(int i=0;i<values.length;i++){int v=0;for(int j=0;j<4;j++){int n=u(p[3+4*i+j]);if(n>15)throw new IOException("Lecture invalide");v=(v<<4)|n;}values[i]=v==65535?-1:v;}
   return values;
  }
  static final class ScorePreview {
@@ -104,7 +104,7 @@ final class ViscaClient implements AutoCloseable {
   ScorePreview(int[] info,int[] pixels,int width,int height,boolean detailed){this.info=info;this.pixels=pixels;this.width=width;this.height=height;this.detailed=detailed;}
  }
  ScorePreview scoreboardPreview(int slot)throws IOException{
-  if(slot<0||slot>=4)throw new IOException("Zone invalide");
+  if(slot<0||slot>=10)throw new IOException("Zone invalide");
   try{return scoreboardDetail(slot);}catch(IOException unavailable){return scoreboardLegacyPreview(slot);}
  }
  private ScorePreview scoreboardDetail(int slot)throws IOException{
@@ -235,6 +235,8 @@ final class ViscaClient implements AutoCloseable {
   }
  }
  // The VISCA link keeps the existing optical origin. The PTZ controller uses the platform opening.
+ static int[] readTelemetry(String ip){try(ViscaClient probe=new ViscaClient(ip,52381)){probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);return probe.telemetry();}catch(Exception e){return null;}}
+ int[] telemetry()throws IOException{byte[] p=transact(0x0110,0x81,9,0x7e,0x62,255);if(p.length!=44||u(p[2])!=1)throw new IOException("Télémétrie indisponible");int[] values=new int[5];for(int i=0;i<5;i++)values[i]=imageInt(p,3+8*i);return values;}
  static int readAgentState(String ip){try(ViscaClient probe=new ViscaClient(ip,52381)){probe.sequence=java.util.concurrent.ThreadLocalRandom.current().nextInt(0x10000000,0x70000000);byte[] p=probe.transact(0x0110,0x81,9,0x7e,0x5c,255);return p.length==4?(p[2]&255):-1;}catch(Exception e){return -1;}}
  static final int LEGACY_TILT_ZERO_DEGREES = 10;
  private static final int TILT_OFFSET_UNITS = LEGACY_TILT_ZERO_DEGREES * 16;

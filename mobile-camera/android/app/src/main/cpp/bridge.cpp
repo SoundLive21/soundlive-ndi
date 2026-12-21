@@ -141,12 +141,12 @@ extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_MainActivity_tally(JN
 
 #include "scoreboard.h"
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_Scoreboard_configure(JNIEnv* e,jclass,jbyteArray data){
- if(!data)return JNI_FALSE;int size=e->GetArrayLength(data);if(size!=SL_SCORE_CONFIG_SIZE&&size!=SL_SCORE_CONFIG_V2_SIZE)return JNI_FALSE;
- uint8_t cfg[SL_SCORE_CONFIG_V2_SIZE];e->GetByteArrayRegion(data,0,size,reinterpret_cast<jbyte*>(cfg));
+ if(!data)return JNI_FALSE;int size=e->GetArrayLength(data);if(size!=SL_SCORE_CONFIG_SIZE&&size!=SL_SCORE_CONFIG_V2_SIZE&&size!=SL_SCORE_CONFIG_V3_SIZE)return JNI_FALSE;
+ uint8_t cfg[SL_SCORE_CONFIG_V3_SIZE];e->GetByteArrayRegion(data,0,size,reinterpret_cast<jbyte*>(cfg));
  return sl_score_configure(cfg,size)!=0;
 }
 extern "C" JNIEXPORT jbyteArray JNICALL Java_fr_soundlive_camera_Scoreboard_config(JNIEnv* e,jclass){
- uint8_t cfg[SL_SCORE_CONFIG_V2_SIZE];int size=sl_score_config(cfg,SL_SCORE_CONFIG_V2_SIZE);if(!size)return nullptr;auto result=e->NewByteArray(size);
+ uint8_t cfg[SL_SCORE_CONFIG_V3_SIZE];int size=sl_score_config(cfg,SL_SCORE_CONFIG_V3_SIZE);if(!size)return nullptr;auto result=e->NewByteArray(size);
  if(result)e->SetByteArrayRegion(result,0,size,reinterpret_cast<const jbyte*>(cfg));return result;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_Scoreboard_enabled(JNIEnv*,jclass){return sl_score_enabled()!=0;}

@@ -100,6 +100,7 @@ public class MainActivity extends ComponentActivity {
  private final ExecutorService frames=Executors.newSingleThreadExecutor();
  private final Handler ui=new Handler(Looper.getMainLooper());
  private volatile boolean live=false,micLive=false;
+ private long liveStarted=0;
  private Thread micThread;
  private AudioRecord recorder;
  private final java.util.concurrent.atomic.AtomicInteger micPeak=new java.util.concurrent.atomic.AtomicInteger();
@@ -726,6 +727,7 @@ public class MainActivity extends ComponentActivity {
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
       public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
+      public int[] telemetry(){return cameraUi(()->{BatteryState b=BatteryState.read(MainActivity.this);int temperature=b.temperatureTenths==null?-1:b.temperatureTenths;return new int[]{live?connections():0,b.percent,temperature== -1?-1:1,temperature,live?(int)Math.min(Integer.MAX_VALUE,(SystemClock.elapsedRealtime()-liveStarted)/1000):0};},null);}
       public int agentState(){return cameraUi(()->!agentEnabled?0:!(live||Scoreboard.enabled())?3:agent.status().startsWith("Agent connecté")?1:agent.status().startsWith("Agent hors ligne")?2:3,-1);}
       public byte[] scoreboardConfig(){return Scoreboard.config();}
       public boolean scoreboardSet(byte[] cfg){return Scoreboard.save(getPreferences(MODE_PRIVATE),cfg);}
@@ -1179,7 +1181,7 @@ public class MainActivity extends ComponentActivity {
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
  resetPerformance();sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();lastFrame=0;
- activeSource=sourceName();if(activeSource==null)activeSource="";agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+activeSource);agentTick=0;debugTick=0;live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter NDI");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
+ activeSource=sourceName();if(activeSource==null)activeSource="";agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+activeSource);agentTick=0;debugTick=0;liveStarted=SystemClock.elapsedRealtime();live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter NDI");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }
  private void startMic(){
@@ -1197,7 +1199,7 @@ public class MainActivity extends ComponentActivity {
  private void stopMic(){micLive=false;micPeak.set(0);mute(true);if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
- private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
+ private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;liveStarted=0;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
  @Override protected void onStop(){Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
  @Override protected void onDestroy(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}

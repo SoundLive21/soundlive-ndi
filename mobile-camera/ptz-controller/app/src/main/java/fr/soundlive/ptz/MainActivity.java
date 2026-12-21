@@ -184,6 +184,7 @@ public final class MainActivity extends Activity {
  private final ExecutorService cameraProbes=Executors.newFixedThreadPool(8);
  private final boolean[] cameraOnline=new boolean[8],cameraProbeBusy=new boolean[8];
  private final int[] cameraMisses=new int[8];
+ private final int[][] cameraTelemetry=new int[8][];
  private final int[] agentStates={-1,-1,-1,-1,-1,-1,-1,-1};
  private final long[] cameraProbeRevision=new long[8];
  private final Runnable cameraPoll=new Runnable(){public void run(){if(!foreground)return;probeCameras();ui.postDelayed(this,3000);}};
@@ -195,13 +196,14 @@ public final class MainActivity extends Activity {
    cameraProbes.execute(()->{
     boolean online=ViscaClient.available(address);
     int agentState=online?ViscaClient.readAgentState(address):-1;
+     int[] telemetry=online?ViscaClient.readTelemetry(address):null;
     int tally=online?ViscaClient.readTally(address):-1;
     int stream=online?ViscaClient.readStreamState(address):-1;
      int overlays=online?ViscaClient.readOverlayFlags(address):-1;
      String source=online?ViscaClient.readStreamName(address):"";
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
-     agentStates[slot]=agentState;
+     agentStates[slot]=agentState;cameraTelemetry[slot]=telemetry;
      if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(!source.isEmpty())saveCameraSource(slot,source);if(multiview!=null)multiview.setTally(slot,address,tally);if(overlays>=0||!online)setOverlays(slot,Math.max(0,overlays));refreshAirLock();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
@@ -211,7 +213,7 @@ public final class MainActivity extends Activity {
    });
   }
  }
- private void resetCameraProbe(int slot){agentStates[slot]=-1;setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void resetCameraProbe(int slot){cameraTelemetry[slot]=null;agentStates[slot]=-1;setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
  private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -314,8 +316,16 @@ public final class MainActivity extends Activity {
    String label=busy?"Connexion…":address.isEmpty()?"+ Configurer":offline?"Hors connexion":active?"● Active":cameraOnline[i]?"Disponible":"Vérification…";
    int color=busy?0xffb66a16:address.isEmpty()?0xff434b57:offline?RED:active?0xfffacc15:cameraOnline[i]?0xff2563b8:0xff434b57;
    String agentLabel=agentStates[i]==1?"Agent connecté":agentStates[i]==2?"Agent hors ligne":agentStates[i]==3?"Agent en attente":agentStates[i]==0?"Agent désactivé":"Agent inconnu";
-   android.text.SpannableString caption=new android.text.SpannableString(cameraName(i)+"\n"+label+"\n"+agentLabel);
-   caption.setSpan(new android.text.style.ForegroundColorSpan(agentStates[i]==1?0xff86efac:agentStates[i]==2?0xfffecaca:agentStates[i]==3?0xfffed7aa:0xffd1d5db),caption.length()-agentLabel.length(),caption.length(),0);b.setText(caption);
+   String base=cameraName(i)+"\n"+label+"\n"+agentLabel;
+   int[] t=cameraTelemetry[i];String extra="";
+   if(t!=null&&cameraOnline[i]){
+    String battery=t[1]>=0&&t[1]<=100?t[1]+"%":"—";
+    String thermal=t[2]==1?String.format(java.util.Locale.FRANCE,"%.1f°",t[3]/10.0):t[2]==2&&t[3]>=0&&t[3]<4?new String[]{"Normal","Tiède","Chaud","Critique"}[t[3]]:"—";
+    String time=t[4]>=0?String.format(java.util.Locale.ROOT,"%02d:%02d:%02d",t[4]/3600,(t[4]/60)%60,t[4]%60):"—";
+    extra="\nNDI "+(t[0]>=0?t[0]:"—")+" (total)\n"+battery+" · "+thermal+"\n"+time;
+   }
+   android.text.SpannableString caption=new android.text.SpannableString(base+extra);
+   caption.setSpan(new android.text.style.ForegroundColorSpan(agentStates[i]==1?0xff86efac:agentStates[i]==2?0xfffecaca:agentStates[i]==3?0xfffed7aa:0xffd1d5db),base.length()-agentLabel.length(),base.length(),0);b.setText(caption);
    b.setBackground(shape(color,12));b.setTextColor(active&&!busy&&!offline?0xff151b25:WHITE);
    b.setContentDescription(cameraName(i)+" • "+label);
   }
@@ -747,7 +757,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
   LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran • "+hdmiQuality()+" ▾",12);hdmiStatus.setGravity(Gravity.RIGHT);hdmiStatus.setOnClickListener(v->selectMultiviewQuality());hdmiStatus.setContentDescription("Réglage qualité NDI du PTZ");connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
-  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(3);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(76),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
+  LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(6);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(118),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("DIFFUSION CAMÉRA",19));

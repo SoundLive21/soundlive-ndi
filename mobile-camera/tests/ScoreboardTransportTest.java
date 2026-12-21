@@ -19,9 +19,10 @@ public final class ScoreboardTransportTest {
   boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0};
   Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
    switch(method.getName()){
+    case "telemetry":return new int[]{3,75,1,365,7200};
     case "scoreboardConfig":return state[0];
     case "scoreboardSet":writes[0]++;if(!acceptWrite[0])return false;if(!ignoreWrite[0])state[0]=((byte[])params[0]).clone();return true;
-    case "scoreboardValues":return new int[]{23,19,1245,-1};
+    case "scoreboardValues":return state[0].length==448?new int[]{23,19,1245,-1,158,31,-1,200,0,45}:new int[]{23,19,1245,-1};
     case "scoreboardPreview":{int[] snapshot=new int[15+768];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=240;return snapshot;}
     case "scoreboardPreviewDetail":{if(!detailed[0])return null;int[] snapshot=new int[18];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=65;snapshot[16]=49;snapshot[17]=42;return snapshot;}
     case "scoreboardPreviewDetailPage":{int token=(Integer)params[0],offset=(Integer)params[1];if(token!=42||offset<0||offset>=65*49)return null;byte[] page=new byte[Math.min(1024,65*49-offset)];for(int i=0;i<page.length;i++)page[i]=(byte)(offset+i);return page;}
@@ -34,6 +35,7 @@ public final class ScoreboardTransportTest {
   // allowlist. On an isolated runner use the private transport constructor.
   Constructor<ViscaClient> transport=ViscaClient.class.getDeclaredConstructor(InetAddress.class,int.class);transport.setAccessible(true);
   try(AutoCloseable server=(AutoCloseable)ctor.newInstance(local,local,control);ViscaClient client=loopback?transport.newInstance(local,52381):ViscaClient.scoreboardPeer(local.getHostAddress())){
+   if(!Arrays.equals(client.telemetry(),new int[]{3,75,1,365,7200}))throw new AssertionError("telemetry");
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
    if(client.scoreboardEnabled()!=0)throw new AssertionError("initial status");
    try{client.setScoreboardEnabled(true);throw new AssertionError("activation without any zone");}catch(java.io.IOException expected){}
@@ -62,6 +64,9 @@ public final class ScoreboardTransportTest {
    extended[1]=1;if(!Arrays.equals(client.scoreboardConfig(),extended))throw new AssertionError("V2 toggling preserves perspective");
    if(client.setScoreboardEnabled(false)!=0)throw new AssertionError("V2 disable");
    extended[1]=0;if(!Arrays.equals(client.scoreboardConfig(),extended))throw new AssertionError("V2 disabling preserves perspective");
+   byte[] v3=Arrays.copyOf(extended,448);v3[0]=3;v3[196+12]=3;
+   client.scoreboardSet(v3);if(!Arrays.equals(client.scoreboardConfig(),v3))throw new AssertionError("V3 roundtrip");
+   if(client.scoreboardValues()[4]!=158||client.scoreboardValues()[9]!=45)throw new AssertionError("V3 values");
    client.scoreboardSet(cfg);if(!Arrays.equals(client.scoreboardConfig(),cfg))throw new AssertionError("legacy roundtrip");
    if(!Arrays.equals(client.scoreboardValues(),new int[]{23,19,1245,-1}))throw new AssertionError("read");
    ViscaClient.ScorePreview preview=client.scoreboardPreview(0);

@@ -13,7 +13,9 @@ extern "C" {
  // TL/TR/BR/BL coordinates, two 3-nibble values per corner, normalized 0..1000).
  // Board corners refer to the raw oriented image; zone corners refer to the
  // board plane (or raw image when board correction is disabled).
-enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_CONFIG_V2_SIZE = 196, SL_SCORE_COUNT = 4, SL_SCORE_DIAGNOSTIC_SIZE = 17 };
+// V3 appends six 17-byte exclusion zones, then six 25-byte quadrilaterals.
+// First four diagnostic values in each group retain their V1/V2 offsets.
+enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_CONFIG_V2_SIZE = 196, SL_SCORE_CONFIG_V3_SIZE = 448, SL_SCORE_COUNT = 10, SL_SCORE_DIAGNOSTIC_SIZE = 35 };
 int sl_score_configure(const uint8_t* config, int size);
 int sl_score_config(uint8_t* config, int size);
 int sl_score_enabled(void);

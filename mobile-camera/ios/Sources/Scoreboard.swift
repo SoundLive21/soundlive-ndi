@@ -4,7 +4,8 @@ import CoreVideo
 /// Device-local recognition, configured by the existing authorized VISCA peer.
 enum Scoreboard {
     static let legacySize = 71
-    static let size = 196
+    static let v2Size = 196
+    static let size = 448
     static let preference = "scoreboardV1"
     private static let configLock = NSLock()
     static func restore() {
@@ -12,8 +13,10 @@ enum Scoreboard {
         let defaults = UserDefaults.standard
         // Reactivate a saved calibration once, not after every deliberate stop.
         let reactivate = !defaults.bool(forKey: "scoreboardReenabledV1")
-        if let data = defaults.data(forKey: preference), (data.count == legacySize || data.count == size) {
-            let restored = data.withUnsafeBytes { sl_score_configure($0.bindMemory(to: UInt8.self).baseAddress, Int32(data.count)) }
+        if let data = defaults.data(forKey: preference), (data.count == legacySize || data.count == v2Size || data.count == size) {
+            var cfg = Array(data)
+            if cfg.count != size { cfg += [UInt8](repeating: 0, count: size-cfg.count); cfg[0] = 3 }
+            let restored = cfg.withUnsafeBufferPointer { sl_score_configure($0.baseAddress, Int32(cfg.count)) }
             if restored != 0 && reactivate && !enabled {
                 var cfg = config()
                 cfg[1] = 1
@@ -43,20 +46,20 @@ enum Scoreboard {
         return setLocked(cfg)
     }
     private static func setLocked(_ config: [UInt8]) -> Bool {
-        guard (config.count == legacySize || config.count == size), config.withUnsafeBufferPointer({ sl_score_configure($0.baseAddress, Int32(config.count)) }) != 0 else { return false }
+        guard (config.count == legacySize || config.count == v2Size || config.count == size), config.withUnsafeBufferPointer({ sl_score_configure($0.baseAddress, Int32(config.count)) }) != 0 else { return false }
         UserDefaults.standard.set(Data(config), forKey: preference)
         return true
     }
     static var enabled: Bool { sl_score_enabled() != 0 }
     static func values() -> [Int32] {
-        var data = [Int32](repeating: -1, count: 4)
-        data.withUnsafeMutableBufferPointer { sl_score_values($0.baseAddress, 4) }
+        var data = [Int32](repeating: -1, count: 10)
+        data.withUnsafeMutableBufferPointer { sl_score_values($0.baseAddress, 10) }
         return data
     }
     static func report() -> [String: Any] {
         var report: [String: Any] = ["enabled": enabled]
         let snapshot = values()
-        for (index, key) in ["home", "away", "clock", "period"].enumerated() {
+        for (index, key) in ["home", "away", "clock", "period", "penalty_home_1", "penalty_home_2", "penalty_home_3", "penalty_away_1", "penalty_away_2", "penalty_away_3"].enumerated() {
             let value = snapshot[index]
             report[key] = value < 0 ? NSNull() as Any : Int(value) as Any
         }
@@ -72,7 +75,7 @@ enum Scoreboard {
         guard p.count >= 5, p.first == 0x81, p.last == 0xff, p[2] == 0x7e else { return error }
         if p[3] == 0x5d {
             if type == 0x0110, p[1] == 9, p.count == 5 { return [0x90,0x50] + config() + [0xff] }
-            if type == 0x0100, p[1] == 1, (p.count == legacySize + 5 || p.count == size + 5), set(Array(p[4..<p.count-1])) { return [0x90,0x51,0xff] }
+            if type == 0x0100, p[1] == 1, (p.count == legacySize + 5 || p.count == v2Size + 5 || p.count == size + 5), set(Array(p[4..<p.count-1])) { return [0x90,0x51,0xff] }
         }
         if p[3] == 0x5e, type == 0x0110, p[1] == 9, p.count == 5 {
             var out: [UInt8] = [0x90,0x50,1]
@@ -82,7 +85,7 @@ enum Scoreboard {
             }
             return out + [0xff]
         }
-        if p[3] == 0x5f, type == 0x0110, p[1] == 9, p.count == 6, p[4] < 4 {
+        if p[3] == 0x5f, type == 0x0110, p[1] == 9, p.count == 6, p[4] < 10 {
             var info = [Int32](repeating: 0, count: 15)
             var pixels = [UInt8](repeating: 0, count: 768)
             let slot = p[4]
@@ -100,7 +103,7 @@ enum Scoreboard {
             out.append(contentsOf:pixels.map { $0 >> 4 })
             return out + [0xff]
         }
-        if p[3] == 0x60, type == 0x0110, p[1] == 9, p.count == 6, p[4] < 4 {
+        if p[3] == 0x60, type == 0x0110, p[1] == 9, p.count == 6, p[4] < 10 {
             var info = [Int32](repeating: 0, count: 18)
             let slot = p[4]
             let ok = info.withUnsafeMutableBufferPointer { sl_score_preview_detail(Int32(slot),$0.baseAddress,Int32($0.count)) }

@@ -4,10 +4,14 @@ import java.util.Arrays;
 
 /** Config V2 geometry shared by profile editing and transport tests. */
 final class OcrGeometry {
- static final int LEGACY=71,V2=196,BOARD=71;
- static int zone(int slot){return BOARD+25*(slot+1);}
- static boolean compatible(byte[] c){return c!=null&&((c.length==LEGACY&&c[0]==1)||(c.length==V2&&c[0]==2));}
- static boolean enabled(byte[] c,int at){return c!=null&&c.length==V2&&c[at]==1;}
+ static final int LEGACY=71,V2=196,V3=448,BOARD=71;
+ static int count(byte[] c){return c!=null&&c.length==V3?10:4;}
+ static int rect(int slot){return slot<4?3+17*slot:196+17*(slot-4);}
+ static int block(int i){return i<5?BOARD+25*i:298+25*(i-5);}
+ static byte[] upgrade(byte[] c){if(c.length==V3)return c;byte[] next=Arrays.copyOf(c,V3);next[0]=3;return next;}
+ static int zone(int slot){return block(slot+1);}
+ static boolean compatible(byte[] c){return c!=null&&((c.length==LEGACY&&c[0]==1)||(c.length==V2&&c[0]==2)||(c.length==V3&&c[0]==3));}
+ static boolean enabled(byte[] c,int at){return c!=null&&at+25<=c.length&&at>=BOARD&&c[at]==1;}
  static int read(byte[] c,int at){return ((c[at]&15)<<8)|((c[at+1]&15)<<4)|(c[at+2]&15);}
  static void put(byte[] c,int at,int v){c[at]=(byte)(v>>8);c[at+1]=(byte)((v>>4)&15);c[at+2]=(byte)(v&15);}
  static float[] corners(byte[] c,int at){
@@ -31,10 +35,10 @@ final class OcrGeometry {
  static float[] rounded(float[] p){float[] result=p.clone();for(int i=0;i<8;i++)result[i]=Math.round(result[i]);return result;}
  static byte[] write(byte[] original,int at,float[] p){
   p=rounded(p);if(!compatible(original)||!valid(p))throw new IllegalArgumentException("Quadrilatère invalide");
-  byte[] c=Arrays.copyOf(original,V2);c[0]=2;c[at]=1;for(int i=0;i<8;i++)put(c,at+1+i*3,(int)p[i]);return c;
+  byte[] c=Arrays.copyOf(original,original.length==V3?V3:V2);c[0]=(byte)(c.length==V3?3:2);c[at]=1;for(int i=0;i<8;i++)put(c,at+1+i*3,(int)p[i]);return c;
  }
  static byte[] clear(byte[] c,int at){
-  if(c.length==V2)Arrays.fill(c,at,at+25,(byte)0);return compact(c);
+  if(at>=BOARD&&at+25<=c.length)Arrays.fill(c,at,at+25,(byte)0);return compact(c);
  }
  static byte[] compact(byte[] c){
   if(c.length!=V2)return c;
@@ -43,8 +47,8 @@ final class OcrGeometry {
  }
  static boolean validConfig(byte[] c){
   if(!compatible(c))return false;
-  if(c.length==V2)for(int i=0;i<5;i++){
-   int at=BOARD+i*25;if(c[at]!=0&&(c[at]!=1||!valid(corners(c,at))))return false;
+  if(c.length>=V2)for(int i=0;i<count(c)+1;i++){
+   int at=block(i);if(c[at]!=0&&(c[at]!=1||!valid(corners(c,at))))return false;
   }
   return true;
  }

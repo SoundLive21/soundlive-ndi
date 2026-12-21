@@ -172,6 +172,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     var readCameraOptions: (() -> [UInt8])?
     var readOverlayFlags: (() -> UInt8)?
     var readAgentState: (() -> UInt8)?
+    private var liveStarted: TimeInterval = 0
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
     private func cameraOptionsCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
@@ -199,6 +200,17 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             do {
                 self.visca = try IOSViscaServer(controller: controller) { [weak self] type, p in
                     guard let self = self else { return [0x90,0x61,0x41,0xff] }
+                    if type == 0x0110 && p == [0x81,0x09,0x7e,0x62,0xff] {
+                        return DispatchQueue.main.sync {
+                            guard self.viscaActive else { return [0x90,0x61,0x41,0xff] }
+                            let battery = UIDevice.current.batteryLevel
+                            let state = ProcessInfo.processInfo.thermalState
+                            let values: [Int32] = [Int32(clamping: self.receivers), battery < 0 ? -1 : Int32((battery*100).rounded()), 2, Int32(state.rawValue), self.live ? Int32(clamping: Int(max(0, ProcessInfo.processInfo.systemUptime-self.liveStarted))) : 0]
+                            var out: [UInt8] = [0x90,0x50,1]
+                            for value in values { let n = UInt32(bitPattern:value); for shift in stride(from:28,through:0,by:-4) { out.append(UInt8((n >> shift) & 15)) } }
+                            return out + [0xff]
+                        }
+                    }
                     if type == 0x0110 && p == [0x81,0x09,0x7e,0x5c,0xff] {
                         return DispatchQueue.main.sync {
                             guard self.viscaActive, let state = self.readAgentState?() else { return [0x90,0x61,0x41,0xff] }
@@ -565,7 +577,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         resetPerformance(); lastTime = .invalid
         DispatchQueue.main.async { self.performance = "Mesure en cours…" }
         let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
-        DispatchQueue.main.async { self.sourceName = actual; self.live = true; self.tally = .available; self.status = "Source NDI active" }
+        DispatchQueue.main.async { self.sourceName = actual; self.liveStarted = ProcessInfo.processInfo.systemUptime; self.live = true; self.tally = .available; self.status = "Source NDI active" }
         setMicrophone(audio)
         return true
     }
@@ -573,7 +585,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         removeMic()
         if let s = sender { sl_close(s) }
         sender = nil
-        DispatchQueue.main.async { self.live = false; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
+        DispatchQueue.main.async { self.live = false; self.liveStarted = 0; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
     }
     func start(name: String, machineName: String, audio: Bool) {
         queue.async { _ = self.startOnQueue(name: name, machineName: machineName, audio: audio) }

@@ -14,7 +14,7 @@ import java.util.function.IntConsumer;
  * Coordinates are normalized to the actual video, not the tablet or HDMI display.
  */
 final class ScoreboardDialog extends Dialog {
- private static final String[] NAMES={"Score domicile","Score extérieur","Chronomètre","Période"};
+ private static final String[] NAMES={"Score domicile","Score extérieur","Chronomètre","Période","2 min domicile 1","2 min domicile 2","2 min domicile 3","2 min extérieur 1","2 min extérieur 2","2 min extérieur 3"};
  private final String ip,source;
  private final boolean receiveHigh;private final IntConsumer onOcrState;
  private final Handler ui=new Handler(Looper.getMainLooper());
@@ -44,25 +44,25 @@ final class ScoreboardDialog extends Dialog {
  private void zoomStep(float scale){if(video==null)return;float x=video.getLeft()+video.getWidth()/2f,y=video.getTop()+video.getHeight()/2f;zoomAt(calibrationZoom*scale,x,y,x,y);}
  private Switch enabled,invert;private Spinner zone,digits,channel,engine;private SeekBar threshold;
  private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
- private int[] values={-1,-1,-1,-1};
- private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9};
+ private int[] values={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+ private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9,0xff4ade80,0xff4ade80,0xff4ade80,0xff38bdf8,0xff38bdf8,0xff38bdf8};
  ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh,IntConsumer onOcrState){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;this.onOcrState=onOcrState;}
  private int dp(float s){return Math.round(s*getContext().getResources().getDisplayMetrics().density);}
  private TextView text(String t){TextView v=new TextView(getContext());v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(15);return v;}
  private Button button(String t,Runnable action){Button b=new Button(getContext());b.setText(t);b.setTypeface(null,Typeface.BOLD);b.setOnClickListener(v->action.run());return b;}
  private Spinner spinner(String[] options){Spinner sp=new Spinner(getContext());ArrayAdapter<String> a=new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,options);sp.setAdapter(a);return sp;}
  private LinearLayout row(){LinearLayout r=new LinearLayout(getContext());r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
- private int at(){return 3+selected*17;}
+ private int at(){return OcrGeometry.rect(selected);}
  private static int u(byte b){return b&255;}
  private int get(int i,int n){int v=0;for(int j=0;j<n;j++)v=(v<<4)|u(config[i+j]);return v;}
  private void put(int i,int n,int v){for(int j=n-1;j>=0;j--){config[i+j]=(byte)(v&15);v>>=4;}}
  private int orientation(){return videoW==0?0:videoH>videoW?1:2;}
  private boolean boardEnabled(){return OcrGeometry.enabled(config,OcrGeometry.BOARD)&&orientation()!=0&&config[2]==orientation();}
  private boolean correctedView(){return boardEnabled()&&perspectiveEdit!=1;}
- private boolean hasZones(){for(int i=0;i<4;i++)if(config[3+17*i+12]!=0)return true;return false;}
+ private boolean hasZones(){for(int i=0;i<OcrGeometry.count(config);i++)if(config[OcrGeometry.rect(i)+12]!=0)return true;return false;}
  private void clearZones(){
   Arrays.fill(config,3,71,(byte)0);
-  if(config.length==OcrGeometry.V2)Arrays.fill(config,OcrGeometry.zone(0),config.length,(byte)0);
+  if(config.length>=OcrGeometry.V2)Arrays.fill(config,OcrGeometry.zone(0),config.length,(byte)0);
   config=OcrGeometry.compact(config);
  }
  private void prepareOrientation(){
@@ -129,9 +129,9 @@ final class ScoreboardDialog extends Dialog {
  }
  private void setZoneRect(int left,int top,int right,int bottom){
   int a=at();put(a,3,left);put(a+3,3,top);put(a+6,3,right-left);put(a+9,3,bottom-top);
-  if(config[a+12]==0){config[a+12]=(byte)(selected==2?4:selected==3?1:2);put(a+13,2,100);config[a+15]=4;}
+  if(config[a+12]==0){config[a+12]=(byte)(selected>=4?3:selected==2?4:selected==3?1:2);put(a+13,2,100);config[a+15]=4;}
  }
- private void dirty(){updatePerspectiveControls();status.setText(Arrays.equals(config,saved)?"Configuration enregistrée":"Modifications non enregistrées");}
+ private void dirty(){updatePerspectiveControls();status.setText(Arrays.equals(config,saved)?(OcrGeometry.count(config)==4?"Configuration enregistrée · mettre à jour la caméra pour les 2 min":"Configuration enregistrée"):"Modifications non enregistrées");}
  private void edit(Runnable action){if(!ready||updating||busy)return;action.run();regions.invalidate();dirty();}
  private void syncControls(){
   updating=true;int a=at();enabled.setChecked(config[1]==1);digits.setSelection(Math.max(0,u(config[a+12])-1));threshold.setProgress(get(a+13,2));channel.setSelection(u(config[a+15]));invert.setChecked((config[a+16]&1)!=0);engine.setSelection(Math.min(2,u(config[a+16])>>1));
@@ -142,7 +142,7 @@ final class ScoreboardDialog extends Dialog {
   invert.setEnabled(!automatic);threshold.setEnabled(!automatic);
   thresholdLabel.setText(automatic?"Seuil : auto":"Seuil : "+threshold.getProgress());
  }
- private void syncSelected(int slot){selected=slot;if(ready){syncControls();updatePerspectiveControls();regions.invalidate();}}
+ private void syncSelected(int slot){if(!ready||slot>=OcrGeometry.count(config))return;selected=slot;if(ready){syncControls();updatePerspectiveControls();regions.invalidate();}}
  private void listener(Spinner s,IntConsumer cb){s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){}public void onItemSelected(android.widget.AdapterView<?> p,View v,int i,long id){if(s.getSelectedItemPosition()==i)cb.accept(i);}});}
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setBackgroundDrawableResource(android.R.color.black);
@@ -164,7 +164,7 @@ final class ScoreboardDialog extends Dialog {
   zoomLabel.setContentDescription("Zoom local de calibration ; pincer ou déplacer à deux doigts");
   reading=text("Domicile —  |  Extérieur —  |  Temps —  |  Période —");root.addView(reading);
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
-  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(NAMES);first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);config=OcrGeometry.clear(config,OcrGeometry.zone(selected));syncControls();}));first.addView(clear);tools.addView(first);
+  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(Arrays.copyOf(NAMES,4));first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);config=OcrGeometry.clear(config,OcrGeometry.zone(selected));syncControls();}));first.addView(clear);tools.addView(first);
   LinearLayout perspective=row();boardPerspective=button("Perspective tableau",()->beginPerspective(1));zonePerspective=button("Quadrilatère zone",()->beginPerspective(2));perspectiveReset=button("Retirer perspective",this::resetPerspective);
   perspective.addView(boardPerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(zonePerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(perspectiveReset,new LinearLayout.LayoutParams(0,-2,1));tools.addView(perspective);
   boardPerspective.setEnabled(false);zonePerspective.setEnabled(false);perspectiveReset.setEnabled(false);
@@ -180,7 +180,7 @@ final class ScoreboardDialog extends Dialog {
   invert.setOnCheckedChangeListener((v,on)->edit(()->{if(get(at()+6,3)>0)config[at()+16]=(byte)((u(config[at()+16])&6)|(on?1:0));}));
   threshold.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar bar,int v,boolean user){refreshContrastControls();if(user)edit(()->{if(get(at()+6,3)>0)put(at()+13,2,Math.max(1,v));});}});
   setContentView(root);save.setEnabled(false);setCancelable(false);
-  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;fit();syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
+  io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){byte[] cfg=c.scoreboardConfig();ui.post(()->{if(closed)return;config=cfg;saved=cfg.clone();onOcrState.accept(cfg[1]);ready=true;zone.setAdapter(new ArrayAdapter<String>(getContext(),android.R.layout.simple_spinner_dropdown_item,Arrays.copyOf(NAMES,OcrGeometry.count(cfg))));fit();syncControls();dirty();regions.invalidate();});}catch(Exception e){failure("Mettre à jour la caméra : "+e.getMessage());}});
   ui.post(tick);
  }
  @Override public void show(){super.show();getWindow().setLayout(-1,-1);}
@@ -208,13 +208,13 @@ final class ScoreboardDialog extends Dialog {
   Matrix composed=new Matrix();composed.setConcat(zoom,transform);video.setTransform(composed);
  }
  private void closePreview(){if(receiver!=0){long handle=receiver;receiver=0;NdiReceiver.close(handle);}if(previewSurface!=null){previewSurface.release();previewSurface=null;}}
- private String formatted(int n,int i){return n<0?"—":i==2?String.format(java.util.Locale.ROOT,"%02d:%02d",n/100,n%100):String.valueOf(n);}
+ private String formatted(int n,int i){return n<0?"—":(i==2||i>=4)?String.format(java.util.Locale.ROOT,"%02d:%02d",n/100,n%100):String.valueOf(n);}
  private boolean polling;
  private final Runnable tick=new Runnable(){public void run(){
   if(closed)return;
   if(receiver!=0&&NdiReceiver.status(receiver)==1){long dims=NdiReceiver.dimensions(receiver);int w=(int)(dims>>>32),h=(int)dims;if(w>0&&h>0&&(w!=videoW||h!=videoH)){boolean changed=videoW>0&&((videoW>videoH)!=(w>h));videoW=w;videoH=h;if(changed)resetCalibrationZoom();fit();}}
   else if(videoW!=0){videoW=videoH=0;regions.invalidate();}
-  if(ready&&!busy&&!polling){polling=true;io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){int[] v=c.scoreboardValues();ui.post(()->{if(closed)return;polling=false;values=v;reading.setText("Domicile "+formatted(v[0],0)+"  |  Extérieur "+formatted(v[1],1)+"  |  Temps "+formatted(v[2],2)+"  |  Période "+formatted(v[3],3));regions.invalidate();});}catch(Exception e){ui.post(()->{if(closed)return;polling=false;Arrays.fill(values,-1);reading.setText("Lecture caméra indisponible");regions.invalidate();});}});}
+  if(ready&&!busy&&!polling){polling=true;io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){int[] v=c.scoreboardValues();ui.post(()->{if(closed)return;polling=false;values=new int[10];Arrays.fill(values,-1);System.arraycopy(v,0,values,0,Math.min(v.length,10));String output="Domicile "+formatted(v[0],0)+"  |  Extérieur "+formatted(v[1],1)+"  |  Temps "+formatted(v[2],2)+"  |  Période "+formatted(v[3],3);if(v.length==10)output+="\n2 min DOM "+formatted(v[4],4)+" / "+formatted(v[5],5)+" / "+formatted(v[6],6)+"  |  EXT "+formatted(v[7],7)+" / "+formatted(v[8],8)+" / "+formatted(v[9],9);reading.setText(output);regions.invalidate();});}catch(Exception e){ui.post(()->{if(closed)return;polling=false;Arrays.fill(values,-1);reading.setText("Lecture caméra indisponible");regions.invalidate();});}});}
   ui.postDelayed(this,500);
  }};
  private void diagnostic(){
@@ -249,13 +249,13 @@ final class ScoreboardDialog extends Dialog {
  private void save(){
   if(!ready||busy||perspectiveEdit!=0)return;
   if(config[1]!=0&&orientation()!=0&&config[2]!=orientation()){status.setText("Orientation différente : redessine les zones");return;}
-  if(config[1]!=0){boolean any=false;for(int i=0;i<4;i++){int a=3+17*i;if(config[a+12]!=0){any=true;if(i==2&&u(config[a+12])<3){status.setText("Chronomètre : choisir 3 ou 4 chiffres");return;}}}if(!any){status.setText("Trace au moins une zone avant l’activation");return;}}
+  if(config[1]!=0){boolean any=false;for(int i=0;i<OcrGeometry.count(config);i++){int a=OcrGeometry.rect(i);if(config[a+12]!=0){any=true;if((i==2||i>=4)&&u(config[a+12])<3){status.setText("Chronomètre : choisir 3 ou 4 chiffres");return;}}}if(!any){status.setText("Trace au moins une zone avant l’activation");return;}}
   byte[] next=config.clone();busy=true;save.setEnabled(false);status.setText("Enregistrement…");
   io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){c.scoreboardSet(next);byte[] actual=c.scoreboardConfig();if(!Arrays.equals(actual,next))throw new java.io.IOException("Configuration non confirmée");ui.post(()->{if(closed)return;busy=false;saved=actual;onOcrState.accept(actual[1]);dirty();});}catch(Exception e){failure("Enregistrement refusé : "+e.getMessage());}});
  }
  private android.content.SharedPreferences profiles(){return getContext().getSharedPreferences("scoreboard_profiles",Context.MODE_PRIVATE);}
  private void profile(){if(!ready||busy)return;EditText name=new EditText(getContext());name.setSingleLine(true);name.setHint("Nom de la salle / du profil");new AlertDialog.Builder(getContext()).setTitle("Sauvegarder le cadrage").setView(name).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=name.getText().toString().trim();if(!n.isEmpty()){profiles().edit().putString(n,android.util.Base64.encodeToString(config,android.util.Base64.NO_WRAP)).apply();status.setText("Profil enregistré : "+n);}}).show();}
- private void load(){if(!ready||busy)return;String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);if(names.length==0){status.setText("Aucun profil enregistré");return;}new AlertDialog.Builder(getContext()).setTitle("Charger un profil").setItems(names,(d,w)->{try{byte[] next=android.util.Base64.decode(profiles().getString(names[w],""),android.util.Base64.NO_WRAP);if(!OcrGeometry.validConfig(next))throw new IllegalArgumentException();config=next;resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();}catch(Exception e){status.setText("Profil incompatible");}}).setNegativeButton("Annuler",null).show();}
+ private void load(){if(!ready||busy)return;String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);if(names.length==0){status.setText("Aucun profil enregistré");return;}new AlertDialog.Builder(getContext()).setTitle("Charger un profil").setItems(names,(d,w)->{try{byte[] next=android.util.Base64.decode(profiles().getString(names[w],""),android.util.Base64.NO_WRAP);if(!OcrGeometry.validConfig(next))throw new IllegalArgumentException();if(OcrGeometry.count(saved)==10)next=OcrGeometry.upgrade(next);else if(OcrGeometry.count(next)==10)throw new IllegalArgumentException();config=next;resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();}catch(Exception e){status.setText("Profil incompatible");}}).setNegativeButton("Annuler",null).show();}
  private void requestClose(){if(busy)return;if(perspectiveEdit!=0){resetPerspective();return;}if(ready&&!Arrays.equals(config,saved))new AlertDialog.Builder(getContext()).setTitle("Abandonner les modifications ?").setNegativeButton("Annuler",null).setPositiveButton("Fermer",(d,w)->dismiss()).show();else dismiss();}
  @Override public void onBackPressed(){requestClose();}
  @Override protected void onStop(){closed=true;ui.removeCallbacks(tick);closePreview();io.shutdownNow();super.onStop();}
@@ -264,7 +264,7 @@ final class ScoreboardDialog extends Dialog {
   Regions(Context c){super(c);}
   private RectF bounds(){return new RectF(video.getLeft(),video.getTop(),video.getRight(),video.getBottom());}
   private float[] pointsForZone(int i){
-   int a=3+17*i;
+   int a=OcrGeometry.rect(i);
    return OcrGeometry.enabled(config,OcrGeometry.zone(i))?OcrGeometry.corners(config,OcrGeometry.zone(i)):OcrGeometry.rectangle(get(a,3),get(a+3,3),get(a,3)+get(a+6,3),get(a+3,3)+get(a+9,3));
   }
   private float[] display(float[] pts){RectF b=bounds();float[] result=pts.clone();for(int i=0;i<8;i+=2){result[i]=OcrGeometry.display(result[i],zoomCenterX,b.width(),calibrationZoom,b.centerX());result[i+1]=OcrGeometry.display(result[i+1],zoomCenterY,b.height(),calibrationZoom,b.centerY());}return result;}
@@ -297,8 +297,8 @@ final class ScoreboardDialog extends Dialog {
    if(perspectiveEdit!=0&&editPoints!=null){
     outline(c,editPoints,OcrGeometry.valid(OcrGeometry.rounded(editPoints))?(perspectiveEdit==1?0xff4ade80:colors[selected]):Color.RED,true);c.restore();return;
    }
-   for(int i=0;i<4;i++){
-    int a=3+17*i;if(config[a+12]==0)continue;float[] pts=pointsForZone(i);outline(c,pts,colors[i],false);
+   for(int i=0;i<OcrGeometry.count(config);i++){
+    int a=OcrGeometry.rect(i);if(config[a+12]==0)continue;float[] pts=pointsForZone(i);outline(c,pts,colors[i],false);
     float[] screen=display(pts);p.setColor(colors[i]);p.setTextSize(dp(13));c.drawText(NAMES[i]+" : "+formatted(values[i],i),screen[0],Math.max(dp(14),screen[1]-3),p);
    }
    if(dragging){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(colors[selected]);c.drawRect(Math.min(sx,ex),Math.min(sy,ey),Math.max(sx,ex),Math.max(sy,ey),p);p.setStyle(Paint.Style.FILL);}
