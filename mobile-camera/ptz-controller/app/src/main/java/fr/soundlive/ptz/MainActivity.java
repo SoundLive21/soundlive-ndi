@@ -204,6 +204,7 @@ public final class MainActivity extends Activity {
     ui.post(()->{if(isDestroyed()||rev!=cameraProbeRevision[slot])return;
      cameraProbeBusy[slot]=false;if(!foreground||!address.equals(cameraAddress(slot)))return;
      agentStates[slot]=agentState;cameraTelemetry[slot]=telemetry;
+     if(multiview!=null)multiview.setTelemetry(slot,address,telemetry);
      if(tally>=0||!online)cameraTally[slot]=tally;streamStates[slot]=online?stream:-1;if(!source.isEmpty())saveCameraSource(slot,source);if(multiview!=null)multiview.setTally(slot,address,tally);if(overlays>=0||!online)setOverlays(slot,Math.max(0,overlays));refreshAirLock();
      boolean wasOnline=cameraOnline[slot];
      if(online){cameraMisses[slot]=0;cameraOnline[slot]=true;}
@@ -213,7 +214,7 @@ public final class MainActivity extends Activity {
    });
   }
  }
- private void resetCameraProbe(int slot){cameraTelemetry[slot]=null;agentStates[slot]=-1;setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
+ private void resetCameraProbe(int slot){cameraTelemetry[slot]=null;if(multiview!=null)multiview.setTelemetry(slot,cameraAddress(slot),null);agentStates[slot]=-1;setOverlays(slot,0);streamStates[slot]=-1;cameraTally[slot]=-1;cameraProbeRevision[slot]++;cameraProbeBusy[slot]=false;cameraOnline[slot]=false;cameraMisses[slot]=0;}
  private void stopCameraPoll(){ui.removeCallbacks(cameraPoll);for(int i=0;i<8;i++)resetCameraProbe(i);refreshCameraButtons();}
  private int selectedCamera=-1;
  private volatile int connectedCamera=-1;
@@ -286,7 +287,7 @@ public final class MainActivity extends Activity {
   if(multiview==null)return;
   String[] addresses=new String[8],names=new String[8],ndi=new String[8];
   for(int i=0;i<8;i++){addresses[i]=cameraAddress(i);names[i]=cameraName(i);ndi[i]=cameraSource(i);}
-  multiview.configure(addresses,names,ndi,selectedCamera);for(int i=0;i<8;i++)multiview.setOverlays(i,addresses[i],overlayFlags[i]);
+  multiview.configure(addresses,names,ndi,selectedCamera);for(int i=0;i<8;i++){multiview.setOverlays(i,addresses[i],overlayFlags[i]);multiview.setTelemetry(i,addresses[i],cameraTelemetry[i]);}
  }
  private void closeHdmi(){
   if(multiview!=null){Multiview old=multiview;multiview=null;old.dismiss();}

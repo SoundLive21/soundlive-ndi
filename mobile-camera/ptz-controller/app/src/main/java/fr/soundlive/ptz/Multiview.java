@@ -26,6 +26,9 @@ final class Multiview extends Presentation {
  private final java.text.SimpleDateFormat clockFormat=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.FRANCE);
  private int selected=-1;
  private final int[] overlays=new int[8];
+ private final int[][] cameraTelemetry=new int[8][];
+ // Same read-only VISCA sample already used by the PTZ camera buttons; no new NDI receiver.
+ void setTelemetry(int slot,String address,int[] values){if(slot>=0&&slot<8&&ips[slot].equals(address))cameraTelemetry[slot]=values!=null&&values.length==5?values.clone():null;}
  void setOverlays(int slot,String address,int flags){if(slot>=0&&slot<8&&ips[slot].equals(address)&&overlays[slot]!=flags){overlays[slot]=flags;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
  private final int[] tallyStates={-1,-1,-1,-1,-1,-1,-1,-1};
  void setTally(int slot,String address,int state){if(slot>=0&&slot<8&&ips[slot].equals(address)){tallyStates[slot]=state;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
@@ -101,7 +104,7 @@ final class Multiview extends Presentation {
  }
  private TextView text(String value,int size){TextView t=new TextView(getContext());t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setGravity(Gravity.CENTER);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
  void configure(String[] addresses,String[] labels,String[] ndiNames,int active){
-  for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i])){tallyStates[i]=-1;overlays[i]=0;}
+  for(int i=0;i<8;i++)if(!Objects.equals(ips[i],addresses[i])){tallyStates[i]=-1;overlays[i]=0;cameraTelemetry[i]=null;}
   System.arraycopy(addresses,0,ips,0,8);System.arraycopy(labels,0,names,0,8);System.arraycopy(ndiNames,0,sources,0,8);
   selected=active;
   // Update only the slot whose configuration changed. Never rebuild all
@@ -202,14 +205,14 @@ final class Multiview extends Presentation {
     statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);
     LinearLayout tablet=infoBox("TABLETTE"),ndi=infoBox("INFORMATIONS NDI");
     statsPanel.addView(tablet,new LinearLayout.LayoutParams(-1,0,1f));
-    LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.15f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
+    LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.5f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
     identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
     metrics=new TextView[labels.length];
     tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12,13});
-    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5});
+    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,15,16,17});
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
@@ -333,7 +336,14 @@ final class Multiview extends Presentation {
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
     signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":"●  Recherche de la source NDI");
     signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
-    String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus};
+    String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
+    int[] camera=slot>=0&&!empty?cameraTelemetry[slot]:null;
+    if(camera!=null){
+     values[14]=camera[0]>=0?Integer.toString(camera[0]):"—";
+     values[15]=camera[1]>=0&&camera[1]<=100?camera[1]+" %":"—";
+     values[16]=camera[2]==1?String.format(java.util.Locale.FRANCE,"%.1f °C",camera[3]/10.0):camera[2]==2&&camera[3]>=0&&camera[3]<4?new String[]{"Normal","Tiède","Chaud","Critique"}[camera[3]]:"—";
+     values[17]=camera[4]>=0?String.format(java.util.Locale.ROOT,"%02d:%02d:%02d",camera[4]/3600,(camera[4]/60)%60,camera[4]%60):"—";
+    }
     if(state==1&&handle!=0){
      long dim=NdiReceiver.dimensions(handle);int fw=(int)(dim>>>32),fh=(int)dim;long[] data=NdiReceiver.stats(handle);
      if(fw>0&&fh>0){values[0]=fw+" × "+fh;values[1]=fw>=fh?"Paysage":"Portrait";}

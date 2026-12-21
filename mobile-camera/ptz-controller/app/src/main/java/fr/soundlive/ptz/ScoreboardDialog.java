@@ -160,7 +160,7 @@ final class ScoreboardDialog extends Dialog {
   });
   video.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->applyVideoTransform());
   frame.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->fit());
-  LinearLayout zoomRow=row();zoomRow.addView(button("−",()->zoomStep(.8f)));zoomLabel=text("Zoom ×1,0");zoomLabel.setGravity(Gravity.CENTER);zoomRow.addView(zoomLabel,new LinearLayout.LayoutParams(0,-2,1));zoomRow.addView(button("+",()->zoomStep(1.25f)));zoomRow.addView(button("1×",this::resetCalibrationZoom));root.addView(zoomRow);
+  LinearLayout zoomRow=row();zoomRow.addView(button("−",()->zoomStep(.8f)));zoomLabel=text("Zoom ×1,0");zoomLabel.setGravity(Gravity.CENTER);zoomRow.addView(zoomLabel,new LinearLayout.LayoutParams(0,-2,1));zoomRow.addView(button("+",()->zoomStep(1.25f)));zoomRow.addView(button("1×",this::resetCalibrationZoom));Button debug=button("DEBUG OCR",this::diagnostic);debug.setContentDescription("Diagnostic OCR : image réellement captée par la caméra");debug.setMinHeight(dp(44));zoomRow.addView(debug);root.addView(zoomRow);
   zoomLabel.setContentDescription("Zoom local de calibration ; pincer ou déplacer à deux doigts");
   reading=text("Domicile —  |  Extérieur —  |  Temps —  |  Période —");root.addView(reading);
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
@@ -170,7 +170,7 @@ final class ScoreboardDialog extends Dialog {
   boardPerspective.setEnabled(false);zonePerspective.setEnabled(false);perspectiveReset.setEnabled(false);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu","Automatique (contraste)"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
-  LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));third.addView(button("Diagnostic OCR",this::diagnostic));tools.addView(third);
+  LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));tools.addView(third);
   tools.addView(text("Trace le rectangle autour des chiffres. Zoom −/+ ou pince ; déplace à deux doigts ; 1× revient à la vue entière. Canal Automatique : choisit le meilleur contraste, la polarité et le seuil (caméra à jour requise). En manuel, Inverser = chiffres sombres sur fond clair ; seuil = séparation chiffres/fond. Police classique : tableaux graphiques et nombre maximal de chiffres pour les scores. 7 segments : afficheurs LED. Temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
   LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
@@ -217,19 +217,22 @@ final class ScoreboardDialog extends Dialog {
   if(ready&&!busy&&!polling){polling=true;io.execute(()->{try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){int[] v=c.scoreboardValues();ui.post(()->{if(closed)return;polling=false;values=new int[10];Arrays.fill(values,-1);System.arraycopy(v,0,values,0,Math.min(v.length,10));String output="Domicile "+formatted(v[0],0)+"  |  Extérieur "+formatted(v[1],1)+"  |  Temps "+formatted(v[2],2)+"  |  Période "+formatted(v[3],3);if(v.length==10)output+="\n2 min DOM "+formatted(v[4],4)+" / "+formatted(v[5],5)+" / "+formatted(v[6],6)+"  |  EXT "+formatted(v[7],7)+" / "+formatted(v[8],8)+" / "+formatted(v[9],9);reading.setText(output);regions.invalidate();});}catch(Exception e){ui.post(()->{if(closed)return;polling=false;Arrays.fill(values,-1);reading.setText("Lecture caméra indisponible");regions.invalidate();});}});}
   ui.postDelayed(this,500);
  }};
- private void diagnostic(){
-  if(!ready||busy)return;
-  if(!Arrays.equals(config,saved)){status.setText("Enregistre le cadrage sur la caméra avant le diagnostic.");return;}
-  final int slot=selected;
+ private void diagnostic(){diagnostic(selected);}
+ private void diagnostic(final int slot){
+  if(!ready){status.setText("Attends la lecture de la configuration caméra.");return;}
+  if(busy)return;
+  if(slot<0||slot>=OcrGeometry.count(saved)){status.setText("Zone indisponible sur cette caméra.");return;}
+  // Read the active camera calibration without sending or discarding a draft.
+  final boolean draft=!Arrays.equals(config,saved)||perspectiveEdit!=0;
   busy=true;save.setEnabled(false);status.setText("Lecture du diagnostic…");
   io.execute(()->{
    try(ViscaClient c=ViscaClient.scoreboardPeer(ip)){
     ViscaClient.ScorePreview preview=c.scoreboardPreview(slot);
-    ui.post(()->{if(closed)return;busy=false;dirty();showDiagnostic(slot,preview);});
+    ui.post(()->{if(closed)return;busy=false;dirty();showDiagnostic(slot,preview,draft);});
    }catch(Exception e){failure("Diagnostic : "+e.getMessage()+" (mets aussi à jour la caméra)");}
   });
  }
- private void showDiagnostic(int slot,ViscaClient.ScorePreview preview){
+ private void showDiagnostic(int slot,ViscaClient.ScorePreview preview,boolean draft){
   int[] v=preview.info;
   LinearLayout body=new LinearLayout(getContext());body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(10),dp(16),dp(10));
   String state=v[0]==0?"Reconnaissance désactivée":v[6]==2?"Orientation différente":v[1]==0?"Aucune image analysée":v[2]>1500?"Dernière image trop ancienne":v[8]==0?"Zone non configurée":"Images analysées";
@@ -238,13 +241,14 @@ final class ScoreboardDialog extends Dialog {
   String actualChannel=v[13]>=0&&v[13]<channels.length?channels[v[13]]:"—";
   TextView info=new TextView(getContext());
   info.setText(state+"\nImages : "+v[1]+" · âge : "+v[2]+" ms · "+v[3]+"×"+v[4]+" · rotation "+v[5]+"°\nChiffres : "+v[8]+" · candidat : "+formatted(v[9],slot)+" · confirmé : "+formatted(v[12],slot)+"\nSeuil : "+v[10]+" · "+mode+"\nCanal utilisé : "+actualChannel+" · chiffres "+(v[14]==1?"sombres":"clairs"));
+  if(draft){TextView note=new TextView(getContext());note.setText("Cadrage enregistré sur la caméra (modifications locales non appliquées). Enregistre pour tester le nouveau cadrage.");body.addView(note);}
   body.addView(info);
   TextView label=new TextView(getContext());label.setText((preview.detailed?"Aperçu du canal utilisé · ":"Aperçu de secours (HD indisponible) · ")+preview.width+" × "+preview.height+" px");body.addView(label);
   int[] gray=new int[preview.pixels.length];for(int i=0;i<gray.length;i++){int n=preview.pixels[i];gray[i]=Color.rgb(n,n,n);}
   Bitmap bmp=Bitmap.createBitmap(gray,preview.width,preview.height,Bitmap.Config.ARGB_8888);
   android.graphics.drawable.BitmapDrawable drawable=new android.graphics.drawable.BitmapDrawable(getContext().getResources(),bmp);drawable.setFilterBitmap(false);
   ImageView image=new ImageView(getContext());image.setImageDrawable(drawable);image.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(image,new LinearLayout.LayoutParams(-1,dp(220)));
-  new AlertDialog.Builder(getContext()).setTitle("Diagnostic OCR – "+NAMES[slot]).setView(body).setPositiveButton("Fermer",null).setNeutralButton("Actualiser",(d,w)->diagnostic()).show();
+  new AlertDialog.Builder(getContext()).setTitle("Diagnostic OCR – "+NAMES[slot]).setView(body).setPositiveButton("Fermer",null).setNeutralButton("Actualiser",(d,w)->diagnostic(slot)).show();
  }
  private void save(){
   if(!ready||busy||perspectiveEdit!=0)return;
