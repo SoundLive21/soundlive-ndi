@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.293"
+SOFTWARE_VERSION = "1.4.294"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -2213,7 +2213,7 @@ def scoreboard_live(now=None, with_status=False):
                 fresh[host][field]=bool(recent and value is not None and data.get(field)==value)
             # Preserve the last confirmed reading for each slot, exactly like
             # the match clock. An unseen/invalid frame cannot erase the timer.
-            # Only a confirmed zero marks an exclusion as expired.
+            # A confirmed zero or verified elapsed playing time ends it.
             penalty_numbers={}
             if any(type(stored.get(f"penalty_{team}_{slot}")) is int and stored[f"penalty_{team}_{slot}"]>0
                    for team in ("home","away") for slot in range(1,4)):
@@ -2315,18 +2315,10 @@ def emitter_poll(value,payload,signature,ip):
         # Called under LOCK after signature and timestamp validation. Only
         # replace fields that contain a valid reading, including zero.
         stored=EMITTER_SCOREBOARDS.setdefault(host,{})
-        # Record the activation instant and release only the expired slot.
-        # Missing/invalid readings must not erase the last confirmed value.
-        for team in ("home","away"):
-            for slot in range(1,4):
-                key=f"penalty_{team}_{slot}"
-                reading=score.get(key)
-                if reading==0:
-                    for meta in ("_penalty_links","_penalty_started","_penalty_correction_floor"):
-                        stored.get(meta,{}).pop(key,None)
-                elif reading is not None and not stored.get(key):
-                    stored.setdefault("_penalty_started",{})[key]=time.time()
-        stored.update({field:number for field,number in score.items() if number is not None})
+        # Keep independent penalty clocks and filter false late increases.
+        sports_live.update_exclusion_clocks(stored,score,time.time())
+        stored.update({field:number for field,number in score.items()
+                       if number is not None and not field.startswith("penalty_")})
         # Bind as soon as the agent reports a live clock, even when no overlay
         # is currently visible. Subsequent reads also allow a late stat entry.
         if any(stored.get(f"penalty_{team}_{slot}") for team in ("home","away") for slot in range(1,4)):

@@ -130,6 +130,49 @@ class ScoreboardTests(unittest.TestCase):
         got=read(penalty_home_1=155)
         self.assertEqual(got["penalty_home"],"1:55\nN° 14 · 1:59")
 
+    def test_penalty_end_with_false_seven_and_blank(self):
+        stored={}
+        def sample(t,clock,home=None,away=None,period=1):
+            sports_live.update_exclusion_clocks(stored,{"clock":clock,"period":period,
+                "penalty_home_1":home,"penalty_away_1":away},t)
+            return stored.get("penalty_home_1"),stored.get("penalty_away_1")
+        self.assertEqual(sample(100,1240,2,40),(2,40))
+        self.assertEqual(sample(101,1241,1,39),(1,39))
+        self.assertEqual(sample(102,1242,7,38),(1,38))
+        self.assertEqual(sample(103,1243,None,37),(0,37))
+        # Neither the bad seven nor a blank can resurrect a released slot.
+        self.assertEqual(sample(104,1244,7,36),(0,36))
+        self.assertEqual(sample(105,1245,200,35),(200,35))
+
+    def test_penalty_fallback_does_not_run_during_timeout(self):
+        stored={}
+        def sample(t,clock,reading=None,period=1):
+            sports_live.update_exclusion_clocks(stored,{"clock":clock,"period":period,
+                 "penalty_home_1":reading},t)
+            return stored.get("penalty_home_1")
+        self.assertEqual(sample(100,1234,7),7)
+        self.assertEqual(sample(101,1234),7)
+        self.assertEqual(sample(110,1234),7)
+        self.assertEqual(sample(120,None),7)
+        self.assertEqual(sample(121,1234),7)
+        # Match clock runs down: only eight observed playing seconds count.
+        for i in range(1,8):
+            self.assertEqual(sample(121+i,1234-i),7)
+        self.assertEqual(sample(129,1226),0)
+
+    def test_penalty_fallback_ignores_clock_reset_or_ocr_jump(self):
+        stored={}
+        def sample(t,clock,reading=None,period=1):
+            sports_live.update_exclusion_clocks(stored,{"clock":clock,"period":period,
+                "penalty_home_1":reading},t)
+            return stored.get("penalty_home_1")
+        self.assertEqual(sample(100,2959,1),1)
+        self.assertEqual(sample(101,0,period=2),1)
+        self.assertEqual(sample(102,7,period=2),1)
+        self.assertEqual(sample(103,1,period=2),1)
+        self.assertEqual(sample(104,2,period=2),1)
+        self.assertEqual(sample(105,3,period=2),0)
+
     def test_unknown_host_and_revocation(self):
         self.assertEqual(self.poll({"enabled":True}),200)
         live=scope["scoreboard_live"]

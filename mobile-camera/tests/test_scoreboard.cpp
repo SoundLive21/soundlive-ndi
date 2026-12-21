@@ -879,6 +879,11 @@ int main(){
  invalidTime.process(1);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==158);
  Image expiredTime;expiredTime.number(100,100,600,300,3,0,true);
  expiredTime.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==0);
+ Image endOne;endOne.number(100,100,600,300,3,1,true);
+ endOne.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==1);
+ Image wrongSeven;wrongSeven.number(100,100,600,300,3,7,true);
+ wrongSeven.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==1||all[i]==-1);
+ expiredTime.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==0);
  auto malformedV3=v3;malformedV3[196+12]=2;assert(!sl_score_configure(malformedV3.data(),malformedV3.size()));
  std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable and exclusions OK\n";
 }

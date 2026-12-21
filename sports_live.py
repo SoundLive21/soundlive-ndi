@@ -121,10 +121,90 @@ def suspension_log(path):
     except (OSError,ValueError):
         return None
 
+def update_exclusion_clocks(stored,score,now):
+    """Keep OCR exclusions until zero or verified end of playing time.
+
+    Near expiry, a countdown cannot jump upwards (e.g. 01 misread as 07).
+    Use only observed, plausible changes of the match clock, never wall time
+    or a missing/paused match clock, as a fallback for a blank final frame.
+    """
+    tracker=stored.setdefault("_penalty_clock_tracking",{})
+    clock=score.get("clock")
+    period=score.get("period")
+    elapsed=0
+    if period is not None and tracker.get("period")!=period:
+        tracker.clear()
+        tracker["period"]=period
+    if clock is not None:
+        seconds=(clock//100)*60+clock%100
+        previous=tracker.get("seconds")
+        seen=tracker.get("seen",now)
+        gap=max(0,now-seen)
+        direction=tracker.get("direction",0)
+        if previous is None or gap>10:
+            tracker.update(seconds=seconds,direction=0)
+        else:
+            delta=seconds-previous
+            # Reject a clock jump/reset as elapsed playing time. A small
+            # opposite-direction OCR wobble must not be counted twice.
+            if abs(delta)>max(2,gap+2):
+                tracker.update(seconds=seconds,direction=0)
+            elif delta and (not direction or delta*direction>0):
+                elapsed=abs(delta)
+                tracker.update(seconds=seconds,direction=1 if delta>0 else -1)
+        tracker["seen"]=now
+    budgets=stored.setdefault("_penalty_end_budget",{})
+    expired=stored.setdefault("_penalty_expired",set())
+    for team in ("home","away"):
+        for slot in range(1,4):
+            key=f"penalty_{team}_{slot}"
+            old=stored.get(key)
+            reading=score.get(key)
+            old_seconds=(old//100)*60+old%100 if old is not None else -1
+            new_seconds=(reading//100)*60+reading%100 if reading is not None else -1
+            if key in expired and 0<new_seconds<30:
+                # The last misread digits may persist after expiry. A new
+                # clearly active exclusion can open the same slot again.
+                reading=None
+            if 0<old_seconds<=10 and old_seconds<new_seconds<105:
+                reading=None
+            if reading==0:
+                if old_seconds>0:
+                    expired.add(key)
+            elif reading is not None:
+                expired.discard(key)
+                if old_seconds<=0 or (0<old_seconds<=10 and new_seconds>=105):
+                    if old_seconds>0:
+                        for meta in ("_penalty_links","_penalty_correction_floor"):
+                            stored.get(meta,{}).pop(key,None)
+                    stored.setdefault("_penalty_started",{})[key]=now
+                    budgets.pop(key,None)
+                # Re-anchor only on a changed, accepted reading; repeated
+                # stale values cannot indefinitely extend the exclusion.
+                if reading!=old:
+                    if 0<new_seconds<=10:
+                        budgets[key]=new_seconds+1  # one second of OCR/transport tolerance
+                    else:
+                        budgets.pop(key,None)
+                elif key in budgets:
+                    budgets[key]-=elapsed
+            elif key in budgets:
+                budgets[key]-=elapsed
+            if key in budgets and budgets[key]<=0:
+                reading=0
+                expired.add(key)
+            if reading==0:
+                budgets.pop(key,None)
+                for meta in ("_penalty_links","_penalty_started","_penalty_correction_floor"):
+                    stored.get(meta,{}).pop(key,None)
+            if reading is not None:
+                stored[key]=reading
+
+
 def suspension_numbers(log,stored,now):
     """Associate one distinct, recent manual sanction with each live OCR slot.
 
-    Slots are stable until confirmed zero; no jersey number is read by OCR.
+    Slots are stable until expiry; no jersey number is read by OCR.
     Store associations per camera so that several views cannot consume the
     same event twice on that camera, or change another team's association.
     """

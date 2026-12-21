@@ -1043,6 +1043,10 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         int value=readZone(view,z,i>=4?2:i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
         if(i>=4&&value>200)value=-1;
         diagnostics[diagIndex(0,i)]=value;diagnostics[diagIndex(1,i)]=threshold;diagnostics[diagIndex(2,i)]=mode;updatePreview(view,z,i);
+        // Final seconds of an exclusion cannot run backwards. Keep the raw
+        // OCR diagnostic honest, but never confirm e.g. 0:01 -> 0:07.
+        // A new two-minute exclusion can still restart the same slot.
+        if(i>=4&&r.value>0&&r.value<=10&&value>r.value&&value<145)value=-1;
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;
