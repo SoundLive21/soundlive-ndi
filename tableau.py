@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.291"
+SOFTWARE_VERSION = "1.4.292"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -343,7 +343,7 @@ function makeGraphics(stage){
  const nodes=new Map(),visible=new Map(),appearances=new Map(),sceneCountdown=makeSceneCountdown();
  let scoreValues=Object.create(null);
  function penaltyField(field){return field==='penalty_home'||field==='penalty_away';}
- function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){span.textContent=value??'—';return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent='2 MIN · '+line;span.append(row);}}
+ function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){span.textContent=value??'—';return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent=line.startsWith('N° ')?line:'2 MIN · '+line;span.append(row);}}
  function updateScores(values){scoreValues=values||Object.create(null);for(const [id,node] of nodes)if(node.dataset.kind==='scoreboard'&&node.firstChild)scoreText(node,Object.hasOwn(scoreValues,id)?scoreValues[id]:'—');}
  function formattedTime(kind){const now=new Date();return kind==='date'?now.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'}):now.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  function countdownValue(target){const end=Date.parse(target);if(!Number.isFinite(end))return '--:--';const sec=Math.max(0,Math.ceil((end-Date.now())/1000));const pad=n=>String(n).padStart(2,'0');return (sec>=3600?pad(Math.floor(sec/3600))+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);}
@@ -372,7 +372,7 @@ function makeGraphics(stage){
     reveal(node,l,l.id==='ticker'?!!s.visible:!!(s.logo_visible&&s.logo));continue;
    }
    let node=nodes.get(l.id);if(!node){node=document.createElement('div');node.className='graphic-layer';stage.append(node);nodes.set(l.id,node);}
-   style(node,l,z);node.hidden=!l.visible;node.dataset.kind=l.kind;node.dataset.target=l.text;node.dataset.scoreField=l.score_field||"";node.dataset.penalty=String(l.kind==="scoreboard"&&penaltyField(l.score_field));node.style.setProperty("--penalty-bg",l.fill?l.background:"transparent");node.style.color=l.foreground;node.style.background=node.dataset.penalty==="true"?"transparent":l.fill||l.kind==='shape'?l.background:'transparent';node.style.fontSize=(l.size/19.2)+'cqw';
+   style(node,l,z);node.hidden=!l.visible;node.dataset.kind=l.kind;node.dataset.target=l.text;node.dataset.scoreField=l.score_field||"";node.dataset.penalty=String(l.kind==="scoreboard"&&penaltyField(l.score_field));node.style.setProperty("--penalty-bg",l.fill&&l.background.toLowerCase()!=="#ad5620"?l.background:"#d50925");node.style.color=l.foreground;node.style.background=node.dataset.penalty==="true"?"transparent":l.fill||l.kind==='shape'?l.background:'transparent';node.style.fontSize=(l.size/19.2)+'cqw';
    const key=JSON.stringify([l.kind,l.text,l.image,l.speed,l.size,l.font,l.bold,l.italic,l.w,l.h,l.score_field]);
    if(node._key!==key||force){
     node._key=key;node.replaceChildren();
@@ -452,7 +452,7 @@ window.addEventListener('obsSourceVisibleChanged',e=>visibleChanged(e.detail?.vi
 window.addEventListener('obsSceneChanged',e=>{const name=e.detail?.name;if(typeof name!=='string'||name===lastScene)return;lastScene=name;syncSceneCountdown();if(obsActive!==false&&obsVisible!==false)queueReplay();});
 if(window.obsstudio){window.obsstudio.onActiveChange=activeChanged;window.obsstudio.onVisibilityChange=visibleChanged;if(countdownScene&&typeof window.obsstudio.getCurrentScene==='function')window.obsstudio.getCurrentScene(scene=>{if(lastScene===null&&typeof scene?.name==='string'){lastScene=scene.name;syncSceneCountdown();}});}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendReplay();else queueReplay();});
-async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});draw.updateScores({});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else if(r.status>=400&&r.status<500)draw.updateScores({});else draw.clearPenalties?.();}catch(e){/* Keep scores, but never freeze expired exclusion clocks. */draw.clearPenalties?.();}finally{busy=false;}}
+async function refresh(){if(busy)return;busy=true;try{const r=await fetch(location.pathname+'/state',{cache:'no-store'});if(r.status===404){draw({visible:false});draw.updateScores({});loaded=false;return;}if(r.ok){const state=await r.json(),scores=state.score_values;delete state.score_values;draw(state);draw.updateScores(scores);if(!loaded){loaded=true;if(pendingReplay)queueReplay();}}else if(r.status>=400&&r.status<500)draw.updateScores({});}catch(e){/* Keep last confirmed scores and exclusions during a transient outage. */}finally{busy=false;}}
 refresh();setInterval(refresh,500);
 </script></html>""").encode("utf-8")
 
@@ -2178,8 +2178,8 @@ def scoreboard_report(raw):
         if field=="clock" and valid:
             valid=number%100<60
         values[field]=number if valid else None
-    # Optional six exclusion clocks, MMSS integers; zero is an empty/expired slot.
-    # Older cameras omit these keys. Invalid values never reach the broadcast.
+    # Six independent exclusion clocks; jersey numbers come from match statistics.
+    # None means temporarily unavailable; zero is a confirmed expired clock.
     for team in ("home","away"):
         for slot in range(1,4):
             field=f"penalty_{team}_{slot}"
@@ -2199,6 +2199,8 @@ def scoreboard_live(now=None, with_status=False):
     with LOCK:
         values={}
         fresh={}
+        penalty_log=None
+        penalty_log_loaded=False
         for host,stored in EMITTER_SCOREBOARDS.items():
             report=EMITTER_REPORTS.get(host,{})
             data=report.get("metrics",{}).get("scoreboard")
@@ -2209,17 +2211,35 @@ def scoreboard_live(now=None, with_status=False):
                 value=stored.get(field)
                 values[host][field]="—" if value is None else f"{value//100:02d}:{value%100:02d}" if field=="clock" else str(value)
                 fresh[host][field]=bool(recent and value is not None and data.get(field)==value)
-            # Unlike a score, an old exclusion clock must not remain on screen.
-            # Accept only recent, confirmed observations from the current report.
+            # Preserve the last confirmed reading for each slot, exactly like
+            # the match clock. An unseen/invalid frame cannot erase the timer.
+            # Only a confirmed zero marks an exclusion as expired.
+            penalty_numbers={}
+            if any(type(stored.get(f"penalty_{team}_{slot}")) is int and stored[f"penalty_{team}_{slot}"]>0
+                   for team in ("home","away") for slot in range(1,4)):
+                if not penalty_log_loaded:
+                    penalty_log=sports_live.suspension_log(SPORT_LIVE_FILE)
+                    penalty_log_loaded=True
+                penalty_numbers=sports_live.suspension_numbers(penalty_log,stored,now)
             for team in ("home","away"):
                 field="penalty_"+team
                 keys=[f"{field}_{i}" for i in range(1,4)]
                 if not any(k in stored or (isinstance(data,dict) and k in data) for k in keys):
-                    continue  # Keep the original API shape for legacy cameras.
-                slots=[data.get(k) for k in keys] if recent else []
-                times=[f"{v//100}:{v%100:02d}" for v in slots if type(v) is int and 0<v<=200 and v%100<60]
-                values[host][field]="\\n".join(times)
-                fresh[host][field]=bool(times)
+                    continue
+                times=[]
+                active=[]
+                for key in keys:
+                    value=stored.get(key)
+                    if type(value) is not int or not 0<value<=200 or value%100>=60:
+                        continue
+                    active.append(key)
+                    player=penalty_numbers.get(key)
+                    text=f"{value//100}:{value%100:02d}"
+                    if type(player) is int and 0<=player<=99:
+                        text=f"N° {player} · {text}"
+                    times.append(text)
+                values[host][field]="\n".join(times)
+                fresh[host][field]=bool(recent and active and all(data.get(k)==stored.get(k) for k in active))
     return (values,fresh) if with_status else values
 
 def overlay_score_values(layers,live):
@@ -2294,8 +2314,23 @@ def emitter_poll(value,payload,signature,ip):
         d["scoreboard"]=score
         # Called under LOCK after signature and timestamp validation. Only
         # replace fields that contain a valid reading, including zero.
-        EMITTER_SCOREBOARDS.setdefault(host,{}).update(
-            {field:number for field,number in score.items() if number is not None})
+        stored=EMITTER_SCOREBOARDS.setdefault(host,{})
+        # Record the activation instant and release only the expired slot.
+        # Missing/invalid readings must not erase the last confirmed value.
+        for team in ("home","away"):
+            for slot in range(1,4):
+                key=f"penalty_{team}_{slot}"
+                reading=score.get(key)
+                if reading==0:
+                    for meta in ("_penalty_links","_penalty_started","_penalty_correction_floor"):
+                        stored.get(meta,{}).pop(key,None)
+                elif reading is not None and not stored.get(key):
+                    stored.setdefault("_penalty_started",{})[key]=time.time()
+        stored.update({field:number for field,number in score.items() if number is not None})
+        # Bind as soon as the agent reports a live clock, even when no overlay
+        # is currently visible. Subsequent reads also allow a late stat entry.
+        if any(stored.get(f"penalty_{team}_{slot}") for team in ("home","away") for slot in range(1,4)):
+            sports_live.suspension_numbers(sports_live.suspension_log(SPORT_LIVE_FILE),stored,time.time())
     EMITTER_REPORTS[host]=dict(host=host,seen=time.time(),timestamp=stamp,ip=ip,version=label(value.get("version")),os=label(raw.get("os")),architecture=label(raw.get("architecture")),latency=number(value.get("latency_ms")),metrics=d)
     report=EMITTER_REPORTS[host]
     report["update_capable"]=value.get("update_capable") is True

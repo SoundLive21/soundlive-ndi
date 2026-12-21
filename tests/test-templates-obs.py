@@ -7,6 +7,8 @@ from base64 import b64decode
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import templates_obs as t
+import sports_live
+from tempfile import TemporaryDirectory
 ROOT=Path(__file__).resolve().parents[1]
 # Use the production overlay validation without binding ports or launching OBS.
 tree=ast.parse((ROOT/"tableau.py").read_text())
@@ -16,7 +18,7 @@ for n in tree.body:
         nodes.append(n)
     if isinstance(n,ast.FunctionDef) and n.name in ("overlay_default_layout","overlay_validate_layout","overlay_validate","scoreboard_report","scoreboard_live","overlay_score_values"):
         nodes.append(n)
-env={"re":re,"b64decode":b64decode,"LOCK":threading.RLock(),"EMITTER_SCOREBOARDS":{},"EMITTER_REPORTS":{}}
+env={"sports_live":sports_live,"re":re,"b64decode":b64decode,"LOCK":threading.RLock(),"EMITTER_SCOREBOARDS":{},"EMITTER_REPORTS":{}}
 exec(compile(ast.Module(body=nodes,type_ignores=[]),str(ROOT/"tableau.py"),"exec"),env)
 class TestTemplates(unittest.TestCase):
     def make(self,pack,**kwargs):
@@ -141,6 +143,9 @@ class TestTemplates(unittest.TestCase):
         with self.assertRaises(ValueError): self.make("sport",stinger_path="wrong.webm")
         with self.assertRaises(ValueError): self.make("sport",show_penalties="true")
     def test_exclusion_clocks(self):
+        tmp=TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env["SPORT_LIVE_FILE"]=Path(tmp.name)/"sport-live.json"
         data=env["scoreboard_report"]({"enabled":True,"home":20,"away":19,"clock":2540,"period":2,
             "penalty_home_1":142,"penalty_home_2":0,"penalty_home_3":38,"penalty_away_1":116,
             "penalty_away_2":160,"penalty_away_3":201})
@@ -148,12 +153,12 @@ class TestTemplates(unittest.TestCase):
         self.assertIsNone(data["penalty_away_3"])
         env["EMITTER_SCOREBOARDS"]["cam"]=data
         env["EMITTER_REPORTS"]["cam"]={"seen":100,"metrics":{"scoreboard":data}}
-        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"1:42\\n0:38")
+        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"1:42\n0:38")
         self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_away"],"1:16")
-        self.assertEqual(env["scoreboard_live"](104)["cam"]["penalty_home"],"")
+        self.assertEqual(env["scoreboard_live"](104)["cam"]["penalty_home"],"1:42\n0:38")
         self.assertEqual(env["scoreboard_live"](104)["cam"]["home"],"20")
         env["EMITTER_REPORTS"]["cam"]["metrics"]["scoreboard"]=env["scoreboard_report"]({"enabled":True,"home":20})
-        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"")
+        self.assertEqual(env["scoreboard_live"](101)["cam"]["penalty_home"],"1:42\n0:38")
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

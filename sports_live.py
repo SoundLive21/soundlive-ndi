@@ -49,6 +49,8 @@ TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_m
 
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
+    state.setdefault("suspension_events",[[],[]])
+    state.setdefault("suspension_reset_at",0.0)
     state.setdefault("referees",[])
     state.setdefault("officials",[])
     for team in state["teams"]:
@@ -91,7 +93,7 @@ def match_snapshot(state):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"referees":[],"officials":[],"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
+    return {"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
@@ -106,6 +108,67 @@ def read(path):
     match_defaults(state)
     if expire_program(state): save(path,state)
     return state
+
+def suspension_log(path):
+    """Read an atomic snapshot, without creating/updating the sport state.
+
+    The caller holds the emitter lock. Do not acquire the sport lock here;
+    the sport state uses atomic replacement, so a plain read is sufficient.
+    """
+    try:
+        state=json.loads(path.read_text(encoding="utf-8"))
+        return state.get("suspension_events",[[],[]]),state.get("suspension_reset_at",0.0)
+    except (OSError,ValueError):
+        return None
+
+def suspension_numbers(log,stored,now):
+    """Associate one distinct, recent manual sanction with each live OCR slot.
+
+    Slots are stable until confirmed zero; no jersey number is read by OCR.
+    Store associations per camera so that several views cannot consume the
+    same event twice on that camera, or change another team's association.
+    """
+    links=stored.setdefault("_penalty_links",{})
+    started=stored.setdefault("_penalty_started",{})
+    used=stored.setdefault("_penalty_used",set())
+    if log is None:
+        return {key:link["number"] for key,link in links.items()}
+    events,reset_at=log
+    if stored.get("_penalty_reset_at",0.0)!=reset_at:
+        links.clear()
+        used.clear()
+        stored["_penalty_reset_at"]=reset_at
+    for side,team in enumerate(("home","away")):
+        keys=[f"penalty_{team}_{i}" for i in range(1,4)]
+        active=[key for key in keys if type(stored.get(key)) is int and stored[key]>0]
+        by_id={event["id"]:event for event in events[side]}
+        # A correction can remove the player from an active clock. A later
+        # corrected event may be attached; do not fall back to older events.
+        correction_floor=stored.setdefault("_penalty_correction_floor",{})
+        for key in keys:
+            if key not in active:
+                links.pop(key,None)
+                started.pop(key,None)
+                correction_floor.pop(key,None)
+            elif key in links and links[key]["id"] not in by_id:
+                correction_floor[key]=links[key]["at"]
+                links.pop(key)
+        # When multiple new slots appear together, the longest remaining
+        # clock belongs to the newest sanction (each event used at most once).
+        for key in sorted(active,key=lambda k:stored[k],reverse=True):
+            if key in links:
+                continue
+            began=started.setdefault(key,now)
+            if began<reset_at:
+                continue
+            eligible=[e for e in events[side] if e["id"] not in used
+                      and abs(e["at"]-began)<=120
+                      and e["at"]>=correction_floor.get(key,0.0)]
+            if eligible:
+                event=eligible[-1]
+                links[key]=event.copy()
+                used.add(event["id"])
+    return {key:link["number"] for key,link in links.items()}
 
 def expire_program(state,now=None):
     """Expire only the currently published graphic, not a later publication."""
@@ -288,7 +351,18 @@ def mutate(state,data,operator=False):
         side=team_index(data.get("team"));p=player(state,side,data.get("player"))
         key,delta=data.get("key"),data.get("delta")
         if key not in STATS or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique invalide.")
-        p["stats"][key]=max(0,min(999,p["stats"][key]+delta))
+        previous=p["stats"][key]
+        p["stats"][key]=max(0,min(999,previous+delta))
+        if key=="suspensions" and p["stats"][key]!=previous:
+            events=state["suspension_events"][side]
+            if delta==1:
+                events.append({"id":secrets.token_hex(8),"player":p["id"],"number":p["number"],"at":time.time()})
+            else:
+                # A correction undoes the last recorded sanction of this player.
+                for i in range(len(events)-1,-1,-1):
+                    if events[i]["player"]==p["id"]:
+                        del events[i]
+                        break
     elif action=="seven_stat":
         p=player(state,team_index(data.get("team")),data.get("player"))
         key,delta=data.get("key"),data.get("delta")
@@ -349,6 +423,8 @@ def mutate(state,data,operator=False):
         state["program_expires_at"]=None
         state["program_revision"]+=1
     elif action=="reset_stats":
+        state["suspension_events"]=[[],[]]
+        state["suspension_reset_at"]=time.time()
         for team in state["teams"]:
             for p in team["players"]:
                 p["stats"]=dict.fromkeys(STATS,0)

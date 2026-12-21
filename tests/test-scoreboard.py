@@ -12,10 +12,13 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import sports_live
 src=(Path(__file__).resolve().parents[1]/"tableau.py").read_text()
 names={"scoreboard_report","scoreboard_live","overlay_score_values","overlay_validate_layout","overlay_default_layout","emitter_poll","emitter_key_change","emitter_keys"}
 tree=ast.parse(src)
-scope={"time":time,"re":re,"LOCK":threading.Lock(),"EMITTER_REPORTS":{},"EMITTER_SCOREBOARDS":{},"EMITTER_UPDATES":{},"hmac":hmac,"sha256":hashlib.sha256,"secrets":secrets,"json":json,"Path":Path,"NamedTemporaryFile":NamedTemporaryFile,"replace_preserving_permissions":lambda src,dst:src.replace(dst),"emitter_update_view":lambda *args:None}
+scope={"sports_live":sports_live,"time":time,"re":re,"LOCK":threading.Lock(),"EMITTER_REPORTS":{},"EMITTER_SCOREBOARDS":{},"EMITTER_UPDATES":{},"hmac":hmac,"sha256":hashlib.sha256,"secrets":secrets,"json":json,"Path":Path,"NamedTemporaryFile":NamedTemporaryFile,"replace_preserving_permissions":lambda src,dst:src.replace(dst),"emitter_update_view":lambda *args:None}
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),"tableau.py","exec"),scope)
 
 class ScoreboardTests(unittest.TestCase):
@@ -24,6 +27,7 @@ class ScoreboardTests(unittest.TestCase):
             scope[name].clear()
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        scope["SPORT_LIVE_FILE"]=Path(tmp.name)/"sport-live.json"
         scope["EMITTER_KEYS"]=Path(tmp.name)/"emetteurs.json"
         scope["EMITTER_KEYS"].write_text(json.dumps({"camera-test":"aa"*32,"camera-other":"bb"*32}))
 
@@ -81,6 +85,50 @@ class ScoreboardTests(unittest.TestCase):
             self.assertFalse(any(fresh["camera-test"].values()))
         self.assertEqual(self.poll({"enabled":True,"home":0,"away":140,"clock":5,"period":1}),200)
         self.assertEqual(live()["camera-test"],{"home":"0","away":"140","clock":"00:05","period":"1"})
+
+    def test_independent_penalties_with_manual_numbers(self):
+        state=sports_live.new_state()
+        teams=state["teams"]
+        for side,numbers in enumerate(((7,14,18),(12,23))):
+            teams[side]["players"]=[{"id":"","name":f"Joueur {n}","number":n,"position":"","starter":False} for n in numbers]
+        sports_live.mutate(state,{"action":"save_teams","teams":teams,"roster_revision":0})
+        def sanction(side,index,delta=1):
+            pid=state["teams"][side]["players"][index]["id"]
+            sports_live.mutate(state,{"action":"stat","team":side,"player":pid,"key":"suspensions","delta":delta},operator=True)
+            sports_live.save(scope["SPORT_LIVE_FILE"],state)
+        def read(**fields):
+            self.assertEqual(self.poll({"enabled":True,**fields}),200)
+            return scope["scoreboard_live"]()["camera-test"]
+        sanction(0,0)
+        sanction(1,0)
+        got=read(penalty_home_1=156,penalty_away_1=142,penalty_home_1_player=99)
+        self.assertEqual(got["penalty_home"],"N° 7 · 1:56")
+        self.assertEqual(got["penalty_away"],"N° 12 · 1:42")
+        # OCR interruptions and disconnected camera retain the last values.
+        got=read(penalty_home_1=None,penalty_away_1=199)
+        self.assertEqual(got["penalty_home"],"N° 7 · 1:56")
+        self.assertEqual(got["penalty_away"],"N° 12 · 1:42")
+        values,fresh=scope["scoreboard_live"](time.time()+30,with_status=True)
+        self.assertEqual(values["camera-test"]["penalty_home"],"N° 7 · 1:56")
+        self.assertFalse(fresh["camera-test"]["penalty_home"])
+        # A second home exclusion keeps the first player's association.
+        sanction(0,1)
+        got=read(penalty_home_1=120,penalty_home_2=159,penalty_away_1=38)
+        self.assertEqual(got["penalty_home"],"N° 7 · 1:20\nN° 14 · 1:59")
+        self.assertEqual(got["penalty_away"],"N° 12 · 0:38")
+        # Zero releases only the correct slot, with no reuse of prior events.
+        got=read(penalty_home_1=0,penalty_away_1=0)
+        self.assertEqual(got["penalty_home"],"N° 14 · 1:59")
+        self.assertEqual(got["penalty_away"],"")
+        got=read(penalty_home_1=200)
+        self.assertEqual(got["penalty_home"],"2:00\nN° 14 · 1:59")
+        # A sanction entered after the OCR activation is associated as well.
+        sanction(0,2)
+        got=read(penalty_home_1=157)
+        self.assertEqual(got["penalty_home"],"N° 18 · 1:57\nN° 14 · 1:59")
+        sanction(0,2,-1)
+        got=read(penalty_home_1=155)
+        self.assertEqual(got["penalty_home"],"1:55\nN° 14 · 1:59")
 
     def test_unknown_host_and_revocation(self):
         self.assertEqual(self.poll({"enabled":True}),200)

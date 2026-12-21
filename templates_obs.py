@@ -134,7 +134,7 @@ def build_pack(data, defaults, default_layout):
         if show_penalties:
             for team,x in (("home",78),("away",520)):
                 layers.append(layer("scoreboard","2 minutes "+("domicile" if team=="home" else "extérieur"),
-                    x,139,240,125,size=29,align="center",bg="#ad5620",fill=True,score_host=host,score_field="penalty_"+team))
+                    x,139,240,125,size=29,align="center",bg="#d50925",fill=True,score_host=host,score_field="penalty_"+team))
         return layers
     def sport_slate(name,title,timekey):
         # Long names wrap over two lines, while both new slates share the original style.

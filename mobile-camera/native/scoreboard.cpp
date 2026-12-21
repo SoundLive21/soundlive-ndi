@@ -1042,7 +1042,6 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         Zone z=zones[i];Frame view=zoneFrame(board,i,z);
         int value=readZone(view,z,i>=4?2:i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
         if(i>=4&&value>200)value=-1;
-        if(i>=4&&value<0){r.value=-1;r.last={};}
         diagnostics[diagIndex(0,i)]=value;diagnostics[diagIndex(1,i)]=threshold;diagnostics[diagIndex(2,i)]=mode;updatePreview(view,z,i);
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
@@ -1055,7 +1054,7 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         // jump (e.g. 19:46 -> 79:46) is more likely a transient LED read.
         // Confirm it with extra observations without assuming a direction
         // or synthesizing a clock. A real reset is still accepted.
-        if(i==2&&r.value>=0&&value!=r.value&&now-r.last<std::chrono::milliseconds(1500)){
+        if((i==2||i>=4)&&r.value>=0&&value!=r.value&&now-r.last<std::chrono::milliseconds(1500)){
             const auto seconds=[](int v){return (v/100)*60+v%100;};
             const double elapsed=std::chrono::duration<double>(now-r.last).count();
             if(std::abs(seconds(value)-seconds(r.value))>std::max(2,int(std::ceil(elapsed))+1))
