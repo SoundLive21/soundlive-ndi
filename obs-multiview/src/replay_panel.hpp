@@ -5,6 +5,8 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
+#include <QApplication>
+#include <QKeyEvent>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QBoxLayout>
@@ -63,6 +65,7 @@ public:
         for (int n : {5,10,15,30}) {
             auto *b = new QPushButton(QString("CAPTURE %1 s").arg(n), this);
             b->setMinimumHeight(36);
+            if(n==5||n==10||n==15)b->setToolTip(QString("Capture %1 s · %2").arg(n).arg(n==5?"X":n==10?"C":"V"));
             b->setStyleSheet("background:#1b5794;");
             quick->addWidget(b);
             quickButtons_.push_back(b);
@@ -83,6 +86,8 @@ public:
         airButton_ = new QPushButton("DIFFUSION REPLAY",this);
         liveButton_ = new QPushButton("REVENIR DIRECT",this);
         liveButton_->setStyleSheet("background:#18633e;");
+        airButton_->setToolTip("Entrée : diffuser le replay préparé");
+        liveButton_->setToolTip("Entrée : retour au direct");
         play->addWidget(angle_,1); play->addWidget(speed_); play->addWidget(previewButton_);
         auto *onAir = new QHBoxLayout;
         onAir->addWidget(airButton_,1); onAir->addWidget(liveButton_,1);
@@ -92,6 +97,7 @@ public:
         seek_ = new QSlider(Qt::Horizontal,this);
         seek_->setRange(0,1000);
         seek_->setTracking(true);
+        seek_->setToolTip("↑ : image suivante · ↓ : image précédente");
         for (auto *b : {airButton_,liveButton_}) b->setMinimumHeight(60);
         seek_->setMinimumHeight(52);
         seek_->setStyleSheet("QSlider::groove:horizontal{height:12px;background:#344155;border-radius:6px;}"
@@ -146,9 +152,11 @@ public:
         statsTimer_.setInterval(1000);
         connect(&statsTimer_, &QTimer::timeout, this, [this] { updateStats(); });
         statsTimer_.start();
+        if(qApp)qApp->installEventFilter(this);
         updateButtons();
     }
     ~ReplayPanel() override {
+        if(qApp)qApp->removeEventFilter(this);
         obs_frontend_remove_event_callback(frontendEvent, this);
         clearPreviewRestore();
         releaseScenes();
@@ -237,10 +245,10 @@ public:
             if(it!=clips_.end()){
                 const auto t=begin_+std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(position_));
                 const auto &clip=it->second;
-                auto next=std::upper_bound(clip.begin(),clip.end(),t,[](auto x,const auto &e){return x<e.time;});
+                auto next=std::upper_bound(clip.begin(),clip.end(),t+std::chrono::nanoseconds(1),[](auto x,const auto &e){return x<e.time;});
                 if(value<0){if(next!=clip.begin())--next;if(next!=clip.begin())--next;}
                 if(next!=clip.end()){
-                    position_=std::clamp(std::chrono::duration<double>(next->time-begin_).count(),0.0,span());
+                    position_=std::clamp(std::chrono::duration<double>(next->time-begin_+std::chrono::nanoseconds(1)).count(),0.0,span());
                     {const QSignalBlocker block(seek_);seek_->setValue(static_cast<int>(position_/span()*1000));}
                     render();
                 }
@@ -261,6 +269,30 @@ public:
         clearPreviewRestore();
         releaseScenes();
         clips_.clear(); thumbnailCache_.clear(); tracks_.clear();
+    }
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override {
+        if(event->type()!=QEvent::KeyPress&&event->type()!=QEvent::ShortcutOverride)
+            return QWidget::eventFilter(watched,event);
+        const auto *widget=qobject_cast<QWidget*>(watched);
+        if(!isVisible()||!widget||(widget!=this&&!isAncestorOf(widget)))
+            return QWidget::eventFilter(watched,event);
+        auto *key=static_cast<QKeyEvent*>(event);
+        if((key->modifiers()&~Qt::KeyboardModifiers(Qt::KeypadModifier))!=Qt::NoModifier)
+            return QWidget::eventFilter(watched,event);
+        const int code=key->key();
+        const bool step=code==Qt::Key_Up||code==Qt::Key_Down;
+        const bool toggle=code==Qt::Key_Return||code==Qt::Key_Enter;
+        const int duration=code==Qt::Key_X?5:code==Qt::Key_C?10:code==Qt::Key_V?15:0;
+        if(!step&&!toggle&&!duration)return QWidget::eventFilter(watched,event);
+        key->accept();
+        if(event->type()==QEvent::ShortcutOverride||(!step&&key->isAutoRepeat()))return true;
+        if(step)remoteAction("step",code==Qt::Key_Up?1:-1,true);
+        else if(toggle){
+            if(air_)finish("Retour direct");
+            else if(airButton_->isEnabled())goAir();
+        } else if(duration<=buffer_->currentData().toInt())remoteAction("capture",duration,true);
+        return true;
     }
 private:
     using Clip = ReplayTrack::Clip;

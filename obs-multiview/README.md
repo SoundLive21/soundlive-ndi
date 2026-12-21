@@ -334,3 +334,8 @@ La barre de diffusion reste en bas de l’écran : DIFFUSION REPLAY et REVENIR D
 ## 0.4.9 — raccourcis clavier Replay
 
 Sur le pupitre web, ↑ avance d’une image, ↓ recule d’une image. Entrée diffuse (ou propose en mode validation réalisateur) le replay préparé, puis revient au direct (ou annule une proposition) lorsque le replay est actif/prêt. Maintenir Entrée enfoncée ne redéclenche pas la commande ; une nouvelle pression attend l’état confirmé par OBS. Les autres raccourcis restent disponibles.
+
+
+## 0.4.10 — pupitre tactile et clavier
+
+Les raccourcis sont interceptés avant la navigation native des boutons et du curseur, sur le pupitre web et dans le panneau Replay OBS (lorsqu’il a le focus). ↑ image suivante, ↓ image précédente, Entrée diffusion/retour direct, X capture 5 s, C capture 10 s, V capture 15 s. En mode validation réalisateur, Entrée sur le pupitre distant propose/annule le replay ; dans OBS, Entrée valide un replay prêt. Les commandes tactiles restent disponibles.

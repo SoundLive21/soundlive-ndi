@@ -10,11 +10,11 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 <div class="panel">
 <div class="grid" id="offsets"><button data-offset="-5">−5 s</button><button data-offset="-1">−1 s</button><button data-offset="1">+1 s</button><button data-offset="5">+5 s</button></div>
 <strong>CAPTURER LES DERNIÈRES SECONDES</strong><div class="grid" id="captures">
-<button class="capture" data-capture="5">−5 s</button><button class="capture" data-capture="10">−10 s</button><button class="capture" data-capture="15">−15 s</button><button class="capture" data-capture="20">−20 s</button><button class="capture" data-capture="30">−30 s</button><button class="capture" data-capture="45">−45 s</button><button class="capture" data-capture="60">−60 s</button></div>
+<button class="capture" data-capture="5" title="Capture 5 s (X)">−5 s</button><button class="capture" data-capture="10" title="Capture 10 s (C)">−10 s</button><button class="capture" data-capture="15" title="Capture 15 s (V)">−15 s</button><button class="capture" data-capture="20">−20 s</button><button class="capture" data-capture="30">−30 s</button><button class="capture" data-capture="45">−45 s</button><button class="capture" data-capture="60">−60 s</button></div>
 <strong>CAMÉRA SÉLECTIONNÉE</strong><div class="grid" id="angles"></div>
 <div class="grid three"><button id="back">−1 image</button><button id="preview">APERÇU</button><button id="forward">+1 image</button></div>
 <strong>VITESSE</strong><div id="speeds" class="grid"><button data-speed="25">25 %</button><button data-speed="50">50 %</button><button data-speed="75">75 %</button><button data-speed="100">100 %</button></div></div>
-<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>Entrée</b> : diffuser / proposer, puis retour direct · <b>D</b> : diffuser · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>↑ / ↓</b> : image suivante / précédente (ou . / ,) · <b>C</b> : capturer la durée précédente (10 s par défaut)</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small><section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid two"><button id="air" class="air">DIFFUSION REPLAY</button><button id="live" class="live">REVENIR DIRECT</button></div><div class="positionHeading"><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div>
+<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : aperçu / pause · <b>Entrée</b> : diffuser / proposer, puis retour direct · <b>D</b> : diffuser · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>↑ / ↓</b> : image suivante / précédente (ou . / ,) · <b>X</b> : capture 5 s · <b>C</b> : capture 10 s · <b>V</b> : capture 15 s</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small><section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid two"><button id="air" class="air">DIFFUSION REPLAY</button><button id="live" class="live">REVENIR DIRECT</button></div><div class="positionHeading"><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div>
 <output class="positionValue" id="position" for="seek">DIRECT</output>
 <div class="timeline"><input id="seek" aria-label="Position dans le replay" type="range" min="0" max="1000" value="0" disabled><div class="timeScale"><span id="timeStart">Début</span><span>Fin de l’action · 0 s</span></div></div>
 </section></main>
@@ -23,7 +23,7 @@ inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 'use strict';
 const token=location.hash.slice(1), monitor=location.pathname==='/monitor';
 const $=id=>document.getElementById(id);
-let state=null, busy=false, inFlightAction=null, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0, captureDuration=10;
+let state=null, busy=false, inFlightAction=null, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0;
 const azertyCameraKeys="&é\"'(-è_";
 const headers={'Authorization':'Bearer '+token};
 function full(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{});}
@@ -70,7 +70,9 @@ async function action(action,value=0){
   if(action==='direct'){pending=[{action,value}];return;}
   if(pending.some(x=>x.action==='direct'||x.action==='air'))return;
   if(action==='seek'){const i=pending.findIndex(x=>x.action==='seek');if(i>=0)pending[i]={action,value};else pending.push({action,value});}
-  else if(action==='air'){pending.push({action,value});}
+  else if(['air','capture','step','offset','angle','preview'].includes(action)){
+   if(pending.length<24||action==='air')pending.push({action,value});
+  }
   return;
  }
  busy=true;inFlightAction=action;generation++;
@@ -81,7 +83,7 @@ const windowAction=action;
 async function poll(){if(!busy){const version=generation;try{const s=await (await request('/api/state')).json();if(!busy&&version===generation)controls(s);}catch(e){if(!busy&&version===generation)disconnected();}}setTimeout(poll,300);}
 async function video(){try{const r=await request('/mosaic.jpg',{headers:{'X-Frame-Id':lastFrame}});if(r.status===204){setTimeout(video,35);return;}lastFrame=r.headers.get('X-Frame-Id')||'';const blob=await r.blob();const object=URL.createObjectURL(blob);const img=$('mosaic');img.onload=()=>{if(lastObject)URL.revokeObjectURL(lastObject);lastObject=object;};img.onerror=()=>URL.revokeObjectURL(object);img.src=object;$('monitorStatus').textContent='Multiview connecté';$('monitorStatus').style.opacity='.6';}catch(e){$('monitorStatus').textContent='Signal distant indisponible';$('monitorStatus').style.opacity='1';$('mosaic').removeAttribute('src');lastFrame='';}setTimeout(video,35);}
 $('arm').onclick=()=>action('arm',state&&state.armed?0:1);
-document.querySelectorAll('[data-capture]').forEach(b=>b.onclick=()=>{captureDuration=Number(b.dataset.capture);action('capture',captureDuration);});
+document.querySelectorAll('[data-capture]').forEach(b=>b.onclick=()=>action('capture',Number(b.dataset.capture)));
 document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>action('speed',Number(b.dataset.speed)));
 $('preview').onclick=()=>action('preview');$('back').onclick=()=>action('step',-1);$('forward').onclick=()=>action('step',1);
 $('air').onclick=()=>{flushSeek();action('air');};$('live').onclick=()=>action('direct');
@@ -94,29 +96,34 @@ window.addEventListener('pointerup',endSeek);window.addEventListener('pointercan
 $('seek').oninput=()=>{if(!state||$('seek').disabled)return;const value=Number($('seek').value);showPosition(state,value);queueSeek(value);};
 $('seek').onchange=endSeek;
 function cameraShortcut(key,code){const physical=/^Digit([1-8])$/.exec(code||'');if(physical)return Number(physical[1])-1;if(/^[1-8]$/.test(key))return Number(key)-1;return key.length===1?azertyCameraKeys.indexOf(key):-1;}
-document.addEventListener('keydown',e=>{
+window.addEventListener('keydown',e=>{
  if(monitor||!online||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
  const target=e.target;if(target?.isContentEditable||target?.matches?.('textarea,select,input:not([type=range])'))return;
- const key=e.key.toLowerCase(),camera=cameraShortcut(key,e.code);let button;
- if(camera>=0)button=$('angles').children[camera];
- else if(key===' ')button=$('preview');
- else if(key==='enter'){
-  // One deliberate press per transition; await confirmed state before toggling again.
-  e.preventDefault();
-  if(e.repeat||!state||inFlightAction==='air'||inFlightAction==='direct'||pending.some(x=>x.action==='air'||x.action==='direct'))return;
-  button=state.air||state.ready?$('live'):$('air');
- }
- else if(key==='d')button=$('air');
- else if(key==='l')button=$('live');
- else if(key==='c')button=document.querySelector('[data-capture="'+captureDuration+'"]');
- else if(key==='arrowleft'||key==='arrowright'){const offset=(key==='arrowleft'?-1:1)*(e.shiftKey?5:1);button=document.querySelector('[data-offset="'+offset+'"]');}
- else if(key==='arrowdown'||key===','||key===';')button=$('back');
- else if(key==='arrowup'||key==='.'||key===':')button=$('forward');
+ const key=e.key.toLowerCase(),camera=cameraShortcut(key,e.code);
+ let command=null,value=0,button=null;
+ if(camera>=0){command='angle';value=camera;button=$('angles').children[camera];}
+ else if(key===' '){command='preview';button=$('preview');}
+ else if(key==='enter'){command='toggle';}
+ else if(key==='d'){command='air';button=$('air');}
+ else if(key==='l'){command='direct';button=$('live');}
+ else if(['x','c','v'].includes(key)){command='capture';value={x:5,c:10,v:15}[key];button=document.querySelector('[data-capture="'+value+'"]');}
+ else if(key==='arrowleft'||key==='arrowright'){command='offset';value=(key==='arrowleft'?-1:1)*(e.shiftKey?5:1);button=document.querySelector('[data-offset="'+value+'"]');}
+ else if(key==='arrowdown'||key===','||key===';'){command='step';value=-1;button=$('back');}
+ else if(key==='arrowup'||key==='.'||key===':'){command='step';value=1;button=$('forward');}
  else return;
- e.preventDefault();if(!button||button.disabled)return;
- if(e.repeat&&!['arrowleft','arrowright','arrowup','arrowdown',',',';','.',':'].includes(key))return;
- button.click();
-});$('air').title='Diffuser / proposer (Entrée / D)';$('live').title='Retour direct (Entrée / L)';$('preview').title='Aperçu / pause (Espace)';$('back').title='Image précédente (↓)';$('forward').title='Image suivante (↑)';
+ e.preventDefault();e.stopImmediatePropagation();
+ if(e.repeat&&command!=='step'&&command!=='offset')return;
+ if(command==='toggle'){
+  if(!state||inFlightAction==='direct'||pending.some(x=>x.action==='direct'))return;
+  if(state.air||state.ready||inFlightAction==='air'||pending.some(x=>x.action==='air')){
+   void action('direct');return;
+  }
+  command='air';button=$('air');
+ }
+ if(!button||button.disabled)return;
+ if(command==='air')flushSeek();
+ void action(command,value);
+},true);$('air').title='Diffuser / proposer (Entrée / D)';$('live').title='Retour direct (Entrée / L)';$('preview').title='Aperçu / pause (Espace)';$('back').title='Image précédente (↓)';$('forward').title='Image suivante (↑)';
 if(monitor){document.body.classList.add('monitor');video();}else{disconnected();poll();}
 </script></body></html>)SLHTML";
 }
