@@ -1,4 +1,4 @@
-name: Publication archives OBS Replay v0.4.8
+name: Publication archives OBS Replay v0.4.9
 on:
   workflow_dispatch:
   push:
@@ -6,10 +6,10 @@ on:
     paths:
       - '.github/workflows/publish-obs-replay.yml'
 permissions:
-  actions: read
+  actions: write
   contents: write
 concurrency:
-  group: publish-obs-replay-v0.4.8
+  group: publish-obs-replay-v0.4.9
   cancel-in-progress: false
 jobs:
   publish:
@@ -26,10 +26,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/replay"
           cd "$RUNNER_TEMP/replay"
           # Wait for the exact release commit, rather than selecting any previous build.
-          for run in 50785153526 50785153426 50785153373; do
+          for run in 50792587118 50792587005 50792586961; do
             for attempt in $(seq 1 270); do
               details=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
-              test "$(jq -r .head_sha <<< "$details")" = "d24bbd4cdda36811fbe6db4b8f3365cb603f71f7"
+              test "$(jq -r .head_sha <<< "$details")" = "b1d8c2872fb3d6e4c128f708bac873d3d55861c0"
               status=$(jq -r .status <<< "$details")
               if [[ "$status" == completed ]]; then
                 test "$(jq -r .conclusion <<< "$details")" = success
@@ -51,10 +51,10 @@ jobs:
             unzip -p "$name" soundlive-ndi-multiview/data/GO-Replay-1080p60.webm > GO-Replay-1080p60.webm
             printf '%s  %s\n' d48ec77b0eea6085761363ec177a0fc8e824153601d5db9b967985923a5e1f41 GO-Replay-1080p60.webm | sha256sum --check
           }
-          download 50785153526 SoundLive-NDI-Multiview-Windows-x64-OBS33 SoundLive-Replay-v0.4.8-OBS33-Windows-x64.zip
-          download 50785153426 SoundLive-NDI-Multiview-Windows-x64-OBS32 SoundLive-Replay-v0.4.8-OBS32-Windows-x64.zip
-          download 50785153373 SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 SoundLive-Replay-v0.4.8-OBS33-Ubuntu-x64.zip
-          download 50785153426 SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 SoundLive-Replay-v0.4.8-OBS32-Ubuntu-x64.zip
+          download 50792587118 SoundLive-NDI-Multiview-Windows-x64-OBS33 SoundLive-Replay-v0.4.9-OBS33-Windows-x64.zip
+          download 50792587005 SoundLive-NDI-Multiview-Windows-x64-OBS32 SoundLive-Replay-v0.4.9-OBS32-Windows-x64.zip
+          download 50792586961 SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 SoundLive-Replay-v0.4.9-OBS33-Ubuntu-x64.zip
+          download 50792587005 SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 SoundLive-Replay-v0.4.9-OBS32-Ubuntu-x64.zip
           sha256sum *.zip GO-Replay-1080p60.webm > SHA256SUMS.txt
       - name: Publier une préversion séparée du kit régie
         env:
@@ -63,9 +63,41 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/replay"
-          tag=obs-replay-v0.4.8
+          tag=obs-replay-v0.4.9
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.8-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.8-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.8-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.8-OBS32-Ubuntu-x64.zip","GO-Replay-1080p60.webm","SHA256SUMS.txt"]))' | grep -qx true
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.9-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.9-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.9-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.9-OBS32-Ubuntu-x64.zip","GO-Replay-1080p60.webm","SHA256SUMS.txt"]))' | grep -qx true
             exit 0
           fi
-          gh release create "$tag" ./*.zip GO-Replay-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target d24bbd4cdda36811fbe6db4b8f3365cb603f71f7 --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.8 (bêta)" --notes "Plugin OBS experimental : transition GO REPLAY avec WebM transparent, apercu multicamera synchronise et changement d’angle pendant la diffusion et commandes tactiles en bas de l’écran. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
+          gh release create "$tag" ./*.zip GO-Replay-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target b1d8c2872fb3d6e4c128f708bac873d3d55861c0 --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.9 (bêta)" --notes "Plugin OBS experimental : transition GO REPLAY avec WebM transparent, apercu multicamera synchronise et flèches haut/bas image suivante/précédente et Entrée Replay/Direct. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Archives issues des builds valides, sommes SHA-256 incluses. Installer uniquement sur le PC OBS. Le kit stable SoundLive NDI reste independant."
+      - name: Actualiser les téléchargements de la régie après publication
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Mettre à jour le portail et publier le kit régie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          setup = Path("setup.html")
+          data = setup.read_text(encoding="utf-8")
+          if "/releases/download/obs-replay-v0.4.9/" in data:
+              raise SystemExit(0)
+          if "/releases/download/obs-replay-v0.4.8/" not in data:
+              raise SystemExit("Portail modifié entre-temps : mise à jour manuelle requise")
+          setup.write_text(data.replace("0.4.8", "0.4.9").replace("0.4.6", "0.4.8"), encoding="utf-8")
+          regie = Path("tableau.py")
+          source = regie.read_text(encoding="utf-8")
+          if 'SOFTWARE_VERSION = "1.4.285"' not in source:
+              raise SystemExit("Version régie différente : ne pas écraser une publication concurrente")
+          regie.write_text(source.replace('SOFTWARE_VERSION = "1.4.285"', 'SOFTWARE_VERSION = "1.4.286"', 1), encoding="utf-8")
+          PY
+          if git diff --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add setup.html tableau.py
+          git commit -m "[publish] Régie 1.4.286 - liens Replay 0.4.9"
+          git push origin HEAD:main
+          gh workflow run publish-release.yml --ref main --repo "$GITHUB_REPOSITORY"
