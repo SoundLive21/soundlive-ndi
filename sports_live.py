@@ -47,6 +47,7 @@ STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arr�
 TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués"}
 
 def match_defaults(state):
+    state.setdefault("program_expires_at",None)
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
     state.setdefault("possession",{"seconds":[0.0,0.0],"active":None,"started_at":None})
 
@@ -81,7 +82,7 @@ def token(): return secrets.token_hex(24)
 def new_state():
     return {"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","players":[]},{"name":"Extérieur","color":"#c73448","coach":"","players":[]}],
-            "preview":None,"program":None,
+            "preview":None,"program":None,"program_expires_at":None,
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
             "possession":{"seconds":[0.0,0.0],"active":None,"started_at":None}}
 
@@ -92,7 +93,22 @@ def read(path):
         return state
     state=json.loads(path.read_text(encoding="utf-8"))
     match_defaults(state)
+    if expire_program(state): save(path,state)
     return state
+
+def expire_program(state,now=None):
+    """Expire only the currently published graphic, not a later publication."""
+    deadline=state.get("program_expires_at")
+    if deadline is None or (time.time() if now is None else now)<deadline: return False
+    state["program"]=None
+    state["program_expires_at"]=None
+    state["program_revision"]+=1
+    state["revision"]+=1
+    return True
+
+def program_remaining(state):
+    deadline=state.get("program_expires_at")
+    return None if deadline is None else max(0.0,deadline-time.time())
 
 def save(path,state):
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -226,10 +242,14 @@ def mutate(state,data,operator=False):
         state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data)}
     elif action=="publish":
         if not state["preview"] or data.get("id")!=state["preview"]["id"]: raise ValueError("Prévisualisation obsolète. Prépare à nouveau.")
+        duration=data.get("duration",0)
+        if type(duration) is not int or duration not in (0,3,5,10): raise ValueError("Durée de diffusion invalide.")
         state["program"]=copy.deepcopy(state["preview"]["graphic"])
+        state["program_expires_at"]=time.time()+duration if duration else None
         state["program_revision"]+=1
     elif action=="hide":
         state["program"]=None
+        state["program_expires_at"]=None
         state["program_revision"]+=1
     elif action=="reset_stats":
         for team in state["teams"]:
@@ -243,12 +263,12 @@ def mutate(state,data,operator=False):
     state["revision"]+=1
 
 def view(state,mode):
-    if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"]}
+    if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"],"program_remaining":program_remaining(state)}
     possession=possession_view(state)
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
     data["possession"]=possession
     if mode=="operator":
         data["teams"]=[{**t,"players":[{k:v for k,v in p.items() if k!="photo"} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(preview=state["preview"],program=state["program"],program_revision=state["program_revision"],display=state["display"],operator=state["operator"])
+        data.update(preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data

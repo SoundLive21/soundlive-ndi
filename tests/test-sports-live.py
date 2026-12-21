@@ -135,6 +135,36 @@ class Live(unittest.TestCase):
         self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["stats"]["goals"],1)
         self.action("hide")
         self.assertIsNone(s.view(self.state,"display")["graphic"])
+    def test_timed_display(self):
+        from unittest.mock import patch
+        self.action("prepare",team=0,kind="stats",player=self.pid)
+        pid=self.state["preview"]["id"]
+        with patch.object(s.time,"time",return_value=100):
+            for invalid in (-1,4,True,"5"):
+                with self.assertRaises(ValueError): self.action("publish",id=pid,duration=invalid)
+            self.action("publish",id=pid,duration=3)
+            self.assertEqual(s.view(self.state,"display")["program_remaining"],3)
+        with patch.object(s.time,"time",return_value=102):
+            self.assertFalse(s.expire_program(self.state))
+            self.action("publish",id=pid,duration=10)
+        with patch.object(s.time,"time",return_value=104):
+            self.assertFalse(s.expire_program(self.state))
+            self.assertIsNotNone(s.view(self.state,"display")["graphic"])
+        revision=self.state["program_revision"]
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"state.json";s.save(p,self.state)
+            with patch.object(s.time,"time",return_value=112):
+                expired=s.read(p)
+                self.assertIsNone(expired["program"])
+                self.assertEqual(expired["program_revision"],revision+1)
+                self.assertEqual(s.read(p),expired)
+        self.action("publish",id=pid,duration=0)
+        self.assertFalse(s.expire_program(self.state,10000000000))
+        self.assertIsNone(s.view(self.state,"display")["program_remaining"])
+        self.action("publish",id=pid,duration=5)
+        self.action("hide")
+        self.assertIsNone(self.state["program_expires_at"])
+        self.assertFalse(s.expire_program(self.state,10000000000))
     def test_operator_permissions_and_persistence(self):
         for action in ("publish","hide","prepare","reset_stats","rotate_operator","save_teams"):
             with self.assertRaises(PermissionError): s.mutate(self.state,{"action":action},operator=True)
