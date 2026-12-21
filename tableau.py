@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.292"
+SOFTWARE_VERSION = "1.4.293"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -343,7 +343,7 @@ function makeGraphics(stage){
  const nodes=new Map(),visible=new Map(),appearances=new Map(),sceneCountdown=makeSceneCountdown();
  let scoreValues=Object.create(null);
  function penaltyField(field){return field==='penalty_home'||field==='penalty_away';}
- function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){span.textContent=value??'—';return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent=line.startsWith('N° ')?line:'2 MIN · '+line;span.append(row);}}
+ function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){span.textContent=value??'—';return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent=line;span.append(row);}}
  function updateScores(values){scoreValues=values||Object.create(null);for(const [id,node] of nodes)if(node.dataset.kind==='scoreboard'&&node.firstChild)scoreText(node,Object.hasOwn(scoreValues,id)?scoreValues[id]:'—');}
  function formattedTime(kind){const now=new Date();return kind==='date'?now.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'}):now.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  function countdownValue(target){const end=Date.parse(target);if(!Number.isFinite(end))return '--:--';const sec=Math.max(0,Math.ceil((end-Date.now())/1000));const pad=n=>String(n).padStart(2,'0');return (sec>=3600?pad(Math.floor(sec/3600))+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);}

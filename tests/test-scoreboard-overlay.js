@@ -11,6 +11,22 @@ function extract(start, end) {
     assert(a>=0 && b>a);
     return source.slice(a,b);
 }
+function testPenaltyRows() {
+    const context=vm.createContext({
+        penaltyField:field=>field.startsWith("penalty_"),
+        document:{createElement:()=>({textContent:""})}
+    });
+    vm.runInContext(extract("function scoreText(node,value)", "\n function updateScores"),context);
+    const span={children:[],replaceChildren(){this.children=[];},append(child){this.children.push(child);}};
+    const node={dataset:{scoreField:"penalty_home"},firstChild:span};
+    const rows=()=>span.children.map(child=>child.textContent);
+    context.scoreText(node,"N° 7 · 1:42\n0:38");
+    assert.deepEqual(rows(),["N° 7 · 1:42","0:38"]);
+    context.scoreText(node,"N° 14 · 0:12");
+    assert.deepEqual(rows(),["N° 14 · 0:12"]);
+    context.scoreText(node,"");
+    assert.deepEqual(rows(),[]);
+}
 async function testOutput() {
     const states=[],scores=[];
     const context=vm.createContext({
@@ -69,4 +85,4 @@ async function testEditor() {
     assert.deepEqual(rendered,{home:"—"});
     assert.equal(scoreStatus.textContent,"Aucune valeur reçue");
 }
-(async()=>{await testOutput();await testEditor();console.log("OK: scoreboard overlay freeze, reconnection, removal and editor state.");})().catch(err=>{console.error(err);process.exitCode=1;});
+(async()=>{testPenaltyRows();await testOutput();await testEditor();console.log("OK: scoreboard overlay freeze, reconnection, removal and editor state.");})().catch(err=>{console.error(err);process.exitCode=1;});
