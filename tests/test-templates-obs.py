@@ -112,6 +112,7 @@ class TestTemplates(unittest.TestCase):
         with self.assertRaises(ValueError): self.make("sport",show_event_date=True,event_date="")
         plan=t.prepare_overlays(t.build_pack({"pack":"sport","event":"A"*120},env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
         for scene in plan["scenes"]: env["overlay_validate"](scene["overlay"])
+        self.assertEqual(len({s["overlay"]["name"] for s in plan["scenes"]}),len(plan["scenes"]))
     def test_inputs(self):
         for v in ("file:///tmp/x","https://a/path","http://user@a","https://a:0","https://a?b"):
             with self.assertRaises(ValueError): t.validate_origin(v)

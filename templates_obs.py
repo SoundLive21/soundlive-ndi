@@ -85,7 +85,8 @@ def build_pack(data, defaults, default_layout):
         role="CAM "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else "")
         return {"role":role,"ndi":cameras[i],"box":box}
     def add(name, layers, videos=(), replay=False):
-        row={**defaults,"name":(event+" · "+name)[:80],"title":PACKS[pack],"text":"","background":primary,
+        suffix=" · "+name
+        row={**defaults,"name":event[:max(1,80-len(suffix))]+suffix,"title":PACKS[pack],"text":"","background":primary,
              "accent":accent,"visible":False,"clock":False,"date":False,"logo":logo,"logo_visible":bool(logo)}
         built=default_layout(row)
         row["layout"]=[built[0],*layers,built[1]]
