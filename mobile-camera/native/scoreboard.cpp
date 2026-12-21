@@ -580,6 +580,33 @@ int textAtThreshold(const Cells& cells,int maxDigits,int slot,int threshold,bool
     }
     return slot==2&&value%100>=60?-1:value;
 }
+// A bright narrow 1 can dominate global thresholding while the trailing
+// zero is dimmer. Re-check the rejected intensity population only when a
+// single 1 was confirmed and the zone can contain more than one digit.
+// Never append a guessed zero: it must decode as a complete glyph repeatedly.
+int recoverTrailingZero(const Cells& raw,int maxDigits,int slot,int threshold,bool invert,double aspectScale,int& usedThreshold){
+    const int lower=selectiveThreshold(raw,4,threshold,!invert);
+    if(lower<1||lower>254||(!invert&&lower>=threshold)||(invert&&lower<=threshold))return -1;
+    int bgCount=0,bgSum=0,dimCount=0,dimSum=0;
+    const int brightCut=invert?256-threshold:threshold;
+    const int dimCut=invert?256-lower:lower;
+    for(const auto& cell:raw)for(int v:cell){
+        if(invert)v=255-v;
+        if(v<dimCut){++bgCount;bgSum+=v;}
+        else if(v<brightCut){++dimCount;dimSum+=v;}
+    }
+    if(!bgCount||!dimCount)return -1;
+    const bool enoughContrast=double(dimSum)/dimCount-double(bgSum)/bgCount>=45;
+    int votes=0;
+    for(int delta:{0,-4,4,-8,8}){
+        int t=lower+delta;if(t<1||t>254)continue;
+        int count=0;bool merged=false;
+        int value=textAtThreshold(raw,maxDigits,slot,t,invert,aspectScale,count,merged);
+        if(value==10&&count==2){if(!votes)usedThreshold=t;++votes;}
+        else if(value>=0&&value!=1)return -1;
+    }
+    return votes>=3?(enoughContrast?10:-2):-1;
+}
 int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode){
     // Use the entire zone with equal physical sampling even when the score
     // has fewer digits than the configured maximum.
@@ -624,6 +651,12 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
         }
         if(votes<required)return -1;
     }else if(votes<2)return -1;
+    if(slot<2&&candidate==1&&candidateDigits==1&&z.digits>=2){
+        int recoveredThreshold=chosenThreshold;
+        int restored=recoverTrailingZero(raw,z.digits,slot,chosenThreshold,chosenMode==5,aspectScale,recoveredThreshold);
+        if(restored==-2){usedThreshold=recoveredThreshold;mode=chosenMode;return -2;}
+        if(restored==10){candidate=restored;chosenThreshold=recoveredThreshold;}
+    }
     if(slot<2&&containsEight(candidate)){
         bool invert=chosenMode==5;
         int selective=selectiveThreshold(raw,4,chosenThreshold,invert);
@@ -735,6 +768,7 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
         // A confirmed dim-segment correction overrides an equivalent weak
         // text mask, but not an unrelated or already latched classic font.
         if(correctedSegments&&value>=0&&value!=text&&containsEight(text)&&changesOnlyEights(text,value))return value;
+        if(slot<2&&text==1&&value==10)return value; // full independently stable segment read
         // In auto mode, only latch the graphic family after confirmation
         // when there was evidence that the traditional decoder disagrees.
         if(exclusiveGraphic)*exclusiveGraphic=value!=text;

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "../native/scoreboard.h"
+#include "../native/scoreboard_digits.h"
 #include <array>
 #include <cmath>
 #include <cassert>
@@ -645,7 +646,29 @@ void verifyPerspective(){
  assert(sl_score_config(copy.data(),copy.size())==int(v2.size())&&copy==v2);
  assert(sl_score_configure(legacy.data(),legacy.size()));assert(sl_score_config(copy.data(),copy.size())==int(legacy.size()));assert(std::equal(legacy.begin(),legacy.end(),copy.begin()));
 }
+void verifyDimTrailingZero(){
+ Config c{};c[0]=1;c[1]=1;c[2]=2;zone(c,0,200,200,600,600,2);
+ for(int engine:{0,2})for(bool invert:{false,true}){
+  c[3+16]=uint8_t((engine<<1)|(invert?1:0));
+  for(int zero:{240,110,90,75,60,30}){
+   assert(sl_score_configure(c.data(),c.size()));
+   Image im;int bg=invert?225:30;im.rect(0,0,W,H,bg,bg,bg);
+   // Use actual freely-rendered digit silhouettes, not an inferred score.
+   for(int d=0;d<2;++d)for(int y=0;y<180;++y)for(int x=0;x<115;++x){
+    auto row=score_digits::templates[0][d?0:1][y*32/180];
+    if(!(row&(1u<<(x*24/115))))continue;
+    int p=((90+y)*W+(190+d*142+x))*4,v=d?zero:240;if(invert)v=255-v;
+    im.data[p]=im.data[p+1]=im.data[p+2]=uint8_t(v);
+   }
+   im.process();int32_t values[4];sl_score_values(values,4);
+   int expected=zero>=75?10:zero==60?-1:1;
+   if(values[0]!=expected)std::cerr<<"Trailing zero engine "<<engine<<" invert "<<invert<<" contrast "<<zero<<" got "<<values[0]<<" expected "<<expected<<"\\n";
+   assert(values[0]==expected);
+  }
+ }
+}
 int main(){
+ verifyDimTrailingZero();
  verifyPerspective();
  verifyGhostSegments();
  verifyAutomaticColours();

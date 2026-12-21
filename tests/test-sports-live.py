@@ -15,6 +15,11 @@ class Live(unittest.TestCase):
         s.mutate(self.state,{"action":"save_teams","teams":teams,"roster_revision":0})
         self.pid=self.state["teams"][0]["players"][0]["id"]
     def action(self,action,**kw): s.mutate(self.state,{"action":action,**kw})
+    def test_shot_buttons_do_not_reuse_goal_court_class(self):
+        html=(Path(__file__).resolve().parents[1]/"sports-live.html").read_text()
+        self.assertIn("node('div','shot-group shot-'+result)",html)
+        self.assertIn(".shot-group.shot-miss .shot-main",html)
+        self.assertNotIn("node('div','shot-group '+result)",html)
     def test_obs_output_background(self):
         # The root canvas, body and stage all need to be transparent.
         html=(Path(__file__).resolve().parents[1]/"sports-live.html").read_text()
