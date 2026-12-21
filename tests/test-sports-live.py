@@ -14,6 +14,15 @@ class Live(unittest.TestCase):
         s.mutate(self.state,{"action":"save_teams","teams":teams,"roster_revision":0})
         self.pid=self.state["teams"][0]["players"][0]["id"]
     def action(self,action,**kw): s.mutate(self.state,{"action":action,**kw})
+    def test_obs_output_background(self):
+        # The root canvas, body and stage all need to be transparent.
+        html=(Path(__file__).resolve().parents[1]/"sports-live.html").read_text()
+        self.assertRegex(html,r"html,body\{[^}]*background:transparent")
+        self.assertIn("html.admin,html.operator{background:#10151d}",html)
+        self.assertRegex(html,r"html\.output,body\.output\{[^}]*background:transparent")
+        self.assertRegex(html,r"\.stage\.output-stage\{[^}]*background:transparent")
+        self.assertIn("document.documentElement.classList.add(mode);",html)
+        self.assertIn("if(!graphic)return;",html)
     def test_preview_frozen_until_publish(self):
         self.action("prepare",team=0,kind="stats",player=self.pid)
         p=self.state["preview"]["id"]
