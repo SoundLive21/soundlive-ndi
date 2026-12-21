@@ -62,6 +62,56 @@ class Live(unittest.TestCase):
         with self.assertRaises(ValueError): self.action("prepare",team=0,kind="roster",portrait_mode="invalid")
         for invalid in ("https://example.com/image.jpg","data:image/svg+xml;base64,abc","data:image/webp;base64,!!!!","data:image/webp;base64,"+"A"*16000):
             with self.assertRaises(ValueError): s.clean_photo(invalid)
+    def test_staff_referees_and_player_comparison(self):
+        image="data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAACQAQCdASoQABAAAUAmJaACdLoAA5gA/u/9w/8Q50OdDmYz/uNbc/WIAAA="
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0]["birth_date"]="2000-12-22"
+        teams[0]["staff"]=[{"name":"Coach A","role":"Entraîneur principal","photo":image}]
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]
+        refs=[{"name":"Arbitre A","role":"Arbitre","photo":image},{"name":"Arbitre B","role":"Arbitre"}]
+        self.action("save_teams",teams=teams,referees=refs,roster_revision=1)
+        self.assertEqual(self.state["teams"][0]["coach"],"Coach A")
+        for kind in ("staff","referees"):
+            self.action("prepare",kind=kind,team=0,portrait_mode="photos")
+            preview=self.state["preview"]
+            self.assertEqual(preview["graphic"]["people"][0]["photo"],image)
+            self.action("publish",id=preview["id"],duration=5)
+            self.assertEqual(s.view(self.state,"display")["graphic"]["kind"],kind)
+            self.action("prepare",kind=kind,team=0,portrait_mode="none")
+            self.assertNotIn("photo",self.state["preview"]["graphic"]["people"][0])
+        self.assertEqual(s.age_at("2000-12-22",s.date(2026,12,21)),25)
+        self.assertEqual(s.age_at("2000-12-22",s.date(2026,12,22)),26)
+        for kind in ("roster","formation","stats"):
+            self.action("prepare",kind=kind,team=0,player=self.pid,show_age=True)
+            graphic=self.state["preview"]["graphic"]
+            p=graphic["player"] if kind=="stats" else graphic["players"][0]
+            self.assertEqual(p["age"],s.age_at("2000-12-22"))
+            self.assertNotIn("birth_date",p)
+        away=self.state["teams"][1]["players"][0]["id"]
+        self.action("shot",team=0,player=self.pid,result="goal",delta=1)
+        self.action("prepare",kind="comparison",home_player=self.pid,away_player=away,show_age=True)
+        preview=copy.deepcopy(self.state["preview"])
+        self.assertEqual(preview["graphic"]["players"][0]["player"]["stats"]["goals"],1)
+        self.assertNotIn("age",preview["graphic"]["players"][1]["player"])
+        self.action("shot",team=0,player=self.pid,result="goal",delta=1)
+        self.action("publish",id=preview["id"])
+        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        operator=s.view(self.state,"operator")
+        self.assertNotIn("referees",operator)
+        self.assertNotIn("staff",operator["teams"][0])
+        self.assertNotIn("birth_date",operator["teams"][0]["players"][0])
+        with self.assertRaises(ValueError): self.action("prepare",kind="comparison",home_player=away,away_player=self.pid)
+        for bad in ["2026-02-31","9999-12-01","01/01/2000"]:
+            with self.assertRaises(ValueError): s.birth_date(bad)
+    def test_legacy_staff_migration(self):
+        self.state["teams"][0].pop("staff")
+        self.state["teams"][0]["coach"]="Ancien coach"
+        self.state.pop("referees")
+        self.state["teams"][0]["players"][0].pop("birth_date")
+        s.match_defaults(self.state)
+        self.assertEqual(self.state["teams"][0]["staff"][0]["name"],"Ancien coach")
+        self.assertEqual(self.state["referees"],[])
+        self.assertEqual(self.state["teams"][0]["players"][0]["birth_date"],"")
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

@@ -1,6 +1,7 @@
 """Handball roster, manual statistics and explicit preview/program graphics."""
 import base64
 import copy
+from datetime import date
 import json
 import re
 import secrets
@@ -48,6 +49,10 @@ TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_m
 
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
+    state.setdefault("referees",[])
+    for team in state["teams"]:
+        team.setdefault("staff", [{"name":team["coach"],"role":"Entraîneur principal","photo":""}] if team.get("coach") else [])
+        for p in team["players"]: p.setdefault("birth_date","")
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
     state.setdefault("possession",{"seconds":[0.0,0.0],"active":None,"started_at":None})
 
@@ -80,8 +85,8 @@ def match_snapshot(state):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
-            "teams":[{"name":"Domicile","color":"#1689bb","coach":"","players":[]},{"name":"Extérieur","color":"#c73448","coach":"","players":[]}],
+    return {"referees":[],"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
+            "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
             "possession":{"seconds":[0.0,0.0],"active":None,"started_at":None}}
@@ -128,10 +133,38 @@ def team_index(value):
         raise ValueError("Équipe invalide.")
     return value
 
+def birth_date(value):
+    if value=="": return ""
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value):
+        raise ValueError("Date de naissance invalide.")
+    try: born=date.fromisoformat(value)
+    except ValueError: raise ValueError("Date de naissance invalide.")
+    if born>date.today() or born.year<1900: raise ValueError("Date de naissance invalide.")
+    return value
+
+def age_at(value,today=None):
+    if not value: return None
+    today=today or date.today()
+    born=date.fromisoformat(value)
+    return today.year-born.year-((today.month,today.day)<(born.month,born.day))
+
+def people(rows,limit):
+    if not isinstance(rows,list) or len(rows)>limit:
+        raise ValueError(f"Maximum {limit} personnes.")
+    result=[]
+    for person in rows:
+        if not isinstance(person,dict): raise ValueError("Personne invalide.")
+        result.append({"name":clean(person.get("name"),60,True),
+                       "role":clean(person.get("role",""),45),
+                       "photo":clean_photo(person.get("photo",""))})
+    return result
+
 def roster(data,state):
     if data.get("roster_revision")!=state["roster_revision"]: raise ValueError("Effectif modifié ailleurs. Recharge avant d'enregistrer.")
     incoming=data.get("teams")
     if not isinstance(incoming,list) or len(incoming)!=2: raise ValueError("Deux équipes sont nécessaires.")
+    match_defaults(state)
+    referees=people(data.get("referees",state["referees"]),4)
     result=[]
     for index,row in enumerate(incoming):
         if not isinstance(row,dict): raise ValueError("Équipe invalide.")
@@ -160,9 +193,19 @@ def roster(data,state):
                 starters.add(pos)
             stats=copy.deepcopy(old[pid]["stats"]) if pid in old else dict.fromkeys(STATS,0)
             photo=clean_photo(p.get("photo",old.get(pid,{}).get("photo","")))
-            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"photo":photo})
-        result.append({"name":name,"color":color,"coach":clean(row.get("coach",""),60),"players":out})
+            born=birth_date(p.get("birth_date",old.get(pid,{}).get("birth_date","")))
+            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"photo":photo,"birth_date":born})
+        old_team=state["teams"][index]
+        staff=people(row.get("staff",old_team["staff"]),8)
+        if "staff" in row:
+            coach=next((m["name"] for m in staff if m["role"].casefold() in
+                        ("entraîneur principal","entraineur principal","coach","entraîneur","entraineur")), "")
+        else:
+            coach=clean(row.get("coach",old_team.get("coach","")),60)
+            if not staff and coach: staff=[{"name":coach,"role":"Entraîneur principal","photo":""}]
+        result.append({"name":name,"color":color,"coach":coach,"staff":staff,"players":out})
     state["teams"]=result
+    state["referees"]=referees
     state["roster_revision"]+=1
 
 def player(state,side,pid):
@@ -174,20 +217,37 @@ def player(state,side,pid):
 def snapshot(state,data):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
-    if kind not in ("roster","formation","stats"): raise ValueError("Habillage invalide.")
-    side=team_index(data.get("team"))
-    team=state["teams"][side]
-    if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
+    if kind not in ("roster","formation","stats","staff","referees","comparison"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
-    result={"kind":kind,"portrait_mode":mode,"team":{"name":team["name"],"coach":team["coach"],"color":team["color"]}}
+    show_age=data.get("show_age",False)
+    if type(show_age) is not bool: raise ValueError("Affichage de l’âge invalide.")
+    def photo_fields(person):
+        return {"photo":person["photo"]} if mode in ("photos","photos_or_avatar") and person.get("photo") else {}
     def portrait(p):
         fields={k:p[k] for k in ("name","number","position","starter")}
-        if mode in ("photos","photos_or_avatar") and p.get("photo"): fields["photo"]=p["photo"]
-        return fields
+        if show_age and p.get("birth_date"): fields["age"]=age_at(p["birth_date"])
+        return {**fields,**photo_fields(p)}
+    def person(p): return {"name":p["name"],"role":p["role"],**photo_fields(p)}
+    def team_info(t): return {"name":t["name"],"coach":t["coach"],"color":t["color"]}
+    def stat_player(p): return {**portrait(p),"id":p["id"],"stats":copy.deepcopy(p["stats"])}
+    result={"kind":kind,"portrait_mode":mode}
+    if kind=="referees":
+        if not state["referees"]: raise ValueError("Ajoute les arbitres avant de préparer l’habillage.")
+        return {**result,"people":[person(p) for p in state["referees"]]}
+    if kind=="comparison":
+        return {**result,"players":[{"team":team_info(state["teams"][side]),
+                     "player":stat_player(player(state,side,data.get(key)))}
+                     for side,key in ((0,"home_player"),(1,"away_player"))]}
+    side=team_index(data.get("team"))
+    team=state["teams"][side]
+    result["team"]=team_info(team)
+    if kind=="staff":
+        if not team["staff"]: raise ValueError("Ajoute le staff avant de préparer l’habillage.")
+        return {**result,"people":[person(p) for p in team["staff"]]}
+    if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
     if kind=="stats":
-        p=player(state,side,data.get("player"))
-        result["player"]={**portrait(p),"id":p["id"],"stats":copy.deepcopy(p["stats"])}
+        result["player"]=stat_player(player(state,side,data.get("player")))
     else:
         players=team["players"] if kind=="roster" else [p for p in team["players"] if p["starter"]]
         if kind=="formation" and not players: raise ValueError("Sélectionne les titulaires et leurs postes.")
@@ -268,7 +328,7 @@ def view(state,mode):
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
     data["possession"]=possession
     if mode=="operator":
-        data["teams"]=[{**t,"players":[{k:v for k,v in p.items() if k!="photo"} for p in t["players"]]} for t in state["teams"]]
+        data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date")} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
+        data.update(referees=state["referees"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data
