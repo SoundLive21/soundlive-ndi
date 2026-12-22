@@ -114,11 +114,11 @@
 </details><div class="panel"><h2>Effectifs et composition</h2><p class="muted">Coche les sept titulaires (un seul par poste). Les statistiques et sanctions restent associées aux joueurs et au staff conservés. Tu peux importer une photo FFHB par joueur (si tu disposes du droit de diffusion) ou utiliser un avatar neutre.</p><div class="grid" id="editTeams"></div><div class="grid"><div class="panel"><h3>Arbitres</h3><div id="editReferees"></div></div><div class="panel"><h3>Officiels du match</h3><div id="editOfficials"></div></div></div><div class="row"><button id="saveTeams" class="primary">ENREGISTRER LES ÉQUIPES</button><button id="resetStats" class="secondary">Remettre les statistiques à zéro</button></div></div>
 </main>
 <main id="operator" hidden><header><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></header>
-<div class="panel possession-panel"><h2>Possession de balle</h2><div class="possession-buttons"><button id="posHome" data-mutation="1"><span id="posHomeName">Domicile</span><strong id="posHomeTime">00:00</strong><small id="posHomePercent">—</small></button><button id="posPause" data-mutation="1">⏸ STOP<br><small>Ballon neutre / arrêt</small></button><button id="posAway" data-mutation="1"><span id="posAwayName">Extérieur</span><strong id="posAwayTime">00:00</strong><small id="posAwayPercent">—</small></button></div><p class="muted">Touche l’équipe qui récupère le ballon ; STOP pendant un arrêt de jeu ou une possession indéterminée.</p></div>
+<div class="panel possession-panel"><h2>Possession de balle</h2><div class="possession-buttons"><button id="posHome" data-mutation="1"><span id="posHomeName">Domicile</span><strong id="posHomeTime">00:00</strong><small id="posHomePercent">—</small></button><button id="posPause" data-mutation="1">⏸ STOP<br><small>Ballon neutre / arrêt</small></button><button id="posAway" data-mutation="1"><span id="posAwayName">Extérieur</span><strong id="posAwayTime">00:00</strong><small id="posAwayPercent">—</small></button></div><p class="muted">← Domicile · → Extérieur · Espace STOP. La possession ne change pas le joueur sélectionné.</p></div>
 <section class="panel"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section>
 <section class="panel operator-keyboard" aria-label="Raccourcis de saisie"><div class="row"><button id="numberOpen">N° MAILLOT <kbd class="op-key">N</kbd></button><button id="staffOpen">STAFF <kbd class="op-key">S</kbd></button><button id="opUndo" disabled>ANNULER <kbd class="op-key">Ctrl+Z</kbd></button><span id="operatorKeyStatus" class="operator-key-status" role="status">D / E · sélection équipe</span></div>
 <div class="row" id="numberEntry" hidden><label for="playerNumber">N° du maillot</label><input id="playerNumber" type="text" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="12"><button id="numberConfirm">VALIDER ↵</button><button id="numberCancel" class="secondary">ANNULER</button></div>
-<details><summary>Raccourcis clavier et dernières saisies</summary><p class="muted">D / E : équipe · &amp; é " ' ( - è _ ç à ) = : joueurs 1 à 12 · N : numéro de maillot + Entrée · S, puis une touche joueur : staff. M/R : tir marqué/manqué · P : passe · A : arrêt · I : interception · X : 2 min · J/K/L : jaune/rouge/bleu · Maj+M/R/A/E : 7 m · B : perte · C : changement · T : temps mort · Espace : possession · Maj+Espace : STOP · Ctrl+Z : annuler une saisie récente.</p><ol id="operatorHistory" class="op-history"><li>Aucune saisie sur ce poste.</li></ol></details></section>
+<details><summary>Raccourcis clavier et dernières saisies</summary><p class="muted">D / E : équipe · &amp; é " ' ( - è _ ç à ) = : joueurs 1 à 12 · N : numéro de maillot + Entrée · S, puis une touche joueur : staff. M/R : tir marqué/manqué · P : passe · A : arrêt · I : interception · X : 2 min · J/K/L : jaune/rouge/bleu · Maj+M/R/A/E : 7 m · B : perte · C : changement · T : temps mort · ← : possession domicile · → : possession extérieur · Espace : STOP · Ctrl+Z : annuler une saisie récente.</p><ol id="operatorHistory" class="op-history"><li>Aucune saisie sur ce poste.</li></ol></details></section>
 <p class="status" id="opStatus" role="status"></p><div id="operatorTeams" class="operator-teams"></div>
 <div class="panel player-stat-panel"><h2 id="opTitle">Sélectionne un joueur ou un membre du staff</h2><div id="statControls" class="stat-grid"></div></div></main>
 <div id="output" class="stage output-stage" hidden></div><div id="outputSanction" class="sanction-stage output-sanction" hidden></div>
@@ -479,7 +479,6 @@ function getOperatorDigit(e){
 }
 function operatorStatAction(e){
  const key=(e.key||'').toLowerCase(),side=selectedSide,{p,staff}=selectedSubject();
- if(key===' '||e.code==='Space')return {action:'possession',team:e.shiftKey?null:side};
  if(e.shiftKey&&Object.hasOwn(operatorSevenKeys,key))return p&&!staff?{action:'seven_event',team:side,player:p.id,key:operatorSevenKeys[key],delta:1}:null;
  if(e.shiftKey)return null;
  if(Object.hasOwn(operatorTeamKeys,key))return {action:'team_stat',team:side,key:operatorTeamKeys[key],delta:1};
@@ -509,8 +508,12 @@ function handleOperatorKey(e){
  if(editable)return;
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&key==='z'){stop();if(!e.repeat)undoOperator();return;}
  if(e.ctrlKey||e.metaKey||e.altKey)return;
+ // Possession is independent of the selected team, player or pending staff pick.
+ if(key==='arrowleft'||key==='arrowright'||key===' '||e.code==='Space'){
+  stop();if(!e.repeat)dispatchOperatorAction({action:'possession',team:key==='arrowleft'?0:key==='arrowright'?1:null});return;
+ }
  const slot=operatorSlots.indexOf(e.code);
- const isStat=Object.hasOwn(operatorPersonalKeys,key)||Object.hasOwn(operatorTeamKeys,key)||key==='m'||key==='r'||(e.shiftKey&&Object.hasOwn(operatorSevenKeys,key))||key===' '||e.code==='Space';
+ const isStat=Object.hasOwn(operatorPersonalKeys,key)||Object.hasOwn(operatorTeamKeys,key)||key==='m'||key==='r'||(e.shiftKey&&Object.hasOwn(operatorSevenKeys,key));
  const recognized=slot>=0||/^Numpad[0-9]$/.test(e.code||'')||['d','e','n','s','escape'].includes(key)||isStat;
  if(!recognized)return;stop();if(e.repeat)return;
  if(key==='escape'){cancelOperatorPick();return;}
@@ -717,7 +720,7 @@ if(mode==='admin'){
  document.addEventListener('keydown',handleOperatorKey,true);
  q('numberOpen').onclick=()=>openOperatorNumber();q('numberConfirm').onclick=()=>submitOperatorNumber();q('numberCancel').onclick=cancelOperatorPick;
  q('staffOpen').onclick=openOperatorStaff;q('opUndo').onclick=undoOperator;
- keyboardBadge(q('posHome'),'Espace');keyboardBadge(q('posAway'),'Espace');keyboardBadge(q('posPause'),'Maj+Espace');
+ keyboardBadge(q('posHome'),'←');keyboardBadge(q('posAway'),'→');keyboardBadge(q('posPause'),'Espace');
  for(const [id,value] of [['timeoutHalfAuto','auto'],['timeoutHalf1',1],['timeoutHalf2',2]])q(id).onclick=()=>command({action:'timeout_half',mode:value});q('posHome').onclick=()=>command({action:'possession',team:0});q('posAway').onclick=()=>command({action:'possession',team:1});q('posPause').onclick=()=>command({action:'possession',team:null});q('operator').querySelectorAll('[data-mutation]').forEach(b=>b.disabled=true);setInterval(updatePossession,200);}
 poll();
 </script></body></html>
