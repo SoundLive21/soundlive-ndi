@@ -194,6 +194,31 @@ class Live(unittest.TestCase):
         s.match_defaults(self.state)
         self.assertEqual(self.state["officials"],[])
         self.assertIsNone(self.state["teams"][0]["players"][0]["height_cm"])
+    def test_seven_summary_global_and_frozen_preview(self):
+        def op(**kw):
+            s.mutate(self.state,{"action":"team_stat",**kw},operator=True)
+        for team,scored,missed in ((0,3,1),(1,2,3)):
+            for key,count in (("seven_scored",scored),("seven_missed",missed)):
+                for _ in range(count):
+                    op(team=team,key=key,delta=1)
+        # Player-specific 7 m and collective stats are intentionally separate.
+        s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":"scored","delta":1},operator=True)
+        self.action("prepare",kind="seven_summary")
+        preview=copy.deepcopy(self.state["preview"])
+        self.assertEqual(preview["graphic"]["kind"],"seven_summary")
+        self.assertEqual([x["collective"] for x in preview["graphic"]["teams"]],
+            [{"seven_scored":3,"seven_missed":1},{"seven_scored":2,"seven_missed":3}])
+        self.assertEqual(preview["graphic"]["teams"][0]["name"],self.state["teams"][0]["name"])
+        op(team=0,key="seven_scored",delta=1)
+        self.action("publish",id=preview["id"],duration=5)
+        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        self.action("prepare",kind="seven_summary")
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["seven_scored"],4)
+        self.action("reset_stats")
+        self.action("prepare",kind="seven_summary")
+        self.assertEqual([x["collective"] for x in self.state["preview"]["graphic"]["teams"]],
+            [{"seven_scored":0,"seven_missed":0}]*2)
+
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

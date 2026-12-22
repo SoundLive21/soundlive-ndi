@@ -68,6 +68,22 @@ zeroDuel.players[0].player.seven_stats.scored=1;
 render(stage,zeroDuel);
 assert.equal(stage.children[0],existingDuel);
 assert.ok(stage.textContent.includes('1/1 · 100 %'));
+const summary={kind:'seven_summary',teams:[
+ {name:'Domicile',color:'#1689bb',collective:{seven_scored:3,seven_missed:1}},
+ {name:'Extérieur',color:'#b23445',collective:{seven_scored:2,seven_missed:3}}]};
+render(stage,summary);
+assert.ok(stage.textContent.includes('JETS DE 7 MÈTRES'));
+assert.ok(stage.textContent.includes('75 %'));
+assert.ok(stage.textContent.includes('40 %'));
+assert.ok(stage.textContent.includes('5 / 9 réussis · 56 %'));
+assert.ok(stage.textContent.includes('4TENTÉS3MARQUÉS1MANQUÉS'));
+assert.ok(stage.textContent.includes('5TENTÉS2MARQUÉS3MANQUÉS'));
+summary.teams[0].collective={seven_scored:0,seven_missed:0};
+summary.teams[1].collective={seven_scored:0,seven_missed:0};
+render(stage,summary);
+assert.ok(stage.textContent.includes('0 / 0 réussis · —'));
+assert.ok(!stage.textContent.includes('NaN'));
+assert.ok(!stage.textContent.includes('0 %'));
 assert.equal(playerMeta({position:'DC'}),'Demi-centre');
 assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 190 cm');
 const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};
@@ -85,6 +101,9 @@ assert.ok(q('playerSelectButtons').children[0].textContent.includes('Ailier droi
 q('kind').value='comparison';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,false);
 assert.equal(q('homePlayerButtons').children.length,20);assert.equal(q('awayPlayerButtons').children.length,1);
+q('kind').value='seven_summary';syncAdmin();
+assert.equal(q('teamLabel').hidden,true);assert.equal(q('portraitLabel').hidden,true);
+assert.equal(q('playerLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 q('kind').value='officials';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 assert.equal(q('heightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);

@@ -91,6 +91,14 @@ def match_snapshot(state):
                       "possession_seconds":max(0,int(possession["seconds"][i]))})
     return {"kind":"match","teams":teams}
 
+def seven_summary_snapshot(state):
+    """Use collective match counters, not a second sum of player statistics."""
+    match_defaults(state)
+    return {"kind":"seven_summary","teams":[
+        {"name":team["name"],"color":team["color"],
+         "collective":{key:state["team_stats"][i][key] for key in ("seven_scored","seven_missed")}}
+        for i,team in enumerate(state["teams"])]}
+
 def token(): return secrets.token_hex(24)
 def new_state():
     return {"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
@@ -381,6 +389,7 @@ def player(state,side,pid):
 def snapshot(state,data):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
+    if kind=="seven_summary": return seven_summary_snapshot(state)
     if kind not in ("roster","formation","stats","staff","referees","officials","comparison","seven"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
