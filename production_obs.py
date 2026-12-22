@@ -233,3 +233,19 @@ def seven_remote(state,action=None,camera=None):
     if not isinstance(result,dict) or not isinstance(result.get("sevenCameras"),list):
         raise ValueError("Installe le plugin SoundLive Replay compatible 7 mètres sur le PC OBS.")
     return {key:result.get(key) for key in ("sevenAir","sevenCameras","sevenMessage","sevenBusy","sevenBlocked")}
+
+def association_view(screens,agent_keys,now):
+    """Expose pending installation codes only; never enrolled reader credentials."""
+    readers=[]
+    for row in screens.values():
+        code=row.get("pairing")
+        expiry=row.get("pairing_until",0)
+        if "token" in row or not code or expiry<=now:
+            continue
+        network=row.get("installation_network") or {}
+        try: regie=str(ipaddress.IPv4Address(network.get("regie","")))
+        except ValueError: regie=""
+        readers.append({"name":row["name"],"kind":row.get("kind"),"reader_mode":row.get("reader_mode","av"),
+                        "code":code,"expires_at":expiry,"fingerprint":row.get("installation_fingerprint"),
+                        "regie":regie,"installation":network.get("installation","basic")})
+    return {"readers":sorted(readers,key=lambda r:r["name"].casefold()),"agents":sorted(agent_keys)}

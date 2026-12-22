@@ -9,6 +9,18 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import production_obs as p
 
 class ProductionTests(unittest.TestCase):
+    def test_associations_only_pending_installation_codes(self):
+        state={"active":{"name":"Enrolled","token":"SECRET-READER","pairing":"old-code","pairing_until":200},
+               "expired":{"name":"Expired","pairing":"expired-code","pairing_until":90},
+               "pending":{"name":"Nouveau","kind":"pi","pairing":"pending-code","pairing_until":200,
+                          "installation_network":{"regie":"10.10.2.161","installation":"basic","ssid":"private"}}}
+        result=p.association_view(state,{"pc-obs":"SECRET-AGENT"},100)
+        self.assertEqual(result["agents"],["pc-obs"])
+        self.assertEqual(len(result["readers"]),1)
+        self.assertEqual(result["readers"][0]["code"],"pending-code")
+        self.assertEqual(result["readers"][0]["regie"],"10.10.2.161")
+        for secret in ("SECRET-READER","old-code","expired-code","SECRET-AGENT","private"):
+            self.assertNotIn(secret,json.dumps(result))
     def test_links_and_metadata(self):
         token="a"*32
         with tempfile.TemporaryDirectory() as d:

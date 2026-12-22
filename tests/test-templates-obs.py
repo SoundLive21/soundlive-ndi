@@ -59,6 +59,35 @@ class TestTemplates(unittest.TestCase):
         inferred=sports_live.resolve_match_context(sports_live.new_state(),rows(no_host,"no-host"),{"scorecam":boards["scorecam"]})
         self.assertEqual(inferred["info"]["score_host"],"scorecam")
 
+    def test_profile_roundtrip_and_crud(self):
+        import production_obs
+        with TemporaryDirectory() as d:
+            path=Path(d)/"templates.json"
+            state=t.read_profiles(path)
+            def change(action,**data):
+                result=t.profile_mutation(state,{"action":action,**data},env["OVERLAY_DEFAULT"],env["overlay_default_layout"],env["overlay_validate"])
+                production_obs.save(path,state)
+                return result
+            config=dict(pack="sport",event="Championnat",camera_count=2,cam1="CAM LARGE",cam_name1="Plan large",
+                        wide_camera=2,partners="Partenaire A\nPartenaire B",event_date="2026-12-22",
+                        show_event_date=True,show_penalties=True,origin="http://10.10.2.161:8766",
+                        logo="",start="2026-12-22T20:00:00+01:00",private_token="never")
+            a=change("save_profile",name="Handball",config=config)["active_profile"]
+            key=a["id"]
+            self.assertNotIn("private_token",a["config"])
+            self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"],a)
+            self.assertEqual(a["config"]["wide_camera"],2)
+            self.assertEqual(a["config"]["partners"],config["partners"])
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+            with self.assertRaises(ValueError): change("save_profile",name="HANDBALL",config=config)
+            with self.assertRaises(ValueError): change("save_profile",name="Invalid",config={**config,"camera_count":0})
+            b=change("save_profile",name="Interview",config={"pack":"interview"})["active_profile"]
+            self.assertEqual(change("load_profile",id=key)["active_profile"]["name"],"Handball")
+            change("save_profile",id=key,name="Handball modifié",config={**config,"pause_minutes":10})
+            self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"]["config"]["pause_minutes"],10)
+            self.assertEqual(len(change("delete_profile",id=b["id"])["profiles"]),1)
+            self.assertIsNone(change("delete_profile",id=key)["active_profile"])
+            self.assertEqual(t.profile_view(t.read_profiles(path))["profiles"],[])
     def test_packs(self):
         for pack,count in (("seminaire",8),("interview",7),("sport",14)):
             with self.subTest(pack=pack):

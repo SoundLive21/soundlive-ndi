@@ -454,6 +454,39 @@ class Live(unittest.TestCase):
             self.assertEqual(self.state["teams"][0]["players"][0]["stats"]["blue_cards"],1)
             with self.assertRaises(PermissionError): s.mutate(self.state,{"action":"auto_sanctions","enabled":True},operator=True)
 
+    def test_goal_banner_optional_and_independent(self):
+        def shot(result="goal",delta=1):
+            s.mutate(self.state,{"action":"shot","team":0,"player":self.pid,"result":result,"delta":delta},operator=True)
+        with patch.object(s.time,"time",return_value=100):
+            self.assertFalse(s.view(self.state,"admin")["auto_goals"])
+            shot()
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.action("auto_goals",enabled=True)
+            shot("miss")
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            shot()
+            display=s.view(self.state,"display")
+            self.assertEqual(display["sanction"]["label"],"BUT")
+            self.assertEqual(display["sanction"]["person"]["number"],7)
+            self.assertEqual(display["sanction"]["person"]["name"],"Joueur A")
+            self.assertEqual(display["sanction_remaining"],5)
+            self.action("stat",team=0,player=self.pid,key="yellow_cards",delta=1)
+            self.action("auto_sanctions",enabled=False)
+            self.assertEqual(s.view(self.state,"display")["sanction"]["key"],"goals")
+            self.action("auto_sanctions",enabled=True)
+            self.action("stat",team=0,player=self.pid,key="suspensions",delta=1)
+            self.action("auto_goals",enabled=False)
+            self.assertEqual(s.view(self.state,"display")["sanction"]["key"],"suspensions")
+        with patch.object(s.time,"time",return_value=106):
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.action("auto_goals",enabled=True)
+            shot()
+            shot(delta=-1)
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.assertEqual(self.state["teams"][0]["players"][0]["stats"]["goals"],2)
+            with self.assertRaises(PermissionError):
+                s.mutate(self.state,{"action":"auto_goals","enabled":False},operator=True)
+
     def test_match_stats_and_possession(self):
         teams=copy.deepcopy(self.state["teams"])
         teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]

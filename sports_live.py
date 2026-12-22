@@ -237,6 +237,7 @@ def update_scoreboard(stored,score,now):
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
     state.setdefault("auto_sanctions",True)
+    state.setdefault("auto_goals",False)
     state.setdefault("sanction_queue",[])
     state.setdefault("sanction_revision",0)
     if "match_info" not in state: state["match_info"]=default_match_info()
@@ -366,7 +367,7 @@ def score_summary_snapshot(state,data,scoreboards,match_context=None):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"sanction_queue":[],
+    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"auto_goals":False,"sanction_queue":[],
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
@@ -531,7 +532,7 @@ def suspension_numbers(log,stored,now):
     return {key:link["number"] for key,link in links.items()}
 
 SANCTION_SECONDS=5
-SANCTION_LABELS={"suspensions":"EXCLUSION 2 MIN","yellow_cards":"CARTON JAUNE","red_cards":"CARTON ROUGE","blue_cards":"CARTON BLEU"}
+SANCTION_LABELS={"goals":"BUT","suspensions":"EXCLUSION 2 MIN","yellow_cards":"CARTON JAUNE","red_cards":"CARTON ROUGE","blue_cards":"CARTON BLEU"}
 
 def expire_sanctions(state,now=None):
     """Advance the independent, wall-clock timed sanction banner queue."""
@@ -553,13 +554,28 @@ def sanction_view(state,now=None):
     return {"sanction_revision":state.get("sanction_revision",0),"sanction":item["graphic"] if item else None,
             "sanction_remaining":max(0,item["expires_at"]-now) if item else None}
 
-def clear_sanctions(state):
-    if state["sanction_queue"]:
-        state["sanction_queue"].clear()
+def clear_sanctions(state,goals=None):
+    """Cancel all banners, or just goals/sanctions when one toggle changes."""
+    now=time.time()
+    expire_sanctions(state,now)
+    queue=state["sanction_queue"]
+    if not queue: return
+    if goals is None:
+        queue.clear()
         state["sanction_revision"]+=1
+        return
+    remaining=[item for item in queue if (item["graphic"]["key"]=="goals")!=goals]
+    if len(remaining)==len(queue): return
+    preserve=bool(remaining and remaining[0] is queue[0])
+    if not preserve: state["sanction_revision"]+=1
+    starts=remaining[0]["expires_at"] if preserve else now
+    for item in remaining[1 if preserve else 0:]:
+        item.update(starts_at=starts,expires_at=starts+SANCTION_SECONDS)
+        starts=item["expires_at"]
+    queue[:]=remaining
 
 def enqueue_sanction(state,side,p,is_staff,key):
-    if not state["auto_sanctions"]: return
+    if not state["auto_goals" if key=="goals" else "auto_sanctions"]: return
     now=time.time()
     expire_sanctions(state,now)
     queue=state["sanction_queue"]
@@ -821,6 +837,8 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         if key in DISCIPLINE_STATS and p["stats"][key]!=previous:
             if delta==1: enqueue_sanction(state,side,p,is_staff,key)
             else: undo_sanction_banner(state,side,p,key)
+        if key=="goals" and p["stats"][key]<previous:
+            undo_sanction_banner(state,side,p,key)
         if key=="suspensions" and p["stats"][key]!=previous:
             events=state["suspension_events"][side]
             if delta==1:
@@ -859,7 +877,8 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
             if changed and is_live:
                 seven["revision"]+=1
     elif action=="shot":
-        p=player(state,team_index(data.get("team")),data.get("player"))
+        side=team_index(data.get("team"))
+        p=player(state,side,data.get("player"))
         result,delta=data.get("result"),data.get("delta")
         if result not in ("goal","miss") or type(delta) is not int or delta not in (-1,1):
             raise ValueError("Tir invalide.")
@@ -870,7 +889,10 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         elif shots<=0 or (result=="goal" and goals<=0) or (result=="miss" and shots<=goals):
             raise ValueError("Aucun tir de ce type à retirer.")
         stats["shots"]+=delta
-        if result=="goal": stats["goals"]+=delta
+        if result=="goal":
+            stats["goals"]+=delta
+            if delta==1: enqueue_sanction(state,side,p,False,"goals")
+            else: undo_sanction_banner(state,side,p,"goals")
     elif action=="team_stat":
         side=team_index(data.get("team"))
         key,delta=data.get("key"),data.get("delta")
@@ -913,11 +935,11 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         state["program"]=None
         state["program_expires_at"]=None
         state["program_revision"]+=1
-    elif action=="auto_sanctions":
+    elif action in ("auto_sanctions","auto_goals"):
         enabled=data.get("enabled")
-        if type(enabled) is not bool: raise ValueError("Réglage des sanctions invalide.")
-        state["auto_sanctions"]=enabled
-        if not enabled: clear_sanctions(state)
+        if type(enabled) is not bool: raise ValueError("Réglage de diffusion automatique invalide.")
+        state[action]=enabled
+        if not enabled: clear_sanctions(state,goals=action=="auto_goals")
     elif action=="reset_stats":
         clear_sanctions(state)
         state["suspension_events"]=[[],[]]
@@ -946,6 +968,7 @@ def view(state,mode):
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats","unassigned_cards")}
     data["possession"]=possession
     data["auto_sanctions"]=state["auto_sanctions"]
+    data["auto_goals"]=state["auto_goals"]
     if mode=="operator":
         data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]],
                         "staff":[{k:v for k,v in p.items() if k not in ("photo",)} for p in t["staff"]]} for t in state["teams"]]

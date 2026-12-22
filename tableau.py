@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.304"
+SOFTWARE_VERSION = "1.4.305"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -101,6 +101,8 @@ OVERLAY_LOCK = threading.RLock()
 PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
 PRODUCTION_WEBM_ROOT = REMOTE_ACCESS / "production-obs-webm"
 PRODUCTION_OBS_LOCK = threading.RLock()
+TEMPLATE_CONFIG_FILE = REMOTE_ACCESS / "templates-obs-configs.json"
+TEMPLATE_CONFIG_LOCK = threading.RLock()
 SPORT_LIVE_FILE = REMOTE_ACCESS / "sport-live.json"
 SPORT_LIVE_LOCK = threading.RLock()
 SEVEN_CONTROL_LOCK = threading.Lock()
@@ -4081,6 +4083,10 @@ class Request(BaseHTTPRequestHandler):
             try:
                 if path=="/production-obs":
                     self.reply(200,(ROOT/"production-obs.html").read_bytes())
+                elif path=="/api/production-obs" and parse_qs(url.query).get("associations")==["1"]:
+                    with LOCK:
+                        associations=production_obs.association_view(SCREENS,emitter_keys(),time.time())
+                    self.reply(200,{**associations,"addresses":local_addresses(),"port":getattr(self.server,"receiver_port",self.server.server_port)})
                 else:
                     with PRODUCTION_OBS_LOCK:
                         state=production_obs.read(PRODUCTION_OBS_FILE)
@@ -4115,7 +4121,12 @@ class Request(BaseHTTPRequestHandler):
             elif path=="/templates-obs":
                 self.reply(200,(ROOT/"templates-obs.html").read_bytes())
             else:
-                self.reply(200,{"sources":self.available_ndi_sources(),"score_hosts":sorted(scoreboard_live())})
+                try:
+                    with TEMPLATE_CONFIG_LOCK:
+                        profiles=templates_obs.profile_view(templates_obs.read_profiles(TEMPLATE_CONFIG_FILE))
+                    self.reply(200,{"sources":self.available_ndi_sources(),"score_hosts":sorted(scoreboard_live()),**profiles})
+                except (OSError,ValueError):
+                    self.reply(500,{"error":"Configurations de templates indisponibles."})
             return
         if path in ("/overlays", "/api/overlays", "/api/overlays/session"):
             if getattr(self,"grants",None) is not None:
@@ -4737,6 +4748,25 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                 else:
                     try:
+                        if value.get("action")=="association_agent":
+                            host=value.get("host")
+                            if not isinstance(host,str) or not host.strip() or len(host)>128 or not host.isprintable():
+                                raise ValueError("Nom du PC invalide.")
+                            host=host.strip().casefold()
+                            mode=value.get("mode")
+                            if mode=="create":
+                                try:
+                                    token=emitter_key_change(host,allow_replace=False)
+                                except FileExistsError:
+                                    self.reply(409,{"error":"Cet agent possède déjà un jeton. Utilise Afficher le jeton."})
+                                    return
+                            elif mode=="read":
+                                with LOCK:
+                                    token=emitter_keys().get(host)
+                                if not token: raise ValueError("Agent inconnu.")
+                            else: raise ValueError("Action invalide.")
+                            self.reply(200,{"host":host,"token":token})
+                            return
                         with PRODUCTION_OBS_LOCK:
                             state=production_obs.read(PRODUCTION_OBS_FILE)
                             production_obs.mutation(state,value)
@@ -4752,6 +4782,13 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                 else:
                     try:
+                        if value.get("action") in templates_obs.PROFILE_ACTIONS:
+                            with TEMPLATE_CONFIG_LOCK:
+                                profiles=templates_obs.read_profiles(TEMPLATE_CONFIG_FILE)
+                                result=templates_obs.profile_mutation(profiles,value,OVERLAY_DEFAULT,overlay_default_layout,overlay_validate)
+                                production_obs.save(TEMPLATE_CONFIG_FILE,profiles)
+                            self.reply(200,result)
+                            return
                         plan=templates_obs.prepare_overlays(templates_obs.build_pack(value,OVERLAY_DEFAULT,overlay_default_layout))
                         for scene in plan["scenes"]:
                             scene["overlay"]=overlay_validate(scene["overlay"])

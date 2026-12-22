@@ -2,6 +2,7 @@ package fr.soundlive.ptz;
 
 import android.app.*;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.os.*;
 import android.view.*;
@@ -43,13 +44,18 @@ final class ScoreboardDialog extends Dialog {
  }
  private void zoomStep(float scale){if(video==null)return;float x=video.getLeft()+video.getWidth()/2f,y=video.getTop()+video.getHeight()/2f;zoomAt(calibrationZoom*scale,x,y,x,y);}
  private Switch enabled,invert;private Spinner zone,digits,channel,engine;private SeekBar threshold;
- private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile;
+ private TextView status,reading,thresholdLabel;private Button save,clear,loadProfile,saveProfile,deleteProfile;
+ private static final int BLUE=0xff17679a,TEAL=0xff18766e,GREEN=0xff17784e,RED=0xffb52c42,PURPLE=0xff7443a2,AMBER=0xff9a5d19,GRAY=0xff445266;
  private int[] values={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
  private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9,0xff4ade80,0xff4ade80,0xff4ade80,0xff38bdf8,0xff38bdf8,0xff38bdf8};
  ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh,IntConsumer onOcrState){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;this.onOcrState=onOcrState;}
  private int dp(float s){return Math.round(s*getContext().getResources().getDisplayMetrics().density);}
  private TextView text(String t){TextView v=new TextView(getContext());v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(15);return v;}
- private Button button(String t,Runnable action){Button b=new Button(getContext());b.setText(t);b.setTypeface(null,Typeface.BOLD);b.setOnClickListener(v->action.run());return b;}
+ private void buttonColor(Button b,int color){
+  b.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff39424e,color}));
+  b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xffa4aeb9,Color.WHITE}));
+ }
+ private Button button(String t,int color,Runnable action){Button b=new Button(getContext());b.setText(t);b.setTypeface(null,Typeface.BOLD);buttonColor(b,color);b.setOnClickListener(v->action.run());return b;}
  private Spinner spinner(String[] options){Spinner sp=new Spinner(getContext());ArrayAdapter<String> a=new ArrayAdapter<>(getContext(),android.R.layout.simple_spinner_dropdown_item,options);sp.setAdapter(a);return sp;}
  private LinearLayout row(){LinearLayout r=new LinearLayout(getContext());r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);return r;}
  private int at(){return OcrGeometry.rect(selected);}
@@ -78,9 +84,10 @@ final class ScoreboardDialog extends Dialog {
   boardPerspective.setText(perspectiveEdit==1?"Valider les coins":OcrGeometry.enabled(config,OcrGeometry.BOARD)?"Perspective tableau ✓":"Perspective tableau");
   zonePerspective.setText(perspectiveEdit==2?"Valider la zone":OcrGeometry.enabled(config,OcrGeometry.zone(selected))?"Quadrilatère ✓":"Quadrilatère zone");
   perspectiveReset.setText(editing?"Annuler":"Retirer perspective");
+  buttonColor(boardPerspective,perspectiveEdit==1?GREEN:BLUE);buttonColor(zonePerspective,perspectiveEdit==2?GREEN:TEAL);buttonColor(perspectiveReset,editing?GRAY:AMBER);
   boardPerspective.setEnabled(!busy&&perspectiveEdit!=2);zonePerspective.setEnabled(!busy&&perspectiveEdit!=1);
   perspectiveReset.setEnabled(!busy&&(editing||OcrGeometry.enabled(config,OcrGeometry.BOARD)));
-  zone.setEnabled(!editing);clear.setEnabled(!editing);saveProfile.setEnabled(!editing);loadProfile.setEnabled(!editing);save.setEnabled(!editing&&!busy);
+  zone.setEnabled(!editing);clear.setEnabled(!editing&&!busy);saveProfile.setEnabled(!editing&&!busy);loadProfile.setEnabled(!editing&&!busy);deleteProfile.setEnabled(!editing&&!busy);save.setEnabled(!editing&&!busy);
  }
  private void beginPerspective(int mode){
   if(!ready||busy||orientation()==0)return;
@@ -160,19 +167,22 @@ final class ScoreboardDialog extends Dialog {
   });
   video.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->applyVideoTransform());
   frame.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->fit());
-  LinearLayout zoomRow=row();zoomRow.addView(button("−",()->zoomStep(.8f)));zoomLabel=text("Zoom ×1,0");zoomLabel.setGravity(Gravity.CENTER);zoomRow.addView(zoomLabel,new LinearLayout.LayoutParams(0,-2,1));zoomRow.addView(button("+",()->zoomStep(1.25f)));zoomRow.addView(button("1×",this::resetCalibrationZoom));Button debug=button("DEBUG OCR",this::diagnostic);debug.setContentDescription("Diagnostic OCR : image réellement captée par la caméra");debug.setMinHeight(dp(44));zoomRow.addView(debug);root.addView(zoomRow);
+  LinearLayout zoomRow=row();zoomRow.addView(button("−",BLUE,()->zoomStep(.8f)));zoomLabel=text("Zoom ×1,0");zoomLabel.setGravity(Gravity.CENTER);zoomRow.addView(zoomLabel,new LinearLayout.LayoutParams(0,-2,1));zoomRow.addView(button("+",BLUE,()->zoomStep(1.25f)));zoomRow.addView(button("1×",GRAY,this::resetCalibrationZoom));Button debug=button("DEBUG OCR",PURPLE,this::diagnostic);debug.setContentDescription("Diagnostic OCR : image réellement captée par la caméra");debug.setMinHeight(dp(44));zoomRow.addView(debug);root.addView(zoomRow);
   zoomLabel.setContentDescription("Zoom local de calibration ; pincer ou déplacer à deux doigts");
   reading=text("Domicile —  |  Extérieur —  |  Temps —  |  Période —");root.addView(reading);
   ScrollView scroll=new ScrollView(getContext());LinearLayout tools=new LinearLayout(getContext());tools.setOrientation(LinearLayout.VERTICAL);scroll.addView(tools);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
-  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(Arrays.copyOf(NAMES,4));first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);config=OcrGeometry.clear(config,OcrGeometry.zone(selected));syncControls();}));first.addView(clear);tools.addView(first);
-  LinearLayout perspective=row();boardPerspective=button("Perspective tableau",()->beginPerspective(1));zonePerspective=button("Quadrilatère zone",()->beginPerspective(2));perspectiveReset=button("Retirer perspective",this::resetPerspective);
+  LinearLayout first=row();enabled=new Switch(getContext());enabled.setText("Reconnaissance active");enabled.setTextColor(Color.WHITE);first.addView(enabled,new LinearLayout.LayoutParams(0,-2,1));zone=spinner(Arrays.copyOf(NAMES,4));first.addView(zone,new LinearLayout.LayoutParams(0,-2,1));clear=button("Effacer la zone",RED,()->edit(()->{Arrays.fill(config,at(),at()+17,(byte)0);config=OcrGeometry.clear(config,OcrGeometry.zone(selected));syncControls();}));first.addView(clear);tools.addView(first);
+  LinearLayout perspective=row();boardPerspective=button("Perspective tableau",BLUE,()->beginPerspective(1));zonePerspective=button("Quadrilatère zone",TEAL,()->beginPerspective(2));perspectiveReset=button("Retirer perspective",AMBER,this::resetPerspective);
   perspective.addView(boardPerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(zonePerspective,new LinearLayout.LayoutParams(0,-2,1));perspective.addView(perspectiveReset,new LinearLayout.LayoutParams(0,-2,1));tools.addView(perspective);
   boardPerspective.setEnabled(false);zonePerspective.setEnabled(false);perspectiveReset.setEnabled(false);
   LinearLayout second=row();second.addView(text("Chiffres "));digits=spinner(new String[]{"1","2","3","4"});second.addView(digits);second.addView(text("Canal "));channel=spinner(new String[]{"Luminosité","Rouge","Vert","Bleu","Automatique (contraste)"});second.addView(channel,new LinearLayout.LayoutParams(0,-2,1));invert=new Switch(getContext());invert.setText("Inverser");invert.setTextColor(Color.WHITE);second.addView(invert);tools.addView(second);
   LinearLayout family=row();family.addView(text("Lecture "));engine=spinner(new String[]{"Automatique","7 segments","Police classique"});family.addView(engine,new LinearLayout.LayoutParams(0,-2,1));tools.addView(family);
   LinearLayout third=row();thresholdLabel=text("Seuil");third.addView(thresholdLabel);threshold=new SeekBar(getContext());threshold.setMax(254);third.addView(threshold,new LinearLayout.LayoutParams(0,-2,1));tools.addView(third);
   tools.addView(text("Trace le rectangle autour des chiffres. Zoom −/+ ou pince ; déplace à deux doigts ; 1× revient à la vue entière. Canal Automatique : choisit le meilleur contraste, la polarité et le seuil (caméra à jour requise). En manuel, Inverser = chiffres sombres sur fond clair ; seuil = séparation chiffres/fond. Police classique : tableaux graphiques et nombre maximal de chiffres pour les scores. 7 segments : afficheurs LED. Temps : 3 ou 4 chiffres (M:SS ou MM:SS). Démarre NDI pour le cadrage initial. Agent HTTPS requis pour les overlays."));
-  LinearLayout actions=row();loadProfile=button("Charger profil",this::load);saveProfile=button("Sauver profil",this::profile);save=button("ENREGISTRER SUR CAMÉRA",this::save);actions.addView(loadProfile);actions.addView(saveProfile);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",this::requestClose));root.addView(actions);
+  LinearLayout profileActions=row();loadProfile=button("Charger profil",BLUE,this::load);saveProfile=button("Sauver profil",TEAL,this::profile);deleteProfile=button("Supprimer profil",RED,this::deleteProfile);
+  for(Button b2:new Button[]{loadProfile,saveProfile,deleteProfile}){b2.setMinWidth(0);b2.setTextSize(13);profileActions.addView(b2,new LinearLayout.LayoutParams(0,-2,1));}
+  tools.addView(profileActions,0);
+  LinearLayout actions=row();save=button("ENREGISTRER SUR CAMÉRA",GREEN,this::save);actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));actions.addView(button("Fermer",GRAY,this::requestClose));root.addView(actions);
   enabled.setOnCheckedChangeListener((v,on)->edit(()->config[1]=(byte)(on?1:0)));
   listener(zone,this::syncSelected);listener(digits,i->edit(()->{if(get(at()+6,3)>0)config[at()+12]=(byte)(i+1);}));
   listener(channel,i->{edit(()->{if(get(at()+6,3)>0)config[at()+15]=(byte)i;});refreshContrastControls();});
@@ -268,6 +278,18 @@ final class ScoreboardDialog extends Dialog {
  private android.content.SharedPreferences profiles(){return getContext().getSharedPreferences("scoreboard_profiles",Context.MODE_PRIVATE);}
  private void profile(){if(!ready||busy)return;EditText name=new EditText(getContext());name.setSingleLine(true);name.setHint("Nom de la salle / du profil");new AlertDialog.Builder(getContext()).setTitle("Sauvegarder le cadrage").setView(name).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=name.getText().toString().trim();if(!n.isEmpty()){profiles().edit().putString(n,android.util.Base64.encodeToString(config,android.util.Base64.NO_WRAP)).apply();status.setText("Profil enregistré : "+n);}}).show();}
  private void load(){if(!ready||busy)return;String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);if(names.length==0){status.setText("Aucun profil enregistré");return;}new AlertDialog.Builder(getContext()).setTitle("Charger un profil").setItems(names,(d,w)->{try{byte[] next=android.util.Base64.decode(profiles().getString(names[w],""),android.util.Base64.NO_WRAP);if(!OcrGeometry.validConfig(next))throw new IllegalArgumentException();if(OcrGeometry.count(saved)==10)next=OcrGeometry.upgrade(next);else if(OcrGeometry.count(next)==10)throw new IllegalArgumentException();config=next;resetCalibrationZoom();fit();syncControls();dirty();regions.invalidate();}catch(Exception e){status.setText("Profil incompatible");}}).setNegativeButton("Annuler",null).show();}
+ private void deleteProfile(){
+  if(busy||perspectiveEdit!=0)return;
+  String[] names=profiles().getAll().keySet().toArray(new String[0]);Arrays.sort(names);
+  if(names.length==0){status.setText("Aucun profil enregistré");return;}
+  new AlertDialog.Builder(getContext()).setTitle("Supprimer un profil").setItems(names,(dialog,index)->{
+   String name=names[index];
+   new AlertDialog.Builder(getContext()).setTitle("Supprimer « "+name+" » ?").setMessage("Seul le profil enregistré sur ce PTZ sera supprimé. La configuration active de la caméra ne changera pas.")
+     .setNegativeButton("Annuler",null).setPositiveButton("Supprimer",(confirm,which)->{
+      profiles().edit().remove(name).apply();status.setText("Profil supprimé : "+name);
+     }).show();
+  }).setNegativeButton("Annuler",null).show();
+ }
  private void requestClose(){if(busy)return;if(perspectiveEdit!=0){resetPerspective();return;}if(ready&&!Arrays.equals(config,saved))new AlertDialog.Builder(getContext()).setTitle("Abandonner les modifications ?").setNegativeButton("Annuler",null).setPositiveButton("Fermer",(d,w)->dismiss()).show();else dismiss();}
  @Override public void onBackPressed(){requestClose();}
  @Override protected void onStop(){closed=true;ui.removeCallbacks(tick);closePreview();io.shutdownNow();super.onStop();}

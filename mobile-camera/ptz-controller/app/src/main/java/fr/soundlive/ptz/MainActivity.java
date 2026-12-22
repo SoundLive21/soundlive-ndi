@@ -361,7 +361,7 @@ public final class MainActivity extends Activity {
  }
  private void refreshStreamControls(){
   if(streamButton==null)return;int cam=connectedCamera;boolean enabled=cam>=0&&!connecting&&cameraOnline[cam]&&!streamBusy;int state=cam>=0?streamStates[cam]:-1;
-  streamButton.setEnabled(enabled&&state>=0);streamButton.setText(streamBusy?"COMMANDE EN COURS…":state==1?"ARRÊTER LA DIFFUSION":state==0?"DÉMARRER LA DIFFUSION":"ÉTAT INDISPONIBLE");streamButton.setBackground(shape(state==1?RED:0xff167d57,12));
+  streamButton.setEnabled(enabled&&state>=0);streamButton.setText(streamBusy?"COMMANDE EN COURS…":state==1?"ARRÊTER LA DIFFUSION":state==0?"DÉMARRER LA DIFFUSION":"ÉTAT INDISPONIBLE");streamButton.setBackground(shape(state==0?0xff167d57:RED,12));
   if(streamStatus!=null){String source=cam<0?"":(streamNames[cam]==null||streamNames[cam].isEmpty()?cameraSource(cam):streamNames[cam]);streamStatus.setText(cam<0?"Sélectionne une caméra":"Source NDI : "+(source.isEmpty()?"Nom non communiqué":source)+" · "+(state==1?"en diffusion":state==0?"à l’arrêt":"état non confirmé"));}
   if(streamRenameButton!=null)streamRenameButton.setEnabled(cam>=0&&!connecting&&!streamBusy&&cameraOnline[cam]);
   if(ocrButton!=null){
@@ -763,7 +763,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
   add(left,label("DIFFUSION CAMÉRA",19));
   LinearLayout streamRow=row();
-  streamButton=button("ÉTAT INDISPONIBLE",0xff167d57,this::toggleStream);
+  streamButton=button("ÉTAT INDISPONIBLE",RED,this::toggleStream);
   ocrButton=button("RECONNAISSANCE\nOCR",BLUE,this::openScoreboard);
   streamRenameButton=button("Options",BLUE,this::openCameraOptions);
   Button[] streamControls={streamButton,ocrButton,streamRenameButton};float[] streamWeights={2.2f,2f,1.15f};

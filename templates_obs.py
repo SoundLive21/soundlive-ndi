@@ -285,3 +285,62 @@ def prepare_overlays(plan):
         row=scene["overlay"]
         row["layout"]=[l for l in row["layout"] if not (l["kind"]=="shape" and l["x"]==l["y"]==0 and l["w"]==1920 and l["h"]==1080)]
     return plan
+
+# Configuration profiles are private to the régie and independent of generated overlays.
+PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent","slides",
+    "speaker","guest","role","home","away","score_host","coach_home","coach_away",
+    "captain_home","captain_away","partners","event_date","origin","stinger_path",
+    "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
+    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start")
+    + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
+PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile"}
+
+def read_profiles(path):
+    import json
+    if not path.exists():
+        return {"profiles":{},"last":""}
+    state=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(state,dict) or not isinstance(state.get("profiles"),dict):
+        raise ValueError("Configurations de templates invalides.")
+    return state
+
+def profile_view(state):
+    rows=state["profiles"]
+    key=state.get("last")
+    return {"profiles":[{"id":k,"name":v["name"],"pack":v["config"]["pack"],"updated":v["updated"]}
+                        for k,v in sorted(rows.items(),key=lambda item:item[1]["name"].casefold())],
+            "active_profile":{"id":key,**rows[key]} if key in rows else None}
+
+def profile_mutation(state,data,defaults,default_layout,overlay_validator):
+    from datetime import timezone
+    action=data.get("action")
+    rows=state["profiles"]
+    key=data.get("id","")
+    if not isinstance(key,str) or (key and key not in rows):
+        raise ValueError("Configuration introuvable.")
+    if action=="save_profile":
+        name=data.get("name","")
+        if not isinstance(name,str) or not name.strip() or len(name)>120 or not name.isprintable():
+            raise ValueError("Donne un nom à la configuration (120 caractères maximum).")
+        name=name.strip()
+        if any(k!=key and v["name"].casefold()==name.casefold() for k,v in rows.items()):
+            raise ValueError("Ce nom de configuration existe déjà. Charge-la pour la modifier ou choisis un autre nom.")
+        raw=data.get("config")
+        if not isinstance(raw,dict): raise ValueError("Configuration invalide.")
+        config={k:v for k,v in raw.items() if k in PROFILE_FIELDS}
+        plan=prepare_overlays(build_pack(config,defaults,default_layout))
+        for scene in plan["scenes"]: overlay_validator(scene["overlay"])
+        if config.get("origin","")!="": validate_origin(config["origin"])
+        if not key:
+            if len(rows)>=40: raise ValueError("Limite de 40 configurations enregistrées.")
+            key=secrets.token_hex(16)
+        rows[key]={"name":name,"config":config,"updated":datetime.now(timezone.utc).isoformat()}
+        state["last"]=key
+    elif action=="load_profile" and key:
+        state["last"]=key
+    elif action=="delete_profile" and key:
+        del rows[key]
+        if state.get("last")==key: state["last"]=""
+    else:
+        raise ValueError("Action de configuration invalide.")
+    return profile_view(state)
