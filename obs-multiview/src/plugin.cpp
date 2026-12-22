@@ -799,14 +799,14 @@ private:
         };
         auto valid=[](const Frame &f){return !f.image.isNull()&&Clock::now()-f.received<kLostDelay?f.image:QImage{};};
         const auto state=replay_->remoteState(remoteAutomatic_->isChecked());
-        const bool replayMode=replay_->hasClip();
+        const bool replayMode=replay_->viewingClip();
         const int remaining=std::max(0,state.value("durationMs").toInt()-state.value("positionMs").toInt());
         const QString offset=QString("−%1 s").arg(remaining/1000.0,0,'f',1);
         const QString status=state.value("air").toBool()?"REPLAY ANTENNE":
             state.value("ready").toBool()?"REPLAY PRÊT":
             state.value("playing").toBool()?"REPLAY":"REPLAY PAUSE";
         // Keep captured cameras visible even if their live source disappears.
-        QStringList names=replay_->clipAngles();
+        QStringList names=replayMode?replay_->clipAngles():QStringList{};
         for(const auto &[name,tile]:tiles_){
             if(names.size()>=8)break;
             if(name==outputName_ || names.contains(name))continue;

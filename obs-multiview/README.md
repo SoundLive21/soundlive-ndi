@@ -339,3 +339,21 @@ Sur le pupitre web, ↑ avance d’une image, ↓ recule d’une image. Entrée 
 ## 0.4.10 — pupitre tactile et clavier
 
 Les raccourcis sont interceptés avant la navigation native des boutons et du curseur, sur le pupitre web et dans le panneau Replay OBS (lorsqu’il a le focus). ↑ image suivante, ↓ image précédente, Entrée diffusion/retour direct, X capture 5 s, C capture 10 s, V capture 15 s. En mode validation réalisateur, Entrée sur le pupitre distant propose/annule le replay ; dans OBS, Entrée valide un replay prêt. Les commandes tactiles restent disponibles.
+
+
+## 0.4.12 — relancer et naviguer à l’antenne
+
+**RELANCER REPLAY** (R) repositionne la même action au début. Si elle est à
+l’antenne, la lecture reprend sans transition ni changement de scène OBS.
+Depuis le direct, ce bouton diffuse de nouveau l’action (ou la propose en mode
+validation réalisateur). La dernière capture reste disponible après le retour
+direct, jusqu’à une nouvelle capture ou la désactivation du replay.
+
+Le curseur reste actif à l’antenne : pendant le glissement, le programme suit
+les images choisies et la lecture est suspendue ; au relâchement, elle reprend
+si elle était en cours. Les angles du multiview suivent la même position.
+Les boutons de pas image et de déplacement en secondes mettent le replay en
+pause ; **REPRENDRE** (Espace sur le pupitre web) reprend la lecture. Le réalisateur
+peut toujours revenir au direct, y compris pendant une pause, avec Entrée ou
+REVENIR DIRECT. Le retour automatique en fin d’action et la restauration de
+l’aperçu OBS restent activés.
