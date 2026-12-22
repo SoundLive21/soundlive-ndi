@@ -699,6 +699,39 @@ class Live(unittest.TestCase):
             del self.state["auto_stats"];s.save(p,self.state)
             self.assertTrue(s.read(p)["auto_stats"])
 
+    def test_keyboard_seven_event_and_guarded_undo(self):
+        def event(key,delta=1,**extra):
+            s.mutate(self.state,{"action":"seven_event","team":0,"player":self.pid,"key":key,"delta":delta,**extra},operator=True)
+        event("scored");event("missed");event("saved");event("conceded")
+        player=self.state["teams"][0]["players"][0]
+        self.assertEqual((player["stats"]["goals"],player["stats"]["shots"],player["stats"]["saves"]),(1,2,1))
+        self.assertEqual(player["seven_stats"],{"scored":1,"missed":1,"saved":1,"conceded":1})
+        expected=self.state["stat_edit_revision"]
+        self.action("prepare",team=0,kind="stats",player=self.pid)
+        self.action("publish",id=self.state["preview"]["id"])
+        self.assertEqual(self.state["stat_edit_revision"],expected)
+        event("conceded",-1,expected_stat_revision=expected)
+        event("saved",-1,expected_stat_revision=self.state["stat_edit_revision"])
+        event("missed",-1,expected_stat_revision=self.state["stat_edit_revision"])
+        event("scored",-1,expected_stat_revision=self.state["stat_edit_revision"])
+        self.assertEqual((player["stats"]["goals"],player["stats"]["shots"],player["stats"]["saves"]),(0,0,0))
+        self.assertTrue(all(v==0 for v in player["seven_stats"].values()))
+        self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["seven_stats"]["scored"],0)
+        before=copy.deepcopy(self.state)
+        with self.assertRaises(ValueError): event("scored",-1)
+        self.assertEqual(self.state,before)
+        with self.assertRaises(ValueError): event("scored",expected_stat_revision=expected)
+        self.assertEqual(self.state,before)
+        player["stats"]["shots"]=999
+        before=copy.deepcopy(self.state)
+        with self.assertRaises(ValueError): event("scored")
+        self.assertEqual(self.state,before)
+        # The existing raw correction does not change the general shot counter.
+        self.action("seven_stat",team=0,player=self.pid,key="scored",delta=1)
+        self.assertEqual(player["stats"]["shots"],999)
+        self.assertEqual(player["seven_stats"]["scored"],1)
+        self.assertEqual(s.view(self.state,"operator")["stat_edit_revision"],self.state["stat_edit_revision"])
+
     def test_comparison_seven_stats_live_and_frozen(self):
         teams=copy.deepcopy(self.state["teams"])
         teams[1]["players"]=[{"id":"","name":"Gardien B","number":12,"position":"GB","starter":True}]

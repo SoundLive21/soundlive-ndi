@@ -6,7 +6,7 @@ class Element {
  constructor(tag='div'){
   this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.hidden=false;this.className='';
   this.style={setProperty:(name,value)=>{this.style[name]=value;}};
-  this.classList={add:cls=>{this.className+=' '+cls;}};
+  this.classList={add:cls=>{this.className+=' '+cls;},toggle:(cls,force)=>{const set=new Set(this.className.split(/\s+/).filter(Boolean));if(force)set.add(cls);else set.delete(cls);this.className=[...set].join(' ');}};
  }
  set textContent(value){this._text=String(value);this.children=[];}
  get textContent(){return (this._text||'')+this.children.map(c=>c.textContent).join('');}
@@ -16,6 +16,8 @@ class Element {
  setAttribute(name,value){this.attributes[name]=String(value);}
  getAttribute(name){return this.attributes[name];}
  querySelectorAll(selector){
+  if(selector==='.team-correction button')return [];
+  if(selector==='.player-pick')return this.children.flatMap(c=>[...(c.className.split(' ').includes('player-pick')?[c]:[]),...c.querySelectorAll(selector)]);
   assert.equal(selector,'button[data-value]');
   return this.children.flatMap(c=>[...(c.tagName==='button'&&c.dataset.value!==undefined?[c]:[]),...c.querySelectorAll(selector)]);
  }
@@ -373,6 +375,48 @@ assert.equal(stage.children[0],matchRoot);
 assert.equal(bar.children[0].style.width,'75%');assert.equal(bar.children[1].style.width,'25%');
 assert.ok(stage.textContent.includes('00:03 · 75 %'));
 render(stage,null);patchStatistics(stage,all);assert.equal(stage.children.length,0);
+// Keyboard routing: physical AZERTY slots, jersey entry, team/staff
+// selection, modifier precedence and suppression of key auto-repeat.
+const keyboardTeam=(side)=>({name:'Équipe '+side,color:'#126789',players:[...Array(12)].map((_,i)=>({id:side+'p'+i,number:i+10,name:'Joueur '+(i+10),stats:{...counts},seven_stats:{scored:0,missed:0,saved:0,conceded:0}})).reverse(),staff:[{id:side+'s0',name:'Coach',role:'Coach',stats:{suspensions:0}}]});
+state={teams:[keyboardTeam(0),keyboardTeam(1)],team_stats:[{turnovers:0},{turnovers:0}],stat_edit_revision:10};
+selectedSide=0;updateTeamControls();
+assert.ok(q('operatorTeam0').className.includes('is-active-team'));
+assert.equal(q('operatorTeamSelect0').getAttribute('aria-pressed'),'true');
+assert.equal(q('operatorTeamActive0').textContent,'ÉQUIPE ACTIVE');
+selectedSide=1;updateTeamControls();
+assert.ok(!q('operatorTeam0').className.includes('is-active-team'));
+assert.ok(q('operatorTeam1').className.includes('is-active-team'));
+assert.equal(q('operatorTeamActive1').textContent,'ÉQUIPE ACTIVE');
+updateTeamControls=()=>{};renderStats=()=>{};message=()=>{};
+command=data=>{sent=data;};
+function keypress(key,code,extra={}){let prevented=false;handleOperatorKey({key,code,target:node('button'),preventDefault(){prevented=true;},...extra});return prevented;}
+assert.ok(keypress('e','KeyE'));assert.equal(selectedSide,1);
+assert.ok(keypress('=','Equal'));assert.equal(selectedPlayer,'1p11');
+assert.ok(keypress('&','Digit1'));assert.equal(selectedPlayer,'1p0');
+assert.ok(keypress('n','KeyN'));assert.equal(numberPickPending,true);
+assert.ok(keypress('&','Digit1',{target:q('playerNumber')}));
+assert.ok(keypress('é','Digit2',{target:q('playerNumber')}));
+assert.ok(keypress('Enter','Enter',{target:q('playerNumber')}));assert.equal(selectedPlayer,'1p2');assert.equal(numberPickPending,false);
+assert.ok(keypress('m','KeyM'));assert.equal(sent.action,'shot');assert.equal(sent.player,'1p2');
+assert.ok(keypress('M','KeyM',{shiftKey:true}));assert.equal(sent.action,'seven_event');assert.equal(sent.key,'scored');
+assert.ok(keypress('E','KeyE',{shiftKey:true}));assert.equal(sent.key,'conceded');assert.equal(selectedSide,1);
+const last=sent;assert.ok(keypress('m','KeyM',{repeat:true}));assert.equal(sent,last);
+assert.ok(keypress('s','KeyS'));assert.equal(staffPickPending,true);
+assert.ok(keypress('&','Digit1'));assert.equal(selectedPlayer,'1s0');assert.equal(staffPickPending,false);
+assert.ok(keypress('j','KeyJ'));assert.equal(sent.key,'yellow_cards');
+const sanctionAction=sent;assert.ok(keypress('m','KeyM'));assert.equal(sent,sanctionAction);
+assert.ok(keypress('d','KeyD'));assert.equal(selectedSide,0);
+assert.ok(keypress(' ','Space'));assert.equal(sent.action,'possession');assert.equal(sent.team,0);
+assert.ok(keypress(' ','Space',{shiftKey:true}));assert.equal(sent.team,null);
+assert.ok(keypress('t','KeyT'));assert.equal(sent.action,'team_stat');assert.equal(sent.key,'timeouts');
+const beforeKeyboard=state,afterKeyboard={...state,stat_edit_revision:11,team_stats:[{turnovers:1},{turnovers:0}]};
+recordOperatorAction(beforeKeyboard,afterKeyboard,{action:'team_stat',team:0,key:'turnovers',delta:1},false);
+state=afterKeyboard;
+assert.equal(operatorUndoStack.length,1);assert.ok(keypress('z','KeyZ',{ctrlKey:true}));assert.equal(sent.delta,-1);assert.equal(sent.expected_stat_revision,11);
+const undoneKeyboard={...beforeKeyboard,stat_edit_revision:12};
+recordOperatorAction(afterKeyboard,undoneKeyboard,sent,true);
+assert.equal(operatorUndoStack.length,0);
+
 
 
 `,sandbox);

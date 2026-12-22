@@ -240,6 +240,7 @@ def match_defaults(state):
     state.setdefault("auto_goals",False)
     state.setdefault("auto_timeouts",True)
     state.setdefault("auto_stats",True)
+    state.setdefault("stat_edit_revision",0)
     state.setdefault("sanction_queue",[])
     state.setdefault("sanction_revision",0)
     if "match_info" not in state: state["match_info"]=default_match_info()
@@ -405,7 +406,7 @@ def score_summary_snapshot(state,data,scoreboards,match_context=None):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"auto_goals":False,"auto_stats":True,"sanction_queue":[],
+    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"stat_edit_revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"auto_goals":False,"auto_stats":True,"sanction_queue":[],
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
@@ -946,11 +947,49 @@ def stats_signature(graphic):
     return hashlib.sha256(json.dumps(values,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:24]
 
 
+# Counter edits have their own revision: publishing an overlay or switching
+# possession must not prevent undoing the last confirmed statistical event.
+STAT_EDIT_ACTIONS=frozenset(("stat","shot","team_stat","seven_stat","seven_event","assign_card","reset_stats","save_teams","possession_adjust"))
+
+def change_shot(state,side,p,result,delta):
+    if result not in ("goal","miss") or type(delta) is not int or delta not in (-1,1):
+        raise ValueError("Tir invalide.")
+    stats=p["stats"]; shots,goals=stats["shots"],stats["goals"]
+    if delta==1:
+        if shots>=999 or (result=="goal" and goals>=999):
+            raise ValueError("Compteur de tirs maximal atteint.")
+    elif shots<=0 or (result=="goal" and goals<=0) or (result=="miss" and shots<=goals):
+        raise ValueError("Aucun tir de ce type à retirer.")
+    stats["shots"]+=delta
+    if result=="goal":
+        stats["goals"]+=delta
+        if delta==1: enqueue_sanction(state,side,p,False,"goals")
+        else: undo_sanction_banner(state,side,p,"goals")
+
+def change_seven_event(state,side,p,key,delta):
+    if key not in ("scored","missed","saved","conceded") or type(delta) is not int or delta not in (-1,1):
+        raise ValueError("Statistique 7 m invalide.")
+    seven=p["seven_stats"]; value=seven[key]+delta
+    if not 0<=value<=999: raise ValueError("Compteur 7 m hors limites.")
+    # Validate both counters before making any change. An opposing goal is
+    # already counted on the shooter; never count it again on the keeper.
+    if key in ("scored","missed"):
+        change_shot(state,side,p,"goal" if key=="scored" else "miss",delta)
+    elif key=="saved":
+        saves=p["stats"]["saves"]+delta
+        if not 0<=saves<=999: raise ValueError("Compteur d’arrêts hors limites.")
+        p["stats"]["saves"]=saves
+    seven[key]=value
+
 def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
-    if operator and action not in ("stat","shot","team_stat","timeout_half","possession","possession_adjust","seven_stat","assign_card"): raise PermissionError("Saisie statistique uniquement.")
+    if operator and action not in ("stat","shot","team_stat","timeout_half","possession","possession_adjust","seven_stat","seven_event","assign_card"): raise PermissionError("Saisie statistique uniquement.")
     match_defaults(state)
+    if "expected_stat_revision" in data:
+        expected=data["expected_stat_revision"]
+        if action not in STAT_EDIT_ACTIONS or type(expected) is not int or expected!=state["stat_edit_revision"]:
+            raise ValueError("Statistiques modifiées depuis cette saisie : actualise et corrige manuellement.")
     if action=="stat":
         side=team_index(data.get("team"));p,is_staff=stat_subject(state,side,data.get("player"))
         key,delta=data.get("key"),data.get("delta")
@@ -987,22 +1026,11 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         if key not in ("scored","missed","saved","conceded") or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique 7 m invalide.")
         p["seven_stats"][key]=max(0,min(999,p["seven_stats"][key]+delta))
     elif action=="shot":
-        side=team_index(data.get("team"))
-        p=player(state,side,data.get("player"))
-        result,delta=data.get("result"),data.get("delta")
-        if result not in ("goal","miss") or type(delta) is not int or delta not in (-1,1):
-            raise ValueError("Tir invalide.")
-        stats=p["stats"]; shots,goals=stats["shots"],stats["goals"]
-        if delta==1:
-            if shots>=999 or (result=="goal" and goals>=999):
-                raise ValueError("Compteur de tirs maximal atteint.")
-        elif shots<=0 or (result=="goal" and goals<=0) or (result=="miss" and shots<=goals):
-            raise ValueError("Aucun tir de ce type à retirer.")
-        stats["shots"]+=delta
-        if result=="goal":
-            stats["goals"]+=delta
-            if delta==1: enqueue_sanction(state,side,p,False,"goals")
-            else: undo_sanction_banner(state,side,p,"goals")
+        side=team_index(data.get("team"));p=player(state,side,data.get("player"))
+        change_shot(state,side,p,data.get("result"),data.get("delta"))
+    elif action=="seven_event":
+        side=team_index(data.get("team"));p=player(state,side,data.get("player"))
+        change_seven_event(state,side,p,data.get("key"),data.get("delta"))
     elif action=="team_stat":
         side=team_index(data.get("team"))
         key,delta=data.get("key"),data.get("delta")
@@ -1089,6 +1117,7 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         state["operator"]=token()
     else: raise ValueError("Action invalide.")
     if state["auto_stats"]: sync_statistics(state)
+    if action in STAT_EDIT_ACTIONS: state["stat_edit_revision"]+=1
     state["revision"]+=1
 
 def view(state,mode,scoreboards=None,match_context=None):
@@ -1104,7 +1133,7 @@ def view(state,mode,scoreboards=None,match_context=None):
         if not seven: data["program_remaining"]=program_remaining(state)
         return data
     possession=possession_view(state)
-    data={k:state[k] for k in ("revision","roster_revision","teams","team_stats","unassigned_cards")}
+    data={k:state[k] for k in ("revision","roster_revision","stat_edit_revision","teams","team_stats","unassigned_cards")}
     data["possession"]=possession
     data["auto_sanctions"]=state["auto_sanctions"]
     data["auto_goals"]=state["auto_goals"]
