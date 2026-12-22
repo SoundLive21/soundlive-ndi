@@ -588,6 +588,10 @@ def enqueue_sanction(state,side,p,is_staff,key):
              "team":{"name":team["name"],"color":team["color"]},
              "person":{"id":p["id"],"name":p["name"],"staff":is_staff,
                        **({"role":p["role"]} if is_staff else {"number":p["number"]})}}
+    if key=="goals":
+        # Snapshot the player's totals after the validated shot has updated
+        # both counters. Queued goals retain the totals at their own event.
+        graphic["stats"]={k:p["stats"][k] for k in ("goals","shots")}
     if not queue: state["sanction_revision"]+=1
     queue.append({"side":side,"graphic":graphic,"starts_at":starts,"expires_at":starts+SANCTION_SECONDS})
 

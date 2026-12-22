@@ -474,6 +474,7 @@ class Live(unittest.TestCase):
             self.assertEqual(display["sanction"]["label"],"BUT")
             self.assertEqual(display["sanction"]["person"]["number"],7)
             self.assertEqual(display["sanction"]["person"]["name"],"Joueur A")
+            self.assertEqual(display["sanction"]["stats"],{"goals":2,"shots":3})
             self.assertEqual(display["sanction_remaining"],5)
             self.action("stat",team=0,player=self.pid,key="yellow_cards",delta=1)
             self.action("auto_sanctions",enabled=False)
@@ -491,6 +492,16 @@ class Live(unittest.TestCase):
             self.assertEqual(self.state["teams"][0]["players"][0]["stats"]["goals"],2)
             with self.assertRaises(PermissionError):
                 s.mutate(self.state,{"action":"auto_goals","enabled":False},operator=True)
+
+    def test_queued_goal_banner_statistics_at_event(self):
+        def shot(result="goal"):
+            s.mutate(self.state,{"action":"shot","team":0,"player":self.pid,"result":result,"delta":1},operator=True)
+        with patch.object(s.time,"time",return_value=100):
+            self.action("auto_goals",enabled=True)
+            shot();shot("miss");shot()
+            self.assertEqual(s.view(self.state,"display")["sanction"]["stats"],{"goals":1,"shots":1})
+        with patch.object(s.time,"time",return_value=105):
+            self.assertEqual(s.view(self.state,"display")["sanction"]["stats"],{"goals":2,"shots":3})
 
     def test_match_stats_and_possession(self):
         teams=copy.deepcopy(self.state["teams"])
