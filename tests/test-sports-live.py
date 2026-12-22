@@ -219,6 +219,38 @@ class Live(unittest.TestCase):
         self.assertEqual([x["collective"] for x in self.state["preview"]["graphic"]["teams"]],
             [{"seven_scored":0,"seven_missed":0}]*2)
 
+    def test_suspension_summary_global_and_frozen_preview(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"].append({"id":"","name":"Joueur C","number":8,"position":"P","starter":True})
+        teams[1]["players"].append({"id":"","name":"Joueur B","number":12,"position":"GB","starter":True})
+        self.action("save_teams",teams=teams,roster_revision=self.state["roster_revision"])
+        home,away=self.state["teams"]
+        def sanction(team,pid,delta=1):
+            s.mutate(self.state,{"action":"stat","team":team,"player":pid,"key":"suspensions","delta":delta},operator=True)
+        with patch.object(s.time,"time",return_value=100):
+            for _ in range(2): sanction(0,self.pid)
+            sanction(0,home["players"][1]["id"])
+            for _ in range(3): sanction(1,away["players"][0]["id"])
+            sanction(1,away["players"][0]["id"],-1)
+        # All sanctions are long since completed. The recap is not based on
+        # active timers or even the OCR association log.
+        self.state["suspension_events"]=[[],[]]
+        with patch.object(s.time,"time",return_value=1000):
+            self.action("prepare",kind="suspension_summary")
+            preview=copy.deepcopy(self.state["preview"])
+            self.assertEqual(preview["graphic"],{"kind":"suspension_summary","teams":[
+                {"name":home["name"],"color":home["color"],"suspensions":3},
+                {"name":away["name"],"color":away["color"],"suspensions":2}]})
+            sanction(0,self.pid,-1)
+            self.action("publish",id=preview["id"],duration=5)
+            self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+            self.assertEqual(s.view(self.state,"display")["program_remaining"],5)
+            self.action("prepare",kind="suspension_summary")
+            self.assertEqual([x["suspensions"] for x in self.state["preview"]["graphic"]["teams"]],[2,2])
+            self.action("reset_stats")
+            self.action("prepare",kind="suspension_summary")
+            self.assertEqual([x["suspensions"] for x in self.state["preview"]["graphic"]["teams"]],[0,0])
+
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

@@ -8,7 +8,7 @@
 .roster,.people-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(var(--rows,6),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);height:38cqw;gap:.45cqw 2cqw;align-content:stretch}.people-grid{grid-auto-flow:row}.people-graphic{padding:3.3cqw 4cqw}.player.identity-row.with-portrait{grid-template-columns:3.6cqw 4.3cqw minmax(0,1fr)}.player.identity-row .portrait,.person-card .portrait{width:4.3cqw;height:4.3cqw}.roster.compact .player.identity-row.with-portrait{grid-template-columns:3.6cqw 2.8cqw minmax(0,1fr)}.roster.compact .player.identity-row .portrait{width:2.8cqw;height:2.8cqw}.person-card{min-height:0;gap:.6cqw;padding:.43cqw .65cqw;background:#23384d;border-left:.23cqw solid var(--team)}.person-card h3{margin:0;font-size:1.65cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}.person-card small{margin-top:.12cqw;font-size:1.04cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c7d7e8}.player-identity .pos{font-size:1.13cqw}.position small{line-height:1.12}.position small+.measure{font-size:.87cqw}
 @media(max-width:850px){.quick-grid{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}.team-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.height-field{grid-column:1/-1}.quick-players{grid-template-columns:repeat(auto-fit,minmax(126px,1fr))}}
 
-/* Compact match-wide 7 m recap: reuse the individual player lower third.
+/* Compact match-wide recaps: reuse the individual player lower third.
    Only the card has a background; the live image remains visible above it. */
 .seven-summary{border-left:0;padding:1.05cqw 1.5cqw;box-shadow:0 .25cqw .65cqw #0006}
 .seven-summary-header{display:flex;align-items:center;justify-content:space-between;gap:1cqw;margin-bottom:.6cqw}
@@ -23,6 +23,7 @@
 .seven-summary-value strong{display:block;font-size:2.2cqw;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.12}
 .seven-summary-value span{display:block;margin-top:.18cqw;font-size:.95cqw;color:#d2dfec;font-weight:700;white-space:nowrap}
 .seven-summary-value.rate{background:#29435c}
+.suspension-summary .seven-summary-values{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* Dedicated live 7m duel: bottom safe area, no full-frame backdrop. */
 .seven-overlay{position:absolute;left:4cqw;right:4cqw;bottom:3.4cqw;display:grid;grid-template-columns:1fr 8cqw 1fr;align-items:stretch;gap:0;filter:drop-shadow(0 .3cqw .65cqw #0009)}
 .seven-title{grid-column:1/-1;justify-self:center;background:#b32545;color:#fff;padding:.55cqw 2.8cqw;font-size:1.55cqw;font-weight:900;letter-spacing:.09em;border-radius:.32cqw .32cqw 0 0}
@@ -93,22 +94,31 @@ function percent(a,b){return a+b>0?Math.round(a/(a+b)*100):null;}
 function efficiency(s){return s.shots>0&&s.goals<=s.shots?Math.round(s.goals/s.shots*100)+' %':'—';}
 function sevenTotals(team){const scored=team.collective.seven_scored,missed=team.collective.seven_missed,total=scored+missed;return {scored,missed,total,rate:total?Math.round(100*scored/total):null};}
 function sevenPercent(rate){return rate===null?'—':rate+' %';}
-function renderSevenSummary(stage,graphic){
- const g=node('div','graphic'),bar=node('div','stats-card seven-summary'),header=node('div','seven-summary-header'),footer=node('div','seven-summary-total');
- const totals=graphic.teams.map(sevenTotals),total=totals.reduce((sum,t)=>sum+t.total,0),scored=totals.reduce((sum,t)=>sum+t.scored,0);
- footer.append(node('span','','TOTAL MATCH'),node('strong','',scored+' / '+total+' réussis · '+sevenPercent(total?Math.round(100*scored/total):null)));
- header.append(node('h2','summary-heading','JETS DE 7 MÈTRES'),footer);bar.append(header);
+function renderTeamSummary(stage,teams,heading,totalText,metrics,variant=''){
+ const g=node('div','graphic'),bar=node('div','stats-card seven-summary'+(variant?' '+variant:'')),header=node('div','seven-summary-header'),footer=node('div','seven-summary-total');
+ footer.append(node('span','','TOTAL MATCH'),node('strong','',totalText));
+ header.append(node('h2','summary-heading',heading),footer);bar.append(header);
  const head=node('div','seven-summary-head');
- for(const [i,team] of graphic.teams.entries()){
-  const t=totals[i],card=node('div','seven-summary-card'),values=node('div','seven-summary-values');
+ for(const [i,team] of teams.entries()){
+  const card=node('div','seven-summary-card'),values=node('div','seven-summary-values');
   card.style.setProperty('--side',team.color);const name=node('div','seven-summary-name',team.name);name.setAttribute('title',team.name);card.append(name);
-  for(const [label,value] of [['TENTÉS',t.total],['MARQUÉS',t.scored],['MANQUÉS',t.missed],['RÉUSSITE',sevenPercent(t.rate)]]){
-   const cell=node('div','seven-summary-value'+(label==='RÉUSSITE'?' rate':''));
+  for(const [label,value,highlight] of metrics[i]){
+   const cell=node('div','seven-summary-value'+(highlight?' rate':''));
    cell.append(node('strong','',String(value)),node('span','',label));values.append(cell);
   }
   card.append(values);head.append(card);
  }
  bar.append(head);g.append(bar);stage.append(g);
+}
+function renderSevenSummary(stage,graphic){
+ const totals=graphic.teams.map(sevenTotals),total=totals.reduce((sum,t)=>sum+t.total,0),scored=totals.reduce((sum,t)=>sum+t.scored,0);
+ renderTeamSummary(stage,graphic.teams,'JETS DE 7 MÈTRES',scored+' / '+total+' réussis · '+sevenPercent(total?Math.round(100*scored/total):null),
+  totals.map(t=>[['TENTÉS',t.total],['MARQUÉS',t.scored],['MANQUÉS',t.missed],['RÉUSSITE',sevenPercent(t.rate),true]]));
+}
+function renderSuspensionSummary(stage,graphic){
+ const total=graphic.teams.reduce((sum,t)=>sum+t.suspensions,0);
+ renderTeamSummary(stage,graphic.teams,'EXCLUSIONS DE 2 MINUTES',total+' exclusion'+(total===1?'':'s')+' · '+(2*total)+' min',
+  graphic.teams.map(t=>[['EXCLUSIONS',t.suspensions],['TEMPS SANCTIONNÉ',(2*t.suspensions)+' min',true]]),'suspension-summary');
 }
 function renderMatch(stage,graphic){const g=node('div','graphic full match-graphic'),[a,b]=graphic.teams;g.append(node('h2','','STATISTIQUES DU MATCH'));const heads=node('div','match-head');for(const team of [a,b]){const n=node('div','match-team',team.name);n.style.setProperty('--side',team.color);heads.append(n);}g.append(heads);const pa=percent(a.possession_seconds,b.possession_seconds),pb=pa===null?null:100-pa;const format=(t,p)=>duration(t.possession_seconds)+(p===null?'':' · '+p+' %');const possession=node('div','match-possession');possession.append(node('span','',format(a,pa)),node('span','','POSSESSION'),node('span','',format(b,pb)));g.append(possession);const bar=node('div','match-bar');if(pa!==null){for(const [team,p] of [[a,pa],[b,pb]]){const fill=node('span');fill.style.width=p+'%';fill.style.background=team.color;bar.append(fill);}}g.append(bar);function line(name,x,y){const r=node('div','match-line');r.append(node('strong','',String(x)),node('span','',name),node('strong','',String(y)));g.append(r);}for(const [key,name] of [['goals','Buts'],['shots','Tirs'],['saves','Arrêts'],['steals','Interceptions'],['suspensions','Exclusions 2 min']])line(name,a.stats[key],b.stats[key]);line('Efficacité au tir',efficiency(a.stats),efficiency(b.stats));line('Pertes de balle',a.collective.turnovers,b.collective.turnovers);const seven=t=>{const v=sevenTotals(t);return v.scored+' / '+v.total+' · '+sevenPercent(v.rate);};line('Jets de 7 m (marqués / tirés)',seven(a),seven(b));stage.append(g);}
 function ageText(p){return Number.isInteger(p.age)?p.age+' ans':'';}
@@ -138,7 +148,7 @@ function renderSeven(stage,graphic){
  }
  g.append(bar);stage.append(g);stage._seven={key:sevenIdentity(graphic),rows};updateSevenStats(rows,graphic);
 }
-function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
+function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(graphic.kind==='suspension_summary'){renderSuspensionSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
  if(graphic.kind==='stats'){const p=graphic.player,card=node('div','stats-card'),head=node('div','stats-head'),name=node('div');const face=portrait(p,graphic.portrait_mode);if(face)head.append(face);head.append(node('span','num',String(p.number)));name.append(node('h2','',p.name),node('div','sub',[graphic.team.name,playerMeta(p)].filter(Boolean).join(' · ')));head.append(name);card.append(head);const values=node('div','stats-values');for(const [key,label] of Object.entries(statNames)){const v=node('div','stat-value');v.append(node('strong','',String(p.stats[key])),node('span','',label));values.append(v);}const eff=node('div','stat-value');eff.append(node('strong','',efficiency(p.stats)),node('span','','Efficacité au tir'));values.append(eff);card.append(values);g.append(card);}
  else {g.classList.add('full');g.append(node('h2','',graphic.team.name),node('div','sub',graphic.kind==='roster'?'EFFECTIF COMPLET'+(graphic.team.coach?' · COACH '+graphic.team.coach:''):'SEPT DE DÉPART'));
  if(graphic.kind==='roster'){const count=graphic.players.length,split=Math.ceil(count/2),r=node('div','roster'+(count>12?' compact':''));r.style.setProperty('--rows',String(rosterRows(count)));for(const [i,p] of graphic.players.entries()){const row=node('div','player identity-row');row.style.gridColumn=i<split?'1':'2';row.style.gridRow=String(i%split+1);row.style.animationDelay=Math.min(.38,r.children.length*.03)+'s';row.append(node('span','num',String(p.number)));const face=portrait(p,graphic.portrait_mode);if(face){row.classList.add('with-portrait');row.append(face);}const identity=node('div','player-identity');identity.append(node('span','name',p.name),node('span','pos',playerMeta(p)||'—'));row.append(identity);r.append(row);}g.append(r);}
@@ -168,7 +178,7 @@ function syncAdmin(){
  q('awayPlayerLabel').querySelector('legend').textContent='Joueur · '+state.teams[1].name;
  const kind=q('kind').value,compare=kind==='comparison';
  q('playerLabel').hidden=kind!=='stats';q('comparisonChoices').hidden=q('homePlayerLabel').hidden=q('awayPlayerLabel').hidden=!compare;
- q('teamLabel').hidden=['match','seven_summary','referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=['match','seven_summary'].includes(kind);
+ q('teamLabel').hidden=['match','seven_summary','suspension_summary','referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=['match','seven_summary','suspension_summary'].includes(kind);
  q('ageLabel').hidden=q('heightLabel').hidden=!['roster','formation','stats','comparison'].includes(kind);
 }
 
@@ -213,7 +223,7 @@ q(mode).hidden=false;
 if(mode==='admin'){
  choiceButtons('sevenPortrait',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})),updateSevenButtons);
  q('sevenPrepare').onclick=()=>sevenAction('seven_prepare');q('sevenStart').onclick=()=>sevenAction('seven_start');q('sevenDirect').onclick=()=>sevenAction('seven_direct');q('sevenDefault').onclick=()=>sevenAction('seven_default');setInterval(sevenPoll,1200);
- choiceButtons('kind',[['roster','Effectif complet'],['formation','Sept de départ'],['stats','Statistiques joueur'],['match','Statistiques du match'],['seven_summary','Récapitulatif 7 mètres'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels'],['comparison','Comparatif joueurs']].map(([value,label])=>({value,label})),()=>state&&syncAdmin());
+ choiceButtons('kind',[['roster','Effectif complet'],['formation','Sept de départ'],['stats','Statistiques joueur'],['match','Statistiques du match'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels'],['comparison','Comparatif joueurs']].map(([value,label])=>({value,label})),()=>state&&syncAdmin());
  choiceButtons('portraitMode',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})));
  choiceButtons('displayDuration',[['0','Jusqu’à MASQUER'],['3','3 secondes'],['5','5 secondes'],['10','10 secondes']].map(([value,label])=>({value,label})));
  q('prepare').onclick=()=>command({action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,portrait_mode:q('portraitMode').value});

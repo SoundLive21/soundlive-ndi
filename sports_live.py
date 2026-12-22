@@ -99,6 +99,17 @@ def seven_summary_snapshot(state):
          "collective":{key:state["team_stats"][i][key] for key in ("seven_scored","seven_missed")}}
         for i,team in enumerate(state["teams"])]}
 
+def suspension_summary_snapshot(state):
+    """Match-wide recorded two-minute suspensions, including completed ones.
+
+    Use the player counters (as in the match statistics), not the active OCR
+    timers or the event log used to associate timers with jersey numbers.
+    """
+    return {"kind":"suspension_summary","teams":[
+        {"name":team["name"],"color":team["color"],
+         "suspensions":sum(p["stats"].get("suspensions",0) for p in team["players"])}
+        for team in state["teams"]]}
+
 def token(): return secrets.token_hex(24)
 def new_state():
     return {"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
@@ -390,6 +401,7 @@ def snapshot(state,data):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
     if kind=="seven_summary": return seven_summary_snapshot(state)
+    if kind=="suspension_summary": return suspension_summary_snapshot(state)
     if kind not in ("roster","formation","stats","staff","referees","officials","comparison","seven"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
