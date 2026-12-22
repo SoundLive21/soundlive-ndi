@@ -305,6 +305,27 @@ class Live(unittest.TestCase):
         self.assertEqual([t["stats"] for t in self.state["preview"]["graphic"]["teams"]],[{"goals":0,"shots":0}]*2)
         self.assertEqual(self.state["match_info"]["event"],info["event"])
 
+    def test_team_substitutions_cards_and_timeouts(self):
+        # Upgrade existing saved match counters in place, keeping prior stats.
+        self.state["team_stats"]=[{"turnovers":3,"seven_scored":2,"seven_missed":1},{"turnovers":4,"seven_scored":1,"seven_missed":0}]
+        def op(team,key,delta):
+            s.mutate(self.state,{"action":"team_stat","team":team,"key":key,"delta":delta},operator=True)
+        for key in ("substitutions","yellow_cards","red_cards","blue_cards","timeouts"):
+            op(0,key,1);op(0,key,1);op(1,key,1);op(1,key,-1);op(1,key,-1)
+            self.assertEqual(self.state["team_stats"][0][key],2)
+            self.assertEqual(self.state["team_stats"][1][key],0)
+        self.assertEqual(self.state["team_stats"][0]["turnovers"],3)
+        self.action("prepare",kind="match")
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["substitutions"],2)
+        for kind,keys in (("substitution_summary",["substitutions"]),("card_summary",["yellow_cards","red_cards","blue_cards"]),("timeout_summary",["timeouts"])):
+            self.action("prepare",kind=kind)
+            preview=copy.deepcopy(self.state["preview"])
+            self.assertEqual([t["stats"] for t in preview["graphic"]["teams"]],[dict.fromkeys(keys,2),dict.fromkeys(keys,0)])
+            self.action("publish",id=preview["id"])
+            self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        self.action("reset_stats")
+        self.assertEqual(self.state["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
+
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

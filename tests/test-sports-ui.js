@@ -16,7 +16,7 @@ class Element {
  getAttribute(name){return this.attributes[name];}
  querySelectorAll(selector){
   assert.equal(selector,'button[data-value]');
-  return this.children.filter(c=>c.tagName==='button'&&c.dataset.value!==undefined);
+  return this.children.flatMap(c=>[...(c.tagName==='button'&&c.dataset.value!==undefined?[c]:[]),...c.querySelectorAll(selector)]);
  }
  querySelector(selector){assert.equal(selector,'legend');return this.legend||(this.legend=new Element('legend'));}
 }
@@ -125,6 +125,9 @@ assert.ok(stage.textContent.includes('0 %PART DES EXCLUSIONS'));
 render(stage,null);assert.equal(stage.children.length,0);
 const summaryTeams=(a,b)=>[{name:'Domicile',color:'#1689bb',stats:a},{name:'Extérieur',color:'#b23445',stats:b}];
 for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
+ ['substitution_summary','CHANGEMENTS DE JOUEURS',{substitutions:6},{substitutions:2},'6CHANGEMENTS75 %PART DES CHANGEMENTS','2CHANGEMENTS25 %PART DES CHANGEMENTS','TOTAL MATCH8',2],
+ ['timeout_summary','TEMPS MORTS',{timeouts:2},{timeouts:1},'2TEMPS MORTS67 %PART DES TEMPS MORTS','1TEMPS MORTS33 %PART DES TEMPS MORTS','TOTAL MATCH3',2],
+ ['card_summary','CARTONS',{yellow_cards:1,red_cards:2,blue_cards:0},{yellow_cards:1,red_cards:0,blue_cards:0},'1 · 50 %JAUNES2 · 100 %ROUGES0 · —BLEUS','1 · 50 %JAUNES0 · 0 %ROUGES0 · —BLEUS','2 J · 2 R · 0 B',3],
  ['turnover_summary','PERTES DE BALLE',{turnovers:3},{turnovers:4},'3PERTES DE BALLE43 %PART DES PERTES','4PERTES DE BALLE57 %PART DES PERTES','TOTAL MATCH7',2],
  ['keeper_summary','BUTS PRIS ET ARRÊTS',{goals_conceded:3,saves:2},{goals_conceded:4,saves:1},'3BUTS PRIS2ARRÊTS40 %TAUX D’ARRÊTS','4BUTS PRIS1ARRÊTS20 %TAUX D’ARRÊTS','7 buts pris · 3 arrêts',3],
  ['interception_summary','INTERCEPTIONS',{steals:3},{steals:1},'3INTERCEPTIONS75 %PART DES INTERCEPTIONS','1INTERCEPTIONS25 %PART DES INTERCEPTIONS','TOTAL MATCH4',2],
@@ -193,7 +196,7 @@ assert.equal(q('teamLabel').hidden,true);assert.equal(q('portraitLabel').hidden,
 assert.equal(q('playerLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 q('kind').value='suspension_summary';syncAdmin();
 for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
-for(const kind of ['score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary']){
+for(const kind of ['score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary']){
  q('kind').value=kind;syncAdmin();
  for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
  assert.equal(q('scoreRecapOptions').hidden,kind!=='score_summary');
@@ -201,6 +204,20 @@ for(const kind of ['score_summary','turnover_summary','keeper_summary','intercep
 q('kind').value='officials';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 assert.equal(q('heightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);
+choiceButtons('kind',HABILLAGES);
+assert.equal(q('kindButtons').children.length,3);
+assert.equal(q('kindButtons').children[0].children[0].textContent,'Présentation des équipes et officiels');
+const kindButtons=q('kindButtons').querySelectorAll('button[data-value]');
+assert.equal(kindButtons.length,HABILLAGES.length);
+kindButtons.find(b=>b.dataset.value==='card_summary').onclick();
+assert.equal(q('kind').value,'card_summary');
+assert.equal(kindButtons.filter(b=>b.getAttribute('aria-pressed')==='true').length,1);
+syncMatchContext({group:'current',groups:[{id:'current',info:{event:'Match actuel',event_date:'2026-12-22',score_host:'cam-1'}},{id:'old',info:{event:'Ancien match',event_date:'2026-12-21',score_host:'cam-2'}}],info:{event:'Match actuel',event_date:'2026-12-22',score_host:'cam-1'},hosts:['cam-1']});
+assert.equal(q('matchEvent').value,'Match actuel');
+assert.ok(q('matchMetadata').textContent.includes('22/12/2026'));
+q('matchGroup').value='old';selectMatchGroup();
+assert.equal(q('matchScoreHost').value,'cam-2');
+assert.equal(matchDirty,true);assert.equal(matchManual,false);
 q('displayDuration').value='0';choiceButtons('displayDuration',[{value:'0',label:'Jusqu’à MASQUER'},{value:'5',label:'5 secondes'}]);
 q('displayDurationButtons').children[1].onclick();assert.equal(q('displayDuration').value,'5');
 `,sandbox);

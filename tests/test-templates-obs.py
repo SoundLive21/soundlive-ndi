@@ -23,10 +23,42 @@ exec(compile(ast.Module(body=nodes,type_ignores=[]),str(ROOT/"tableau.py"),"exec
 class TestTemplates(unittest.TestCase):
     def make(self,pack,**kwargs):
         config=dict(pack=pack,event="Match de handball",cam1="CAM 1 (S21)",cam2="CAM 2 (iPad)",cam3="CAM 1 (S21)",slides="PC (SLIDES)",
-                    score_host="ScoreCam",start="2027-01-01T20:00:00+01:00",**kwargs)
+                    score_host="ScoreCam",start="2027-01-01T20:00:00+01:00")
+        config.update(kwargs)
         plan=t.prepare_overlays(t.build_pack(config,env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
         for scene in plan["scenes"]: scene["overlay"]=env["overlay_validate"](scene["overlay"])
         return plan
+    def test_existing_sport_pack_automatically_restores_match_metadata(self):
+        def rows(plan,group=None):
+            return {f"{group or 'legacy'}-{i}":{**scene["overlay"],**({"group_id":group,"group_name":plan["event"]+" · Sport"} if group else {})}
+                    for i,scene in enumerate(plan["scenes"])}
+        old=self.make("sport",event="Ancien match",score_host="OldCam")
+        current=self.make("sport",event="Championnat régional de handball",score_host="ScoreCam",event_date="2026-12-22",show_event_date=True)
+        other=self.make("seminaire",event="Conférence")
+        data={**rows(old,"old"),**rows(current,"current"),**rows(other,"other")}
+        boards={"scorecam":{"home":"31","away":"25","clock":"60:00","period":"2"},"oldcam":{"home":"16"}}
+        state=sports_live.new_state()
+        context=sports_live.resolve_match_context(state,data,boards)
+        self.assertEqual(context["group"],"current")
+        self.assertEqual(context["info"],{"event":current["event"],"event_date":"2026-12-22","score_host":"scorecam"})
+        self.assertEqual(len(context["groups"]),2)
+        sports_live.mutate(state,{"action":"prepare","kind":"score_summary"},scoreboards=boards,match_context=context)
+        self.assertEqual(state["preview"]["graphic"]["scores"],boards["scorecam"])
+        self.assertEqual(state["match_group"],"current")
+        self.assertEqual(sports_live.resolve_match_context(state,data,{"oldcam":boards["oldcam"]})["info"]["score_host"],"scorecam")
+        alternate=sports_live.resolve_match_context(state,data,boards,"old")
+        self.assertEqual(alternate["info"],{"event":"Ancien match","event_date":"2027-01-01","score_host":"oldcam"})
+        sports_live.mutate(state,{"action":"prepare","kind":"score_summary","event":"Correction"},scoreboards=boards,match_context=alternate)
+        self.assertEqual(sports_live.resolve_match_context(state,data,boards)["info"]["event"],"Correction")
+        with self.assertRaises(ValueError): sports_live.resolve_match_context(state,data,boards,"absent")
+        legacy=sports_live.resolve_match_context(sports_live.new_state(),rows(current),boards)
+        self.assertEqual(legacy["info"]["event"],current["event"])
+        self.assertEqual(legacy["info"]["score_host"],"scorecam")
+        self.assertEqual(legacy["info"]["event_date"],"2026-12-22")
+        no_host=self.make("sport",score_host="")
+        inferred=sports_live.resolve_match_context(sports_live.new_state(),rows(no_host,"no-host"),{"scorecam":boards["scorecam"]})
+        self.assertEqual(inferred["info"]["score_host"],"scorecam")
+
     def test_packs(self):
         for pack,count in (("seminaire",8),("interview",7),("sport",14)):
             with self.subTest(pack=pack):

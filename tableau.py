@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.300"
+SOFTWARE_VERSION = "1.4.301"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3924,6 +3924,8 @@ class Request(BaseHTTPRequestHandler):
         view=sports_live.view(state,mode)
         if mode=="admin":
             view["access_origin"]=self.sport_origin()
+            view["match_context"]=sports_live.resolve_match_context(state,overlay_read(),scoreboard_live())
+            view["match_info"]=view["match_context"]["info"]
         return view
 
     def sport_origin(self):
@@ -4721,7 +4723,8 @@ class Request(BaseHTTPRequestHandler):
                                 # Never take score values from the browser; freeze the
                                 # current server-side cache in the preview snapshot.
                                 scores=scoreboard_live() if action=="prepare" and value.get("kind")=="score_summary" else None
-                                sports_live.mutate(state,value,scoreboards=scores)
+                                context=sports_live.resolve_match_context(state,overlay_read(),scores,value.get("match_group")) if scores is not None else None
+                                sports_live.mutate(state,value,scoreboards=scores,match_context=context)
                             sports_live.save(SPORT_LIVE_FILE,state)
                             self.reply(200,self.sport_view(state,"admin"))
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
@@ -4780,8 +4783,10 @@ class Request(BaseHTTPRequestHandler):
                                     info=sports_live.template_match_info(plan["event"],value.get("event_date"),value.get("score_host",""))
                                     with SPORT_LIVE_LOCK:
                                         state=sports_live.read(SPORT_LIVE_FILE)
-                                        if state["match_info"]!=info:
+                                        if state["match_info"]!=info or state.get("match_group")!=group_id or state.get("match_info_override"):
                                             state["match_info"]=info
+                                            state["match_group"]=group_id
+                                            state["match_info_override"]=False
                                             state["revision"]+=1
                                             sports_live.save(SPORT_LIVE_FILE,state)
                             self.reply(200,result)

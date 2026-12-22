@@ -1,7 +1,7 @@
 """Handball roster, manual statistics and explicit preview/program graphics."""
 import base64
 import copy
-from datetime import date
+from datetime import date, datetime
 import json
 import re
 import secrets
@@ -45,10 +45,13 @@ def clean_photo(value):
 
 POSITIONS=("GB","AG","ARG","DC","ARD","AD","P")
 STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions","suspensions":"Exclusions 2 min"}
-TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués"}
+TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués","substitutions":"Changements de joueurs","yellow_cards":"Cartons jaunes","red_cards":"Cartons rouges","blue_cards":"Cartons bleus","timeouts":"Temps morts"}
 SCORE_FIELDS=("home","away","clock","period")
 MATCH_RECAP_STATS={
     "turnover_summary": ("turnovers",),
+    "substitution_summary": ("substitutions",),
+    "card_summary": ("yellow_cards","red_cards","blue_cards"),
+    "timeout_summary": ("timeouts",),
     "keeper_summary": ("goals_conceded","saves"),
     "interception_summary": ("steals",),
     "shot_summary": ("goals","shots"),
@@ -74,6 +77,113 @@ def template_match_info(event,stamp,host):
     except (TypeError,ValueError):
         stamp=date.today().isoformat()
     return match_info({"event":event,"event_date":stamp,"score_host":host})
+
+def _template_date(value):
+    if not isinstance(value,str): return ""
+    for parser in (date.fromisoformat,lambda v:datetime.strptime(v,"%d/%m/%Y").date()):
+        try: return parser(value.strip()).isoformat()
+        except ValueError: pass
+    return ""
+
+def sport_template_groups(rows):
+    """Recover match settings from existing grouped or legacy Sport overlays.
+
+    Do not copy overlay tokens or images to the sport controller. A group
+    name keeps the original full event name, including accents and case.
+    """
+    groups={}
+    # Legacy scene names have different truncation lengths. Use the full
+    # waiting/halftime event label to rejoin them, but only on a unique match.
+    anchors={}
+    for row in rows.values():
+        if row.get("group_id") or row.get("title","").casefold()!="sport": continue
+        for layer in row.get("layout",[]):
+            if layer.get("name")=="Événement" and layer.get("kind")=="text":
+                event=" ".join(layer.get("text","").split())
+                if event: anchors[event.casefold()]=event
+    for row in rows.values():
+        if row.get("title","").casefold()!="sport": continue
+        name=row.get("name","")
+        # Ungrouped packs predate the group metadata. Match their generated
+        # scene suffixes rather than taking an unrelated overlay.
+        prefix=re.split(r" · (?:Attente$|Pause$|Fin$|Direct – caméra |SoundLive Replay$|SoundLive 7 mètres$|Temps mort$|Interview(?:$| – ))",name,maxsplit=1)
+        group_id=row.get("group_id")
+        if not group_id:
+            if len(prefix)!=2: continue
+            short=" ".join(prefix[0].split()).casefold()
+            matches=[full for full in anchors if full.startswith(short)]
+            group_id="legacy:"+(matches[0] if len(matches)==1 else short)
+        group=groups.setdefault(group_id,{"id":group_id,"event":"","event_layer":"","date":"","start_date":"","hosts":set()})
+        label=row.get("group_name","")
+        if label.endswith(" · Sport"):
+            group["event"]=label[:-len(" · Sport")]
+        if not group["event"] and len(prefix)==2:
+            group["event"]=prefix[0]
+        # An explicit event layer retains text beyond the short overlay name.
+        for layer in row.get("layout",[]):
+            field=layer.get("name","")
+            value=layer.get("text","")
+            if field=="Événement" and layer.get("kind")=="text" and isinstance(value,str) and value.strip():
+                group["event_layer"]=" ".join(value.split())
+            elif field=="Date" and layer.get("kind")=="text":
+                group["date"]=_template_date(value) or group["date"]
+            elif name.endswith(" · Attente") and layer.get("kind")=="countdown":
+                try: group["start_date"]=datetime.fromisoformat(value.replace("Z","+00:00")).date().isoformat()
+                except (ValueError,TypeError,AttributeError): pass
+            if layer.get("kind")=="scoreboard" and layer.get("score_field") in SCORE_FIELDS:
+                host=layer.get("score_host","")
+                if isinstance(host,str) and host.strip(): group["hosts"].add(host.strip().casefold())
+        if label.endswith(" · Sport"):
+            group["full_name"]=True
+    out=[]
+    for group in groups.values():
+        if not group["hosts"] and not group["event_layer"]: continue
+        event=group["event"] or group["event_layer"] or "Match de handball"
+        if not group.get("full_name") and group["event_layer"] and len(group["event_layer"])>len(event):
+            event=group["event_layer"]
+        out.append({"id":group["id"],"event":event[:120],"date":group["date"],
+                    "start_date":group["start_date"],"hosts":sorted(group["hosts"])})
+    return out
+
+def resolve_match_context(state,overlays,scoreboards,requested_group=None):
+    """Use the selected Sport pack, or the latest matching existing pack.
+
+    A configured camera wins even while disconnected; never mix different
+    OCR sources. If no host was configured, select a unique known source.
+    """
+    match_defaults(state)
+    saved=state["match_info"]
+    groups=sport_template_groups(overlays)
+    ids={g["id"] for g in groups}
+    stored_group=state.get("match_group","")
+    if requested_group is not None and (not isinstance(requested_group,str) or (requested_group and requested_group not in ids)):
+        raise ValueError("Ce groupe Sport n’existe plus. Recharge le pupitre.")
+    chosen=requested_group if requested_group is not None else stored_group
+    if chosen not in ids:
+        if requested_group=="": chosen=""
+        else:
+            matching=[g for g in groups if g["event"].casefold()==saved["event"].casefold()]
+            chosen=(matching or groups)[-1]["id"] if groups else ""
+    known=sorted(scoreboards)
+    def candidate(g):
+        same=g["id"]==stored_group or g["event"].casefold()==saved["event"].casefold()
+        stamp=g["date"] or (saved["event_date"] if same and stored_group==g["id"] else "") or g["start_date"] or (saved["event_date"] if same else date.today().isoformat())
+        if len(g["hosts"])==1:
+            host=g["hosts"][0]
+        elif g["hosts"]:
+            host=saved["score_host"] if same and saved["score_host"] in g["hosts"] else ""
+        else:
+            host=(saved["score_host"] if same else "") or (known[0] if len(known)==1 else "")
+        info={"event":g["event"],"event_date":stamp,"score_host":host}
+        if g["id"]==stored_group and state.get("match_info_override"):
+            info=dict(saved)
+        return {"id":g["id"],"info":info,"hosts":g["hosts"]}
+    choices=[candidate(g) for g in groups]
+    selected=next((g for g in choices if g["id"]==chosen),None)
+    info=dict(selected["info"] if selected else saved)
+    if not info["score_host"] and (not selected or not selected["hosts"]) and len(known)==1:
+        info["score_host"]=known[0]
+    return {"info":info,"group":chosen if selected else "","groups":choices,"hosts":selected["hosts"] if selected else known}
 
 def core_scores(raw):
     """Only numeric, validated match fields may be persisted."""
@@ -123,6 +233,8 @@ def update_scoreboard(stored,score,now):
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
     if "match_info" not in state: state["match_info"]=default_match_info()
+    state.setdefault("match_group","")
+    state.setdefault("match_info_override",False)
     state.setdefault("suspension_events",[[],[]])
     state.setdefault("suspension_reset_at",0.0)
     state.setdefault("referees",[])
@@ -133,6 +245,9 @@ def match_defaults(state):
             p.setdefault("birth_date","")
             p.setdefault("height_cm",None)
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
+    # Add newly introduced counters to an existing match without resetting its statistics.
+    for counts in state["team_stats"]:
+        for key in TEAM_STATS: counts.setdefault(key,0)
     state.setdefault("seven",{"preview":None,"graphic":None,"revision":0,"default_camera":0})
     for team in state["teams"]:
         for p in team["players"]: p.setdefault("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))
@@ -185,25 +300,30 @@ def suspension_summary_snapshot(state):
         for team in state["teams"]]}
 
 def collective_recap_snapshot(state,kind):
-    """All four statistical recaps use the same manual match counters."""
+    """Statistical recaps use the same manual match counters."""
     match=match_snapshot(state)
     teams=[]
     for i,team in enumerate(match["teams"]):
         stats=team["stats"]
         other=match["teams"][1-i]["stats"]
-        values={**stats,"turnovers":team["collective"]["turnovers"],"goals_conceded":other["goals"]}
+        values={**stats,**team["collective"],"goals_conceded":other["goals"]}
         teams.append({"name":team["name"],"color":team["color"],
                       "stats":{key:values[key] for key in MATCH_RECAP_STATS[kind]}})
     return {"kind":kind,"teams":teams}
 
-def score_summary_snapshot(state,data,scoreboards):
-    info=match_info({**state["match_info"],**{k:data[k] for k in ("event","event_date","score_host") if k in data}})
+def score_summary_snapshot(state,data,scoreboards,match_context=None):
+    supplied={k:data[k] for k in ("event","event_date","score_host") if k in data}
+    info=match_info({**(match_context["info"] if match_context else state["match_info"]),**supplied})
     if not info["score_host"]:
         raise ValueError("Sélectionne la caméra OCR du tableau de marque.")
     board=(scoreboards or {}).get(info["score_host"],{})
     # The server supplies the last accepted readings, never a browser payload.
     # A missing reading remains unknown; manual goals are not substituted.
     values={k:board.get(k,"—") for k in SCORE_FIELDS}
+    if match_context is not None:
+        previous_group=state.get("match_group","")
+        state["match_group"]=match_context["group"]
+        state["match_info_override"]=bool(supplied) or (previous_group==state["match_group"] and state.get("match_info_override",False))
     state["match_info"]=info
     return {"kind":"score_summary","event":info["event"],"event_date":info["event_date"],
             "teams":[{"name":team["name"],"color":team["color"]} for team in state["teams"]],
@@ -496,13 +616,13 @@ def player(state,side,pid):
     if p is None: raise ValueError("Joueur introuvable.")
     return p
 
-def snapshot(state,data,scoreboards=None):
+def snapshot(state,data,scoreboards=None,match_context=None):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
     if kind=="seven_summary": return seven_summary_snapshot(state)
     if kind=="suspension_summary": return suspension_summary_snapshot(state)
     if kind in MATCH_RECAP_STATS: return collective_recap_snapshot(state,kind)
-    if kind=="score_summary": return score_summary_snapshot(state,data,scoreboards)
+    if kind=="score_summary": return score_summary_snapshot(state,data,scoreboards,match_context)
     if kind not in ("roster","formation","stats","staff","referees","officials","comparison","seven"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
@@ -549,7 +669,7 @@ def snapshot(state,data,scoreboards=None):
         result["players"]=[portrait(p) for p in players]
     return result
 
-def mutate(state,data,operator=False,scoreboards=None):
+def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
     if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat"): raise PermissionError("Saisie statistique uniquement.")
@@ -630,7 +750,7 @@ def mutate(state,data,operator=False,scoreboards=None):
         state["seven"]["default_camera"]=camera
     elif action=="prepare":
         if data.get("kind")=="seven": raise ValueError("Utilise le pupitre dédié 7 m.")
-        state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data,scoreboards)}
+        state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data,scoreboards,match_context)}
     elif action=="publish":
         if not state["preview"] or data.get("id")!=state["preview"]["id"]: raise ValueError("Prévisualisation obsolète. Prépare à nouveau.")
         duration=data.get("duration",0)
