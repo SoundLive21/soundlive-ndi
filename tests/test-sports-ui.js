@@ -30,7 +30,7 @@ const logic=script.slice(0,script.indexOf('document.documentElement.classList.ad
 assert.ok(logic.length>0);
 const sandbox={document:doc,location:{pathname:'/sport-control'},assert,console};
 vm.runInNewContext(logic+`
-const mockPlayer=(i)=>({id:'player'+i,number:i,name:'Joueur '+i,position:'ARG',height_cm:187,age:25,starter:true});
+const mockPlayer=(i)=>({id:'player'+i,number:i,name:'Joueur '+i,position:'ARG',height_cm:187,weight_kg:84.5,age:25,starter:true});
 const mockTeam={name:'Domicile',color:'#1689bb',players:Array.from({length:20},(_,i)=>mockPlayer(i+1))};
 const stage=node('div','stage');
 for(const count of [1,2,5,6,9,12,13,20]){
@@ -40,7 +40,7 @@ for(const count of [1,2,5,6,9,12,13,20]){
  assert.equal(r.style['--rows'],String(Math.max(6,Math.ceil(count/2))));
  assert.equal(r.children[0].style.gridColumn,'1');
  if(count>1)assert.equal(r.children[Math.ceil(count/2)].style.gridColumn,'2');
- assert.ok(r.children[0].textContent.includes('Arrière gauche · 25 ans · 187 cm'));
+ assert.ok(r.children[0].textContent.includes('Arrière gauche · 25 ans · 1,87 m · 84,5 kg'));
 }
 for(const kind of ['staff','referees','officials']){
  for(const count of [1,3,8,12]){
@@ -175,7 +175,18 @@ q('matchEvent').value='Nom saisi';
 syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
 assert.equal(q('matchEvent').value,'Nom saisi'); // do not overwrite an unsaved edit on a poll
 assert.equal(playerMeta({position:'DC'}),'Demi-centre');
-assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 190 cm');
+assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 1,90 m');
+assert.equal(playerMeta({position:'GB',height_cm:172,weight_kg:82.5,age:21}),'Gardien · 21 ans · 1,72 m · 82,5 kg');
+assert.equal(playerMeasures({height_cm:172,weight_kg:null}),'1,72 m');
+assert.equal(playerMeasures({weight_kg:84}),'84 kg');
+render(stage,{kind:'formation',team:mockTeam,players:positions.map((position,i)=>({...mockPlayer(i+1),position})),portrait_mode:'avatars'});
+const court=stage.children[0].children.find(c=>c.className==='court');
+const keeper=court.children[1];
+assert.equal(keeper.style.top,'81%');
+assert.ok(keeper.textContent.includes('Gardien'));
+assert.ok(keeper.textContent.includes('25 ans · 1,87 m · 84,5 kg'));
+assert.equal(court.children[4].style.top,'57%');
+
 const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};
 state={teams:[mockTeam,away]};
 q('teamSelect').value='0';q('kind').value='stats';
@@ -195,15 +206,16 @@ q('kind').value='seven_summary';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('portraitLabel').hidden,true);
 assert.equal(q('playerLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 q('kind').value='suspension_summary';syncAdmin();
-for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
+for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel','weightLabel'])assert.equal(q(id).hidden,true);
 for(const kind of ['score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary']){
  q('kind').value=kind;syncAdmin();
- for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
+ for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel','weightLabel'])assert.equal(q(id).hidden,true);
  assert.equal(q('scoreRecapOptions').hidden,kind!=='score_summary');
 }
 q('kind').value='officials';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
-assert.equal(q('heightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);
+assert.equal(q('heightLabel').hidden,true);assert.equal(q('weightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);
+q('kind').value='formation';syncAdmin();assert.equal(q('weightLabel').hidden,false);
 choiceButtons('kind',HABILLAGES);
 assert.equal(q('kindButtons').children.length,3);
 assert.equal(q('kindButtons').children[0].children[0].textContent,'Présentation des équipes et officiels');

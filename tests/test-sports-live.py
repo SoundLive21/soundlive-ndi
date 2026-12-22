@@ -194,6 +194,42 @@ class Live(unittest.TestCase):
         s.match_defaults(self.state)
         self.assertEqual(self.state["officials"],[])
         self.assertIsNone(self.state["teams"][0]["players"][0]["height_cm"])
+    def test_optional_weight_and_existing_height(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0].update(weight_kg=82.5,height_cm=172)
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"GB","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        p=self.state["teams"][0]["players"][0]
+        self.assertEqual(p["weight_kg"],82.5)
+        self.assertEqual(p["height_cm"],172)
+        self.assertIsNone(self.state["teams"][1]["players"][0]["weight_kg"])
+        self.assertNotIn("weight_kg",s.view(self.state,"operator")["teams"][0]["players"][0])
+        for kind in ("roster","formation","stats","comparison"):
+            for show in (True,False,None):
+                data=dict(kind=kind,team=0,player=self.pid,home_player=self.pid,away_player=self.state["teams"][1]["players"][0]["id"],show_height=False)
+                if show is not None: data["show_weight"]=show
+                self.action("prepare",**data)
+                graphic=self.state["preview"]["graphic"]
+                shown=graphic["player"] if kind=="stats" else graphic["players"][0]["player"] if kind=="comparison" else graphic["players"][0]
+                self.assertEqual(shown.get("weight_kg"),82.5 if show else None)
+                self.assertNotIn("height_cm",shown)
+        with self.assertRaises(ValueError): self.action("prepare",kind="roster",team=0,show_weight="true")
+        for value in (True,0,501,float("nan"),float("inf"),82.55,"82.5",[]):
+            with self.assertRaises(ValueError): s.weight_kg(value)
+        # Existing clients and old state files remain compatible.
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"][0].pop("weight_kg")
+        self.action("save_teams",teams=teams,roster_revision=2)
+        self.assertEqual(self.state["teams"][0]["players"][0]["weight_kg"],82.5)
+        self.action("reset_stats")
+        self.assertEqual(self.state["teams"][0]["players"][0]["weight_kg"],82.5)
+        teams=copy.deepcopy(self.state["teams"]);teams[0]["players"][0]["weight_kg"]=None
+        self.action("save_teams",teams=teams,roster_revision=3)
+        self.assertIsNone(self.state["teams"][0]["players"][0]["weight_kg"])
+        self.state["teams"][0]["players"][0].pop("weight_kg")
+        s.match_defaults(self.state)
+        self.assertIsNone(self.state["teams"][0]["players"][0]["weight_kg"])
+
     def test_seven_summary_global_and_frozen_preview(self):
         def op(**kw):
             s.mutate(self.state,{"action":"team_stat",**kw},operator=True)

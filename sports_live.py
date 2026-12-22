@@ -3,6 +3,7 @@ import base64
 import copy
 from datetime import date, datetime
 import json
+import math
 import re
 import secrets
 import time
@@ -244,6 +245,7 @@ def match_defaults(state):
         for p in team["players"]:
             p.setdefault("birth_date","")
             p.setdefault("height_cm",None)
+            p.setdefault("weight_kg",None)
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
     # Add newly introduced counters to an existing match without resetting its statistics.
     for counts in state["team_stats"]:
@@ -541,6 +543,13 @@ def height_cm(value):
         raise ValueError("Taille invalide : indique une taille en centimètres (50 à 250).")
     return value
 
+def weight_kg(value):
+    """Optional weight in kilograms, with up to one decimal place."""
+    if value is None or value=="": return None
+    if type(value) not in (int,float) or not 1<=value<=500 or not math.isfinite(value) or round(value,1)!=value:
+        raise ValueError("Poids invalide : indique un poids en kg (1 à 500, une décimale maximum).")
+    return value
+
 def age_at(value,today=None):
     if not value: return None
     today=today or date.today()
@@ -595,7 +604,8 @@ def roster(data,state):
             photo=clean_photo(p.get("photo",old.get(pid,{}).get("photo","")))
             born=birth_date(p.get("birth_date",old.get(pid,{}).get("birth_date","")))
             height=height_cm(p.get("height_cm",old.get(pid,{}).get("height_cm")))
-            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"seven_stats":copy.deepcopy(old.get(pid,{}).get("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))),"photo":photo,"birth_date":born,"height_cm":height})
+            weight=weight_kg(p.get("weight_kg",old.get(pid,{}).get("weight_kg")))
+            out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"seven_stats":copy.deepcopy(old.get(pid,{}).get("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))),"photo":photo,"birth_date":born,"height_cm":height,"weight_kg":weight})
         old_team=state["teams"][index]
         staff=people(row.get("staff",old_team["staff"]),8)
         if "staff" in row:
@@ -630,12 +640,15 @@ def snapshot(state,data,scoreboards=None,match_context=None):
     if type(show_age) is not bool: raise ValueError("Affichage de l’âge invalide.")
     show_height=data.get("show_height",True)
     if type(show_height) is not bool: raise ValueError("Affichage de la taille invalide.")
+    show_weight=data.get("show_weight",False)
+    if type(show_weight) is not bool: raise ValueError("Affichage du poids invalide.")
     def photo_fields(person):
         return {"photo":person["photo"]} if mode in ("photos","photos_or_avatar") and person.get("photo") else {}
     def portrait(p):
         fields={k:p[k] for k in ("name","number","position","starter")}
         if show_age and p.get("birth_date"): fields["age"]=age_at(p["birth_date"])
         if show_height and p.get("height_cm") is not None: fields["height_cm"]=p["height_cm"]
+        if show_weight and p.get("weight_kg") is not None: fields["weight_kg"]=p["weight_kg"]
         return {**fields,**photo_fields(p)}
     def person(p): return {"name":p["name"],"role":p["role"],**photo_fields(p)}
     def team_info(t): return {"name":t["name"],"coach":t["coach"],"color":t["color"]}
@@ -785,7 +798,7 @@ def view(state,mode):
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
     data["possession"]=possession
     if mode=="operator":
-        data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date")} for p in t["players"]]} for t in state["teams"]]
+        data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
         data.update(match_info=state["match_info"],seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data
