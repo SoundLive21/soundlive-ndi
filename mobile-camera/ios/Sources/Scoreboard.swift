@@ -51,6 +51,7 @@ enum Scoreboard {
         return true
     }
     static var enabled: Bool { sl_score_enabled() != 0 }
+    static var activity: Int { Int(sl_score_activity()) }
     static func values() -> [Int32] {
         var data = [Int32](repeating: -1, count: 10)
         data.withUnsafeMutableBufferPointer { sl_score_values($0.baseAddress, 10) }
@@ -68,11 +69,12 @@ enum Scoreboard {
     static func diagnosticText() -> String {
         var d = [Int32](repeating: 0, count: 17)
         d.withUnsafeMutableBufferPointer { sl_score_diagnostics($0.baseAddress, Int32($0.count)) }
-        return "OCR : images \(d[0]) · \(d[1])×\(d[2]) · rotation \(d[3]) · état \(d[4]) · candidats \(Array(d[5..<9])) · seuils \(Array(d[9..<13])) · modes \(Array(d[13..<17])) · valeurs \(values())"
+        return "OCR : activité \(activity) · intervalle \(sl_score_interval_ms()) ms · images \(d[0]) · \(d[1])×\(d[2]) · rotation \(d[3]) · état \(d[4]) · candidats \(Array(d[5..<9])) · seuils \(Array(d[9..<13])) · modes \(Array(d[13..<17])) · valeurs \(values())"
     }
     static func command(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
         let error: [UInt8] = [0x90,0x61,0x41,0xff]
         guard p.count >= 5, p.first == 0x81, p.last == 0xff, p[2] == 0x7e else { return error }
+        if p[3] == 0x63, type == 0x0110, p[1] == 9, p.count == 5 { return [0x90,0x50,UInt8(activity),0xff] }
         if p[3] == 0x5d {
             if type == 0x0110, p[1] == 9, p.count == 5 { return [0x90,0x50] + config() + [0xff] }
             if type == 0x0100, p[1] == 1, (p.count == legacySize + 5 || p.count == v2Size + 5 || p.count == size + 5), set(Array(p[4..<p.count-1])) { return [0x90,0x51,0xff] }

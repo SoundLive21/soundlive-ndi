@@ -177,7 +177,7 @@ public class MainActivity extends ComponentActivity {
  private String lensId="";
  private boolean updatingModes=false;
  private Button start,ocrButton;
- private Boolean displayedOcrState;
+ private int displayedOcrState=-1;
  private TextView status;
  private NsdManager nsd;
  private WifiManager.MulticastLock multicast;
@@ -523,12 +523,13 @@ public class MainActivity extends ComponentActivity {
  private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "—";}}
  private void refreshOcrButton(){
   if(ocrButton==null)return;
-  boolean active=Scoreboard.enabled();
-  if(displayedOcrState!=null&&displayedOcrState==active)return;
-  displayedOcrState=active;
-  ocrButton.setText(active?"■  Arrêter OCR":"▶  Démarrer OCR");
-  ocrButton.setContentDescription(active?"Reconnaissance OCR active, arrêter":"Reconnaissance OCR arrêtée, démarrer");
-  styleButton(ocrButton,active?0xff167d57:0xff344256);
+  int activity=Scoreboard.activity();
+  if(displayedOcrState==activity)return;
+  displayedOcrState=activity;
+  String label=activity==1?"OCR actif":activity==2?"OCR · Recherche":activity==3?"OCR · Non détecté":"Démarrer OCR";
+  ocrButton.setText(activity==0?"▶  "+label:"■  "+label);
+  ocrButton.setContentDescription(label+(activity==0?", démarrer":", arrêter"));
+  styleButton(ocrButton,activity==1?0xff167d57:activity==2?0xffb66a14:activity==3?0xffbe343c:0xff344256);
  }
  private void toggleOcr(){
   boolean desired=!Scoreboard.enabled();
@@ -738,6 +739,7 @@ public class MainActivity extends ComponentActivity {
       public byte[] scoreboardConfig(){return Scoreboard.config();}
       public boolean scoreboardSet(byte[] cfg){return Scoreboard.save(getPreferences(MODE_PRIVATE),cfg);}
       public int[] scoreboardValues(){return Scoreboard.values();}
+      public int scoreboardActivity(){return Scoreboard.activity();}
       public int[] scoreboardPreview(int slot){return Scoreboard.preview(slot);}
       public int[] scoreboardPreviewDetail(int slot){return Scoreboard.previewDetail(slot);}
       public byte[] scoreboardPreviewDetailPage(int token,int offset){return Scoreboard.previewDetailPage(token,offset);}

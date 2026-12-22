@@ -155,20 +155,23 @@ public final class MainActivity extends Activity {
  private final String[] streamNames=new String[8];
  private Button streamButton,streamRenameButton,ocrButton;private TextView streamStatus;private boolean streamBusy=false;
  // OCR state is explicit per selected camera, independent of NDI streaming.
- private int ocrState=-1;
+ private int ocrState=-1,ocrActivity=-1;
  private long ocrRevision;
  private boolean ocrReadInFlight;
- private void setOcrState(int state){ocrRevision++;ocrState=state;refreshStreamControls();}
+ private void setOcrState(int state){setOcrActivity(state,-1);}
+ private void setOcrActivity(int state,int activity){ocrRevision++;ocrState=state;ocrActivity=activity;refreshStreamControls();}
  private final Runnable ocrPoll=new Runnable(){public void run(){
   if(!foreground)return;
   final int cam=connectedCamera;final long g=generation,rev=ocrRevision;
   if(cam>=0&&!connecting&&!streamBusy&&!ocrReadInFlight){
    final String address=cameraAddress(cam);ocrReadInFlight=true;
    cameraProbes.execute(()->{
-    int state=-1;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){state=peer.scoreboardEnabled();}catch(Exception ignored){}
-    final int result=state;
+    int state=-1,activity=-1;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){
+     try{activity=peer.scoreboardActivity();state=activity==0?0:1;}catch(java.io.IOException unsupported){state=peer.scoreboardEnabled();}
+    }catch(Exception ignored){}
+    final int result=state,reportedActivity=activity;
     ui.post(()->{ocrReadInFlight=false;if(!foreground||isDestroyed()||g!=generation||rev!=ocrRevision||cam!=connectedCamera||!address.equals(cameraAddress(cam)))return;
-     setOcrState(result);
+     setOcrActivity(result,reportedActivity);
     });
    });
   }
@@ -367,8 +370,11 @@ public final class MainActivity extends Activity {
   if(ocrButton!=null){
    boolean online=cam>=0&&!connecting&&cameraOnline[cam];
    ocrButton.setEnabled(online&&!streamBusy);
-   ocrButton.setBackground(shape(online&&ocrState==1?0xff23794b:BLUE,12));
-   ocrButton.setContentDescription("Reconnaissance OCR • "+(!online||ocrState<0?"état inconnu":ocrState==1?"active":"désactivée"));
+   int activity=online?ocrActivity:-1;
+   String label=activity==1?"ACTIF":activity==2?"RECHERCHE":activity==3?"NON DÉTECTÉ":online&&ocrState==0?"DÉSACTIVÉ":online&&ocrState==1?"ACTIVÉ":"ÉTAT INCONNU";
+   ocrButton.setText("OCR\n"+label);
+   ocrButton.setBackground(shape(activity==1?0xff23794b:activity==2?0xffb66a14:activity==3?RED:online&&ocrState==0?0xff344256:online&&ocrState==1?0xff23794b:BLUE,12));
+   ocrButton.setContentDescription("Reconnaissance OCR • "+label);
   }
  }
  private void toggleStream(){

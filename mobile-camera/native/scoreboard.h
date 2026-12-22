@@ -19,6 +19,10 @@ enum { SL_SCORE_CONFIG_SIZE = 71, SL_SCORE_CONFIG_V2_SIZE = 196, SL_SCORE_CONFIG
 int sl_score_configure(const uint8_t* config, int size);
 int sl_score_config(uint8_t* config, int size);
 int sl_score_enabled(void);
+enum { SL_SCORE_DISABLED=0, SL_SCORE_ACTIVE=1, SL_SCORE_SEARCHING=2, SL_SCORE_MISSING=3 };
+// Lock-free status and target minimum interval between queued OCR frames.
+int sl_score_activity(void);
+int sl_score_interval_ms(void);
 void sl_score_values(int32_t* values, int count);
 void sl_score_clear(void);
 // Frames processed, oriented width/height, rotation, status (0 no frame,
@@ -46,7 +50,7 @@ int sl_score_preview_detail_page(int32_t token, int offset, uint8_t* pixels, int
 void sl_score_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,
     int width, int height, int row, int pixel, int urow, int upixel,
     int vrow, int vpixel, int format, int rotation);
-// Mobile capture path: copy at most one frame every 90 ms for a low-priority
+// Mobile capture path: copy at most one frame per adaptive interval (90–500 ms) for a low-priority
 // OCR worker. Never wait for the worker; drop OCR frames under load.
 // Returns 1 if accepted. Caller can release its camera buffer immediately.
 int sl_score_enqueue_frame(const uint8_t* p, const uint8_t* u, const uint8_t* v,

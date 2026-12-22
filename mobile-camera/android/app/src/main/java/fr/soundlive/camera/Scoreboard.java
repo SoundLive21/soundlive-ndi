@@ -11,6 +11,8 @@ final class Scoreboard {
  static native boolean configure(byte[] config);
  static native byte[] config();
  static native boolean enabled();
+ static native int activity();
+ static native int intervalMs();
  static native int[] values();
  static native void clear();
  private static native int[] diagnostics();
@@ -19,13 +21,18 @@ final class Scoreboard {
  static native byte[] previewDetailPage(int token,int offset);
  private static final java.util.concurrent.atomic.AtomicLong analyzedFrames=new java.util.concurrent.atomic.AtomicLong();
  private static long lastLog;
+ private static final java.util.concurrent.atomic.AtomicBoolean logPending=new java.util.concurrent.atomic.AtomicBoolean();
+ private static final java.util.concurrent.ExecutorService logWorker=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"SoundLiveOCR-log");t.setDaemon(true);return t;});
  static void logDiagnostic(){
   if(!enabled())return;
   long now=android.os.SystemClock.elapsedRealtime();
   if(now-lastLog<1500)return;lastLog=now;
+  if(!logPending.compareAndSet(false,true))return;
+  logWorker.execute(()->{try{
   int[] d=diagnostics();
   if(d==null||d.length<17)return;
-  android.util.Log.i("SoundLiveOCR","capture="+analyzedFrames.get()+" native="+d[0]+" image="+d[1]+"x"+d[2]+" rotation="+d[3]+" status="+d[4]+" candidats="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,5,9))+" seuils="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,9,13))+" modes="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,13,17))+" valeurs="+java.util.Arrays.toString(values()));
+  android.util.Log.i("SoundLiveOCR","activité="+activity()+" intervalle="+intervalMs()+"ms capture="+analyzedFrames.get()+" native="+d[0]+" image="+d[1]+"x"+d[2]+" rotation="+d[3]+" status="+d[4]+" candidats="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,5,9))+" seuils="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,9,13))+" modes="+java.util.Arrays.toString(java.util.Arrays.copyOfRange(d,13,17))+" valeurs="+java.util.Arrays.toString(values()));
+  }finally{logPending.set(false);}});
  }
  private static native void frame(ByteBuffer y,ByteBuffer u,ByteBuffer v,int w,int h,int yr,int yp,int ur,int up,int vr,int vp,int fmt,int rot);
  static synchronized void restore(SharedPreferences prefs){

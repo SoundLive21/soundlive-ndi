@@ -150,6 +150,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_fr_soundlive_camera_Scoreboard_conf
  if(result)e->SetByteArrayRegion(result,0,size,reinterpret_cast<const jbyte*>(cfg));return result;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_fr_soundlive_camera_Scoreboard_enabled(JNIEnv*,jclass){return sl_score_enabled()!=0;}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_Scoreboard_activity(JNIEnv*,jclass){return sl_score_activity();}
+extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_camera_Scoreboard_intervalMs(JNIEnv*,jclass){return sl_score_interval_ms();}
 extern "C" JNIEXPORT jintArray JNICALL Java_fr_soundlive_camera_Scoreboard_values(JNIEnv* e,jclass){
  int32_t result[SL_SCORE_COUNT];sl_score_values(result,SL_SCORE_COUNT);auto a=e->NewIntArray(SL_SCORE_COUNT);if(a)e->SetIntArrayRegion(a,0,SL_SCORE_COUNT,reinterpret_cast<jint*>(result));return a;
 }

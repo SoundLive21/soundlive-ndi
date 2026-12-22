@@ -777,7 +777,33 @@ void verifyPeriodAndScoreConfusions(){
  after.process(1);sl_score_values(values,4);
  assert(values[0]==72&&values[1]==72&&values[3]==8);
 }
+void verifyAdaptiveOcr(){
+ Config c{};c[0]=1;c[1]=1;c[2]=2;zone(c,0,10,10,200,220,2,1);
+ assert(sl_score_configure(c.data(),c.size()));
+ assert(sl_score_activity()==SL_SCORE_SEARCHING&&sl_score_interval_ms()==90);
+ Image board;board.number(10,10,200,220,2,23,false,1);
+ board.process();assert(sl_score_activity()==SL_SCORE_ACTIVE&&sl_score_interval_ms()==90);
+ Image blank;blank.process(8);
+ assert(sl_score_activity()==SL_SCORE_SEARCHING&&sl_score_interval_ms()==200);
+ std::this_thread::sleep_for(2400ms);blank.process(1);
+ assert(sl_score_activity()==SL_SCORE_MISSING&&sl_score_interval_ms()==500);
+ auto enqueue=[&](Image& im){return sl_score_enqueue_frame(im.data.data(),nullptr,nullptr,W,H,W*4,4,0,0,0,0,0,0);};
+ assert(enqueue(blank)==1);std::this_thread::sleep_for(200ms);assert(enqueue(blank)==0);
+ // A candidate in a slow scan restores the fast confirmation cadence.
+ board.process(1);assert(sl_score_interval_ms()==90);
+ board.process(3);assert(sl_score_activity()==SL_SCORE_ACTIVE&&sl_score_interval_ms()==90);
+ int32_t values[4];sl_score_values(values,4);assert(values[0]==23);
+ // No new frames cannot produce stale acknowledged values.
+ std::this_thread::sleep_for(3100ms);assert(sl_score_activity()==SL_SCORE_MISSING);
+ sl_score_values(values,4);assert(values[0]==-1);
+ sl_score_clear();assert(sl_score_activity()==SL_SCORE_SEARCHING);
+ c[1]=0;assert(sl_score_configure(c.data(),c.size()));
+ assert(sl_score_activity()==SL_SCORE_DISABLED&&sl_score_interval_ms()==0&&enqueue(board)==0);
+ std::cout<<"OCR adaptive cadence, recovery, stale values, reset and disable OK\n";
+}
 int main(int argc,char** argv){
+ if(argc>1&&std::string(argv[1])=="--adaptive-only"){verifyAdaptiveOcr();return 0;}
+ verifyAdaptiveOcr();
  verifyPeriodAndScoreConfusions();
  if(argc>1&&std::string(argv[1])=="--confusions-only")return 0;
  verifyUneven21();

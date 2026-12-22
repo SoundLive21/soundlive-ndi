@@ -226,7 +226,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                             return [0x90,0x50,state,0xff]
                         }
                     }
-                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f || p[3] == 0x60 || p[3] == 0x61) { return Scoreboard.command(type,p) }
+                    if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f || p[3] == 0x60 || p[3] == 0x61 || p[3] == 0x63) { return Scoreboard.command(type,p) }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -1046,6 +1046,7 @@ struct CameraScreen: View {
     @State private var showPro = false
     @State private var showVisca = false
     @State private var ocrEnabled = false
+    @State private var ocrActivity = 0
     @State private var showOcrSetup = false
     @AppStorage("viscaController") private var viscaController = ""
     @State private var showTally = false
@@ -1179,6 +1180,8 @@ struct CameraScreen: View {
     }
     private func refreshOcrState() {
         let active = Scoreboard.enabled
+        let activity = Scoreboard.activity
+        if ocrActivity != activity { ocrActivity = activity }
         if active != ocrEnabled {
             ocrEnabled = active
             lastAgent = .distantPast
@@ -1238,9 +1241,9 @@ struct CameraScreen: View {
                     Label(engine.live ? "Arrêter NDI" : "Démarrer NDI", systemImage: engine.live ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
                 }.tint(engine.live ? .red : .green)
                 Button(action: toggleOcr) {
-                    Label(ocrEnabled ? "Arrêter OCR" : "Démarrer OCR", systemImage: ocrEnabled ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
-                }.tint(ocrEnabled ? .green : .gray)
-                    .accessibilityValue(ocrEnabled ? "Reconnaissance active" : "Reconnaissance arrêtée")
+                    Label(ocrActivity == 1 ? "OCR actif" : ocrActivity == 2 ? "OCR · Recherche" : ocrActivity == 3 ? "OCR · Non détecté" : "Démarrer OCR", systemImage: ocrEnabled ? "stop.fill" : "play.fill").frame(maxWidth: .infinity)
+                }.tint(ocrActivity == 1 ? .green : ocrActivity == 2 ? .orange : ocrActivity == 3 ? .red : .gray)
+                    .accessibilityValue(ocrActivity == 1 ? "Reconnaissance active" : ocrActivity == 2 ? "Recherche du tableau" : ocrActivity == 3 ? "Tableau non détecté" : "Reconnaissance arrêtée")
             }.buttonStyle(.borderedProminent).font(.subheadline.bold())
             Link("NDI® is a registered trademark of Vizrt NDI AB.", destination: URL(string: "https://ndi.video/")!).font(.caption2)
         }.padding(9).background(Color(red: 0.10, green: 0.13, blue: 0.18).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))

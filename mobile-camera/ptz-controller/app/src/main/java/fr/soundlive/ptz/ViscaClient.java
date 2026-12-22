@@ -80,6 +80,11 @@ final class ViscaClient implements AutoCloseable {
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
  int scoreboardEnabled()throws IOException{return u(scoreboardConfig()[1]);}
+ int scoreboardActivity()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x63,255);
+  if(p.length!=4||u(p[0])!=0x90||u(p[1])!=0x50||u(p[2])>3||u(p[3])!=255)throw new IOException("État adaptatif indisponible");
+  return u(p[2]);
+ }
  /** Use the current camera config, toggling only the enable bit, then confirm by rereading. */
  int setScoreboardEnabled(boolean enabled)throws IOException{
   byte[] cfg=scoreboardConfig();int wanted=enabled?1:0;
