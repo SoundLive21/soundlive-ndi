@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   windows:
+    if: ${{ !startsWith(github.event.head_commit.message, '[replay-release-only] ') }}
     name: Windows 11 x64 (OBS 33.0.3)
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
@@ -75,9 +76,9 @@ jobs:
 
 
   publish-replay-fix:
-    name: Publish Replay 0.4.6 archives
+    name: Publish Replay release archives
     needs: windows
-    if: github.ref == 'refs/heads/feature/obs-replay' && startsWith(github.event.head_commit.message, '[replay-publish] ')
+    if: ${{ always() && github.ref == 'refs/heads/feature/obs-replay' && ((startsWith(github.event.head_commit.message, '[replay-publish] ') && needs.windows.result == 'success') || (startsWith(github.event.head_commit.message, '[replay-release-only] ') && needs.windows.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -85,30 +86,43 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Gather four tested platform builds and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         shell: bash
         run: |
           set -euo pipefail
-          tag=obs-replay-v0.4.6
+          source_sha="$GITHUB_SHA"
+          if [[ "$COMMIT_MESSAGE" == "[replay-release-only] "* ]]; then
+            source_sha=${COMMIT_MESSAGE#"[replay-release-only] "}
+            [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+            # Reuse tested binaries only if the plugin source and assets are unchanged.
+            git diff --quiet "$source_sha" "$GITHUB_SHA" -- obs-multiview/
+          fi
+          version=$(sed -nE 's/^project\(soundlive-ndi-multiview VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' obs-multiview/CMakeLists.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="obs-replay-v$version"
           mkdir -p dist builds
-          # All workflows run on the same feature-branch commit.
+          # All four artifacts must originate from the exact same tested source commit.
           for wf in obs-multiview.yml obs-multiview-obs33.yml obs-multiview-obs33-windows.yml; do
             run=""
             for attempt in $(seq 1 240); do
-              run=$(gh run list --workflow "$wf" --commit "$GITHUB_SHA" --event push --json databaseId,status,conclusion --jq '.[0].databaseId // empty')
+              run=$(gh run list --workflow "$wf" --commit "$source_sha" --event push --json databaseId,status,conclusion --jq '.[0].databaseId // empty')
               if [[ -n "$run" ]]; then
                 state=$(gh run view "$run" --json status,conclusion --jq '.status + ":" + (.conclusion // "")')
                 # This workflow is itself running; its Windows build has already succeeded.
-                if [[ "$wf" == "obs-multiview-obs33-windows.yml" ]]; then break; fi
+                if [[ "$wf" == "obs-multiview-obs33-windows.yml" && "$source_sha" == "$GITHUB_SHA" ]]; then break; fi
                 if [[ "$state" == "completed:success" ]]; then break; fi
                 if [[ "$state" == completed:* ]]; then echo "Build failed: $wf $state"; exit 1; fi
               fi
               sleep 10
             done
             [[ -n "$run" ]] || exit 1
-            if [[ "$wf" != "obs-multiview-obs33-windows.yml" ]]; then
+            if [[ "$wf" != "obs-multiview-obs33-windows.yml" || "$source_sha" != "$GITHUB_SHA" ]]; then
               [[ "$(gh run view "$run" --json conclusion --jq .conclusion)" == "success" ]] || exit 1
             fi
             case "$wf" in
@@ -125,8 +139,14 @@ jobs:
             read -r artifact suffix <<< "$pair"
             dir="builds/SoundLive-NDI-Multiview-$artifact"
             test -d "$dir"
-            (cd "$dir" && zip -qr "../../dist/SoundLive-Replay-v0.4.6-$suffix.zip" .)
+            (cd "$dir" && zip -qr "../../dist/SoundLive-Replay-v$version-$suffix.zip" .)
           done
           cp obs-multiview/assets/GO-Replay-1080p60.webm dist/
+          if [[ -f obs-multiview/assets/JET-7M-1080p60.webm ]]; then cp obs-multiview/assets/JET-7M-1080p60.webm dist/; fi
           (cd dist && sha256sum *.zip *.webm > SHA256SUMS.txt)
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "SoundLive Replay 0.4.6" --notes "Sélection des angles par les huit touches AZERTY sans Maj, chiffres et pavé numérique toujours pris en charge. Toutes les commandes Replay existantes sont conservées." --prerelease
+          # Never replace an already published version silently.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; verify the assets before retrying." >&2
+            exit 1
+          fi
+          gh release create "$tag" dist/* --target "$source_sha" --title "SoundLive Replay $version" --notes "Archives officielles SoundLive Replay / Multiview pour OBS 32 et 33, Windows et Ubuntu. Les quatre compilations ont réussi sur le même commit." --prerelease
