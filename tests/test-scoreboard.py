@@ -171,6 +171,20 @@ class ScoreboardTests(unittest.TestCase):
         got=read(penalty_home_1=155)
         self.assertEqual(got["penalty_home"],"1:55\nN° 14 · 1:59")
 
+    def test_staff_penalty_without_jersey_number(self):
+        state=sports_live.new_state()
+        teams=state["teams"]
+        teams[0]["staff"]=[{"name":"Coach","role":"Entraîneur"}]
+        teams[1]["players"]=[{"id":"","name":"Joueur","number":10,"position":"","starter":False}]
+        sports_live.mutate(state,{"action":"save_teams","teams":teams,"roster_revision":0})
+        for side,p in ((0,state["teams"][0]["staff"][0]),(1,state["teams"][1]["players"][0])):
+            sports_live.mutate(state,{"action":"stat","team":side,"player":p["id"],"key":"suspensions","delta":1},operator=True)
+        sports_live.save(scope["SPORT_LIVE_FILE"],state)
+        self.assertEqual(self.poll({"enabled":True,"penalty_home_1":200,"penalty_away_1":159}),200)
+        values=scope["scoreboard_live"]()["camera-test"]
+        self.assertEqual(values["penalty_home"],"STAFF · 2:00")
+        self.assertEqual(values["penalty_away"],"N° 10 · 1:59")
+
     def test_penalty_end_with_false_seven_and_blank(self):
         stored={}
         def sample(t,clock,home=None,away=None,period=1):

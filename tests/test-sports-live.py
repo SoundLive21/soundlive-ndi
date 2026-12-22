@@ -129,7 +129,8 @@ class Live(unittest.TestCase):
         self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
         operator=s.view(self.state,"operator")
         self.assertNotIn("referees",operator)
-        self.assertNotIn("staff",operator["teams"][0])
+        self.assertEqual(operator["teams"][0]["staff"][0]["name"],"Coach A")
+        self.assertNotIn("photo",operator["teams"][0]["staff"][0])
         self.assertNotIn("birth_date",operator["teams"][0]["players"][0])
         with self.assertRaises(ValueError): self.action("prepare",kind="comparison",home_player=away,away_player=self.pid)
         for bad in ["2026-02-31","9999-12-01","01/01/2000"]:
@@ -231,25 +232,35 @@ class Live(unittest.TestCase):
         self.assertIsNone(self.state["teams"][0]["players"][0]["weight_kg"])
 
     def test_seven_summary_global_and_frozen_preview(self):
-        def op(**kw):
-            s.mutate(self.state,{"action":"team_stat",**kw},operator=True)
-        for team,scored,missed in ((0,3,1),(1,2,3)):
-            for key,count in (("seven_scored",scored),("seven_missed",missed)):
-                for _ in range(count):
-                    op(team=team,key=key,delta=1)
-        # Player-specific 7 m and collective stats are intentionally separate.
-        s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":"scored","delta":1},operator=True)
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"].append({"id":"","name":"Joueur C","number":9,"position":"GB","starter":True})
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        home,away=self.state["teams"]
+        def op(team,pid,key,delta=1):
+            s.mutate(self.state,{"action":"seven_stat","team":team,"player":pid,"key":key,"delta":delta},operator=True)
+        for side,scored,missed in ((0,3,1),(1,2,3)):
+            pid=self.state["teams"][side]["players"][0]["id"]
+            for key,count in (("scored",scored),("missed",missed)):
+                for _ in range(count): op(side,pid,key)
+        # Another player and keeper counters; saved/conceded must not be added.
+        op(0,home["players"][1]["id"],"saved")
+        op(0,home["players"][1]["id"],"conceded")
+        op(0,home["players"][1]["id"],"scored")
+        # Old team counters may duplicate the individuals and are archival only.
+        self.state["team_stats"][0].update(seven_scored=99,seven_missed=99)
         self.action("prepare",kind="seven_summary")
         preview=copy.deepcopy(self.state["preview"])
         self.assertEqual(preview["graphic"]["kind"],"seven_summary")
         self.assertEqual([x["collective"] for x in preview["graphic"]["teams"]],
-            [{"seven_scored":3,"seven_missed":1},{"seven_scored":2,"seven_missed":3}])
-        self.assertEqual(preview["graphic"]["teams"][0]["name"],self.state["teams"][0]["name"])
-        op(team=0,key="seven_scored",delta=1)
+            [{"seven_scored":4,"seven_missed":1},{"seven_scored":2,"seven_missed":3}])
+        self.assertEqual(self.state["legacy_seven"][0],{"seven_scored":99,"seven_missed":99})
+        with self.assertRaises(ValueError): self.action("team_stat",team=0,key="seven_scored",delta=1)
+        op(0,self.pid,"scored")
         self.action("publish",id=preview["id"],duration=5)
         self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
         self.action("prepare",kind="seven_summary")
-        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["seven_scored"],4)
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["seven_scored"],5)
         self.action("reset_stats")
         self.action("prepare",kind="seven_summary")
         self.assertEqual([x["collective"] for x in self.state["preview"]["graphic"]["teams"]],
@@ -343,26 +354,111 @@ class Live(unittest.TestCase):
 
     def test_team_substitutions_cards_and_timeouts(self):
         # Upgrade existing saved match counters in place, keeping prior stats.
-        self.state["team_stats"]=[{"turnovers":3,"seven_scored":2,"seven_missed":1},{"turnovers":4,"seven_scored":1,"seven_missed":0}]
-        def op(team,key,delta):
-            s.mutate(self.state,{"action":"team_stat","team":team,"key":key,"delta":delta},operator=True)
-        for key in ("substitutions","yellow_cards","red_cards","blue_cards","timeouts"):
-            op(0,key,1);op(0,key,1);op(1,key,1);op(1,key,-1);op(1,key,-1)
+        self.state["team_stats"]=[{"turnovers":3,"yellow_cards":2},{"turnovers":4}]
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["staff"]=[{"name":"Coach A","role":"Entraîneur"}]
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":12,"position":"GB","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        staff=self.state["teams"][0]["staff"][0]["id"]
+        away=self.state["teams"][1]["players"][0]["id"]
+        def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
+        for key in ("substitutions","timeouts"):
+            for side,delta in ((0,1),(0,1),(1,1),(1,-1),(1,-1)): op("team_stat",team=side,key=key,delta=delta)
             self.assertEqual(self.state["team_stats"][0][key],2)
             self.assertEqual(self.state["team_stats"][1][key],0)
         self.assertEqual(self.state["team_stats"][0]["turnovers"],3)
+        for key in s.CARD_STATS:
+            with self.assertRaises(ValueError): op("team_stat",team=0,key=key,delta=1)
+            if key!="yellow_cards":
+                op("stat",team=0,player=self.pid,key=key,delta=1)
+                op("stat",team=0,player=staff,key=key,delta=1)
+            op("stat",team=1,player=away,key=key,delta=1)
+            op("stat",team=1,player=away,key=key,delta=-1)
+        self.assertEqual(self.state["unassigned_cards"][0]["yellow_cards"],2)
+        op("assign_card",team=0,player=staff,key="yellow_cards")
+        self.assertEqual(self.state["unassigned_cards"][0]["yellow_cards"],1)
+        self.assertEqual(self.state["teams"][0]["staff"][0]["stats"]["yellow_cards"],1)
+        with self.assertRaises(ValueError): op("stat",team=0,player=staff,key="goals",delta=1)
+        with self.assertRaises(ValueError): op("shot",team=0,player=staff,result="goal",delta=1)
+        with self.assertRaises(ValueError): op("stat",team=1,player=staff,key="yellow_cards",delta=1)
+        self.action("prepare",kind="stats",team=0,player=staff)
+        self.assertTrue(self.state["preview"]["graphic"]["staff_member"])
+        self.assertEqual(self.state["preview"]["graphic"]["player"]["name"],"Coach A")
+        op("stat",team=0,player=staff,key="suspensions",delta=1)
+        self.assertEqual(self.state["suspension_events"][0][-1]["number"],"STAFF")
+        self.action("prepare",kind="suspension_summary")
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["suspensions"],1)
         self.action("prepare",kind="match")
         self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["substitutions"],2)
-        for kind,keys in (("substitution_summary",["substitutions"]),("card_summary",["yellow_cards","red_cards","blue_cards"]),("timeout_summary",["timeouts"])):
+        self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["stats"]["suspensions"],1)
+        for kind,keys in (("substitution_summary",["substitutions"]),("card_summary",list(s.CARD_STATS)),("timeout_summary",["timeouts"])):
             self.action("prepare",kind=kind)
             preview=copy.deepcopy(self.state["preview"])
             self.assertEqual([t["stats"] for t in preview["graphic"]["teams"]],[dict.fromkeys(keys,2),dict.fromkeys(keys,0)])
             self.action("publish",id=preview["id"])
             self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        # Stable identity: renaming/reordering staff preserves server counters.
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["staff"][0]["name"]="Coach renommé"
+        self.action("save_teams",teams=teams,roster_revision=2)
+        self.assertEqual(self.state["teams"][0]["staff"][0]["id"],staff)
+        self.assertEqual(self.state["teams"][0]["staff"][0]["stats"]["suspensions"],1)
         self.action("reset_stats")
         self.assertEqual(self.state["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
+        self.assertEqual(self.state["teams"][0]["staff"][0]["stats"],dict.fromkeys(s.DISCIPLINE_STATS,0))
+        self.assertEqual(self.state["unassigned_cards"],[dict.fromkeys(s.CARD_STATS,0)]*2)
+
+    def test_legacy_staff_identity_and_sanction_banners(self):
+        self.state["teams"][0]["staff"]=[{"name":"Coach A","role":"Coach","photo":""}]
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"state.json";s.save(path,self.state)
+            first=s.read(path);second=s.read(path)
+            self.assertEqual(first["teams"][0]["staff"][0]["id"],second["teams"][0]["staff"][0]["id"])
+        self.state=first
+        staff=self.state["teams"][0]["staff"][0]["id"]
+        self.action("prepare",kind="roster",team=0)
+        self.action("publish",id=self.state["preview"]["id"])
+        original=copy.deepcopy(self.state["program"]);revision=self.state["program_revision"]
+        def op(pid,key,delta=1):
+            s.mutate(self.state,{"action":"stat","team":0,"player":pid,"key":key,"delta":delta},operator=True)
+        with patch.object(s.time,"time",return_value=100):
+            op(self.pid,"suspensions")
+            display=s.view(self.state,"display")
+            self.assertEqual(display["graphic"],original)
+            self.assertEqual(display["program_revision"],revision)
+            self.assertEqual(display["sanction"]["person"]["number"],7)
+            self.assertEqual(display["sanction"]["person"]["name"],"Joueur A")
+            self.assertEqual(display["sanction"]["label"],"EXCLUSION 2 MIN")
+            self.assertEqual(display["sanction_remaining"],5)
+            self.assertEqual(s.view(self.state,"seven")["sanction"],display["sanction"])
+        with patch.object(s.time,"time",return_value=101):
+            op(staff,"yellow_cards")
+            self.assertEqual(s.view(self.state,"display")["sanction"]["key"],"suspensions")
+        with patch.object(s.time,"time",return_value=105):
+            self.assertTrue(s.expire_sanctions(self.state))
+            display=s.view(self.state,"display")
+            self.assertEqual(display["sanction"]["person"]["name"],"Coach A")
+            self.assertTrue(display["sanction"]["person"]["staff"])
+            self.assertEqual(display["sanction_remaining"],5)
+            self.assertEqual(display["graphic"],original)
+        with patch.object(s.time,"time",return_value=110):
+            self.assertTrue(s.expire_sanctions(self.state))
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.assertEqual(s.view(self.state,"display")["graphic"],original)
+            op(staff,"red_cards")
+            op(staff,"red_cards",-1)
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.action("auto_sanctions",enabled=False)
+            op(self.pid,"blue_cards")
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.assertEqual(self.state["teams"][0]["players"][0]["stats"]["blue_cards"],1)
+            with self.assertRaises(PermissionError): s.mutate(self.state,{"action":"auto_sanctions","enabled":True},operator=True)
 
     def test_match_stats_and_possession(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        away=self.state["teams"][1]["players"][0]["id"]
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):
             op("possession",team=0)
@@ -378,9 +474,9 @@ class Live(unittest.TestCase):
             op("possession_adjust",team=1,delta=-5)
             op("possession_adjust",team=0,delta=5)
             op("team_stat",team=0,key="turnovers",delta=1)
-            op("team_stat",team=1,key="seven_scored",delta=1)
-            op("team_stat",team=1,key="seven_missed",delta=1)
-            op("team_stat",team=0,key="seven_missed",delta=-1)
+            op("seven_stat",team=1,player=away,key="scored",delta=1)
+            op("seven_stat",team=1,player=away,key="missed",delta=1)
+            op("seven_stat",team=0,player=self.pid,key="missed",delta=-1)
             op("stat",team=0,player=self.pid,key="goals",delta=1)
             self.action("prepare",kind="match")
             preview=copy.deepcopy(self.state["preview"])

@@ -1,6 +1,7 @@
 """Handball roster, manual statistics and explicit preview/program graphics."""
 import base64
 import copy
+import hashlib
 from datetime import date, datetime
 import json
 import math
@@ -45,8 +46,10 @@ def clean_photo(value):
     return value
 
 POSITIONS=("GB","AG","ARG","DC","ARD","AD","P")
-STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions","suspensions":"Exclusions 2 min"}
-TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués","substitutions":"Changements de joueurs","yellow_cards":"Cartons jaunes","red_cards":"Cartons rouges","blue_cards":"Cartons bleus","timeouts":"Temps morts"}
+CARD_STATS={"yellow_cards":"Cartons jaunes","red_cards":"Cartons rouges","blue_cards":"Cartons bleus"}
+DISCIPLINE_STATS={"suspensions":"Exclusions 2 min",**CARD_STATS}
+STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions",**DISCIPLINE_STATS}
+TEAM_STATS={"turnovers":"Pertes de balle","substitutions":"Changements de joueurs","timeouts":"Temps morts"}
 SCORE_FIELDS=("home","away","clock","period")
 MATCH_RECAP_STATS={
     "turnover_summary": ("turnovers",),
@@ -233,6 +236,9 @@ def update_scoreboard(stored,score,now):
 
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
+    state.setdefault("auto_sanctions",True)
+    state.setdefault("sanction_queue",[])
+    state.setdefault("sanction_revision",0)
     if "match_info" not in state: state["match_info"]=default_match_info()
     state.setdefault("match_group","")
     state.setdefault("match_info_override",False)
@@ -240,16 +246,34 @@ def match_defaults(state):
     state.setdefault("suspension_reset_at",0.0)
     state.setdefault("referees",[])
     state.setdefault("officials",[])
-    for team in state["teams"]:
+    for side,team in enumerate(state["teams"]):
         team.setdefault("staff", [{"name":team["coach"],"role":"Entraîneur principal","photo":""}] if team.get("coach") else [])
+        for index,member in enumerate(team["staff"]):
+            # Legacy rows have no ID: deterministic on reads until first save.
+            if not member.get("id"):
+                identity=json.dumps([side,index,member.get("name",""),member.get("role","")],ensure_ascii=False)
+                member["id"]="staff-"+hashlib.sha256(identity.encode()).hexdigest()[:24]
+            stats=member.setdefault("stats",{})
+            for key in DISCIPLINE_STATS: stats.setdefault(key,0)
         for p in team["players"]:
+            for key in STATS: p.setdefault("stats",{}).setdefault(key,0)
             p.setdefault("birth_date","")
             p.setdefault("height_cm",None)
             p.setdefault("weight_kg",None)
     state.setdefault("team_stats",[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)])
     # Add newly introduced counters to an existing match without resetting its statistics.
-    for counts in state["team_stats"]:
+    state.setdefault("unassigned_cards",[dict.fromkeys(CARD_STATS,0),dict.fromkeys(CARD_STATS,0)])
+    state.setdefault("legacy_seven",[{},{}])
+    for side,counts in enumerate(state["team_stats"]):
         for key in TEAM_STATS: counts.setdefault(key,0)
+        # Keep old manual 7m records for reference, but never count them
+        # together with the authoritative individual shooter counters.
+        for key in ("seven_scored","seven_missed"):
+            if key in counts: state["legacy_seven"][side][key]=counts.pop(key)
+        for key in CARD_STATS:
+            # Preserve old team counters, but no new team-level cards.
+            legacy=state["unassigned_cards"][side]
+            legacy[key]=legacy.get(key,0)+counts.pop(key,0)
     state.setdefault("seven",{"preview":None,"graphic":None,"revision":0,"default_camera":0})
     for team in state["teams"]:
         for p in team["players"]: p.setdefault("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))
@@ -272,33 +296,42 @@ def settle_possession(state,now):
     clock["started_at"]=now if clock["active"] is not None else None
     return clock
 
+def seven_team_totals(team):
+    return {"seven_scored":sum(p.get("seven_stats",{}).get("scored",0) for p in team["players"]),
+            "seven_missed":sum(p.get("seven_stats",{}).get("missed",0) for p in team["players"])}
+
 def match_snapshot(state):
     possession=possession_view(state)
     teams=[]
     for i,team in enumerate(state["teams"]):
         totals={key:sum(p["stats"].get(key,0) for p in team["players"]) for key in STATS}
+        for key in DISCIPLINE_STATS:
+            totals[key]+=sum(p["stats"].get(key,0) for p in team["staff"])
+        for key in CARD_STATS:
+            totals[key]+=state["unassigned_cards"][i][key]
         teams.append({"name":team["name"],"color":team["color"],"stats":totals,
-                      "collective":copy.deepcopy(state["team_stats"][i]),
+                      "collective":{**state["team_stats"][i],**seven_team_totals(team)},
                       "possession_seconds":max(0,int(possession["seconds"][i]))})
     return {"kind":"match","teams":teams}
 
 def seven_summary_snapshot(state):
-    """Use collective match counters, not a second sum of player statistics."""
+    """Sum each shooter’s 7m outcomes; keeper counters never count twice."""
     match_defaults(state)
     return {"kind":"seven_summary","teams":[
         {"name":team["name"],"color":team["color"],
-         "collective":{key:state["team_stats"][i][key] for key in ("seven_scored","seven_missed")}}
+         "collective":seven_team_totals(team)}
         for i,team in enumerate(state["teams"])]}
 
 def suspension_summary_snapshot(state):
     """Match-wide recorded two-minute suspensions, including completed ones.
 
-    Use the player counters (as in the match statistics), not the active OCR
+    Use the player and staff counters, not the active OCR
     timers or the event log used to associate timers with jersey numbers.
     """
+    match_defaults(state)
     return {"kind":"suspension_summary","teams":[
         {"name":team["name"],"color":team["color"],
-         "suspensions":sum(p["stats"].get("suspensions",0) for p in team["players"])}
+         "suspensions":sum(p["stats"].get("suspensions",0) for p in team["players"]+team["staff"])}
         for team in state["teams"]]}
 
 def collective_recap_snapshot(state,kind):
@@ -333,10 +366,11 @@ def score_summary_snapshot(state,data,scoreboards,match_context=None):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
+    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"sanction_queue":[],
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
+            "unassigned_cards":[dict.fromkeys(CARD_STATS,0),dict.fromkeys(CARD_STATS,0)],
             "possession":{"seconds":[0.0,0.0],"active":None,"started_at":None}}
 
 def read(path):
@@ -346,7 +380,8 @@ def read(path):
         return state
     state=json.loads(path.read_text(encoding="utf-8"))
     match_defaults(state)
-    if expire_program(state): save(path,state)
+    changed=expire_program(state)
+    if expire_sanctions(state) or changed: save(path,state)
     return state
 
 def suspension_log(path):
@@ -495,6 +530,65 @@ def suspension_numbers(log,stored,now):
                 used.add(event["id"])
     return {key:link["number"] for key,link in links.items()}
 
+SANCTION_SECONDS=5
+SANCTION_LABELS={"suspensions":"EXCLUSION 2 MIN","yellow_cards":"CARTON JAUNE","red_cards":"CARTON ROUGE","blue_cards":"CARTON BLEU"}
+
+def expire_sanctions(state,now=None):
+    """Advance the independent, wall-clock timed sanction banner queue."""
+    now=time.time() if now is None else now
+    queue=state.setdefault("sanction_queue",[])
+    removed=False
+    while queue and queue[0]["expires_at"]<=now:
+        queue.pop(0)
+        removed=True
+    if removed:
+        state["sanction_revision"]+=1
+        state["revision"]+=1
+    return removed
+
+def sanction_view(state,now=None):
+    now=time.time() if now is None else now
+    # Keep views read-only, even if a direct caller has not expired the queue.
+    item=next((item for item in state.get("sanction_queue",[]) if item["starts_at"]<=now<item["expires_at"]),None)
+    return {"sanction_revision":state.get("sanction_revision",0),"sanction":item["graphic"] if item else None,
+            "sanction_remaining":max(0,item["expires_at"]-now) if item else None}
+
+def clear_sanctions(state):
+    if state["sanction_queue"]:
+        state["sanction_queue"].clear()
+        state["sanction_revision"]+=1
+
+def enqueue_sanction(state,side,p,is_staff,key):
+    if not state["auto_sanctions"]: return
+    now=time.time()
+    expire_sanctions(state,now)
+    queue=state["sanction_queue"]
+    # Bound stale/bulk entries; stats are still retained independently.
+    if len(queue)>=30: return
+    starts=max(now,queue[-1]["expires_at"]) if queue else now
+    team=state["teams"][side]
+    graphic={"kind":"sanction","key":key,"label":SANCTION_LABELS[key],
+             "team":{"name":team["name"],"color":team["color"]},
+             "person":{"id":p["id"],"name":p["name"],"staff":is_staff,
+                       **({"role":p["role"]} if is_staff else {"number":p["number"]})}}
+    if not queue: state["sanction_revision"]+=1
+    queue.append({"side":side,"graphic":graphic,"starts_at":starts,"expires_at":starts+SANCTION_SECONDS})
+
+def undo_sanction_banner(state,side,p,key):
+    now=time.time()
+    expire_sanctions(state,now)
+    queue=state["sanction_queue"]
+    for i in range(len(queue)-1,-1,-1):
+        graphic=queue[i]["graphic"]
+        if queue[i].get("side")==side and graphic["person"]["id"]==p["id"] and graphic["key"]==key:
+            queue.pop(i)
+            if i==0: state["sanction_revision"]+=1
+            starts=queue[i-1]["expires_at"] if i else now
+            for item in queue[i:]:
+                item.update(starts_at=starts,expires_at=starts+SANCTION_SECONDS)
+                starts=item["expires_at"]
+            break
+
 def expire_program(state,now=None):
     """Expire only the currently published graphic, not a later publication."""
     deadline=state.get("program_expires_at")
@@ -567,6 +661,26 @@ def people(rows,limit):
                        "photo":clean_photo(person.get("photo",""))})
     return result
 
+def staff_members(rows,previous):
+    """Stable identity and server-owned discipline counters on roster edits."""
+    cleaned=people(rows,8)
+    old={member["id"]:member for member in previous}
+    used=set()
+    for raw,member in zip(rows,cleaned):
+        pid=raw.get("id","")
+        if pid:
+            if not isinstance(pid,str) or pid not in old or pid in used:
+                raise ValueError("Identifiant membre du staff invalide.")
+        else:
+            # Backward compatibility for editors which do not send staff IDs.
+            pid=next((pid for pid,p in old.items() if pid not in used
+                      and p["name"]==member["name"] and p["role"]==member["role"]),None)
+            if pid is None: pid="staff-"+secrets.token_hex(12)
+        used.add(pid)
+        member["id"]=pid
+        member["stats"]=copy.deepcopy(old[pid]["stats"]) if pid in old else dict.fromkeys(DISCIPLINE_STATS,0)
+    return cleaned
+
 def roster(data,state):
     if data.get("roster_revision")!=state["roster_revision"]: raise ValueError("Effectif modifié ailleurs. Recharge avant d'enregistrer.")
     incoming=data.get("teams")
@@ -607,13 +721,13 @@ def roster(data,state):
             weight=weight_kg(p.get("weight_kg",old.get(pid,{}).get("weight_kg")))
             out.append({"id":pid,"number":number,"name":clean(p.get("name"),60,True),"position":pos,"starter":starter,"stats":stats,"seven_stats":copy.deepcopy(old.get(pid,{}).get("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))),"photo":photo,"birth_date":born,"height_cm":height,"weight_kg":weight})
         old_team=state["teams"][index]
-        staff=people(row.get("staff",old_team["staff"]),8)
+        staff=staff_members(row.get("staff",old_team["staff"]),old_team["staff"])
         if "staff" in row:
             coach=next((m["name"] for m in staff if m["role"].casefold() in
                         ("entraîneur principal","entraineur principal","coach","entraîneur","entraineur")), "")
         else:
             coach=clean(row.get("coach",old_team.get("coach","")),60)
-            if not staff and coach: staff=[{"name":coach,"role":"Entraîneur principal","photo":""}]
+            if not staff and coach: staff=staff_members([{"name":coach,"role":"Entraîneur principal","photo":""}],old_team["staff"])
         result.append({"name":name,"color":color,"coach":coach,"staff":staff,"players":out})
     state["teams"]=result
     state["referees"]=referees
@@ -625,6 +739,12 @@ def player(state,side,pid):
     p=next((p for p in state["teams"][side]["players"] if p["id"]==pid),None)
     if p is None: raise ValueError("Joueur introuvable.")
     return p
+
+def stat_subject(state,side,pid):
+    if not isinstance(pid,str): raise ValueError("Personne invalide.")
+    for member in state["teams"][side]["staff"]:
+        if member["id"]==pid: return member,True
+    return player(state,side,pid),False
 
 def snapshot(state,data,scoreboards=None,match_context=None):
     kind=data.get("kind")
@@ -673,10 +793,15 @@ def snapshot(state,data,scoreboards=None,match_context=None):
     if kind=="staff":
         if not team["staff"]: raise ValueError("Ajoute le staff avant de préparer l’habillage.")
         return {**result,"people":[person(p) for p in team["staff"]]}
-    if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
     if kind=="stats":
-        result["player"]=stat_player(player(state,side,data.get("player")))
+        subject,is_staff=stat_subject(state,side,data.get("player"))
+        if is_staff:
+            result["staff_member"]=True
+            result["player"]={**person(subject),"id":subject["id"],"stats":copy.deepcopy(subject["stats"])}
+        else:
+            result["player"]=stat_player(subject)
     else:
+        if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
         players=team["players"] if kind=="roster" else [p for p in team["players"] if p["starter"]]
         if kind=="formation" and not players: raise ValueError("Sélectionne les titulaires et leurs postes.")
         result["players"]=[portrait(p) for p in players]
@@ -685,24 +810,36 @@ def snapshot(state,data,scoreboards=None,match_context=None):
 def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
-    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat"): raise PermissionError("Saisie statistique uniquement.")
+    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat","assign_card"): raise PermissionError("Saisie statistique uniquement.")
     match_defaults(state)
     if action=="stat":
-        side=team_index(data.get("team"));p=player(state,side,data.get("player"))
+        side=team_index(data.get("team"));p,is_staff=stat_subject(state,side,data.get("player"))
         key,delta=data.get("key"),data.get("delta")
-        if key not in STATS or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique invalide.")
+        if key not in (DISCIPLINE_STATS if is_staff else STATS) or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique invalide.")
         previous=p["stats"][key]
         p["stats"][key]=max(0,min(999,previous+delta))
+        if key in DISCIPLINE_STATS and p["stats"][key]!=previous:
+            if delta==1: enqueue_sanction(state,side,p,is_staff,key)
+            else: undo_sanction_banner(state,side,p,key)
         if key=="suspensions" and p["stats"][key]!=previous:
             events=state["suspension_events"][side]
             if delta==1:
-                events.append({"id":secrets.token_hex(8),"player":p["id"],"number":p["number"],"at":time.time()})
+                events.append({"id":secrets.token_hex(8),"player":p["id"],"number":"STAFF" if is_staff else p["number"],"at":time.time()})
             else:
                 # A correction undoes the last recorded sanction of this player.
                 for i in range(len(events)-1,-1,-1):
                     if events[i]["player"]==p["id"]:
                         del events[i]
                         break
+    elif action=="assign_card":
+        # Move one old unassigned team card to a person without increasing
+        # the team's recap total. No new cards can be entered at team level.
+        side=team_index(data.get("team"));p,_=stat_subject(state,side,data.get("player"))
+        key=data.get("key")
+        if key not in CARD_STATS or state["unassigned_cards"][side][key]<=0 or p["stats"][key]>=999:
+            raise ValueError("Aucun carton non attribué disponible.")
+        state["unassigned_cards"][side][key]-=1
+        p["stats"][key]+=1
     elif action=="seven_stat":
         p=player(state,team_index(data.get("team")),data.get("player"))
         key,delta=data.get("key"),data.get("delta")
@@ -772,18 +909,28 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         state["program_expires_at"]=time.time()+duration if duration else None
         state["program_revision"]+=1
     elif action=="hide":
+        clear_sanctions(state)
         state["program"]=None
         state["program_expires_at"]=None
         state["program_revision"]+=1
+    elif action=="auto_sanctions":
+        enabled=data.get("enabled")
+        if type(enabled) is not bool: raise ValueError("Réglage des sanctions invalide.")
+        state["auto_sanctions"]=enabled
+        if not enabled: clear_sanctions(state)
     elif action=="reset_stats":
+        clear_sanctions(state)
         state["suspension_events"]=[[],[]]
         state["suspension_reset_at"]=time.time()
         for team in state["teams"]:
             for p in team["players"]:
                 p["stats"]=dict.fromkeys(STATS,0)
                 p["seven_stats"]=dict.fromkeys(("scored","missed","saved","conceded"),0)
+            for member in team["staff"]: member["stats"]=dict.fromkeys(DISCIPLINE_STATS,0)
+        state["unassigned_cards"]=[dict.fromkeys(CARD_STATS,0),dict.fromkeys(CARD_STATS,0)]
         state["seven"]["preview"]=None
         state["team_stats"]=[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)]
+        state["legacy_seven"]=[{},{}]
         state["possession"]={"seconds":[0.0,0.0],"active":None,"started_at":None}
         state["preview"]=None # an earlier preview must not be sent accidentally
     elif action=="rotate_operator":
@@ -792,13 +939,16 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     state["revision"]+=1
 
 def view(state,mode):
-    if mode=="seven": return {"revision":state["seven"]["revision"],"graphic":state["seven"]["graphic"]}
-    if mode=="display": return {"revision":state["program_revision"],"graphic":state["program"],"program_remaining":program_remaining(state)}
+    if mode=="seven": return {"revision":state["seven"]["revision"]+state.get("sanction_revision",0),"program_revision":state["seven"]["revision"],"graphic":state["seven"]["graphic"],**sanction_view(state)}
+    if mode=="display": return {"revision":state["program_revision"]+state.get("sanction_revision",0),"program_revision":state["program_revision"],
+                                "graphic":state["program"],"program_remaining":program_remaining(state),**sanction_view(state)}
     possession=possession_view(state)
-    data={k:state[k] for k in ("revision","roster_revision","teams","team_stats")}
+    data={k:state[k] for k in ("revision","roster_revision","teams","team_stats","unassigned_cards")}
     data["possession"]=possession
+    data["auto_sanctions"]=state["auto_sanctions"]
     if mode=="operator":
-        data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]]} for t in state["teams"]]
+        data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]],
+                        "staff":[{k:v for k,v in p.items() if k not in ("photo",)} for p in t["staff"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(match_info=state["match_info"],seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
+        data.update(auto_sanctions=state["auto_sanctions"],**sanction_view(state),match_info=state["match_info"],seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data

@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.303"
+SOFTWARE_VERSION = "1.4.304"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -2266,6 +2266,8 @@ def scoreboard_live(now=None, with_status=False):
                     text=f"{value//100}:{value%100:02d}"
                     if type(player) is int and 0<=player<=99:
                         text=f"N° {player} · {text}"
+                    elif player=="STAFF":
+                        text=f"STAFF · {text}"
                     times.append(text)
                 values[host][field]="\n".join(times)
                 fresh[host][field]=bool(recent and active and all(data.get(k)==stored.get(k) for k in active))
@@ -3919,7 +3921,7 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(500,{"error":"Enregistrement impossible."})
 
     def sport_view(self,state,mode,since=None):
-        revision=state["program_revision"] if mode=="display" else state["seven"]["revision"] if mode=="seven" else state["revision"]
+        revision=state["program_revision"]+state.get("sanction_revision",0) if mode=="display" else state["seven"]["revision"]+state.get("sanction_revision",0) if mode=="seven" else state["revision"]
         if since==str(revision): return {"revision":revision,"unchanged":True}
         view=sports_live.view(state,mode)
         if mode=="admin":
