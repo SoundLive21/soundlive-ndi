@@ -25,6 +25,8 @@ const doc={
  getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},
  createElement(tag){return new Element(tag);}
 };
+assert.match(html,/\.court\{[^}]*background:[^}]*var\(--team\)/);
+assert.match(html,/\.full\.formation-graphic\{[^}]*background:[^}]*var\(--team\)/);
 const script=html.split('<script>')[1].split('</script>')[0];
 const logic=script.slice(0,script.indexOf('document.documentElement.classList.add(mode);'));
 assert.ok(logic.length>0);
@@ -186,6 +188,21 @@ assert.equal(keeper.style.top,'81%');
 assert.ok(keeper.textContent.includes('Gardien'));
 assert.ok(keeper.textContent.includes('25 ans · 1,87 m · 84,5 kg'));
 assert.equal(court.children[4].style.top,'57%');
+assert.ok(stage.children[0].className.includes('formation-graphic'));
+assert.equal(stage.children[0].style['--team'],mockTeam.color);
+assert.equal(stage.children[0].style['--team-ink'],contrastInk(mockTeam.color));
+assert.equal(contrastInk('#ffffff'),'#000000');
+assert.equal(contrastInk('#ffdd00'),'#000000');
+assert.equal(contrastInk('#000000'),'#ffffff');
+assert.equal(contrastInk('#a52041'),'#ffffff');
+for(const color of ['#ffdd00','#a52041','#ffffff']){
+ render(stage,{kind:'formation',team:{...mockTeam,color},players:positions.map((position,i)=>({...mockPlayer(i+1),position})),portrait_mode:'none'});
+ assert.equal(stage.children[0].style['--team'],color);
+ assert.equal(stage.children[0].style['--team-ink'],contrastInk(color));
+}
+render(stage,{kind:'roster',team:mockTeam,players:mockTeam.players.slice(0,7),portrait_mode:'none'});
+assert.ok(!stage.children[0].className.includes('formation-graphic'));
+
 
 const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};
 state={teams:[mockTeam,away]};
