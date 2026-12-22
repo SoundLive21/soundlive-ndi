@@ -73,11 +73,21 @@ const summary={kind:'seven_summary',teams:[
  {name:'Extérieur',color:'#b23445',collective:{seven_scored:2,seven_missed:3}}]};
 render(stage,summary);
 assert.ok(stage.textContent.includes('JETS DE 7 MÈTRES'));
+const recapGraphic=stage.children[0], recapCard=recapGraphic.children[0];
+assert.equal(recapGraphic.className,'graphic'); // never an opaque full-screen graphic
+assert.equal(recapCard.className,'stats-card seven-summary'); // reuse lower-third placement
+assert.equal(recapGraphic.children.length,1);
+const recapTeams=recapCard.children[1];
+assert.equal(recapTeams.children.length,2);
+assert.equal(recapTeams.children[0].style['--side'],'#1689bb');
+assert.equal(recapTeams.children[1].style['--side'],'#b23445');
+assert.equal(recapTeams.children[0].children[1].children.length,4);
+assert.ok(recapCard.children[0].textContent.includes('TOTAL MATCH'));
 assert.ok(stage.textContent.includes('75 %'));
 assert.ok(stage.textContent.includes('40 %'));
 assert.ok(stage.textContent.includes('5 / 9 réussis · 56 %'));
-assert.ok(stage.textContent.includes('4TENTÉS3MARQUÉS1MANQUÉS'));
-assert.ok(stage.textContent.includes('5TENTÉS2MARQUÉS3MANQUÉS'));
+assert.ok(stage.textContent.includes('4TENTÉS3MARQUÉS1MANQUÉS75 %RÉUSSITE'));
+assert.ok(stage.textContent.includes('5TENTÉS2MARQUÉS3MANQUÉS40 %RÉUSSITE'));
 summary.teams[0].collective={seven_scored:0,seven_missed:0};
 summary.teams[1].collective={seven_scored:0,seven_missed:0};
 render(stage,summary);
