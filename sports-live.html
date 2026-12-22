@@ -71,6 +71,154 @@
 .seven-quick{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .seven-quick button{min-height:44px;background:#284958;padding:6px;font-size:13px}
 @media(max-width:680px){.seven-quick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Operator-only Full HD console. The admin page and transparent OBS output
+   continue to use their existing layouts. No fixed height clips large rosters. */
+#operator{max-width:none;width:100%;padding:12px 16px;min-height:100vh;display:flex;flex-direction:column;gap:10px}
+#operator .panel{margin:0;padding:12px;min-width:0}
+#operator .operator-header{margin:0;gap:8px 18px;align-items:center}
+#operator .operator-heading{min-width:0}
+#operator .operator-heading h1{font-size:24px;line-height:1.2}
+#operator .operator-heading .muted{display:block;margin-top:3px}
+#operator .operator-period{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 12px;max-width:100%;padding:8px 10px}
+#operator .operator-period h2{margin:0;font-size:14px}
+#operator .timeout-period{margin:0;gap:5px}
+#operator .timeout-period button{min-width:90px;min-height:38px;padding:6px 10px}
+#operator #timeoutPeriodStatus{flex-basis:100%;margin:0;text-align:right;font-size:12px}
+#operator .possession-panel{padding:9px 12px}
+#operator .possession-panel h2{font-size:14px;margin:0 0 6px}
+#operator .possession-buttons{grid-template-columns:1fr minmax(150px,.48fr) 1fr;gap:10px}
+#operator .possession-buttons button{position:relative;min-height:76px;padding:6px 46px;gap:1px;line-height:1.15}
+#operator .possession-buttons button strong{font-size:30px}
+#operator .possession-buttons button .op-key{position:absolute;right:9px;top:9px}
+#operator #posHomeName,#operator #posAwayName{overflow-wrap:anywhere}
+#operator .possession-buttons #posPause{font-size:20px}
+#operator .possession-panel .muted{margin:6px 0 0;font-size:12px}
+#operator .operator-teams{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.58fr) minmax(0,1fr);grid-template-areas:"home stats away";align-items:stretch;gap:12px;flex:1}
+#operator .operator-home{grid-area:home}
+#operator .operator-away{grid-area:away}
+#operator .player-stat-panel{grid-area:stats;min-width:0;margin:0;border-top-width:5px}
+#operator .operator-team-mount{min-width:0;display:flex;flex-direction:column}
+#operator .operator-team{height:100%;display:flex;flex-direction:column;gap:7px;min-width:0}
+#operator .operator-team-select{margin:0;min-height:49px;gap:6px;flex-wrap:wrap;justify-content:space-between}
+#operator .operator-team-select strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:18px}
+#operator .op-team-flag:empty{display:none}
+#operator .operator-team h3{margin:2px 0 0;font-size:14px;line-height:1.2;color:#dce7f1}
+#operator .player-pick-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+#operator .player-pick{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto;gap:2px;min-height:76px;align-content:center;justify-items:center;padding:5px;line-height:1.05}
+#operator .player-pick strong{grid-column:1;grid-row:1;font-size:25px;justify-self:start}
+#operator .player-pick .op-key{grid-column:2;grid-row:1;justify-self:end;margin:0}
+#operator .player-pick small{grid-column:1/-1;min-width:0;font-size:12px;line-height:1.16;font-weight:650;text-align:left}
+#operator .player-pick small:not(.player-post){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;overflow:hidden}
+#operator .player-pick .player-post{font-size:11px;font-weight:500;line-height:1.08;overflow-wrap:anywhere;white-space:normal}
+#operator .player-pick.selected{box-shadow:inset 0 0 0 2px #fff;border-color:#fff}
+#operator .staff-pick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+#operator .staff-pick{min-height:61px}
+#operator .staff-pick strong{font-size:11px}
+#operator .staff-pick small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#operator .operator-collective{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:5px}
+#operator .team-counters{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#operator .team-counter{display:flex;flex-direction:column;justify-content:space-between;gap:4px;padding:7px 5px}
+#operator .team-counter strong{min-height:0;font-size:12px;line-height:1.2;overflow-wrap:anywhere}
+#operator .team-counter output{font-size:26px;line-height:1.1}
+#operator .team-counter .row{flex-wrap:nowrap;gap:4px;margin:0}
+#operator .team-counter .row button{flex:1;min-width:0;min-height:42px;padding:4px 2px;font-size:19px}
+#operator .team-counter .row button .op-key{font-size:10px;padding:1px 3px;margin-left:2px}
+#operator .timeout-control .timeout-status{font-size:11px;margin:0;overflow-wrap:anywhere}
+#operator .discipline-total{font-size:12px;margin:0;line-height:1.3}
+#operator .team-correction{margin:0;font-size:12px;gap:5px}
+#operator .team-correction button{min-height:36px;padding:5px 10px}
+#operator #opTitle{display:flex;gap:12px;align-items:center;margin:0 0 9px;min-height:52px;font-size:19px;line-height:1.2}
+#operator .op-subject-number{display:grid;place-items:center;align-self:stretch;min-width:58px;padding:6px 9px;background:var(--team);color:#fff;border:1px solid #fff9;border-radius:6px;font-size:29px;font-weight:900}
+#operator .op-subject-number.staff{font-size:15px}
+#operator .op-subject-copy{display:grid;gap:2px;min-width:0}
+#operator .op-subject-copy strong{font-size:21px;overflow-wrap:anywhere}
+#operator .op-subject-copy small{color:#c6d6e5;font-size:12px;overflow-wrap:anywhere}
+#operator #statControls{display:flex;flex-direction:column;gap:8px}
+#operator .shoot-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:inherit}
+#operator .shoot-kpi{background:#263849;border:1px solid #40576b;border-radius:6px;padding:6px;text-align:center;min-width:0}
+#operator .shoot-kpi span{display:block;font-size:12px;color:#c9d8e6;font-weight:700}
+#operator .shoot-kpi strong{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}
+#operator .shoot-summary .error{grid-column:1/-1;font-size:13px}
+#operator .shot-quick{gap:7px}
+#operator .shot-group button{min-height:61px;font-size:17px}
+#operator .shot-group .shot-main .op-key{display:inline-block;margin-left:5px}
+#operator .shot-group .shot-undo{flex-basis:42px;min-width:42px;font-size:13px}
+#operator .personal-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#operator .discipline-controls{gap:6px}
+#operator .stat-control{display:flex;flex-direction:column;justify-content:space-between;gap:4px;min-width:0;padding:6px}
+#operator .stat-control>strong{font-size:13px;line-height:1.15;overflow-wrap:anywhere}
+#operator .stat-control output{font-size:28px;line-height:1.1;margin:1px 0;font-variant-numeric:tabular-nums}
+#operator .stat-control .row{margin:0;gap:4px;flex-wrap:nowrap}
+#operator .stat-control .row button{min-height:42px;min-width:0;padding:4px 3px;font-size:19px}
+#operator .stat-control .row button .op-key{margin-left:3px}
+#operator .stat-control .assign-card{min-height:36px;padding:4px;font-size:11px;overflow-wrap:anywhere}
+#operator .seven-quick{gap:6px}
+#operator .seven-quick button{min-height:62px;padding:5px 3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;line-height:1.15}
+#operator .seven-quick button .seven-live-count{font-size:22px;line-height:1;font-variant-numeric:tabular-nums}
+#operator .operator-corrections{border:1px solid #40576b;border-radius:6px;background:#172330;padding:7px 8px}
+#operator .operator-corrections summary{font-size:13px;font-weight:800;cursor:pointer;color:#d7e6f4}
+#operator .correction-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:7px}
+#operator .correction-grid .stat-control>strong{font-size:12px}
+#operator .correction-grid .stat-control output{font-size:22px}
+#operator .operator-keyboard{padding:8px 12px}
+#operator .operator-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#operator .operator-toolbar>.operator-key-status{flex:1;min-width:120px}
+#operator .operator-toolbar button{min-height:40px}
+#operator .operator-last{margin:5px 0 0;display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center}
+#operator .operator-last .status{margin:0;min-height:0;font-size:12px}
+#operator .operator-last .status:empty{display:none}
+#operator .operator-last #operatorLastEntry{font-size:12px;font-weight:700;color:#d7e6f4}
+#operator .operator-keyboard details{padding-top:5px}
+#operator #numberEntry{margin-top:7px;justify-content:flex-start}
+#operator #numberEntry label{flex:0 0 auto;margin:0}
+#operator #numberEntry input{flex:0 0 100px}
+@media(min-width:1440px) and (max-height:980px){
+ #operator{gap:7px;padding:8px 12px}
+ #operator .panel{padding:9px}
+ #operator .operator-team{gap:5px}
+ #operator .player-pick{min-height:70px}
+ #operator .staff-pick{min-height:55px}
+ #operator .possession-buttons button{min-height:68px}
+ #operator .operator-teams{gap:9px}
+}
+@media(max-width:1439px){
+ #operator .operator-teams{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+ #operator .panel{padding:9px}
+ #operator .player-pick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #operator .staff-pick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .team-counters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .team-counters .timeout-control{grid-column:1/-1}
+ #operator .discipline-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .seven-quick{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:1199px){
+ #operator .operator-teams{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"home away" "stats stats"}
+ #operator .player-pick-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #operator .staff-pick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #operator .team-counters{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #operator .team-counters .timeout-control{grid-column:auto}
+ #operator .discipline-controls,#operator .seven-quick{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #operator .operator-period{justify-content:flex-start}
+ #operator #timeoutPeriodStatus{text-align:left}
+}
+@media(max-width:680px){
+ #operator{padding:8px}
+ #operator .operator-teams{grid-template-columns:minmax(0,1fr);grid-template-areas:"home" "away" "stats"}
+ #operator .possession-buttons{grid-template-columns:1fr .8fr 1fr;gap:5px}
+ #operator .possession-buttons button{padding:6px 3px;min-height:83px}
+ #operator .possession-buttons button .op-key{position:static}
+ #operator .possession-buttons button strong{font-size:24px}
+ #operator .possession-buttons #posPause{font-size:15px}
+ #operator .possession-buttons button small{font-size:11px}
+ #operator .discipline-controls,#operator .seven-quick{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .shot-quick{grid-template-columns:1fr}
+ #operator .correction-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .player-pick-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #operator .staff-pick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #operator .operator-period .timeout-period{width:100%}
+}
+
 </style></head><body>
 <main id="admin" hidden><header><h1>Équipes et statistiques · Handball</h1><nav class="row"><a class="nav-button" href="/templates-obs">← Retour aux templates</a><a class="nav-button" href="/production-obs">Production OBS</a><a class="nav-button" href="/">← Retour à la régie</a></nav></header>
 <div class="panel"><div class="grid"><div><label>URL de la source navigateur OBS (1920 × 1080)</label><div class="url"><input id="displayLink" readonly><button data-copy="displayLink">Copier</button></div><p class="muted">Les nouvelles collections Sport l’intègrent automatiquement. Pour une ancienne collection, ajoute cette même source au-dessus des autres calques.</p></div><div><label>Lien dédié à l'opérateur statistiques</label><div class="url"><input id="operatorLink" readonly><button data-copy="operatorLink">Copier</button><button id="openOperator">Ouvrir</button></div><button id="rotate" class="secondary">Révoquer et régénérer le lien</button></div></div></div>
@@ -113,14 +261,18 @@
 <p class="status" id="sevenMessage" role="status"></p><label>Source navigateur dédiée OBS (1920 × 1080)</label><div class="url"><input id="sevenLink" readonly><button data-copy="sevenLink">Copier</button></div>
 </details><div class="panel"><h2>Effectifs et composition</h2><p class="muted">Coche les sept titulaires (un seul par poste). Les statistiques et sanctions restent associées aux joueurs et au staff conservés. Tu peux importer une photo FFHB par joueur (si tu disposes du droit de diffusion) ou utiliser un avatar neutre.</p><div class="grid" id="editTeams"></div><div class="grid"><div class="panel"><h3>Arbitres</h3><div id="editReferees"></div></div><div class="panel"><h3>Officiels du match</h3><div id="editOfficials"></div></div></div><div class="row"><button id="saveTeams" class="primary">ENREGISTRER LES ÉQUIPES</button><button id="resetStats" class="secondary">Remettre les statistiques à zéro</button></div></div>
 </main>
-<main id="operator" hidden><header><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></header>
+<main id="operator" hidden>
+<header class="operator-header"><div class="operator-heading"><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></div><section class="panel operator-period"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section></header>
 <div class="panel possession-panel"><h2>Possession de balle</h2><div class="possession-buttons"><button id="posHome" data-mutation="1"><span id="posHomeName">Domicile</span><strong id="posHomeTime">00:00</strong><small id="posHomePercent">—</small></button><button id="posPause" data-mutation="1">⏸ STOP<br><small>Ballon neutre / arrêt</small></button><button id="posAway" data-mutation="1"><span id="posAwayName">Extérieur</span><strong id="posAwayTime">00:00</strong><small id="posAwayPercent">—</small></button></div><p class="muted">← Domicile · → Extérieur · Espace STOP. La possession ne change pas le joueur sélectionné.</p></div>
-<section class="panel"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section>
-<section class="panel operator-keyboard" aria-label="Raccourcis de saisie"><div class="row"><button id="numberOpen">N° MAILLOT <kbd class="op-key">N</kbd></button><button id="staffOpen">STAFF <kbd class="op-key">S</kbd></button><button id="opUndo" disabled>ANNULER <kbd class="op-key">Ctrl+Z</kbd></button><span id="operatorKeyStatus" class="operator-key-status" role="status">D / E · sélection équipe</span></div>
+<div id="operatorTeams" class="operator-teams">
+ <div id="operatorHome" class="operator-team-mount operator-home"></div>
+ <section class="panel player-stat-panel" aria-label="Statistiques individuelles"><h2 id="opTitle">Sélectionne un joueur ou un membre du staff</h2><div id="statControls" class="stat-grid"></div></section>
+ <div id="operatorAway" class="operator-team-mount operator-away"></div>
+</div>
+<section class="panel operator-keyboard" aria-label="Raccourcis de saisie"><div class="operator-toolbar"><button id="numberOpen">N° MAILLOT <kbd class="op-key">N</kbd></button><button id="staffOpen">STAFF <kbd class="op-key">S</kbd></button><button id="opUndo" disabled>ANNULER <kbd class="op-key">Ctrl+Z</kbd></button><span id="operatorKeyStatus" class="operator-key-status" role="status">D / E · sélection équipe</span></div>
 <div class="row" id="numberEntry" hidden><label for="playerNumber">N° du maillot</label><input id="playerNumber" type="text" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="12"><button id="numberConfirm">VALIDER ↵</button><button id="numberCancel" class="secondary">ANNULER</button></div>
-<details><summary>Raccourcis clavier et dernières saisies</summary><p class="muted">D / E : équipe · &amp; é " ' ( - è _ ç à ) = : joueurs 1 à 12 · N : numéro de maillot + Entrée · S, puis une touche joueur : staff. M/R : tir marqué/manqué · P : passe · A : arrêt · I : interception · X : 2 min · J/K/L : jaune/rouge/bleu · Maj+M/R/A/E : 7 m · B : perte · C : changement · T : temps mort · ← : possession domicile · → : possession extérieur · Espace : STOP · Ctrl+Z : annuler une saisie récente.</p><ol id="operatorHistory" class="op-history"><li>Aucune saisie sur ce poste.</li></ol></details></section>
-<p class="status" id="opStatus" role="status"></p><div id="operatorTeams" class="operator-teams"></div>
-<div class="panel player-stat-panel"><h2 id="opTitle">Sélectionne un joueur ou un membre du staff</h2><div id="statControls" class="stat-grid"></div></div></main>
+<div class="operator-last"><span id="operatorLastEntry">Aucune saisie sur ce poste.</span><p class="status" id="opStatus" role="status"></p></div><details><summary>Raccourcis clavier et dernières saisies</summary><p class="muted">D / E : équipe · &amp; é " ' ( - è _ ç à ) = : joueurs 1 à 12 · N : numéro de maillot + Entrée · S, puis une touche joueur : staff. M/R : tir marqué/manqué · P : passe · A : arrêt · I : interception · X : 2 min · J/K/L : jaune/rouge/bleu · Maj+M/R/A/E : 7 m · B : perte · C : changement · T : temps mort · ← : possession domicile · → : possession extérieur · Espace : STOP · Ctrl+Z : annuler une saisie récente.</p><ol id="operatorHistory" class="op-history"><li>Aucune saisie sur ce poste.</li></ol></details></section>
+</main>
 <div id="output" class="stage output-stage" hidden></div><div id="outputSanction" class="sanction-stage output-sanction" hidden></div>
 <script>
 'use strict';
@@ -427,7 +579,7 @@ const operatorTeamKeys={b:'turnovers',c:'substitutions',t:'timeouts'};
 const operatorSevenKeys={m:'scored',r:'missed',a:'saved',e:'conceded'};
 const sevenLabels={scored:'7 m marqués',missed:'7 m manqués',saved:'7 m arrêtés',conceded:'7 m subis'};
 const operatorRecent=[],operatorUndoStack=[],operatorLastPlayer=['',''];
-let operatorUndoRevision=null,staffPickPending=false,numberPickPending=false;
+let operatorUndoRevision=null,staffPickPending=false,numberPickPending=false,operatorCorrectionsOpen=false;
 function keyboardBadge(el,label){if(label)el.append(node('kbd','op-key',label));}
 function keyFor(mapping,value){return Object.keys(mapping).find(k=>mapping[k]===value)?.toUpperCase()||'';}
 function sortedPlayers(team){return [...team.players].sort((a,b)=>a.number-b.number);}
@@ -551,6 +703,7 @@ function updateOperatorHistory(){
   operatorUndoStack.length=0;operatorUndoRevision=null;
  }
  q('opUndo').disabled=busy||!operatorUndoStack.length;
+ q('operatorLastEntry').textContent=operatorRecent.length?'Dernière saisie : '+operatorRecent[0]:'Aucune saisie sur ce poste.';
  const root=q('operatorHistory');
  root.replaceChildren(...(operatorRecent.length?operatorRecent:['Aucune saisie sur ce poste.']).map(text=>node('li','',text)));
 }
@@ -577,7 +730,7 @@ function undoOperator(){
  command({...entry.action,expected_stat_revision:operatorUndoRevision},false,true);
 }
 function syncOperator(){
- const root=q('operatorTeams');root.replaceChildren();
+ const mounts=[q('operatorHome'),q('operatorAway')];for(const mount of mounts)mount.replaceChildren();
  if(!teamSubjects(state.teams[selectedSide]).some(p=>p.id===selectedPlayer)){
   selectedPlayer=teamSubjects(state.teams[selectedSide])[0]?.id||'';
   if(!selectedPlayer&&teamSubjects(state.teams[1-selectedSide]).length){selectedSide=1-selectedSide;selectedPlayer=teamSubjects(state.teams[selectedSide])[0].id;}
@@ -597,9 +750,9 @@ function syncOperator(){
    else c.append(node('strong','',label),out,row);
    counters.append(c);
   }
-  box.append(counters);
-  const totals=node('p','discipline-total');totals.id='disciplineTotal'+i;box.append(totals);
-  const corr=node('div','team-correction');corr.append(node('span','','Correction possession'),mutationButton('−5 s',{action:'possession_adjust',team:i,delta:-5}),mutationButton('+5 s',{action:'possession_adjust',team:i,delta:5}));box.append(corr);
+  const collective=node('div','operator-collective');collective.append(node('h3','','Statistiques collectives'),counters);
+  const totals=node('p','discipline-total');totals.id='disciplineTotal'+i;collective.append(totals);
+  const corr=node('div','team-correction');corr.append(node('span','','Correction possession'),mutationButton('−5 s',{action:'possession_adjust',team:i,delta:-5}),mutationButton('+5 s',{action:'possession_adjust',team:i,delta:5}));collective.append(corr);
   function picks(label,people,staff){
    box.append(node('h3','',label));const grid=node('div','player-pick-grid'+(staff?' staff-pick-grid':''));
    for(const [index,p] of people.entries()){
@@ -612,7 +765,7 @@ function syncOperator(){
    if(!people.length)grid.append(node('p','muted',staff?'Aucun membre du staff enregistré':'Aucun joueur enregistré'));box.append(grid);
   }
   picks('Joueurs',sortedPlayers(team),false);picks('Staff · S puis touche',team.staff||[],true);
-  root.append(box);
+  box.append(collective);mounts[i].append(box);
  });
  updateTeamControls();renderStats();
 }
@@ -650,21 +803,47 @@ function personalControl(side,p,key,label){
  return c;
 }
 function renderStats(){
- const side=selectedSide,{p,staff}=selectedSubject();
- q('opTitle').textContent=p?[state.teams[side].name,staff?'STAFF':'N° '+p.number,p.name,staff?p.role:posNames[p.position]].filter(Boolean).join(' · '):'Sélectionne un joueur ou un membre du staff';
- q('opTitle').parentElement.style.setProperty('--team',state.teams[side].color);const root=q('statControls');root.replaceChildren();if(!p)return;
- const discipline=node('div','discipline-controls');for(const [key,label] of Object.entries(disciplineNames))discipline.append(personalControl(side,p,key,label));root.append(discipline);
- if(staff)return;
- const shotSummary=node('div','shoot-summary');shotSummary.append(node('span','','Buts : '+p.stats.goals),node('span','','Tirs : '+p.stats.shots),node('strong','','Efficacité : '+efficiency(p.stats)));if(p.stats.goals>p.stats.shots)shotSummary.append(node('span','error','Corriger les compteurs : buts supérieurs aux tirs.'));root.append(shotSummary);const quick=node('div','shot-quick');for(const [result,label] of [['goal','TIR MARQUÉ'],['miss','TIR MANQUÉ']]){const group=node('div','shot-group shot-'+result),add=mutationButton(label+' +1',{action:'shot',team:side,player:p.id,result,delta:1}),undo=mutationButton('−1',{action:'shot',team:side,player:p.id,result,delta:-1});add.className='shot-main';keyboardBadge(add,result==='goal'?'M':'R');undo.className='shot-undo';undo.title='Annuler un '+label.toLowerCase();undo.setAttribute('aria-label',undo.title);add.disabled=busy||p.stats.shots>=999||(result==='goal'&&p.stats.goals>=999);undo.disabled=busy||p.stats.shots<=0||(result==='goal'?p.stats.goals<=0:p.stats.shots<=p.stats.goals);group.append(add,undo);quick.append(group);}root.append(quick);
+ const side=selectedSide,{p,staff}=selectedSubject(),team=state.teams[side],title=q('opTitle'),root=q('statControls');
+ const previousCorrections=Array.from(root.children).find(child=>child.className==='operator-corrections');
+ if(previousCorrections)operatorCorrectionsOpen=previousCorrections.open;
+ title.parentElement.style.setProperty('--team',team.color);root.replaceChildren();title.replaceChildren();
+ if(!p){title.textContent='Sélectionne un joueur ou un membre du staff';return;}
+ const number=node('span','op-subject-number'+(staff?' staff':''),staff?'STAFF':String(p.number)),copy=node('span','op-subject-copy');
+ const role=staff?p.role:posNames[p.position];
+ copy.append(node('small','',team.name),node('strong','',p.name),node('small','',role||'Poste non renseigné'));title.append(number,copy);
+ title.setAttribute('aria-label',[team.name,staff?'STAFF':'N° '+p.number,p.name,role].filter(Boolean).join(' · '));
+ const discipline=node('div','discipline-controls');for(const [key,label] of Object.entries(disciplineNames))discipline.append(personalControl(side,p,key,label));
+ if(staff){root.append(discipline);return;}
+ const shotSummary=node('div','shoot-summary'),seven=p.seven_stats||{};
+ for(const [label,value] of [['Buts / Tirs',p.stats.goals+'/'+p.stats.shots],['Efficacité',efficiency(p.stats)],['7 m marqués / tentés',(seven.scored||0)+'/'+((seven.scored||0)+(seven.missed||0))]]){
+  const kpi=node('div','shoot-kpi');kpi.append(node('span','',label),node('strong','',value));shotSummary.append(kpi);
+ }
+ if(p.stats.goals>p.stats.shots)shotSummary.append(node('span','error','Corriger les compteurs : buts supérieurs aux tirs.'));root.append(shotSummary);
+ const quick=node('div','shot-quick');
+ for(const [result,label] of [['goal','TIR MARQUÉ'],['miss','TIR MANQUÉ']]){
+  const group=node('div','shot-group shot-'+result),add=mutationButton(label+' +1',{action:'shot',team:side,player:p.id,result,delta:1}),undo=mutationButton('−1',{action:'shot',team:side,player:p.id,result,delta:-1});
+  add.className='shot-main';keyboardBadge(add,result==='goal'?'M':'R');undo.className='shot-undo';undo.title='Annuler un '+label.toLowerCase();undo.setAttribute('aria-label',undo.title);
+  add.disabled=busy||p.stats.shots>=999||(result==='goal'&&p.stats.goals>=999);undo.disabled=busy||p.stats.shots<=0||(result==='goal'?p.stats.goals<=0:p.stats.shots<=p.stats.goals);group.append(add,undo);quick.append(group);
+ }
+ root.append(quick);
+ const personal=node('div','personal-actions');
+ for(const key of ['assists','saves','steals'])personal.append(personalControl(side,p,key,statNames[key]));
+ root.append(personal);
  const sevenQuick=node('div','seven-quick');
  for(const [letter,key] of Object.entries(operatorSevenKeys)){
   const b=mutationButton(sevenLabels[key]+' +1',{action:'seven_event',team:side,player:p.id,key,delta:1});
-  keyboardBadge(b,'Maj+'+letter.toUpperCase());b.disabled=busy||(p.seven_stats?.[key]??0)>=999||((key==='scored'||key==='missed')&&p.stats.shots>=999)||(key==='scored'&&p.stats.goals>=999)||(key==='saved'&&p.stats.saves>=999);
+  b.append(node('strong','seven-live-count',String(seven[key]||0)));keyboardBadge(b,'Maj+'+letter.toUpperCase());b.disabled=busy||(seven[key]??0)>=999||((key==='scored'||key==='missed')&&p.stats.shots>=999)||(key==='scored'&&p.stats.goals>=999)||(key==='saved'&&p.stats.saves>=999);
   b.title=key==='conceded'?'7 m subi (le but est compté côté tireur)':'Enregistre aussi le tir ou l’arrêt général';sevenQuick.append(b);
  }
- root.append(sevenQuick);
- for(const [key,label] of Object.entries(statNames)){if(key==='suspensions')continue;root.append(personalControl(side,p,key,label+(['goals','shots'].includes(key)?' (correction)':'')));}
- for(const [key,label] of Object.entries({scored:'7 m marqués',missed:'7 m manqués',saved:'7 m arrêtés',conceded:'7 m subis'})){const n=p.seven_stats?.[key]||0,c=node('div','stat-control');c.append(node('strong','',label+' (correction seule)'),node('output','',String(n)));const row=node('div','row');for(const delta of [-1,1]){const b=mutationButton(delta>0?'+':'−',{action:'seven_stat',team:side,player:p.id,key,delta});b.disabled=busy||(delta<0?n===0:n>=999);b.setAttribute('aria-label',(delta>0?'Ajouter ':'Retirer ')+label);row.append(b);}c.append(row);root.append(c);}
+ root.append(sevenQuick,discipline);
+ const corrections=node('details','operator-corrections');corrections.open=operatorCorrectionsOpen;
+ const grid=node('div','correction-grid');
+ for(const key of ['goals','shots'])grid.append(personalControl(side,p,key,statNames[key]+' (correction)'));
+ for(const [key,label] of Object.entries(sevenLabels)){
+  const n=seven[key]||0,c=node('div','stat-control');c.append(node('strong','',label+' (correction seule)'),node('output','',String(n)));const row=node('div','row');
+  for(const delta of [-1,1]){const b=mutationButton(delta>0?'+':'−',{action:'seven_stat',team:side,player:p.id,key,delta});b.disabled=busy||(delta<0?n===0:n>=999);b.setAttribute('aria-label',(delta>0?'Ajouter ':'Retirer ')+label);row.append(b);}c.append(row);grid.append(c);
+ }
+ corrections.append(node('summary','','Corrections manuelles · Buts, tirs et 7 m'),grid);root.append(corrections);
 }
 function field(type,val,max){const e=document.createElement('input');e.type=type;e.value=val;if(max)e.maxLength=max;return e;}
 function labeled(title,el){const l=node('label','',title);l.append(el);return l;}

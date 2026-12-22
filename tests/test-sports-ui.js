@@ -10,8 +10,10 @@ class Element {
  }
  set textContent(value){this._text=String(value);this.children=[];}
  get textContent(){return (this._text||'')+this.children.map(c=>c.textContent).join('');}
- append(...children){this.children.push(...children);}
- replaceChildren(...children){this.children=children;this._text='';}
+ set id(value){this._id=value;elements.set(value,this);}
+ get id(){return this._id;}
+ append(...children){for(const c of children)c.parentElement=this;this.children.push(...children);}
+ replaceChildren(...children){this.children=[];this._text='';this.append(...children);}
  animate(){this.animations=(this.animations||0)+1;}
  setAttribute(name,value){this.attributes[name]=String(value);}
  getAttribute(name){return this.attributes[name];}
@@ -33,6 +35,16 @@ assert.match(html,/\.full\.formation-graphic\{[^}]*background:[^}]*var\(--team\)
 const script=html.split('<script>')[1].split('</script>')[0];
 const logic=script.slice(0,script.indexOf('document.documentElement.classList.add(mode);'));
 assert.ok(logic.length>0);
+// The operator's two dynamic mounts must not replace the central stats panel.
+const operatorHtml=html.slice(html.indexOf('<main id="operator"'),html.indexOf('<div id="output"'));
+assert.match(operatorHtml,/id="operatorHome"[\s\S]*id="opTitle"[\s\S]*id="operatorAway"[\s\S]*id="operatorLastEntry"/);
+assert.match(html,/#operator\{max-width:none;[^}]*width:100%/);
+assert.match(html,/grid-template-areas:"home stats away"/);
+assert.match(html,/grid-template-areas:"home away" "stats stats"/);
+assert.match(html,/grid-template-areas:"home" "away" "stats"/);
+for(const id of ['operatorTeams','operatorHome','operatorAway','opTitle','statControls','operatorLastEntry','numberEntry','operatorHistory','posHome','posAway','posPause','opStatus']){
+ assert.equal([...operatorHtml.matchAll(new RegExp('id="'+id+'"','g'))].length,1,id+' must be unique');
+}
 const sandbox={document:doc,location:{pathname:'/sport-control'},assert,console};
 vm.runInNewContext(logic+`
 const mockPlayer=(i)=>({id:'player'+i,number:i,name:'Joueur '+i,position:'ARG',height_cm:187,weight_kg:84.5,age:25,starter:true});
@@ -273,7 +285,8 @@ selectedSide=0;selectedPlayer='staff-1';
 assert.equal(selectedSubject().staff,true);
 q('opTitle').parentElement=node('div','panel');
 renderStats();
-assert.ok(q('opTitle').textContent.includes('STAFF · Coach Test · Entraîneur'));
+assert.ok(q('opTitle').getAttribute('aria-label').includes('STAFF · Coach Test · Entraîneur'));
+assert.equal(q('opTitle').children[0].textContent,'STAFF');
 assert.equal(q('statControls').children.length,1); // staff discipline controls only
 const discipline=q('statControls').children[0];
 assert.equal(discipline.children.length,4);
@@ -379,7 +392,44 @@ render(stage,null);patchStatistics(stage,all);assert.equal(stage.children.length
 // selection, modifier precedence and suppression of key auto-repeat.
 const keyboardTeam=(side)=>({name:'Équipe '+side,color:'#126789',players:[...Array(12)].map((_,i)=>({id:side+'p'+i,number:i+10,name:'Joueur '+(i+10),stats:{...counts},seven_stats:{scored:0,missed:0,saved:0,conceded:0}})).reverse(),staff:[{id:side+'s0',name:'Coach',role:'Coach',stats:{suspensions:0}}]});
 state={teams:[keyboardTeam(0),keyboardTeam(1)],team_stats:[{turnovers:0},{turnovers:0}],stat_edit_revision:10};
-selectedSide=0;updateTeamControls();
+// Render the three-column console and exercise the real touch actions.
+const centerPanel=q('opTitle').parentElement;
+centerPanel.append(q('opTitle'),q('statControls'));
+q('operatorTeams').replaceChildren(q('operatorHome'),centerPanel,q('operatorAway'));
+selectedSide=0;selectedPlayer='0p0';syncOperator();
+for(const [i,mount] of [[0,'operatorHome'],[1,'operatorAway']]){
+ const side=q(mount).children[0];
+ assert.equal(side.id,'operatorTeam'+i);
+ assert.equal(side.querySelectorAll('.player-pick').length,13);
+ assert.equal(side.children[side.children.length-1].className,'operator-collective');
+}
+assert.equal(q('operatorTeams').children[1],centerPanel);
+assert.equal(q('opTitle').children[0].textContent,'10');
+const stats=q('statControls');
+assert.equal(stats.children[0].children.length,3);
+assert.ok(stats.children[0].textContent.includes('Buts / Tirs1/2'));
+assert.equal(stats.children[2].children.length,3);
+assert.equal(stats.children[3].children.length,4);
+assert.equal(stats.children[4].children.length,4);
+const corrections=stats.children[5];
+assert.equal(corrections.open,false);assert.equal(corrections.children[1].children.length,6);
+corrections.open=true;renderStats();
+assert.equal(stats.children[5].open,true);
+stats.children[1].children[0].children[0].onclick();assert.equal(sent.action,'shot');assert.equal(sent.player,'0p0');
+stats.children[3].children[0].onclick();assert.equal(sent.action,'seven_event');assert.equal(sent.key,'scored');
+stats.children[5].children[1].children[2].children[2].children[1].onclick();assert.equal(sent.action,'seven_stat');assert.equal(sent.key,'scored');
+q('operatorAway').children[0].querySelectorAll('.player-pick').find(b=>b.dataset.player==='1s0').onclick();
+assert.equal(selectedSide,1);assert.equal(selectedPlayer,'1s0');
+assert.equal(stats.children.length,1);assert.equal(stats.children[0].className,'discipline-controls');
+syncOperator();assert.equal(q('operatorTeams').children[1],centerPanel);
+// A larger roster must grow naturally rather than hide players/staff.
+const standardPlayers=state.teams[0].players,standardStaff=state.teams[0].staff;
+state.teams[0].players=[...standardPlayers,...Array.from({length:8},(_,i)=>({...standardPlayers[0],id:'extra'+i,number:30+i}))];
+state.teams[0].staff=[...standardStaff,...Array.from({length:7},(_,i)=>({...standardStaff[0],id:'extraStaff'+i}))];
+syncOperator();assert.equal(q('operatorHome').children[0].querySelectorAll('.player-pick').length,28);
+state.teams[0].players=standardPlayers;state.teams[0].staff=standardStaff;syncOperator();
+operatorLastPlayer.fill('');operatorCorrectionsOpen=false;
+selectedSide=0;selectedPlayer='0p0';updateTeamControls();
 assert.ok(q('operatorTeam0').className.includes('is-active-team'));
 assert.equal(q('operatorTeamSelect0').getAttribute('aria-pressed'),'true');
 assert.equal(q('operatorTeamActive0').textContent,'ÉQUIPE ACTIVE');
@@ -421,6 +471,7 @@ assert.ok(keypress('t','KeyT'));assert.equal(sent.action,'team_stat');assert.equ
 const beforeKeyboard=state,afterKeyboard={...state,stat_edit_revision:11,team_stats:[{turnovers:1},{turnovers:0}]};
 recordOperatorAction(beforeKeyboard,afterKeyboard,{action:'team_stat',team:0,key:'turnovers',delta:1},false);
 state=afterKeyboard;
+updateOperatorHistory();assert.ok(q('operatorLastEntry').textContent.includes('Pertes de balle'));
 assert.equal(operatorUndoStack.length,1);assert.ok(keypress('z','KeyZ',{ctrlKey:true}));assert.equal(sent.delta,-1);assert.equal(sent.expected_stat_revision,11);
 const undoneKeyboard={...beforeKeyboard,stat_edit_revision:12};
 recordOperatorAction(afterKeyboard,undoneKeyboard,sent,true);
