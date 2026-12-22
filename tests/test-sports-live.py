@@ -699,6 +699,34 @@ class Live(unittest.TestCase):
             del self.state["auto_stats"];s.save(p,self.state)
             self.assertTrue(s.read(p)["auto_stats"])
 
+    def test_comparison_seven_stats_live_and_frozen(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[1]["players"]=[{"id":"","name":"Gardien B","number":12,"position":"GB","starter":True}]
+        self.action("save_teams",teams=teams,roster_revision=1)
+        away=self.state["teams"][1]["players"][0]["id"]
+        def seven(side,pid,key):
+            s.mutate(self.state,{"action":"seven_stat","team":side,"player":pid,"key":key,"delta":1},operator=True)
+        seven(0,self.pid,"scored");seven(0,self.pid,"missed");seven(1,away,"saved")
+        self.action("prepare",kind="comparison",home_player=self.pid,away_player=away)
+        preview=self.state["preview"]["id"]
+        self.assertEqual(self.state["preview"]["graphic"]["players"][0]["player"]["seven_stats"]["scored"],1)
+        self.action("publish",id=preview)
+        before=s.view(self.state,"display")
+        seven(1,away,"conceded")
+        after=s.view(self.state,"display")
+        self.assertEqual(after["graphic"]["players"][1]["player"]["seven_stats"]["conceded"],1)
+        self.assertEqual(after["graphic"]["players"][0],before["graphic"]["players"][0])
+        self.assertNotEqual(after["stats_revision"],before["stats_revision"])
+        self.assertEqual(after["program_revision"],before["program_revision"])
+        self.assertEqual(s.view(self.state,"admin")["preview"]["graphic"]["players"][1]["player"]["seven_stats"]["conceded"],1)
+        self.action("auto_stats",enabled=False)
+        seven(0,self.pid,"scored")
+        frozen=s.view(self.state,"display")
+        self.assertEqual(frozen["graphic"],after["graphic"])
+        self.assertEqual(frozen["stats_revision"],after["stats_revision"])
+        self.action("auto_stats",enabled=True)
+        self.assertEqual(s.view(self.state,"display")["graphic"]["players"][0]["player"]["seven_stats"]["scored"],2)
+
     def test_individual_seven_stats_snapshot_live_and_frozen(self):
         def seven(key,delta=1):
             s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":key,"delta":delta},operator=True)

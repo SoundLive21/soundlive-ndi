@@ -126,6 +126,7 @@ function portrait(p,mode){if(!p||mode==='none'||!mode)return null;const hasPhoto
 function duration(value){const seconds=Math.max(0,Math.floor(value||0));return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');}
 function percent(a,b){return a+b>0?Math.round(a/(a+b)*100):null;}
 function efficiency(s){return s.shots>0&&s.goals<=s.shots?Math.round(s.goals/s.shots*100)+' %':'—';}
+function shotRatio(stats){return (stats.goals??0)+'/'+(stats.shots??0);}
 function individualSevenRatio(p){
  const keeper=p.position==='GB',s=p.seven_stats;
  if(!s)return '—'; // old frozen graphics may predate the 7 m snapshot
@@ -267,7 +268,12 @@ function syncSanction(next,stage){
  if(next.sanction&&next.sanction_remaining!=null){const ms=Math.max(0,next.sanction_remaining*1000);sanctionDeadline=performance.now()+ms;sanctionTimer=setTimeout(()=>{renderSanction(stage,null);sanctionDeadline=null;updateAirStatus();},ms);}
 }
 function cardLine(stats){return [stats?.yellow_cards??0,stats?.red_cards??0,stats?.blue_cards??0].join(' / ');}
-function renderComparison(stage,graphic){const g=node('div','graphic full comparison-graphic'),heads=node('div','compare-head'),[a,b]=graphic.players;g.append(node('h2','','COMPARATIF JOUEURS'));for(const item of [a,b]){const p=item.player,card=node('div','compare-card'),face=portrait(p,graphic.portrait_mode),info=node('div');card.style.setProperty('--side',item.team.color);if(face)card.append(face);card.append(node('span','num',String(p.number)));info.append(node('h3','',p.name),node('small','',[item.team.name,playerMeta(p)].filter(Boolean).join(' · ')));card.append(info);heads.append(card);}g.append(heads);function line(label,x,y){const row=node('div','match-line');row.append(liveValue('strong','',x),node('span','',label),liveValue('strong','',y));g.append(row);}for(const [key,label] of Object.entries(statNames))line(label,a.player.stats[key],b.player.stats[key]);line('Efficacité au tir',efficiency(a.player.stats),efficiency(b.player.stats));line('Cartons (J / R / B)',cardLine(a.player.stats),cardLine(b.player.stats));stage.append(g);}
+function renderComparison(stage,graphic){const g=node('div','graphic full comparison-graphic'),heads=node('div','compare-head'),[a,b]=graphic.players;g.append(node('h2','','COMPARATIF JOUEURS'));for(const item of [a,b]){const p=item.player,card=node('div','compare-card'),face=portrait(p,graphic.portrait_mode),info=node('div');card.style.setProperty('--side',item.team.color);if(face)card.append(face);card.append(node('span','num',String(p.number)));info.append(node('h3','',p.name),node('small','',[item.team.name,playerMeta(p)].filter(Boolean).join(' · ')));card.append(info);heads.append(card);}g.append(heads);function line(label,x,y){const row=node('div','match-line');row.append(liveValue('strong','',x),node('span','',label),liveValue('strong','',y));g.append(row);}const aKeeper=a.player.position==='GB',bKeeper=b.player.position==='GB';
+ const sevenLabel=aKeeper&&bKeeper?'7 m arrêtés':aKeeper!==bKeeper?'7 m · '+(aKeeper?'arrêtés ↔ marqués':'marqués ↔ arrêtés'):'7 m';
+ line('Buts/Tirs',shotRatio(a.player.stats),shotRatio(b.player.stats));
+ line(sevenLabel,individualSevenRatio(a.player),individualSevenRatio(b.player));
+ for(const [key,label] of Object.entries(statNames))if(key!=='goals'&&key!=='shots')line(label,a.player.stats[key]??0,b.player.stats[key]??0);
+ line('Efficacité au tir',efficiency(a.player.stats),efficiency(b.player.stats));line('Cartons (J / R / B)',cardLine(a.player.stats),cardLine(b.player.stats));stage.append(g);}
 function sevenIdentity(graphic){return JSON.stringify([graphic.portrait_mode,...graphic.players.map(({team,player:{seven_stats,...player}})=>({team,player}))]);}
 function updateSevenStats(rows,graphic,animate=true){for(const [i,item] of graphic.players.entries()){
  const stats=item.player.seven_stats||{},a=i?(stats.saved||0):(stats.scored||0),b=i?(stats.conceded||0):(stats.missed||0),total=a+b,row=rows[i];
@@ -296,7 +302,7 @@ function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===s
   function value(label,n,key){const v=node('div','stat-value');if(key)v.dataset.stat=key;v.append(liveValue('strong','',n),node('span','',label));values.append(v);}
   for(const [key,label] of Object.entries(staff?disciplineNames:statNames)){
    if(!staff&&key==='goals'){
-    value('Buts/Tirs',(p.stats.goals??0)+'/'+(p.stats.shots??0),'shots');
+    value('Buts/Tirs',shotRatio(p.stats),'shots');
     value(p.position==='GB'?'7 m arrêtés':'7 m',individualSevenRatio(p),'seven');
    }else if(staff||key!=='shots')value(label,p.stats[key]??0,key);
   }

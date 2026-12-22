@@ -862,7 +862,7 @@ def snapshot(state,data,scoreboards=None,match_context=None):
         return {**fields,**photo_fields(p)}
     def person(p): return {"name":p["name"],"role":p["role"],**photo_fields(p)}
     def team_info(t): return {"name":t["name"],"coach":t["coach"],"color":t["color"]}
-    def stat_player(p): return {**portrait(p),"id":p["id"],"stats":copy.deepcopy(p["stats"])}
+    def stat_player(p): return {**portrait(p),"id":p["id"],"stats":copy.deepcopy(p["stats"]),"seven_stats":copy.deepcopy(p["seven_stats"])}
     result={"kind":kind,"portrait_mode":mode}
     if kind in ("referees","officials"):
         label="arbitres" if kind=="referees" else "officiels"
@@ -889,7 +889,7 @@ def snapshot(state,data,scoreboards=None,match_context=None):
             result["staff_member"]=True
             result["player"]={**person(subject),"id":subject["id"],"stats":copy.deepcopy(subject["stats"])}
         else:
-            result["player"]={**stat_player(subject),"seven_stats":copy.deepcopy(subject["seven_stats"])}
+            result["player"]=stat_player(subject)
     else:
         if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
         players=team["players"] if kind=="roster" else [p for p in team["players"] if p["starter"]]
@@ -904,7 +904,7 @@ def refresh_statistics(state,graphic):
     kind=graphic["kind"]
     if kind in ("stats","comparison","seven"):
         subjects={p["id"]:p for t in state["teams"] for p in t["players"]+t["staff"]}
-        keys=("seven_stats",) if kind=="seven" else ("stats","seven_stats") if kind=="stats" else ("stats",)
+        keys=("seven_stats",) if kind=="seven" else ("stats","seven_stats")
         def updated(p):
             source=subjects.get(p.get("id"),{})
             return {**p,**{key:dict(source[key]) for key in keys if key in source}}
@@ -936,10 +936,10 @@ def stats_signature(graphic):
     """Small fingerprint of the counters, not photos or static presentation."""
     if not graphic: return ""
     kind=graphic["kind"]
-    if kind=="stats": values={key:graphic["player"][key] for key in ("stats","seven_stats") if key in graphic["player"]}
-    elif kind in ("comparison","seven"):
-        key="seven_stats" if kind=="seven" else "stats"
-        values=[x["player"][key] for x in graphic["players"]]
+    def counters(p): return {key:p[key] for key in ("stats","seven_stats") if key in p}
+    if kind=="stats": values=counters(graphic["player"])
+    elif kind=="comparison": values=[counters(x["player"]) for x in graphic["players"]]
+    elif kind=="seven": values=[x["player"]["seven_stats"] for x in graphic["players"]]
     elif kind in ("match","seven_summary","suspension_summary") or kind in MATCH_RECAP_STATS:
         values=[{k:v for k,v in t.items() if k not in ("name","color")} for t in graphic["teams"]]
     else: return ""

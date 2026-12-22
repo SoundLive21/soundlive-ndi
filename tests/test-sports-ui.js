@@ -335,6 +335,35 @@ render(stage,{...individual,player:{...individual.player,seven_stats:{scored:0,m
 assert.equal(stage.children[0].children[0].children[1].children[1].children[0].textContent,'0/0');
 render(stage,{...individual,player:{...individual.player,seven_stats:undefined}});
 assert.equal(stage.children[0].children[0].children[1].children[1].children[0].textContent,'—');
+const comparison={kind:'comparison',portrait_mode:'none',players:[
+ {team:mockTeam,player:{...mockPlayer(7),stats:{...counts,goals:2,shots:3},seven_stats:{scored:1,missed:1}}},
+ {team:away,player:{...mockPlayer(8),stats:{...counts,goals:4,shots:6},seven_stats:{scored:2,missed:1}}}
+]};
+render(stage,comparison);
+const comparisonRoot=stage.children[0],comparisonRows=comparisonRoot.children.slice(2);
+assert.equal(comparisonRows.length,8);
+assert.equal(comparisonRows.map(r=>r.children[1].textContent).join('|'),'Buts/Tirs|7 m|Passes décisives|Arrêts|Interceptions|Exclusions 2 min|Efficacité au tir|Cartons (J / R / B)');
+assert.equal(comparisonRows[0].children[0].textContent,'2/3');
+assert.equal(comparisonRows[0].children[2].textContent,'4/6');
+assert.equal(comparisonRows[1].children[0].textContent,'1/2');
+assert.equal(comparisonRows[1].children[2].textContent,'2/3');
+comparison.players[1].player.seven_stats.missed++;
+patchStatistics(stage,comparison);
+assert.equal(stage.children[0],comparisonRoot);
+assert.equal(comparisonRows[1].children[2].textContent,'2/4');
+assert.equal(comparisonRows[1].children[2].animations,1);
+comparison.players[1].player.stats.shots++;
+patchStatistics(stage,comparison);
+assert.equal(comparisonRows[0].children[2].textContent,'4/7');
+comparison.players[1].player.position='GB';
+comparison.players[1].player.seven_stats={scored:9,missed:0,saved:3,conceded:2};
+render(stage,comparison);
+assert.equal(stage.children[0].children[3].children[1].textContent,'7 m · marqués ↔ arrêtés');
+assert.equal(stage.children[0].children[3].children[2].textContent,'3/5');
+comparison.players[0].player.position='GB';comparison.players[0].player.seven_stats={saved:0,conceded:0};
+render(stage,comparison);
+assert.equal(stage.children[0].children[3].children[1].textContent,'7 m arrêtés');
+assert.equal(stage.children[0].children[3].children[0].textContent,'0/0');
 const all={kind:'match',teams:summaryTeams(counts,counts).map(t=>({...t,collective:{turnovers:0,substitutions:0,timeouts:0,seven_scored:0,seven_missed:0},possession_seconds:0}))};
 render(stage,all);const matchRoot=stage.children[0],bar=matchRoot.children[3];
 assert.equal(bar.children[0].style.width,'0%');
