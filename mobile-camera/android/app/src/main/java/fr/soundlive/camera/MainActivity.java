@@ -91,7 +91,7 @@ public class MainActivity extends ComponentActivity {
   measuredFps=sent*scale;
   double sensor=sensorFrames.getAndSet(0)*scale,capture=capturedFrames.getAndSet(0)*scale,paced=pacedFrames.getAndSet(0)*scale;
   long ocr=ocrMaxNs.getAndSet(0);
-  performance=String.format(java.util.Locale.FRANCE,"Capteur %.1f · Capture %.1f · NDI %.1f FPS\nLimite %.1f FPS · Envoi %.1f / %.1f ms (moy./max) · OCR max %.1f ms\nImages remplacées : %d%s",sensor,capture,measuredFps,paced,attempts>0?total/1e6/attempts:0,max/1e6,ocr/1e6,dropped,blocked>=200?" · SDK en attente "+blocked+" ms":"");
+  performance=String.format(java.util.Locale.FRANCE,"Capteur %.1f · Capture %.1f · NDI %.1f FPS\nLimite %.1f FPS · Envoi %.1f / %.1f ms (moy./max) · OCR max %.1f ms\nImages remplacées : %d%s",sensor,capture,measuredFps,paced,attempts>0?total/1e6/attempts:0,max/1e6,ocr/1e6,dropped,blocked>=200?" · SDK en attente "+blocked+" ms":"")+"\n"+sensorCadence+(appliedCadence==null?"":" · AE "+appliedCadence);
   statsTime=tick;
  }
  private volatile double measuredFps=0;
@@ -182,7 +182,10 @@ public class MainActivity extends ComponentActivity {
  private NsdManager nsd;
  private WifiManager.MulticastLock multicast;
  private volatile int fps=25;
- private long lastFrame=0;
+ private final FrameCadence cadence=new FrameCadence();
+ private Range<Integer> captureRange;
+ private volatile String sensorCadence="Capteur : automatique";
+ private volatile Range<Integer> appliedCadence;
  private final Runnable monitor=new Runnable(){public void run(){
  long tick=SystemClock.elapsedRealtime();updatePerformance(tick);updateResources(tick);
  if(live){int count=connections(), bits=tally();status.setText("NDI • "+sentWidth+"×"+sentHeight+" • "+String.format(java.util.Locale.FRANCE,"%.1f FPS",measuredFps)+" • "+count+" récepteur(s)\n"+performance);updateTally((bits&2)!=0?3:(bits&1)!=0?2:1);}else {updateTally(0);if(Scoreboard.enabled())status.setText("OCR du tableau actif"+(agentEnabled?"":" · agent à configurer"));else if(status.getText().toString().startsWith("OCR du tableau actif"))status.setText("Hors diffusion");}
@@ -354,8 +357,11 @@ public class MainActivity extends ComponentActivity {
  Float maxFocus=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
  if(manualFocus&&maxFocus!=null&&maxFocus>0){b.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE,Math.max(0,Math.min(maxFocus,focusDistance)));}
  Range<Integer> ir=characteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);Range<Long> er=characteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
- if(manualExposure&&manualSensor()&&ir!=null&&er!=null){long limit=Math.min(er.getUpper(),1000000000L/fps);b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY,ir.clamp(iso));b.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME,er.clamp(Math.min(exposureNs,limit)));}
+ if(manualExposure&&manualSensor()&&ir!=null&&er!=null){long limit=Math.min(er.getUpper(),1000000000L/fps);b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE,CaptureRequest.CONTROL_AE_MODE_OFF);b.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY,ir.clamp(iso));b.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME,er.clamp(Math.min(exposureNs,limit)));
+ if(fps==25){Long maxDuration=characteristic(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION);if(maxDuration!=null&&maxDuration>=40_000_000L)b.setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION,40_000_000L);}
+ }
  else if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE)))b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK,aeLock);
+ if(!manualExposure&&captureRange!=null)b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,captureRange);
  if(hasMode(characteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES),wbMode))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE,wbMode);
  if(Boolean.TRUE.equals(characteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE)))b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK,awbLock);
  if(hasMode(characteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES),flicker))b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE,flicker);
@@ -1072,19 +1078,48 @@ public class MainActivity extends ComponentActivity {
  if(selected<0){modes.add(0,requestedMode);selected=0;}
  updatingModes=true;videoModes.clear();videoModes.addAll(modes);quality.setAdapter(new ArrayAdapter<VideoMode>(this,android.R.layout.simple_spinner_dropdown_item,videoModes));quality.setSelection(selected,false);updatingModes=false;
  }
- private void bind(){
+ // Select an advertised Camera2 range before binding both use cases.
+ private Range<Integer> chooseCaptureRange(CameraSelector selected,Size size,int target){
+  try{
+   java.util.List<CameraInfo> infos=selected.filter(provider.getAvailableCameraInfos());
+   if(infos.isEmpty())return null;
+   Camera2CameraInfo info=Camera2CameraInfo.from(infos.get(0));
+   Range<Integer>[] ranges=info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+   if(ranges==null||ranges.length==0)return null;
+   int maxRate=120;
+   android.hardware.camera2.params.StreamConfigurationMap map=info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+   if(map!=null){
+    try{long min=map.getOutputMinFrameDuration(android.graphics.ImageFormat.YUV_420_888,size);if(min>0)maxRate=Math.max(1,(int)Math.floor(1_030_000_000.0/min));}catch(IllegalArgumentException ignored){}
+   }
+   int[][] options=new int[ranges.length][2];
+   for(int i=0;i<ranges.length;i++){options[i][0]=ranges[i].getLower();options[i][1]=ranges[i].getUpper();}
+   int[] range=FrameCadence.selectRange(options,target,maxRate);
+   return range==null?null:new Range<>(range[0],range[1]);
+  }catch(Exception e){android.util.Log.w("SoundLiveCamera","Cadence caméra non disponible",e);return null;}
+ }
+ private void bind(){bind(true);}
+ private void bind(boolean requestCadence){
  if(provider==null||view.getDisplay()==null)return;
  try{
  provider.unbindAll();
  int rotation=view.getDisplay().getRotation();
- fps=requestedMode.fps;lastFrame=0;
+ fps=requestedMode.fps;cadence.reset();appliedCadence=null;
  Size size=new Size(requestedMode.w,requestedMode.h);
  ResolutionSelector selector=new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(new ResolutionStrategy(size,ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build();
  observedFocusDistance=Float.NaN;observedAfState=observedAfMode=-1;measuredIso=0;measuredExposure=0;remoteFocusMode=0;focusRevision++;afLock=false;
- Preview.Builder previewBuilder=new Preview.Builder().setTargetRotation(rotation).setTargetFrameRate(new Range<>(fps,fps)).setResolutionSelector(selector);
- new androidx.camera.camera2.interop.Camera2Interop.Extender<>(previewBuilder).setSessionCaptureCallback(new android.hardware.camera2.CameraCaptureSession.CaptureCallback(){
+ CameraSelector selected=selectorForLens();
+ captureRange=requestCadence?chooseCaptureRange(selected,size,fps):null;
+ sensorCadence=captureRange==null?"Capteur auto → NDI "+fps+" FPS":("Capteur demandé "+captureRange.getLower()+"–"+captureRange.getUpper()+" → NDI "+fps+" FPS");
+ Preview.Builder previewBuilder=new Preview.Builder().setTargetRotation(rotation).setResolutionSelector(selector);
+ if(captureRange!=null)previewBuilder.setTargetFrameRate(captureRange);
+ androidx.camera.camera2.interop.Camera2Interop.Extender<Preview> extender=new androidx.camera.camera2.interop.Camera2Interop.Extender<>(previewBuilder);
+ if(captureRange!=null)extender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,captureRange);
+ extender.setSessionCaptureCallback(new android.hardware.camera2.CameraCaptureSession.CaptureCallback(){
   @Override public void onCaptureCompleted(android.hardware.camera2.CameraCaptureSession session,android.hardware.camera2.CaptureRequest request,android.hardware.camera2.TotalCaptureResult result){
    if(live)sensorFrames.incrementAndGet();
+   Range<Integer> actual=result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_TARGET_FPS_RANGE);
+   if(actual!=null&&!actual.equals(appliedCadence))appliedCadence=actual;
+
    Integer sensitivity=result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY);Long shutter=result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME);if(sensitivity!=null)measuredIso=sensitivity;if(shutter!=null)measuredExposure=shutter;
    Float distance=result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE);observedFocusDistance=distance!=null&&Float.isFinite(distance)?distance:Float.NaN;
    Integer af=result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE),mode=result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_MODE);observedAfState=af==null?-1:af;observedAfMode=mode==null?-1:mode;
@@ -1093,20 +1128,19 @@ public class MainActivity extends ComponentActivity {
  preview=previewBuilder.build();preview.setSurfaceProvider(view.getSurfaceProvider());
  analysis=new ImageAnalysis.Builder().setTargetRotation(rotation).setResolutionSelector(selector).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(fastYuv?ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888:ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
  analysis.setAnalyzer(frames,img->{try{
-  long now=System.nanoTime();
   if(live){
    capturedFrames.incrementAndGet();
-   if(lastFrame==0||now>=lastFrame){
-    long period=1000000000L/fps;lastFrame=lastFrame==0||now-lastFrame>period?now+period:lastFrame+period;
+   int outputFps=fps;
+   if(cadence.accept(img.getImageInfo().getTimestamp(),outputFps)){
     ImageProxy.PlaneProxy[] planes=img.getPlanes();int w=img.getWidth(),h=img.getHeight(),rot=img.getImageInfo().getRotationDegrees();
-    if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,fps);}
-    else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,fps);}
+    if(planes.length>=3){ImageProxy.PlaneProxy y=planes[0],u=planes[1],v=planes[2];videoYuv(y.getBuffer().slice(),u.getBuffer().slice(),v.getBuffer().slice(),w,h,y.getRowStride(),u.getRowStride(),v.getRowStride(),y.getPixelStride(),u.getPixelStride(),v.getPixelStride(),rot,outputFps);}
+    else if(planes.length==1){ImageProxy.PlaneProxy p=planes[0];video(p.getBuffer().slice(),w,h,p.getRowStride(),p.getPixelStride(),rot,outputFps);}
    }else pacedFrames.incrementAndGet();
   }
   if(Scoreboard.enabled()){long started=System.nanoTime();Scoreboard.analyze(img);ocrMaxNs.accumulateAndGet(System.nanoTime()-started,Math::max);}
  }finally{img.close();}});
- camera=provider.bindToLifecycle(this,selectorForLens(),preview,analysis);applyZoom(requestedZoom,false);applyPro();refreshVideoModes();grid.postInvalidate();
- }catch(Exception e){camera=null;status.setText("Mode caméra indisponible : "+e.getMessage());if(requestedMode.w!=1280||requestedMode.fps!=25||!lensId.isEmpty()){requestedMode=new VideoMode(1280,720,25);lensId="";ui.post(this::bind);}}
+ camera=provider.bindToLifecycle(this,selected,preview,analysis);applyZoom(requestedZoom,false);applyPro();refreshVideoModes();grid.postInvalidate();
+ }catch(Exception e){camera=null;if(requestCadence&&captureRange!=null){android.util.Log.w("SoundLiveCamera","Cadence demandée refusée, mode automatique",e);ui.post(()->bind(false));return;}status.setText("Mode caméra indisponible : "+e.getMessage());if(requestedMode.w!=1280||requestedMode.fps!=25||!lensId.isEmpty()){requestedMode=new VideoMode(1280,720,25);lensId="";ui.post(this::bind);}}
  }
  private void applyScreenOrientation(){
  int target=orientationMode==1?ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:orientationMode==2?ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:ActivityInfo.SCREEN_ORIENTATION_USER;
@@ -1180,7 +1214,7 @@ public class MainActivity extends ComponentActivity {
  String configDir;try{configDir=writeNdiConfig();}catch(Exception e){status.setText("Configuration NDI : "+e.getMessage());return;}
  if(multicast!=null)multicast.acquire();
  if(!open(name.getText().toString().trim(),configDir)){if(multicast!=null&&multicast.isHeld())multicast.release();status.setText("Erreur initialisation NDI");return;}
- resetPerformance();sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();lastFrame=0;
+ resetPerformance();sentWidth=0;sentHeight=0;measuredFps=0;statsTime=SystemClock.elapsedRealtime();cadence.reset();
  activeSource=sourceName();if(activeSource==null)activeSource="";agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+activeSource);agentTick=0;debugTick=0;liveStarted=SystemClock.elapsedRealtime();live=true;applyImageControls();updateTally(1);start.setText("■  Arrêter NDI");styleButton(start,0xffc53942);name.setEnabled(false);machineButton.setEnabled(false);
  if(mic.isChecked()){if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startMic();else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);}
  }

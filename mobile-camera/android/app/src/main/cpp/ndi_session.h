@@ -36,16 +36,33 @@ class NdiSession {
  void loop(){
   Video frame;
   auto pollAt=Clock::time_point{};
+  auto next25=Clock::time_point{};
+  const auto period25=std::chrono::milliseconds(40);
+  // A bounded 27 ms startup phase absorbs the 30->25 sensor selection
+  // jitter. No duplicate frames, no FIFO backlog, no catch-up bursts.
   for(;;){
    Controls settings;bool apply=false,applyMute=false,mute=true,video=false;
    std::deque<std::vector<float>> audio;
    {
     std::unique_lock<std::mutex> g(queueMutex_);
-    changed_.wait_for(g,std::chrono::milliseconds(100),[this]{return stopped_||ready_||controlsDirty_||muteDirty_||!audio_.empty();});
+    const auto idleUntil=Clock::now()+std::chrono::milliseconds(100);
+    while(!stopped_){
+     auto now=Clock::now();
+     if(ready_&&pending_.fps!=25)next25={};
+     if(ready_&&pending_.fps==25&&next25==Clock::time_point{})
+      next25=now+std::chrono::milliseconds(27);
+     if((ready_&&(pending_.fps!=25||now>=next25))||controlsDirty_||
+        muteDirty_||!audio_.empty()||now>=idleUntil)break;
+     auto wake=(ready_&&pending_.fps==25)?std::min(idleUntil,next25):idleUntil;
+     changed_.wait_until(g,wake); // releases the queue lock while pacing
+    }
     if(stopped_)break;
     if(controlsDirty_){settings=controls_;apply=true;controlsDirty_=false;}
     if(muteDirty_){mute=muted_;applyMute=true;muteDirty_=false;}
-    if(ready_){std::swap(frame,pending_);ready_=false;video=true;}
+    if(ready_&&(pending_.fps!=25||Clock::now()>=next25)){
+     std::swap(frame,pending_);ready_=false;video=true;
+     if(frame.fps==25)next25+=period25;
+    }
     audio.swap(audio_);
    }
    if(apply)sl_image_controls(sender_,settings.b,settings.c,settings.s,settings.g,settings.histogram);
@@ -53,6 +70,9 @@ class NdiSession {
    for(auto& pcm:audio)sl_audio(sender_,pcm.data(),int(pcm.size()),1,48000);
    if(video){
     auto start=Clock::now();
+    // If SDK/audio blocked us, rephase instead of sending a burst.
+    if(frame.fps==25&&next25<start+std::chrono::milliseconds(35))
+     next25=start+period25;
     {std::lock_guard<std::mutex> g(statsMutex_);sending_=start;++attempted_;}
     int ok=frame.uyvy?sl_video_uyvy(sender_,frame.bytes.data(),frame.w,frame.h,frame.w*2,frame.fps):sl_video(sender_,frame.bytes.data(),frame.w,frame.h,frame.w*4,frame.fps);
     auto duration=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();

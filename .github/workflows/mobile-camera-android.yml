@@ -43,6 +43,15 @@ jobs:
           mkdir -p /tmp/sl-score-java
           javac -d /tmp/sl-score-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/ViscaServer.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/ViscaClient.java mobile-camera/tests/ScoreboardTransportTest.java
           java -cp /tmp/sl-score-java fr.soundlive.ptz.ScoreboardTransportTest
+      - name: Test capture cadence and nonblocking NDI sender
+        run: |
+          mkdir -p /tmp/sl-cadence
+          javac -d /tmp/sl-cadence mobile-camera/android/app/src/main/java/fr/soundlive/camera/FrameCadence.java mobile-camera/tests/FrameCadenceTest.java
+          java -cp /tmp/sl-cadence fr.soundlive.camera.FrameCadenceTest
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_HAS_ASYNC_VIDEO_V2 -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-sender-async
+          /tmp/sl-sender-async
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-sender-sync
+          /tmp/sl-sender-sync
       - name: Compile camera and PTZ Java without proprietary SDK
         run: |
           gradle --no-daemon -p mobile-camera/android :app:compileDebugJavaWithJavac

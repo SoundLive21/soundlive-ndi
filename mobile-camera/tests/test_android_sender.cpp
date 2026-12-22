@@ -33,6 +33,22 @@ int main(){
 #else
  assert(flushes==0&&syncCalls==4&&asyncCalls==0);
 #endif
+ // 25 FPS output is paced separately from capture. The queue stays
+ // latest-only even if frames arrive too quickly, and capture never waits
+ // for the next 40 ms send deadline.
+ {
+  auto* paced=sl_open("paced",nullptr);assert(paced);sl_enable_async_video(paced);
+  NdiSession session(paced);
+  int baseline=calls;
+  auto submit=[&](uint8_t val){assert(session.submit(32,24,25,true,[&](uint8_t* pixels){std::fill_n(pixels,32*24*2,val);}));};
+  submit(40);until([&]{return calls==baseline+1;});
+  auto first=std::chrono::steady_clock::now();
+  submit(41);submit(42);
+  until([&]{return calls==baseline+2&&lastPixel==42;});
+  assert(std::chrono::steady_clock::now()-first>=25ms);
+  std::this_thread::sleep_for(90ms);
+  assert(calls==baseline+2); // no duplicate frames while capture is stalled
+ }
  int previousSync=syncCalls;
  // Non-Android callers still use the synchronous API unless explicitly opted in.
  auto* sync=sl_open("test",nullptr);uint8_t rgba[16]{};assert(sl_video(sync,rgba,2,2,8,25));
