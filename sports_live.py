@@ -238,6 +238,7 @@ def match_defaults(state):
     state.setdefault("program_expires_at",None)
     state.setdefault("auto_sanctions",True)
     state.setdefault("auto_goals",False)
+    state.setdefault("auto_timeouts",True)
     state.setdefault("auto_stats",True)
     state.setdefault("sanction_queue",[])
     state.setdefault("sanction_revision",0)
@@ -276,10 +277,46 @@ def match_defaults(state):
             # Preserve old team counters, but no new team-level cards.
             legacy=state["unassigned_cards"][side]
             legacy[key]=legacy.get(key,0)+counts.pop(key,0)
+    # Legacy totals have no half information. Preserve them as undated
+    # events and count them conservatively against the current half.
+    if "timeout_events" not in state:
+        state["timeout_events"]=[[{"id":f"legacy-{i}-{n}","half":0} for n in range(counts["timeouts"])] for i,counts in enumerate(state["team_stats"])]
+    state.setdefault("timeout_half_mode","auto")
+    state.setdefault("timeout_last_half",1)
     state.setdefault("seven",{"preview":None,"graphic":None,"revision":0,"default_camera":0})
     for team in state["teams"]:
         for p in team["players"]: p.setdefault("seven_stats",dict.fromkeys(("scored","missed","saved","conceded"),0))
     state.setdefault("possession",{"seconds":[0.0,0.0],"active":None,"started_at":None})
+
+def timeout_half(state,scoreboards=None,match_context=None):
+    """Use only the server's chosen OCR source, with a manual override."""
+    mode=state["timeout_half_mode"]
+    if mode in (1,2): return mode,"manual"
+    host=(match_context["info"] if match_context else state["match_info"]).get("score_host","")
+    known=scoreboards or {}
+    if not host and not match_context and len(known)==1: host=next(iter(known))
+    detected=known.get(host,{}).get("period")
+    if isinstance(detected,str) and detected in ("1","2"): detected=int(detected)
+    last=state["timeout_last_half"]
+    if type(detected) is int and detected in (1,2) and detected>=last:
+        return detected,"ocr"
+    return last,"fallback"
+
+def timeout_status(state,scoreboards=None,match_context=None):
+    half,source=timeout_half(state,scoreboards,match_context)
+    teams=[]
+    for events in state["timeout_events"]:
+        first=sum(e["half"]==1 for e in events)
+        second=sum(e["half"]==2 for e in events)
+        unknown=len(events)-first-second
+        total=len(events)
+        used_half=(first if half==1 else second)+unknown
+        remaining=max(0,min(3-total,2-used_half))
+        # Unused first-half opportunities are not carried into the second.
+        match_remaining=max(0,3-total) if half==1 else remaining
+        teams.append({"total":total,"first":first,"second":second,"unknown":unknown,
+                      "remaining":remaining,"match_remaining":match_remaining})
+    return {"half":half,"source":source,"mode":state["timeout_half_mode"],"teams":teams}
 
 def possession_view(state,now=None):
     """Server-authoritative, manual possession clock; neutral time is excluded."""
@@ -555,17 +592,21 @@ def sanction_view(state,now=None):
     return {"sanction_revision":state.get("sanction_revision",0),"sanction":item["graphic"] if item else None,
             "sanction_remaining":max(0,item["expires_at"]-now) if item else None}
 
-def clear_sanctions(state,goals=None):
+def clear_sanctions(state,goals=None,key=None):
     """Cancel all banners, or just goals/sanctions when one toggle changes."""
     now=time.time()
     expire_sanctions(state,now)
     queue=state["sanction_queue"]
     if not queue: return
-    if goals is None:
+    if goals is None and key is None:
         queue.clear()
         state["sanction_revision"]+=1
         return
-    remaining=[item for item in queue if (item["graphic"]["key"]=="goals")!=goals]
+    def matches(item):
+        kind=item["graphic"]["key"]
+        if key is not None: return kind==key
+        return kind=="goals" if goals else kind in DISCIPLINE_STATS
+    remaining=[item for item in queue if not matches(item)]
     if len(remaining)==len(queue): return
     preserve=bool(remaining and remaining[0] is queue[0])
     if not preserve: state["sanction_revision"]+=1
@@ -575,14 +616,17 @@ def clear_sanctions(state,goals=None):
         starts=item["expires_at"]
     queue[:]=remaining
 
-def enqueue_sanction(state,side,p,is_staff,key):
-    if not state["auto_goals" if key=="goals" else "auto_sanctions"]: return
+def enqueue_banner(state,side,graphic,event_id=None):
     now=time.time()
     expire_sanctions(state,now)
     queue=state["sanction_queue"]
-    # Bound stale/bulk entries; stats are still retained independently.
     if len(queue)>=30: return
     starts=max(now,queue[-1]["expires_at"]) if queue else now
+    if not queue: state["sanction_revision"]+=1
+    queue.append({"side":side,"graphic":graphic,"event_id":event_id,"starts_at":starts,"expires_at":starts+SANCTION_SECONDS})
+
+def enqueue_sanction(state,side,p,is_staff,key):
+    if not state["auto_goals" if key=="goals" else "auto_sanctions"]: return
     team=state["teams"][side]
     graphic={"kind":"sanction","key":key,"label":SANCTION_LABELS[key],
              "team":{"name":team["name"],"color":team["color"]},
@@ -592,16 +636,14 @@ def enqueue_sanction(state,side,p,is_staff,key):
         # Snapshot the player's totals after the validated shot has updated
         # both counters. Queued goals retain the totals at their own event.
         graphic["stats"]={k:p["stats"][k] for k in ("goals","shots")}
-    if not queue: state["sanction_revision"]+=1
-    queue.append({"side":side,"graphic":graphic,"starts_at":starts,"expires_at":starts+SANCTION_SECONDS})
+    enqueue_banner(state,side,graphic)
 
-def undo_sanction_banner(state,side,p,key):
+def undo_banner(state,match):
     now=time.time()
     expire_sanctions(state,now)
     queue=state["sanction_queue"]
     for i in range(len(queue)-1,-1,-1):
-        graphic=queue[i]["graphic"]
-        if queue[i].get("side")==side and graphic["person"]["id"]==p["id"] and graphic["key"]==key:
+        if match(queue[i]):
             queue.pop(i)
             if i==0: state["sanction_revision"]+=1
             starts=queue[i-1]["expires_at"] if i else now
@@ -609,6 +651,33 @@ def undo_sanction_banner(state,side,p,key):
                 item.update(starts_at=starts,expires_at=starts+SANCTION_SECONDS)
                 starts=item["expires_at"]
             break
+
+def undo_sanction_banner(state,side,p,key):
+    undo_banner(state,lambda item:item.get("side")==side and item["graphic"]["key"]==key
+                and item["graphic"].get("person",{}).get("id")==p["id"])
+
+def change_timeout(state,side,delta,scoreboards=None,match_context=None):
+    status=timeout_status(state,scoreboards,match_context)
+    half=status["half"]
+    events=state["timeout_events"][side]
+    if delta==1:
+        if status["teams"][side]["remaining"]<=0:
+            raise ValueError("Plus de temps mort disponible pour cette équipe dans cette mi-temps.")
+        event={"id":secrets.token_hex(8),"half":half}
+        events.append(event)
+        state["team_stats"][side]["timeouts"]=len(events)
+        if state["auto_timeouts"]:
+            now_status=timeout_status(state,scoreboards,match_context)["teams"][side]
+            team=state["teams"][side]
+            enqueue_banner(state,side,{"kind":"timeout","key":"timeouts","label":"TEMPS MORT",
+                "team":{"name":team["name"],"color":team["color"]},"number":len(events),
+                "half":half,"remaining":now_status["match_remaining"],
+                "remaining_half":now_status["remaining"]},event["id"])
+    elif events:
+        event=events.pop()
+        state["team_stats"][side]["timeouts"]=len(events)
+        undo_banner(state,lambda item:item.get("side")==side and item["graphic"]["key"]=="timeouts" and item.get("event_id")==event["id"])
+    state["timeout_last_half"]=half
 
 def expire_program(state,now=None):
     """Expire only the currently published graphic, not a later publication."""
@@ -880,7 +949,7 @@ def stats_signature(graphic):
 def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
-    if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat","assign_card"): raise PermissionError("Saisie statistique uniquement.")
+    if operator and action not in ("stat","shot","team_stat","timeout_half","possession","possession_adjust","seven_stat","assign_card"): raise PermissionError("Saisie statistique uniquement.")
     match_defaults(state)
     if action=="stat":
         side=team_index(data.get("team"));p,is_staff=stat_subject(state,side,data.get("player"))
@@ -939,8 +1008,17 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         key,delta=data.get("key"),data.get("delta")
         if key not in TEAM_STATS or type(delta) is not int or delta not in (-1,1):
             raise ValueError("Statistique collective invalide.")
-        counts=state["team_stats"][side]
-        counts[key]=max(0,min(999,counts[key]+delta))
+        if key=="timeouts":
+            change_timeout(state,side,delta,scoreboards,match_context)
+        else:
+            counts=state["team_stats"][side]
+            counts[key]=max(0,min(999,counts[key]+delta))
+    elif action=="timeout_half":
+        mode=data.get("mode")
+        if mode!="auto" and (type(mode) is not int or mode not in (1,2)):
+            raise ValueError("Mi-temps invalide.")
+        state["timeout_half_mode"]=mode
+        state["timeout_last_half"]=timeout_half(state,scoreboards,match_context)[0]
     elif action=="possession":
         side=data.get("team")
         if side is not None: side=team_index(side)
@@ -982,11 +1060,13 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         if state["auto_stats"] and not enabled:
             sync_statistics(state) # freeze the values currently shown, including possession
         state["auto_stats"]=enabled
-    elif action in ("auto_sanctions","auto_goals"):
+    elif action in ("auto_sanctions","auto_goals","auto_timeouts"):
         enabled=data.get("enabled")
         if type(enabled) is not bool: raise ValueError("Réglage de diffusion automatique invalide.")
         state[action]=enabled
-        if not enabled: clear_sanctions(state,goals=action=="auto_goals")
+        if not enabled:
+            if action=="auto_timeouts": clear_sanctions(state,key="timeouts")
+            else: clear_sanctions(state,goals=action=="auto_goals")
     elif action=="reset_stats":
         clear_sanctions(state)
         state["suspension_events"]=[[],[]]
@@ -1000,6 +1080,9 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         state["seven"]["preview"]=None
         state["team_stats"]=[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)]
         state["legacy_seven"]=[{},{}]
+        state["timeout_events"]=[[],[]]
+        state["timeout_half_mode"]="auto"
+        state["timeout_last_half"]=1
         state["possession"]={"seconds":[0.0,0.0],"active":None,"started_at":None}
         state["preview"]=None # an earlier preview must not be sent accidentally
     elif action=="rotate_operator":
@@ -1008,7 +1091,7 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if state["auto_stats"]: sync_statistics(state)
     state["revision"]+=1
 
-def view(state,mode):
+def view(state,mode,scoreboards=None,match_context=None):
     match_defaults(state)
     if mode in ("display","seven"):
         seven=mode=="seven"
@@ -1025,8 +1108,11 @@ def view(state,mode):
     data["possession"]=possession
     data["auto_sanctions"]=state["auto_sanctions"]
     data["auto_goals"]=state["auto_goals"]
+    data["auto_timeouts"]=state["auto_timeouts"]
     data["auto_stats"]=state["auto_stats"]
-    data["poll_revision"]=str(state["revision"])
+    data["timeouts"]=timeout_status(state,scoreboards,match_context)
+    period_signature=f'{data["timeouts"]["half"]}:{data["timeouts"]["source"]}'
+    data["poll_revision"]=f'{state["revision"]}:{period_signature}'
     if mode=="operator":
         data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]],
                         "staff":[{k:v for k,v in p.items() if k not in ("photo",)} for p in t["staff"]]} for t in state["teams"]]
@@ -1037,6 +1123,6 @@ def view(state,mode):
                "graphic":refresh_statistics(state,state["seven"]["graphic"])}
         preview_sig=stats_signature(preview["graphic"] if preview else None)
         program_sig=stats_signature(program)
-        data["poll_revision"]=f'{state["revision"]}:{preview_sig}:{program_sig}'
+        data["poll_revision"]=f'{state["revision"]}:{period_signature}:{preview_sig}:{program_sig}'
         data.update(**sanction_view(state),match_info=state["match_info"],seven=seven,referees=state["referees"],officials=state["officials"],preview=preview,program=program,preview_stats_revision=preview_sig,stats_revision=program_sig,program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data

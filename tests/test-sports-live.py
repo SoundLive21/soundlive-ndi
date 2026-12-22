@@ -413,6 +413,77 @@ class Live(unittest.TestCase):
         self.assertEqual(self.state["teams"][0]["staff"][0]["stats"],dict.fromkeys(s.DISCIPLINE_STATS,0))
         self.assertEqual(self.state["unassigned_cards"],[dict.fromkeys(s.CARD_STATS,0)]*2)
 
+    def test_timeout_limit_two_halves_and_numbered_banner(self):
+        def add(side,delta=1,period="1"):
+            s.mutate(self.state,{"action":"team_stat","team":side,"key":"timeouts","delta":delta},
+                     operator=True,scoreboards={"table":{"period":period}})
+        def current(period):
+            return s.view(self.state,"operator",scoreboards={"table":{"period":period}})["timeouts"]
+        with patch.object(s.time,"time",return_value=100):
+            self.assertEqual(current("1")["teams"][0]["remaining"],2)
+            add(0);first=s.view(self.state,"display")["sanction"]
+            self.assertEqual((first["key"],first["number"],first["team"]["name"],first["half"]),("timeouts",1,self.state["teams"][0]["name"],1))
+            self.assertEqual((first["remaining"],first["remaining_half"]),(2,1))
+            add(0)
+            self.assertEqual(current("1")["teams"][0]["remaining"],0)
+            with self.assertRaises(ValueError): add(0)
+            # Other team's unused first-half opportunities are not shared.
+            self.assertEqual(current("1")["teams"][1]["remaining"],2)
+            before=s.view(self.state,"operator",scoreboards={"table":{"period":"1"}})
+            after=s.view(self.state,"operator",scoreboards={"table":{"period":"2"}})
+            self.assertNotEqual(before["poll_revision"],after["poll_revision"])
+            self.assertEqual(after["timeouts"]["teams"][0]["remaining"],1)
+            self.assertEqual(after["timeouts"]["teams"][1]["match_remaining"],2)
+            add(0,period="2")
+            with self.assertRaises(ValueError): add(0,period="2")
+            add(1,period="2");add(1,period="2")
+            with self.assertRaises(ValueError): add(1,period="2")
+            self.assertEqual([x["timeouts"] for x in self.state["team_stats"]],[3,2])
+            self.assertEqual([item["graphic"]["number"] for item in self.state["sanction_queue"]],[1,2,3,1,2])
+            add(1,-1,period="2")
+            self.assertEqual(current("2")["teams"][1]["remaining"],1)
+            self.assertEqual(len(self.state["sanction_queue"]),4)
+            self.action("reset_stats")
+            self.assertEqual(self.state["timeout_events"],[[],[]])
+            self.assertEqual(current("1")["half"],1)
+
+    def test_timeout_manual_period_legacy_and_independent_toggle(self):
+        self.state.pop("timeout_events",None)
+        self.state["team_stats"][0]["timeouts"]=1
+        status=s.view(self.state,"operator")["timeouts"]
+        self.assertEqual(status["teams"][0]["unknown"],1)
+        self.assertEqual(status["teams"][0]["remaining"],1)
+        def op(action,**values): s.mutate(self.state,{"action":action,**values},operator=True)
+        op("timeout_half",mode=2)
+        self.assertEqual(s.view(self.state,"operator",scoreboards={"table":{"period":"1"}})["timeouts"]["half"],2)
+        with self.assertRaises(ValueError): op("timeout_half",mode=3)
+        with patch.object(s.time,"time",return_value=150):
+            op("team_stat",team=0,key="timeouts",delta=-1)
+            op("team_stat",team=0,key="timeouts",delta=1)
+            op("stat",team=0,player=self.pid,key="yellow_cards",delta=1)
+            self.action("auto_sanctions",enabled=False)
+            self.assertEqual(len(self.state["sanction_queue"]),1)
+            self.assertEqual(s.view(self.state,"display")["sanction"]["key"],"timeouts")
+            self.action("auto_timeouts",enabled=False)
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            self.assertEqual(self.state["team_stats"][0]["timeouts"],1)
+            op("team_stat",team=0,key="timeouts",delta=1)
+            self.assertIsNone(s.view(self.state,"display")["sanction"])
+            with self.assertRaises(PermissionError): op("auto_timeouts",enabled=True)
+        op("timeout_half",mode="auto")
+        self.assertEqual(s.view(self.state,"operator")["timeouts"]["half"],2)
+
+    def test_timeout_one_first_two_second_and_selected_ocr(self):
+        self.state["match_info"]["score_host"]="table"
+        def add(period):
+            s.mutate(self.state,{"action":"team_stat","team":0,"key":"timeouts","delta":1},operator=True,
+                     scoreboards={"table":{"period":period},"other":{"period":"2" if period=="1" else "1"}})
+        add("1");add("2");add("2")
+        self.assertEqual([e["half"] for e in self.state["timeout_events"][0]],[1,2,2])
+        with self.assertRaises(ValueError): add("2")
+        # A stale/invalid OCR report cannot reopen a first-half quota.
+        self.assertEqual(s.view(self.state,"operator",scoreboards={"table":{"period":"8"}})["timeouts"]["half"],2)
+
     def test_legacy_staff_identity_and_sanction_banners(self):
         self.state["teams"][0]["staff"]=[{"name":"Coach A","role":"Coach","photo":""}]
         with tempfile.TemporaryDirectory() as d:

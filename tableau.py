@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.307"
+SOFTWARE_VERSION = "1.4.308"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3923,13 +3923,15 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(500,{"error":"Enregistrement impossible."})
 
     def sport_view(self,state,mode,since=None):
-        view=sports_live.view(state,mode)
+        scores=scoreboard_live() if mode in ("admin","operator") else None
+        context=sports_live.resolve_match_context(state,overlay_read(),scores) if scores is not None else None
+        view=sports_live.view(state,mode,scoreboards=scores,match_context=context)
         if since==view["poll_revision"]:
             return {"revision":view["revision"],"poll_revision":view["poll_revision"],"unchanged":True}
         if mode=="admin":
             view["access_origin"]=self.sport_origin()
-            view["match_context"]=sports_live.resolve_match_context(state,overlay_read(),scoreboard_live())
-            view["match_info"]=view["match_context"]["info"]
+            view["match_context"]=context
+            view["match_info"]=context["info"]
         return view
 
     def sport_origin(self):
@@ -4648,7 +4650,10 @@ class Request(BaseHTTPRequestHandler):
                     if not hmac.compare_digest(state["operator"],sport_command[1]):
                         self.reply(404,{"error":"Lien de saisie révoqué."})
                         return
-                    sports_live.mutate(state,value,operator=True)
+                    timeout_command=isinstance(value,dict) and (value.get("action")=="timeout_half" or (value.get("action")=="team_stat" and value.get("key")=="timeouts"))
+                    scores=scoreboard_live() if timeout_command else None
+                    context=sports_live.resolve_match_context(state,overlay_read(),scores) if scores is not None else None
+                    sports_live.mutate(state,value,operator=True,scoreboards=scores,match_context=context)
                     sports_live.save(SPORT_LIVE_FILE,state)
                     self.reply(200,self.sport_view(state,"operator"))
             except PermissionError as error: self.reply(403,{"error":str(error)})
@@ -4735,8 +4740,9 @@ class Request(BaseHTTPRequestHandler):
                             else:
                                 # Never take score values from the browser; freeze the
                                 # current server-side cache in the preview snapshot.
-                                scores=scoreboard_live() if action=="prepare" and value.get("kind")=="score_summary" else None
-                                context=sports_live.resolve_match_context(state,overlay_read(),scores,value.get("match_group")) if scores is not None else None
+                                needs_scores=(action=="prepare" and value.get("kind")=="score_summary") or action=="timeout_half" or (action=="team_stat" and value.get("key")=="timeouts")
+                                scores=scoreboard_live() if needs_scores else None
+                                context=sports_live.resolve_match_context(state,overlay_read(),scores,value.get("match_group") if action=="prepare" else None) if scores is not None else None
                                 sports_live.mutate(state,value,scoreboards=scores,match_context=context)
                             sports_live.save(SPORT_LIVE_FILE,state)
                             self.reply(200,self.sport_view(state,"admin"))

@@ -301,6 +301,17 @@ renderSanction(sanctionStage,{...sanction,key:'goals',label:'BUT',stats:{goals:2
 assert.ok(sanctionStage.textContent.includes('2 / 3BUTS / TIRS67 %EFFICACITÉ'));
 renderSanction(sanctionStage,{...sanction,key:'goals',label:'BUT',stats:{goals:3,shots:2}});
 assert.ok(sanctionStage.textContent.includes('3 / 2BUTS / TIRS—EFFICACITÉ'));
+renderSanction(sanctionStage,{kind:'timeout',key:'timeouts',label:'TEMPS MORT',team:mockTeam,number:2,half:2,remaining:1});
+assert.ok(sanctionStage.textContent.includes('TEMPS MORT N° 2Domicile2E MI-TEMPS · 1 TEMPS MORT RESTANT'));
+assert.equal(sanctionStage.children[0].style['--side'],mockTeam.color);
+assert.ok(!sanctionStage.textContent.includes('undefined'));
+state.timeouts={half:2,mode:'auto',source:'ocr',teams:[{total:2,remaining:1,match_remaining:1,unknown:0},{total:2,remaining:0,match_remaining:0,unknown:0}]};
+updateTimeoutControls();
+assert.equal(q('timeoutHalfAuto').getAttribute('aria-pressed'),'true');
+assert.equal(q('teamValue0timeouts').textContent,'2 / 3');
+assert.equal(q('teamPlus0timeouts').disabled,false);
+assert.equal(q('teamPlus1timeouts').disabled,true);
+assert.ok(q('timeoutPeriodStatus').textContent.includes('Détectée par OCR'));
 renderSanction(sanctionStage,null);assert.equal(sanctionStage.hidden,true);
 const counts={goals:1,shots:2,assists:0,saves:0,steals:0,suspensions:0,yellow_cards:0,red_cards:0,blue_cards:0};
 const individual={kind:'stats',team:mockTeam,player:{...mockPlayer(7),stats:counts},portrait_mode:'avatars'};
