@@ -195,9 +195,13 @@ private:
 
 class Window final : public QWidget {
 public:
-    explicit Window(QWidget *parent)
-        : QWidget(parent, Qt::Window), config_(configPath(), QSettings::IniFormat)
+    explicit Window()
+        : QWidget(nullptr, Qt::Window), config_(configPath(), QSettings::IniFormat)
     {
+        // Do not make this an owned window of OBS: on Windows raising the
+        // OBS main window would also raise its owned Replay window.
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setAttribute(Qt::WA_QuitOnClose, false);
         setWindowTitle("SoundLive NDI Multiview");
         setMinimumSize(420, 260);
         resize(1100, 680);
@@ -364,16 +368,16 @@ public:
     void openManually()
     {
         waitingForScreen_ = false;
-        if (isVisible()) {
-            raise();
-            activateWindow();
-            return;
+        if (!isVisible()) {
+            // Open on requested monitor when present; otherwise in a normal window.
+            if (!showOnSelectedScreen()) {
+                showNormal();
+                fullscreen_->setChecked(false);
+            }
         }
-        // Open on requested monitor when present; otherwise in a normal window.
-        if (!showOnSelectedScreen()) {
-            showNormal();
-            fullscreen_->setChecked(false);
-        }
+        // Only a deliberate Tools menu action may bring Replay to the front.
+        raise();
+        activateWindow();
     }
 
     void startup()
@@ -527,6 +531,13 @@ private:
     {
         auto *screen = selectedScreen();
         if (!screen) return false;
+        // Do not re-show an existing fullscreen window on an unrelated
+        // display topology notification, which could change its stacking.
+        if (isVisible() && isFullScreen() && windowHandle() &&
+            windowHandle()->screen() == screen) {
+            fullscreen_->setChecked(true);
+            return true;
+        }
         // Set the target before showing; Qt handles different monitor DPI.
         if (isFullScreen() && windowHandle() && windowHandle()->screen() != screen)
             showNormal();
@@ -1069,9 +1080,9 @@ QPointer<QAction> action;
 Window *getWindow()
 {
     if (!window) {
-        auto *parent = static_cast<QWidget *>(obs_frontend_get_main_window());
-        if (!parent) return nullptr;
-        window = new Window(parent);
+        if (!obs_frontend_get_main_window()) return nullptr;
+        // The frontend EXIT callback and module unload own the lifetime.
+        window = new Window();
     }
     return window.data();
 }

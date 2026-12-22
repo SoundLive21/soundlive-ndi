@@ -1,46 +1,61 @@
-name: Publication archives OBS Replay v0.4.12
+name: Publication archives OBS Replay
 on:
   workflow_dispatch:
   push:
     branches: [feature/obs-replay]
     paths:
+      - 'obs-multiview/**'
       - '.github/workflows/publish-obs-replay.yml'
 permissions:
   actions: write
   contents: write
 concurrency:
-  group: publish-obs-replay-v0.4.12
+  group: publish-obs-replay
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/feature/obs-replay'
+    if: github.ref == 'refs/heads/feature/obs-replay' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, '[publish-replay] '))
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
-      - name: Télécharger les quatre artefacts validés
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Attendre les quatre compilations du même commit
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          version=$(sed -nE 's/^project\(soundlive-ndi-multiview VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES CXX\)$/\1/p' obs-multiview/CMakeLists.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "REPLAY_VERSION=$version" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/replay"
           cd "$RUNNER_TEMP/replay"
-          # Wait for the exact release commit, rather than selecting any previous build.
-          for run in 51162867439 51162867365 51162867370; do
+          wait_for_run() {
+            local workflow="$1" data id state result
             for attempt in $(seq 1 270); do
-              details=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
-              test "$(jq -r .head_sha <<< "$details")" = "ab3ca0161afea23b8b3814d62afd3c2c703d2a98"
-              status=$(jq -r .status <<< "$details")
-              if [[ "$status" == completed ]]; then
-                test "$(jq -r .conclusion <<< "$details")" = success
-                break
+              data=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$GITHUB_SHA" --event push --json databaseId,status,conclusion --jq '.[0] // empty')
+              if [[ -n "$data" ]]; then
+                id=$(jq -r .databaseId <<< "$data")
+                state=$(jq -r .status <<< "$data")
+                result=$(jq -r .conclusion <<< "$data")
+                if [[ "$state" == completed ]]; then
+                  if [[ "$result" != success ]]; then
+                    echo "La compilation $workflow ($id) a échoué ($result)." >&2; return 1
+                  fi
+                  echo "$id"; return 0
+                fi
               fi
-              if [[ "$attempt" == 270 ]]; then exit 1; fi
               sleep 10
             done
-          done
+            echo "Compilation $workflow non terminée." >&2; return 1
+          }
+          win33=$(wait_for_run obs-multiview-obs33-windows.yml)
+          obs32=$(wait_for_run obs-multiview.yml)
+          linux33=$(wait_for_run obs-multiview-obs33.yml)
           download() {
-            local run="$1" artifact="$2" name="$3" id digest
+            local run="$1" artifact="$2" name="$3" id digest record
             record=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" | jq -c --arg name "$artifact" '.artifacts[] | select(.name==$name and .expired==false)')
             id=$(jq -r .id <<< "$record")
             digest=$(jq -r .digest <<< "$record")
@@ -48,35 +63,72 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name"
             printf '%s  %s\n' "${digest#sha256:}" "$name" | sha256sum --check
             unzip -tq "$name"
-            unzip -p "$name" soundlive-ndi-multiview/data/GO-Replay-1080p60.webm > GO-Replay-1080p60.webm
-            printf '%s  %s\n' d48ec77b0eea6085761363ec177a0fc8e824153601d5db9b967985923a5e1f41 GO-Replay-1080p60.webm | sha256sum --check
-            unzip -p "$name" soundlive-ndi-multiview/data/JET-7M-1080p60.webm > JET-7M-1080p60.webm
-            printf '%s  %s\n' 42cc1f5d9f156efa8b8495f8f024a15931a211ff64831cf86278bbf7bda73ff3 JET-7M-1080p60.webm | sha256sum --check
+            for webm in GO-Replay-1080p60.webm JET-7M-1080p60.webm; do
+              unzip -p "$name" "soundlive-ndi-multiview/data/$webm" > "$webm"
+              cmp "$webm" "$GITHUB_WORKSPACE/obs-multiview/assets/$webm"
+            done
           }
-          download 51162867439 SoundLive-NDI-Multiview-Windows-x64-OBS33 SoundLive-Replay-v0.4.12-OBS33-Windows-x64.zip
-          download 51162867365 SoundLive-NDI-Multiview-Windows-x64-OBS32 SoundLive-Replay-v0.4.12-OBS32-Windows-x64.zip
-          download 51162867370 SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 SoundLive-Replay-v0.4.12-OBS33-Ubuntu-x64.zip
-          download 51162867365 SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 SoundLive-Replay-v0.4.12-OBS32-Ubuntu-x64.zip
+          download "$win33" SoundLive-NDI-Multiview-Windows-x64-OBS33 "SoundLive-Replay-v$version-OBS33-Windows-x64.zip"
+          download "$obs32" SoundLive-NDI-Multiview-Windows-x64-OBS32 "SoundLive-Replay-v$version-OBS32-Windows-x64.zip"
+          download "$linux33" SoundLive-NDI-Multiview-Ubuntu26-x64-OBS33 "SoundLive-Replay-v$version-OBS33-Ubuntu-x64.zip"
+          download "$obs32" SoundLive-NDI-Multiview-Ubuntu24-x64-OBS32 "SoundLive-Replay-v$version-OBS32-Ubuntu-x64.zip"
           sha256sum *.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm > SHA256SUMS.txt
-      - name: Publier une préversion séparée du kit régie
+      - name: Publier depuis le commit courant de la branche Replay
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/replay"
-          tag=obs-replay-v0.4.12
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets --jq '(.isDraft == false and .isPrerelease == true) and ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["SoundLive-Replay-v0.4.12-OBS33-Windows-x64.zip","SoundLive-Replay-v0.4.12-OBS32-Windows-x64.zip","SoundLive-Replay-v0.4.12-OBS33-Ubuntu-x64.zip","SoundLive-Replay-v0.4.12-OBS32-Ubuntu-x64.zip","GO-Replay-1080p60.webm","JET-7M-1080p60.webm","SHA256SUMS.txt"]))' | grep -qx true
-            exit 0
+          tag="obs-replay-v$REPLAY_VERSION"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview $REPLAY_VERSION (bêta)" --notes "Fenêtre Replay indépendante du premier plan OBS. Quatre builds validés sur le commit $GITHUB_SHA. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
           fi
-          # Tag the current publishing commit. Its plugin tree must be identical to the validated build.
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$GITHUB_SHA" --jq '.tree[] | select(.path=="obs-multiview") | .sha')" = "523ca6986d2b155e5177756cbd776ee629456fca"
-          gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview 0.4.12 (bêta)" --notes "Relance du replay capturé, curseur et navigation pendant la diffusion. Windows x64 OBS 32 / 33, Ubuntu 24.04 OBS 32 et Ubuntu 26.04 OBS 33. Quatre builds validés issus du commit ab3ca0161afea23b8b3814d62afd3c2c703d2a98 ; arborescence obs-multiview identique au tag. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
-      - name: Publier la régie avec les liens directs corrigés
+          # Never publish a portal link unless every expected asset is really uploaded.
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          test "$(jq -r .draft <<< "$release")" = false
+          for file in *.zip *.webm SHA256SUMS.txt; do
+            jq -e --arg name "$file" '.assets | any(.name==$name and .state=="uploaded" and .size>0)' <<< "$release" >/dev/null
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Récupérer la branche régie après publication des archives
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Actualiser les liens et publier le kit régie signé
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          gh workflow run publish-release.yml --ref main --repo "$GITHUB_REPOSITORY"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          version = os.environ["REPLAY_VERSION"]
+          setup = Path("setup.html")
+          data = setup.read_text(encoding="utf-8")
+          matches = set(re.findall(r"releases/download/obs-replay-v(\d+\.\d+\.\d+)/", data))
+          if matches == {version}:
+              raise SystemExit(0)
+          if matches != {"0.4.12"}:
+              raise SystemExit("Portail modifié entre-temps : ne pas écraser les autres liens.")
+          regie = Path("tableau.py")
+          source = regie.read_text(encoding="utf-8")
+          if 'SOFTWARE_VERSION = "1.4.309"' not in source:
+              raise SystemExit("Version régie modifiée entre-temps : mise à jour des liens manuelle requise.")
+          changed = data.replace("0.4.12", version)
+          for suffix in ("OBS33-Windows-x64", "OBS32-Windows-x64", "OBS33-Ubuntu-x64", "OBS32-Ubuntu-x64"):
+              assert f"/obs-replay-v{version}/SoundLive-Replay-v{version}-{suffix}.zip" in changed
+          setup.write_text(changed, encoding="utf-8")
+          regie.write_text(source.replace('SOFTWARE_VERSION = "1.4.309"', 'SOFTWARE_VERSION = "1.4.310"', 1), encoding="utf-8")
+          PY
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add setup.html tableau.py
+            git commit -m "Régie 1.4.310 - liens Replay $REPLAY_VERSION vérifiés"
+            git push origin HEAD:main
+          fi
+          if ! gh release view v1.4.310 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh workflow run publish-release.yml --ref main --repo "$GITHUB_REPOSITORY"
+          fi

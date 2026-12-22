@@ -357,3 +357,7 @@ pause ; **REPRENDRE** (Espace sur le pupitre web) reprend la lecture. Le réalis
 peut toujours revenir au direct, y compris pendant une pause, avec Entrée ou
 REVENIR DIRECT. Le retour automatique en fin d’action et la restauration de
 l’aperçu OBS restent activés.
+
+## 0.4.13 — fenêtre Replay indépendante
+
+Le plein écran du multiview Replay n’est plus une fenêtre possédée par la fenêtre principale OBS. Un changement de scène, une reprise du focus de la régie ou un rafraîchissement du tally ne doit plus ramener Replay devant le multiview OBS natif. Ouvrez volontairement Outils → SoundLive NDI Multiview pour le remettre au premier plan. Le contrôle distant, la capture et la diffusion continuent lorsque la fenêtre est recouverte.
