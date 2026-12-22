@@ -124,7 +124,7 @@ def suspension_log(path):
 def update_exclusion_clocks(stored,score,now):
     """Keep OCR exclusions until zero or verified end of playing time.
 
-    Near expiry, a countdown cannot jump upwards (e.g. 01 misread as 07).
+    A countdown cannot jump upwards (e.g. 21 misread as 27).
     Use only observed, plausible changes of the match clock, never wall time
     or a missing/paused match clock, as a fallback for a blank final frame.
     """
@@ -163,36 +163,41 @@ def update_exclusion_clocks(stored,score,now):
             old_seconds=(old//100)*60+old%100 if old is not None else -1
             new_seconds=(reading//100)*60+reading%100 if reading is not None else -1
             if key in expired and 0<new_seconds<30:
-                # The last misread digits may persist after expiry. A new
-                # clearly active exclusion can open the same slot again.
+                # A stale misread must not resurrect an expired slot.
                 reading=None
-            if 0<old_seconds<=10 and old_seconds<new_seconds<105:
+            restart=0<old_seconds<=10 and new_seconds>=105
+            # A genuine countdown cannot rise at ANY point. Reject 21 -> 27,
+            # 42 -> 47, 11 -> 17, etc.; only a new sanction may restart it.
+            if old_seconds>0 and new_seconds>old_seconds and not restart:
                 reading=None
             if reading==0:
                 if old_seconds>0:
                     expired.add(key)
-            elif reading is not None:
+            elif reading is not None and (old_seconds<=0 or restart):
                 expired.discard(key)
-                if old_seconds<=0 or (0<old_seconds<=10 and new_seconds>=105):
-                    if old_seconds>0:
-                        for meta in ("_penalty_links","_penalty_correction_floor"):
-                            stored.get(meta,{}).pop(key,None)
-                    stored.setdefault("_penalty_started",{})[key]=now
-                    budgets.pop(key,None)
-                # Re-anchor only on a changed, accepted reading; repeated
-                # stale values cannot indefinitely extend the exclusion.
-                if reading!=old:
-                    if 0<new_seconds<=10:
-                        budgets[key]=new_seconds+1  # one second of OCR/transport tolerance
-                    else:
-                        budgets.pop(key,None)
-                elif key in budgets:
-                    budgets[key]-=elapsed
-            elif key in budgets:
-                budgets[key]-=elapsed
-            if key in budgets and budgets[key]<=0:
-                reading=0
-                expired.add(key)
+                if old_seconds>0:
+                    for meta in ("_penalty_links","_penalty_correction_floor"):
+                        stored.get(meta,{}).pop(key,None)
+                stored.setdefault("_penalty_started",{})[key]=now
+                budgets[key]=new_seconds+1
+            elif old_seconds>0:
+                # Every exclusion has an independent shadow countdown, from
+                # observed playing time only. A pause or missing clock never
+                # advances it. The one-second grace is reserved for expiry.
+                remaining=budgets.get(key,old_seconds+1)-elapsed
+                if reading is not None and new_seconds<old_seconds:
+                    # An OCR reading can correct a previously overestimated
+                    # remaining duration, but never extend the deadline.
+                    remaining=min(remaining,new_seconds+1)
+                budgets[key]=remaining
+                if remaining<=0:
+                    reading=0
+                    expired.add(key)
+                else:
+                    inferred=max(1,remaining-1)
+                    if reading is not None:
+                        inferred=min(inferred,new_seconds)
+                    reading=(inferred//60)*100+inferred%60
             if reading==0:
                 budgets.pop(key,None)
                 for meta in ("_penalty_links","_penalty_started","_penalty_correction_floor"):
@@ -402,7 +407,7 @@ def snapshot(state,data):
         side=team_index(data.get("team"))
         shooter=player(state,side,data.get("shooter"));keeper=player(state,1-side,data.get("keeper"))
         if keeper["position"] not in ("GB",""): raise ValueError("Sélectionne un gardien adverse (ou renseigne son poste).")
-        return {**result,"players":[{"team":team_info(state["teams"][i]),"player":{**portrait(p),"seven_stats":copy.deepcopy(p["seven_stats"])}} for i,p in ((side,shooter),(1-side,keeper))]}
+        return {**result,"players":[{"team":team_info(state["teams"][i]),"player":{**portrait(p),"id":p["id"],"seven_stats":copy.deepcopy(p["seven_stats"])}} for i,p in ((side,shooter),(1-side,keeper))]}
     if kind=="comparison":
         return {**result,"players":[{"team":team_info(state["teams"][side]),
                      "player":stat_player(player(state,side,data.get(key)))}
@@ -448,6 +453,19 @@ def mutate(state,data,operator=False):
         key,delta=data.get("key"),data.get("delta")
         if key not in ("scored","missed","saved","conceded") or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique 7 m invalide.")
         p["seven_stats"][key]=max(0,min(999,p["seven_stats"][key]+delta))
+        # The selected duel remains fixed; its counters follow the operator.
+        seven=state["seven"]
+        for graphic,is_live in ((seven["preview"]["graphic"] if seven["preview"] else None,False),
+                                (seven["graphic"],True)):
+            if not graphic: continue
+            changed=False
+            for item in graphic["players"]:
+                selected=item["player"]
+                if selected.get("id")==p["id"] and selected.get("seven_stats")!=p["seven_stats"]:
+                    selected["seven_stats"]=copy.deepcopy(p["seven_stats"])
+                    changed=True
+            if changed and is_live:
+                seven["revision"]+=1
     elif action=="shot":
         p=player(state,team_index(data.get("team")),data.get("player"))
         result,delta=data.get("result"),data.get("delta")

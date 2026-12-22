@@ -26,6 +26,16 @@ function testPenaltyRows() {
     assert.deepEqual(rows(),["N° 14 · 0:12"]);
     context.scoreText(node,"");
     assert.deepEqual(rows(),[]);
+    node.dataset.scoreField="period";
+    context.scoreText(node,"1");
+    assert.equal(span.textContent,"1P");
+    context.scoreText(node,"2");
+    assert.equal(span.textContent,"2P");
+    context.scoreText(node,"—");
+    assert.equal(span.textContent,"—");
+    node.dataset.scoreField="home";
+    context.scoreText(node,"21");
+    assert.equal(span.textContent,"21");
 }
 async function testOutput() {
     const states=[],scores=[];

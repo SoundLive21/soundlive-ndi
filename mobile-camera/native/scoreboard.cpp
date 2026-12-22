@@ -34,7 +34,7 @@ struct Perspective {
     double distance(int i,int j,int w,int h)const{return std::hypot((points[i].x-points[j].x)*w,(points[i].y-points[j].y)*h);}
 };
 std::array<Perspective,11> geometry{};
-struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{}; };
+struct Reading { int candidate=-1, consecutive=0, value=-1; bool graphicLocked=false; Clock::time_point last{},candidateStart{},candidateSeen{},blankSince{},lastDecrease{}; };
 std::mutex mutex;
 std::atomic<bool> enabledFast{false};
 std::atomic<uint64_t> generation{1};
@@ -664,7 +664,7 @@ int recoverTrailingZero(const Cells& raw,int maxDigits,int slot,int threshold,bo
     }
     return votes>=3?(enoughContrast?10:-2):-1;
 }
-int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool interpolate=false){
+int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool interpolate=false,bool penalty=false){
     // Use the entire zone with equal physical sampling even when the score
     // has fewer digits than the configured maximum.
     Cells raw{};
@@ -735,10 +735,33 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
             // the stronger mask provides no competing valid reading.
         }
     }
+    // A weak horizontal reflection over a narrow 1 can mimic a 7. A
+    // stronger, independently repeatable complete glyph is required before
+    // changing it; conflicting readings are left to the playing-time clock.
+    if(penalty&&candidate%10==7){
+        const bool invert=chosenMode==5;
+        int selective=selectiveThreshold(raw,4,chosenThreshold,invert);
+        if(selective<0){Cells last{};last[0]=raw[3];selective=selectiveThreshold(last,1,chosenThreshold,invert);}
+        if(selective>=0){
+            int oneVotes=0,sevenVotes=0;
+            for(int delta:{0,-4,4,-8,8}){
+                const int t=selective+delta;if(t<1||t>254)continue;
+                int count=0;bool merged=false;
+                int v=textAtThreshold(raw,z.digits,slot,t,invert,aspectScale,count,merged);
+                if(v<0)continue;
+                if(count!=candidateDigits||v/10!=candidate/10){usedThreshold=t;mode=chosenMode;return -2;}
+                if(v%10==1)++oneVotes;
+                else if(v%10==7)++sevenVotes;
+                else if(v%10==2){usedThreshold=t;mode=chosenMode;return -2;}
+            }
+            if(oneVotes>=3&&!sevenVotes){candidate=candidate/10*10+1;chosenThreshold=selective;}
+            else if(oneVotes&&sevenVotes){usedThreshold=selective;mode=chosenMode;return -2;}
+        }
+    }
     usedThreshold=chosenThreshold;mode=chosenMode;
     return candidate;
 }
-int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked,bool* exclusiveGraphic,bool adaptive,bool* ambiguous=nullptr){
+int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked,bool* exclusiveGraphic,bool adaptive,bool* ambiguous=nullptr,bool penalty=false){
     usedThreshold=0;mode=0;
     if(!z.digits)return -1;
     double x=z.x*f.ow()/1000.0,y=z.y*f.oh()/1000.0,w=z.w*f.ow()/1000.0,h=z.h*f.oh()/1000.0;
@@ -750,9 +773,9 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     if(slot==2?(nominal<6||h<14):(nominal<8||h<16)){mode=-1;return -1;}
     if(exclusiveGraphic)*exclusiveGraphic=false;
     if(ambiguous)*ambiguous=false;
-    int text=z.engine==1?-1:recognizeText(f,z,slot,usedThreshold,mode);
+    int text=z.engine==1?-1:recognizeText(f,z,slot,usedThreshold,mode,false,penalty);
     if(distantClock&&text==-1&&z.engine!=1)
-        text=recognizeText(f,z,slot,usedThreshold,mode,true);
+        text=recognizeText(f,z,slot,usedThreshold,mode,true,penalty);
     const int textThreshold=usedThreshold,textMode=mode;
     if(text==-2&&ambiguous)*ambiguous=true;
     // Explicit mode and the confirmed automatic graphic mode cannot fall
@@ -802,6 +825,29 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
                 return -1;
             }
             int strong=refineSegmentEight(cells,z.digits,slot,value,invert,fullClock,usedThreshold);
+            if(penalty&&strong>=0&&strong%10==7){
+                // Validate the suspected 7 on the original intensity samples,
+                // rather than changing every trailing seven by fiat. A dim
+                // ghost top bar over a 1 disappears at the selective cutoff.
+                int selective=selectiveThreshold(cells,z.digits,usedThreshold,invert);
+                if(selective<0){Cells last{};last[0]=cells[z.digits-1];selective=selectiveThreshold(last,1,usedThreshold,invert);}
+                if(selective>=0){
+                    int actual=selective;
+                    int alternate=stableDecode(cells,z.digits,slot,selective,invert,fullClock,actual,4);
+                    if(alternate>=0&&alternate/10==strong/10&&alternate%10==1){
+                        strong=alternate;usedThreshold=actual;
+                    }else if(alternate>=0&&alternate!=strong)return -1;
+                }
+                // Dim lower/middle strokes can hide a 2. A competing full
+                // decode at the independently calculated cutoff is ambiguous,
+                // not evidence to report a definite 7.
+                int adaptiveCutoff=automaticThreshold(cells,z.digits,25);
+                if(strong%10==7&&adaptiveCutoff>0&&std::abs(adaptiveCutoff-usedThreshold)>=12){
+                    int actual=adaptiveCutoff;
+                    int alternate=stableDecode(cells,z.digits,slot,adaptiveCutoff,invert,fullClock,actual,4);
+                    if(alternate>=0&&alternate/10==strong/10&&alternate%10==2)return -1;
+                }
+            }
             correctedSegments=strong>=0&&value>=0&&strong!=value;
             return strong;
         };
@@ -880,12 +926,14 @@ ChannelChoice chooseChannel(const Frame& f,const Zone& z,int channel){
     return {channel,high-low,low,high,bright>edges/2?1:0};
 }
 int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,bool graphicLocked=false,bool* exclusiveGraphic=nullptr,int* actualChannel=nullptr,int* actualInvert=nullptr){
+    const bool penalty=slot>=4;
+    if(penalty)slot=2;
     if(actualChannel)*actualChannel=z.channel==4?0:z.channel;
     if(actualInvert)*actualInvert=z.invert;
     if(z.channel!=4||!z.digits){
         // No auto-selection for a previously manually configured zone.
         Zone selected=z;if(selected.channel==4)selected.channel=0;
-        int value=readZoneSingle(f,selected,slot,usedThreshold,mode,graphicLocked,exclusiveGraphic,false);
+        int value=readZoneSingle(f,selected,slot,usedThreshold,mode,graphicLocked,exclusiveGraphic,false,nullptr,penalty);
         if(actualChannel)*actualChannel=selected.channel+(mode==2?3:0);
         if(actualInvert)*actualInvert=mode==4?0:mode==5?1:selected.invert;
         return value;
@@ -907,7 +955,7 @@ int readZone(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& mode,
         for(int polarity:{choice.invert,1-choice.invert}){
             Zone selected=z;selected.channel=choice.channel;selected.invert=polarity;
             bool exclusive=false,ambiguous=false;int t=0,m=0;
-            int value=readZoneSingle(f,selected,slot,t,m,graphicLocked,&exclusive,true,&ambiguous);
+            int value=readZoneSingle(f,selected,slot,t,m,graphicLocked,&exclusive,true,&ambiguous,penalty);
             if(tested==1&&polarity==choice.invert){
                 usedThreshold=t;mode=m;
                 if(actualChannel)*actualChannel=choice.channel;
@@ -1040,13 +1088,36 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
     for(int i=0;i<SL_SCORE_COUNT;++i){
         auto& r=readings[i];int threshold=0,mode=0;bool exclusiveGraphic=false;
         Zone z=zones[i];Frame view=zoneFrame(board,i,z);
-        int value=readZone(view,z,i>=4?2:i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
+        int value=readZone(view,z,i,threshold,mode,r.graphicLocked,&exclusiveGraphic,&previewChannels[i],&previewInverts[i]);
         if(i>=4&&value>200)value=-1;
         diagnostics[diagIndex(0,i)]=value;diagnostics[diagIndex(1,i)]=threshold;diagnostics[diagIndex(2,i)]=mode;updatePreview(view,z,i);
-        // Final seconds of an exclusion cannot run backwards. Keep the raw
-        // OCR diagnostic honest, but never confirm e.g. 0:01 -> 0:07.
-        // A new two-minute exclusion can still restart the same slot.
-        if(i>=4&&r.value>0&&r.value<=10&&value>r.value&&value<145)value=-1;
+        // A sanction is a countdown throughout its duration. Keep the
+        // raw OCR diagnostic honest, reject false increases (21 -> 27 etc.),
+        // and allow a fresh two-minute sanction to restart a nearly ended slot.
+        if(i>=4&&r.value>0&&value>r.value&&!(r.value<=10&&value>=145))value=-1;
+        if(i>=4){
+            // Many boards blank an expired counter without ever showing 0.
+            // Only synthesize zero on a genuinely uniform area near the end,
+            // after a recent real decrease and while other board digits are
+            // still readable. An illegible but nonblank area remains unknown.
+            const bool otherReadable=diagnostics[diagIndex(0,0)]>=0||
+                diagnostics[diagIndex(0,1)]>=0||diagnostics[diagIndex(0,2)]>=0;
+            const bool nearEnd=r.value>=0&&r.value<=5;
+            bool blank=false;
+            if(z.digits&&value<0&&nearEnd&&otherReadable){
+                blank=true;
+                for(int channel=0;channel<4&&blank;++channel)
+                    blank=chooseChannel(view,z,channel).contrast<20;
+            }
+            if(blank){
+                if(r.blankSince==Clock::time_point{}&&
+                   (r.value==0||(r.lastDecrease!=Clock::time_point{}&&now-r.lastDecrease<std::chrono::seconds(5))))
+                    r.blankSince=now;
+                if(r.blankSince!=Clock::time_point{}&&now-r.blankSince>=std::chrono::milliseconds(1600)){
+                    r.value=0;r.last=now;r.candidate=0;r.consecutive=3;continue;
+                }
+            }else r.blankSince={};
+        }
         if(value<0){
             if(now-r.candidateSeen>std::chrono::milliseconds(500)){r.candidate=-1;r.consecutive=0;}
             continue;
@@ -1070,6 +1141,7 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         }else if(r.consecutive<required)++r.consecutive;
         r.candidateSeen=now;
         if(r.consecutive>=required){
+            if(i>=4&&r.value>0&&value<r.value)r.lastDecrease=now;
             r.value=value;r.last=now;
             if(i<2&&zones[i].engine==0&&exclusiveGraphic&&(mode==4||mode==5))r.graphicLocked=true;
         }

@@ -30,6 +30,14 @@ class Live(unittest.TestCase):
         self.assertIsNone(s.view(self.state,"display")["graphic"])
         self.assertIsNone(s.view(self.state,"seven")["graphic"])
         self.assertIsNone(self.state["preview"])
+        # Live and prepared duel stats update for the selected players only.
+        self.state["seven"]["graphic"]=copy.deepcopy(graphic)
+        revision=self.state["seven"]["revision"]
+        s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":"missed","delta":1},operator=True)
+        self.assertEqual(self.state["seven"]["preview"]["graphic"]["players"][0]["player"]["seven_stats"]["missed"],1)
+        self.assertEqual(s.view(self.state,"seven")["graphic"]["players"][0]["player"]["seven_stats"]["missed"],1)
+        self.assertEqual(self.state["seven"]["revision"],revision+1)
+        self.assertEqual(s.view(self.state,"seven")["graphic"]["players"][1]["player"]["seven_stats"]["saved"],1)
         with self.assertRaises(PermissionError):
             s.mutate(self.state,{"action":"seven_prepare"},operator=True)
         with self.assertRaises(ValueError):

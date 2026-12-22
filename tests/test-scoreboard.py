@@ -157,7 +157,7 @@ class ScoreboardTests(unittest.TestCase):
         self.assertEqual(sample(121,1234),7)
         # Match clock runs down: only eight observed playing seconds count.
         for i in range(1,8):
-            self.assertEqual(sample(121+i,1234-i),7)
+            self.assertEqual(sample(121+i,1234-i),max(1,7-i))
         self.assertEqual(sample(129,1226),0)
 
     def test_penalty_fallback_ignores_clock_reset_or_ocr_jump(self):
@@ -172,6 +172,24 @@ class ScoreboardTests(unittest.TestCase):
         self.assertEqual(sample(103,1,period=2),1)
         self.assertEqual(sample(104,2,period=2),1)
         self.assertEqual(sample(105,3,period=2),0)
+
+    def test_penalty_shadow_countdown_rejects_bad_sevens(self):
+        for start,bad,expected in ((22,27,21),(43,47,42),(13,17,12),(12,17,11)):
+            with self.subTest(start=start,bad=bad):
+                stored={}
+                def sample(t,clock,reading):
+                    sports_live.update_exclusion_clocks(stored,{"clock":clock,"period":1,
+                         "penalty_home_1":reading},t)
+                    return stored.get("penalty_home_1")
+                self.assertEqual(sample(100,2000,start),start)
+                self.assertEqual(sample(101,2001,bad),expected)
+                # Repeated bad OCR during a timeout must not run down.
+                self.assertEqual(sample(104,2001,bad),expected)
+                self.assertEqual(sample(105,2002,bad),expected-1)
+        stored={}
+        for i in range(4):
+            sports_live.update_exclusion_clocks(stored,{"clock":1200+i,"period":1,"penalty_away_1":2 if i==0 else None},100+i)
+        self.assertEqual(stored["penalty_away_1"],0)
 
     def test_unknown_host_and_revocation(self):
         self.assertEqual(self.poll({"enabled":True}),200)

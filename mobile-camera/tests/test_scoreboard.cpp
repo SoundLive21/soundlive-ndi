@@ -884,6 +884,32 @@ int main(){
  Image wrongSeven;wrongSeven.number(100,100,600,300,3,7,true);
  wrongSeven.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==1||all[i]==-1);
  expiredTime.process(4);sl_score_values(all,10);for(int i=4;i<10;i++)assert(all[i]==0);
+ // One penalty zone plus a separate, readable score. Test clean 1, 2
+ // and genuine 7 glyphs as well as a dim top-bar reflection over a 1.
+ auto single=v3;
+ std::fill(single.begin()+196+17,single.begin()+196+17*6,0);
+ zone(exclusion,0,100,650,300,250,2);
+ std::copy_n(exclusion.data()+3,17,single.data()+3);
+ auto penaltyImage=[](int value){Image im;im.number(100,650,300,250,2,21);im.number(100,100,600,300,3,value,true);return im;};
+ for(int val:{21,42,11,12,1,27,47,17}){
+  assert(sl_score_configure(single.data(),single.size()));
+  auto clean=penaltyImage(val);clean.process(4);sl_score_values(all,10);assert(all[4]==val);
+ }
+ assert(sl_score_configure(single.data(),single.size()));
+ auto ghost=penaltyImage(21);
+ double pCell=600*W/1000./3.5,pLeft=100*W/1000.+2.5*pCell,pTop=100*H/1000.,pHeight=300*H/1000.;
+ ghost.rect(pLeft+.31*pCell,pTop+.03*pHeight,.38*pCell,.12*pHeight,150,150,150);
+ ghost.process(4);sl_score_values(all,10);assert(all[4]==21||all[4]==-1);
+ assert(sl_score_configure(single.data(),single.size()));
+ auto twentyTwo=penaltyImage(22);twentyTwo.process(4);
+ auto bad27=penaltyImage(27);bad27.process(4);sl_score_values(all,10);assert(all[4]==22||all[4]==-1);
+ // A blank final counter is confirmed only when the rest of the board is
+ // readable and the last two seconds were actually reached.
+ assert(sl_score_configure(single.data(),single.size()));
+ auto three=penaltyImage(3);three.process(4);
+ auto two=penaltyImage(2);two.process(4);sl_score_values(all,10);assert(all[4]==2);
+ Image boardBlank;boardBlank.number(100,650,300,250,2,21);
+ boardBlank.process(20);sl_score_values(all,10);assert(all[4]==0);
  auto malformedV3=v3;malformedV3[196+12]=2;assert(!sl_score_configure(malformedV3.data(),malformedV3.size()));
  std::cout<<"Scoreboard: validation, digits, clock, stale, orientation, disable and exclusions OK\n";
 }

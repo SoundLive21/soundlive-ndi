@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.294"
+SOFTWARE_VERSION = "1.4.295"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -343,7 +343,7 @@ function makeGraphics(stage){
  const nodes=new Map(),visible=new Map(),appearances=new Map(),sceneCountdown=makeSceneCountdown();
  let scoreValues=Object.create(null);
  function penaltyField(field){return field==='penalty_home'||field==='penalty_away';}
- function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){span.textContent=value??'—';return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent=line;span.append(row);}}
+ function scoreText(node,value){const span=node.firstChild;if(!span)return;if(!penaltyField(node.dataset.scoreField)){const text=value??'—';span.textContent=node.dataset.scoreField==='period'&&/^\d+$/.test(text)?text+'P':text;return;}const text=value&&value!=='—'?value:'';if(span._scoreText===text)return;span._scoreText=text;span.replaceChildren();for(const line of text.split('\n').filter(Boolean)){const row=document.createElement('span');row.textContent=line;span.append(row);}}
  function updateScores(values){scoreValues=values||Object.create(null);for(const [id,node] of nodes)if(node.dataset.kind==='scoreboard'&&node.firstChild)scoreText(node,Object.hasOwn(scoreValues,id)?scoreValues[id]:'—');}
  function formattedTime(kind){const now=new Date();return kind==='date'?now.toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric'}):now.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}
  function countdownValue(target){const end=Date.parse(target);if(!Number.isFinite(end))return '--:--';const sec=Math.max(0,Math.ceil((end-Date.now())/1000));const pad=n=>String(n).padStart(2,'0');return (sec>=3600?pad(Math.floor(sec/3600))+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);}
@@ -378,7 +378,7 @@ function makeGraphics(stage){
     node._key=key;node.replaceChildren();
     if(l.kind==='image'){if(l.image){const img=document.createElement('img');img.alt='';img.src=l.image;node.append(img);}}
     else if(l.kind!=='shape'){
-     const span=document.createElement('div');span.className=l.kind==='ticker'?'layer-scroll':'layer-content';span.textContent=['clock','date'].includes(l.kind)?formattedTime(l.kind):l.kind==='scene-countdown'?sceneCountdown.value(l.text):l.kind==='countdown'?countdownValue(l.text):l.kind==='scoreboard'?(Object.hasOwn(scoreValues,l.id)?scoreValues[l.id]:'—'):l.text;node.append(span);if(l.kind==='scoreboard'&&penaltyField(l.score_field)){span.className='penalty-list';scoreText(node,Object.hasOwn(scoreValues,l.id)?scoreValues[l.id]:'');}
+     const span=document.createElement('div');span.className=l.kind==='ticker'?'layer-scroll':'layer-content';span.textContent=['clock','date'].includes(l.kind)?formattedTime(l.kind):l.kind==='scene-countdown'?sceneCountdown.value(l.text):l.kind==='countdown'?countdownValue(l.text):l.kind==='scoreboard'?(Object.hasOwn(scoreValues,l.id)?scoreValues[l.id]:'—'):l.text;node.append(span);if(l.kind==='scoreboard'){if(penaltyField(l.score_field))span.className='penalty-list';scoreText(node,Object.hasOwn(scoreValues,l.id)?scoreValues[l.id]:'—');}
      if(l.kind==='ticker'&&l.text){const distance=node.clientWidth+span.scrollWidth;span.animate([{transform:'translateX('+node.clientWidth+'px)'},{transform:'translateX(-'+span.scrollWidth+'px)'}],{duration:Math.max(100,distance/(Math.max(1,l.speed*stage.clientWidth/1920))*1000),iterations:Infinity,easing:'linear'});}
     }
    }
@@ -4668,7 +4668,7 @@ class Request(BaseHTTPRequestHandler):
                                         raise ValueError("Prévisualise le duel avant la diffusion.")
                                     # Persist the private browser layer before calling OBS.
                                     # Do not hold the sports lock during LAN calls.
-                                    seven["graphic"]=seven["preview"]["graphic"]
+                                    seven["graphic"]=json.loads(json.dumps(seven["preview"]["graphic"]))
                                     seven["revision"]+=1
                                     state["revision"]+=1
                                     sports_live.save(SPORT_LIVE_FILE,state)
