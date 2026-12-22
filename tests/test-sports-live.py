@@ -699,6 +699,34 @@ class Live(unittest.TestCase):
             del self.state["auto_stats"];s.save(p,self.state)
             self.assertTrue(s.read(p)["auto_stats"])
 
+    def test_individual_seven_stats_snapshot_live_and_frozen(self):
+        def seven(key,delta=1):
+            s.mutate(self.state,{"action":"seven_stat","team":0,"player":self.pid,"key":key,"delta":delta},operator=True)
+        seven("scored");seven("missed")
+        self.action("prepare",team=0,kind="stats",player=self.pid)
+        preview=self.state["preview"]["id"]
+        self.assertEqual(self.state["preview"]["graphic"]["player"]["seven_stats"]["scored"],1)
+        self.action("publish",id=preview)
+        before=s.view(self.state,"display")
+        seven("scored")
+        after=s.view(self.state,"display")
+        self.assertEqual(after["graphic"]["player"]["seven_stats"]["scored"],2)
+        self.assertEqual(after["graphic"]["player"]["seven_stats"]["missed"],1)
+        self.assertEqual(after["graphic"]["player"]["stats"],before["graphic"]["player"]["stats"])
+        self.assertNotEqual(after["stats_revision"],before["stats_revision"])
+        self.assertEqual(after["program_revision"],before["program_revision"])
+        self.assertEqual(s.view(self.state,"admin")["preview"]["graphic"]["player"]["seven_stats"]["scored"],2)
+        self.action("auto_stats",enabled=False)
+        seven("missed")
+        frozen=s.view(self.state,"display")
+        self.assertEqual(frozen["graphic"]["player"]["seven_stats"],after["graphic"]["player"]["seven_stats"])
+        self.assertEqual(frozen["stats_revision"],after["stats_revision"])
+        self.action("auto_stats",enabled=True)
+        self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["seven_stats"]["missed"],2)
+        self.action("hide")
+        seven("scored")
+        self.assertIsNone(s.view(self.state,"display")["graphic"])
+
     def test_live_possession_updates_without_mutation_and_expires(self):
         with patch.object(s.time,"time",return_value=100):
             self.action("possession",team=0)

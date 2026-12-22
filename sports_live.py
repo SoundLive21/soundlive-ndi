@@ -889,7 +889,7 @@ def snapshot(state,data,scoreboards=None,match_context=None):
             result["staff_member"]=True
             result["player"]={**person(subject),"id":subject["id"],"stats":copy.deepcopy(subject["stats"])}
         else:
-            result["player"]=stat_player(subject)
+            result["player"]={**stat_player(subject),"seven_stats":copy.deepcopy(subject["seven_stats"])}
     else:
         if not team["players"]: raise ValueError("Ajoute les joueurs avant de préparer l'habillage.")
         players=team["players"] if kind=="roster" else [p for p in team["players"] if p["starter"]]
@@ -904,10 +904,10 @@ def refresh_statistics(state,graphic):
     kind=graphic["kind"]
     if kind in ("stats","comparison","seven"):
         subjects={p["id"]:p for t in state["teams"] for p in t["players"]+t["staff"]}
-        key="seven_stats" if kind=="seven" else "stats"
+        keys=("seven_stats",) if kind=="seven" else ("stats","seven_stats") if kind=="stats" else ("stats",)
         def updated(p):
             source=subjects.get(p.get("id"),{})
-            return {**p,key:dict(source[key])} if key in source else p
+            return {**p,**{key:dict(source[key]) for key in keys if key in source}}
         if kind=="stats": return {**graphic,"player":updated(graphic["player"])}
         return {**graphic,"players":[{**item,"player":updated(item["player"])} for item in graphic["players"]]}
     if kind=="match": fresh=match_snapshot(state)
@@ -936,7 +936,7 @@ def stats_signature(graphic):
     """Small fingerprint of the counters, not photos or static presentation."""
     if not graphic: return ""
     kind=graphic["kind"]
-    if kind=="stats": values=graphic["player"]["stats"]
+    if kind=="stats": values={key:graphic["player"][key] for key in ("stats","seven_stats") if key in graphic["player"]}
     elif kind in ("comparison","seven"):
         key="seven_stats" if kind=="seven" else "stats"
         values=[x["player"][key] for x in graphic["players"]]
