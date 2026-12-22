@@ -18,13 +18,11 @@
 .seven-summary-head{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8cqw}
 .seven-summary-card{min-width:0;background:#20354b;border-left:.38cqw solid var(--side);padding:.55cqw .7cqw .65cqw}
 .seven-summary-name{font-size:1.55cqw;font-weight:800;line-height:1.2;margin-bottom:.4cqw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.seven-summary-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.35cqw}
+.seven-summary-values{display:grid;grid-template-columns:repeat(var(--summary-cols,4),minmax(0,1fr));gap:.35cqw}
 .seven-summary-value{background:#122236;min-width:0;text-align:center;padding:.5cqw .1cqw}
 .seven-summary-value strong{display:block;font-size:2.2cqw;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.12}
 .seven-summary-value span{display:block;margin-top:.18cqw;font-size:.95cqw;color:#d2dfec;font-weight:700;white-space:nowrap}
 .seven-summary-value.rate{background:#29435c}
-.suspension-summary .seven-summary-values{grid-template-columns:repeat(2,minmax(0,1fr))}
-.seven-summary-values{grid-template-columns:repeat(var(--summary-cols,4),minmax(0,1fr))}
 .score-summary{padding:1cqw 1.5cqw;border-left:0;box-shadow:0 .25cqw .65cqw #0006}
 .score-summary-header{display:flex;align-items:center;justify-content:space-between;gap:1cqw;margin-bottom:.65cqw}
 .score-summary-header .event-name{font-size:2cqw;line-height:1.13;font-weight:800;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -33,6 +31,7 @@
 .score-summary-team{min-width:0;background:#20354b;border-bottom:.38cqw solid var(--side);padding:.5cqw .8cqw;text-align:center}
 .score-summary-team-name{font-size:1.6cqw;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .score-summary-team strong{display:block;font-size:3.6cqw;line-height:1.05;font-variant-numeric:tabular-nums}
+.score-summary-share{display:block;font-size:1.05cqw;font-weight:700;color:#d2dfec;margin-top:.3cqw;font-variant-numeric:tabular-nums}
 .score-summary-clock{background:#122236;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:.22cqw;padding:.5cqw}
 .score-summary-clock strong{font-size:2.5cqw;font-variant-numeric:tabular-nums;line-height:1}
 .score-summary-clock span{font-size:1.3cqw;font-weight:700;color:#d2dfec}
@@ -114,6 +113,15 @@ function percent(a,b){return a+b>0?Math.round(a/(a+b)*100):null;}
 function efficiency(s){return s.shots>0&&s.goals<=s.shots?Math.round(s.goals/s.shots*100)+' %':'—';}
 function sevenTotals(team){const scored=team.collective.seven_scored,missed=team.collective.seven_missed,total=scored+missed;return {scored,missed,total,rate:total?Math.round(100*scored/total):null};}
 function sevenPercent(rate){return rate===null?'—':rate+' %';}
+// Compare the two teams against a common denominator. Round one share
+// and use its complement so the two displayed percentages sum to 100%.
+function matchShares(values){
+ if(values.length!==2||values.some(v=>!Number.isInteger(v)||v<0)||values[0]+values[1]===0)return ['—','—'];
+ const first=percent(values[0],values[1]);
+ return [sevenPercent(first),sevenPercent(100-first)];
+}
+function saveEfficiency(stats){return sevenPercent(percent(stats.saves,stats.goals_conceded));}
+
 function renderTeamSummary(stage,teams,heading,totalText,metrics,variant=''){
  const g=node('div','graphic'),bar=node('div','stats-card seven-summary'+(variant?' '+variant:'')),header=node('div','seven-summary-header'),footer=node('div','seven-summary-total');
  footer.append(node('span','','TOTAL MATCH'),node('strong','',totalText));
@@ -137,22 +145,25 @@ function renderSevenSummary(stage,graphic){
 }
 function renderSuspensionSummary(stage,graphic){
  const total=graphic.teams.reduce((sum,t)=>sum+t.suspensions,0);
+ const shares=matchShares(graphic.teams.map(t=>t.suspensions));
  renderTeamSummary(stage,graphic.teams,'EXCLUSIONS DE 2 MINUTES',total+' exclusion'+(total===1?'':'s')+' · '+(2*total)+' min',
-  graphic.teams.map(t=>[['EXCLUSIONS',t.suspensions],['TEMPS SANCTIONNÉ',(2*t.suspensions)+' min',true]]),'suspension-summary');
+  graphic.teams.map((t,i)=>[['EXCLUSIONS',t.suspensions],['TEMPS SANCTIONNÉ',(2*t.suspensions)+' min'],['PART DES EXCLUSIONS',shares[i],true]]),'suspension-summary');
 }
 function renderCollectiveSummary(stage,graphic){
- const stats=graphic.teams.map(t=>t.stats),sum=key=>stats.reduce((n,t)=>n+t[key],0);
+ const stats=graphic.teams.map(t=>t.stats),sum=key=>stats.reduce((n,t)=>n+t[key],0),shares=key=>matchShares(stats.map(t=>t[key]));
  let heading,totalText,metrics;
  switch(graphic.kind){
- case 'turnover_summary':
-  heading='PERTES DE BALLE';totalText=String(sum('turnovers'));
-  metrics=stats.map(t=>[['PERTES DE BALLE',t.turnovers]]);break;
+ case 'turnover_summary': {
+  heading='PERTES DE BALLE';totalText=String(sum('turnovers'));const rates=shares('turnovers');
+  metrics=stats.map((t,i)=>[['PERTES DE BALLE',t.turnovers],['PART DES PERTES',rates[i],true]]);break;
+ }
  case 'keeper_summary':
   heading='BUTS PRIS ET ARRÊTS';totalText=sum('goals_conceded')+' buts pris · '+sum('saves')+' arrêts';
-  metrics=stats.map(t=>[['BUTS PRIS',t.goals_conceded],['ARRÊTS',t.saves,true]]);break;
- case 'interception_summary':
-  heading='INTERCEPTIONS';totalText=String(sum('steals'));
-  metrics=stats.map(t=>[['INTERCEPTIONS',t.steals]]);break;
+  metrics=stats.map(t=>[['BUTS PRIS',t.goals_conceded],['ARRÊTS',t.saves],['TAUX D’ARRÊTS',saveEfficiency(t),true]]);break;
+ case 'interception_summary': {
+  heading='INTERCEPTIONS';totalText=String(sum('steals'));const rates=shares('steals');
+  metrics=stats.map((t,i)=>[['INTERCEPTIONS',t.steals],['PART DES INTERCEPTIONS',rates[i],true]]);break;
+ }
  case 'shot_summary': {
   heading='TIRS ET EFFICACITÉ';
   const combined={goals:sum('goals'),shots:sum('shots')},valid=stats.every(t=>t.goals<=t.shots);
@@ -167,11 +178,12 @@ function renderCollectiveSummary(stage,graphic){
 function renderScoreSummary(stage,graphic){
  const g=node('div','graphic'),card=node('div','stats-card score-summary'),header=node('div','score-summary-header'),row=node('div','score-summary-grid');
  const stamp=graphic.event_date.split('-').reverse().join('/');
+ const shares=matchShares(['home','away'].map(k=>/^\d+$/.test(graphic.scores[k])?Number(graphic.scores[k]):-1));
  const event=node('div','event-name',graphic.event);event.setAttribute('title',graphic.event);
  header.append(event,node('span','event-date',stamp));card.append(header);
  for(const [i,t] of graphic.teams.entries()){
   const team=node('div','score-summary-team'),name=node('div','score-summary-team-name',t.name);team.style.setProperty('--side',t.color);name.setAttribute('title',t.name);
-  team.append(name,node('strong','',graphic.scores[i===0?'home':'away']??'—'));row.append(team);
+  team.append(name,node('strong','',graphic.scores[i===0?'home':'away']??'—'),node('span','score-summary-share',shares[i]+' · PART DES BUTS'));row.append(team);
   if(i===0){const clock=node('div','score-summary-clock'),period=graphic.scores.period??'—';clock.append(node('strong','',graphic.scores.clock??'—'),node('span','',/^\d+$/.test(period)?period+'P':period));row.append(clock);}
  }
  card.append(row);g.append(card);stage.append(g);

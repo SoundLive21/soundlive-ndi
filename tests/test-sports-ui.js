@@ -106,24 +106,28 @@ const exclusionTeams=exclusionCard.children[1];
 assert.equal(exclusionTeams.children.length,2);
 assert.equal(exclusionTeams.children[0].style['--side'],'#1689bb');
 assert.equal(exclusionTeams.children[1].style['--side'],'#b23445');
-assert.equal(exclusionTeams.children[0].children[1].children.length,2);
+assert.equal(exclusionTeams.children[0].children[1].children.length,3);
+assert.equal(exclusionTeams.children[0].children[1].style['--summary-cols'],'3');
 assert.ok(exclusionCard.children[0].textContent.includes('EXCLUSIONS DE 2 MINUTES'));
 assert.ok(exclusionCard.children[0].textContent.includes('5 exclusions · 10 min'));
-assert.ok(exclusionTeams.children[0].textContent.includes('3EXCLUSIONS6 minTEMPS SANCTIONNÉ'));
-assert.ok(exclusionTeams.children[1].textContent.includes('2EXCLUSIONS4 minTEMPS SANCTIONNÉ'));
+assert.ok(exclusionTeams.children[0].textContent.includes('3EXCLUSIONS6 minTEMPS SANCTIONNÉ60 %PART DES EXCLUSIONS'));
+assert.ok(exclusionTeams.children[1].textContent.includes('2EXCLUSIONS4 minTEMPS SANCTIONNÉ40 %PART DES EXCLUSIONS'));
 exclusions.teams[0].suspensions=exclusions.teams[1].suspensions=0;
 render(stage,exclusions);
 assert.ok(stage.textContent.includes('0 exclusions · 0 min'));
+assert.ok(stage.textContent.includes('0EXCLUSIONS0 minTEMPS SANCTIONNÉ—PART DES EXCLUSIONS'));
 assert.ok(!stage.textContent.includes('NaN'));
 exclusions.teams[0].suspensions=1;
 render(stage,exclusions);
 assert.ok(stage.textContent.includes('1 exclusion · 2 min'));
+assert.ok(stage.textContent.includes('100 %PART DES EXCLUSIONS'));
+assert.ok(stage.textContent.includes('0 %PART DES EXCLUSIONS'));
 render(stage,null);assert.equal(stage.children.length,0);
 const summaryTeams=(a,b)=>[{name:'Domicile',color:'#1689bb',stats:a},{name:'Extérieur',color:'#b23445',stats:b}];
 for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
- ['turnover_summary','PERTES DE BALLE',{turnovers:3},{turnovers:4},'3PERTES DE BALLE','4PERTES DE BALLE','TOTAL MATCH7',1],
- ['keeper_summary','BUTS PRIS ET ARRÊTS',{goals_conceded:3,saves:2},{goals_conceded:4,saves:1},'3BUTS PRIS2ARRÊTS','4BUTS PRIS1ARRÊTS','7 buts pris · 3 arrêts',2],
- ['interception_summary','INTERCEPTIONS',{steals:3},{steals:1},'3INTERCEPTIONS','1INTERCEPTIONS','TOTAL MATCH4',1],
+ ['turnover_summary','PERTES DE BALLE',{turnovers:3},{turnovers:4},'3PERTES DE BALLE43 %PART DES PERTES','4PERTES DE BALLE57 %PART DES PERTES','TOTAL MATCH7',2],
+ ['keeper_summary','BUTS PRIS ET ARRÊTS',{goals_conceded:3,saves:2},{goals_conceded:4,saves:1},'3BUTS PRIS2ARRÊTS40 %TAUX D’ARRÊTS','4BUTS PRIS1ARRÊTS20 %TAUX D’ARRÊTS','7 buts pris · 3 arrêts',3],
+ ['interception_summary','INTERCEPTIONS',{steals:3},{steals:1},'3INTERCEPTIONS75 %PART DES INTERCEPTIONS','1INTERCEPTIONS25 %PART DES INTERCEPTIONS','TOTAL MATCH4',2],
  ['shot_summary','TIRS ET EFFICACITÉ',{goals:4,shots:6},{goals:3,shots:4},'6TIRS4MARQUÉS2MANQUÉS67 %EFFICACITÉ','4TIRS3MARQUÉS1MANQUÉS75 %EFFICACITÉ','7 / 10 marqués · 70 %',4]
 ]){
  render(stage,{kind,teams:summaryTeams(a,b)});
@@ -142,9 +146,26 @@ render(stage,score);
 assert.equal(stage.children[0].className,'graphic');
 assert.equal(stage.children[0].children[0].className,'stats-card score-summary');
 assert.ok(stage.textContent.includes('Coupe de handball22/12/2026'));
-assert.ok(stage.textContent.includes('Domicile2325:402PExtérieur19'));
+assert.ok(stage.textContent.includes('Domicile2355 % · PART DES BUTS25:402PExtérieur1945 % · PART DES BUTS'));
 score.scores={home:'—',away:'—',clock:'—',period:'—'};
-render(stage,score);assert.ok(stage.textContent.includes('Domicile———Extérieur—'));assert.ok(!stage.textContent.includes('—P'));
+render(stage,score);assert.ok(stage.textContent.includes('Domicile—— · PART DES BUTS——Extérieur—— · PART DES BUTS'));assert.ok(!stage.textContent.includes('—P'));
+score.scores={home:'0',away:'0',clock:'00:00',period:'1'};
+render(stage,score);assert.ok(stage.textContent.includes('Domicile0— · PART DES BUTS'));assert.ok(stage.textContent.includes('Extérieur0— · PART DES BUTS'));
+score.scores={home:'23',away:'—',clock:'25:40',period:'2'};
+render(stage,score);assert.ok(stage.textContent.includes('Domicile23— · PART DES BUTS'));assert.ok(stage.textContent.includes('Extérieur—— · PART DES BUTS'));
+assert.equal(matchShares([1,7]).join(','),'13 %,87 %');
+assert.equal(matchShares([0,5]).join(','),'0 %,100 %');
+assert.equal(matchShares([0,0]).join(','),'—,—');
+assert.equal(matchShares([0,-1]).join(','),'—,—');
+assert.equal(saveEfficiency({saves:0,goals_conceded:0}),'—');
+assert.equal(saveEfficiency({saves:3,goals_conceded:0}),'100 %');
+assert.equal(saveEfficiency({saves:0,goals_conceded:3}),'0 %');
+for(const [kind,key,label] of [['turnover_summary','turnovers','PART DES PERTES'],['interception_summary','steals','PART DES INTERCEPTIONS']]){
+ render(stage,{kind,teams:summaryTeams({[key]:0},{[key]:0})});
+ assert.ok(stage.textContent.includes('—'+label));assert.ok(!stage.textContent.includes('NaN'));
+}
+render(stage,{kind:'keeper_summary',teams:summaryTeams({saves:0,goals_conceded:0},{saves:0,goals_conceded:0})});
+assert.ok(stage.textContent.includes('—TAUX D’ARRÊTS'));assert.ok(!stage.textContent.includes('NaN'));
 syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
 assert.equal(q('matchEvent').value,'Match test');assert.equal(q('matchScoreHost').value,'cam-1');
 q('matchEvent').value='Nom saisi';
