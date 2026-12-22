@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.305"
+SOFTWARE_VERSION = "1.4.306"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3923,9 +3923,9 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(500,{"error":"Enregistrement impossible."})
 
     def sport_view(self,state,mode,since=None):
-        revision=state["program_revision"]+state.get("sanction_revision",0) if mode=="display" else state["seven"]["revision"]+state.get("sanction_revision",0) if mode=="seven" else state["revision"]
-        if since==str(revision): return {"revision":revision,"unchanged":True}
         view=sports_live.view(state,mode)
+        if since==view["poll_revision"]:
+            return {"revision":view["revision"],"poll_revision":view["poll_revision"],"unchanged":True}
         if mode=="admin":
             view["access_origin"]=self.sport_origin()
             view["match_context"]=sports_live.resolve_match_context(state,overlay_read(),scoreboard_live())
@@ -4712,7 +4712,7 @@ class Request(BaseHTTPRequestHandler):
                                         raise ValueError("Prévisualise le duel avant la diffusion.")
                                     # Persist the private browser layer before calling OBS.
                                     # Do not hold the sports lock during LAN calls.
-                                    seven["graphic"]=json.loads(json.dumps(seven["preview"]["graphic"]))
+                                    seven["graphic"]=json.loads(json.dumps(sports_live.refresh_statistics(state,seven["preview"]["graphic"])))
                                     seven["revision"]+=1
                                     state["revision"]+=1
                                     sports_live.save(SPORT_LIVE_FILE,state)

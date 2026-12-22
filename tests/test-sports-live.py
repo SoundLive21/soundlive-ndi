@@ -126,7 +126,9 @@ class Live(unittest.TestCase):
         self.assertNotIn("age",preview["graphic"]["players"][1]["player"])
         self.action("shot",team=0,player=self.pid,result="goal",delta=1)
         self.action("publish",id=preview["id"])
-        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        displayed=s.view(self.state,"display")["graphic"]
+        self.assertEqual(displayed["players"][0]["player"]["stats"]["goals"],2)
+        self.assertEqual(displayed["players"][1],preview["graphic"]["players"][1])
         operator=s.view(self.state,"operator")
         self.assertNotIn("referees",operator)
         self.assertEqual(operator["teams"][0]["staff"][0]["name"],"Coach A")
@@ -231,7 +233,7 @@ class Live(unittest.TestCase):
         s.match_defaults(self.state)
         self.assertIsNone(self.state["teams"][0]["players"][0]["weight_kg"])
 
-    def test_seven_summary_global_and_frozen_preview(self):
+    def test_seven_summary_global_and_live_preview(self):
         teams=copy.deepcopy(self.state["teams"])
         teams[0]["players"].append({"id":"","name":"Joueur C","number":9,"position":"GB","starter":True})
         teams[1]["players"]=[{"id":"","name":"Joueur B","number":8,"position":"AG","starter":True}]
@@ -257,8 +259,11 @@ class Live(unittest.TestCase):
         self.assertEqual(self.state["legacy_seven"][0],{"seven_scored":99,"seven_missed":99})
         with self.assertRaises(ValueError): self.action("team_stat",team=0,key="seven_scored",delta=1)
         op(0,self.pid,"scored")
+        self.assertEqual(s.view(self.state,"admin")["preview"]["id"],preview["id"])
         self.action("publish",id=preview["id"],duration=5)
-        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["collective"]["seven_scored"],5)
+        op(0,self.pid,"missed")
+        self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["collective"]["seven_missed"],2)
         self.action("prepare",kind="seven_summary")
         self.assertEqual(self.state["preview"]["graphic"]["teams"][0]["collective"]["seven_scored"],5)
         self.action("reset_stats")
@@ -266,7 +271,7 @@ class Live(unittest.TestCase):
         self.assertEqual([x["collective"] for x in self.state["preview"]["graphic"]["teams"]],
             [{"seven_scored":0,"seven_missed":0}]*2)
 
-    def test_suspension_summary_global_and_frozen_preview(self):
+    def test_suspension_summary_global_and_live_preview(self):
         teams=copy.deepcopy(self.state["teams"])
         teams[0]["players"].append({"id":"","name":"Joueur C","number":8,"position":"P","starter":True})
         teams[1]["players"].append({"id":"","name":"Joueur B","number":12,"position":"GB","starter":True})
@@ -290,7 +295,7 @@ class Live(unittest.TestCase):
                 {"name":away["name"],"color":away["color"],"suspensions":2}]})
             sanction(0,self.pid,-1)
             self.action("publish",id=preview["id"],duration=5)
-            self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+            self.assertEqual([x["suspensions"] for x in s.view(self.state,"display")["graphic"]["teams"]],[2,2])
             self.assertEqual(s.view(self.state,"display")["program_remaining"],5)
             self.action("prepare",kind="suspension_summary")
             self.assertEqual([x["suspensions"] for x in self.state["preview"]["graphic"]["teams"]],[2,2])
@@ -522,13 +527,14 @@ class Live(unittest.TestCase):
             self.assertEqual(preview["graphic"]["teams"][0]["collective"]["seven_missed"],0)
             op("team_stat",team=0,key="turnovers",delta=1)
             self.action("publish",id=preview["id"])
-            self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+            self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["collective"]["turnovers"],2)
         for bad in ({"action":"possession","team":2},{"action":"possession_adjust","team":0,"delta":100},{"action":"team_stat","team":1,"key":"unknown","delta":1}):
             with self.assertRaises(ValueError): s.mutate(self.state,bad,operator=True)
         self.action("reset_stats")
         self.assertEqual(s.possession_view(self.state),{"seconds":[0.0,0.0],"active":None})
         self.assertEqual(self.state["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
-        self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["stats"]["goals"],0)
+        self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["possession_seconds"],0)
     def test_atomic_shots(self):
         def shot(result,delta):
             s.mutate(self.state,{"action":"shot","team":0,"player":self.pid,"result":result,"delta":delta},operator=True)
@@ -551,7 +557,8 @@ class Live(unittest.TestCase):
         self.assertEqual(restored["team_stats"],[dict.fromkeys(s.TEAM_STATS,0)]*2)
         self.assertEqual(s.possession_view(restored),{"seconds":[0.0,0.0],"active":None})
         self.assertEqual(restored["teams"][0]["players"][0]["id"],self.pid)
-    def test_preview_frozen_until_publish(self):
+    def test_preview_frozen_until_publish_when_auto_disabled(self):
+        self.action("auto_stats",enabled=False)
         self.action("prepare",team=0,kind="stats",player=self.pid)
         p=self.state["preview"]["id"]
         self.assertIsNone(s.view(self.state,"display")["graphic"])
@@ -564,6 +571,78 @@ class Live(unittest.TestCase):
         self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["stats"]["goals"],1)
         self.action("hide")
         self.assertIsNone(s.view(self.state,"display")["graphic"])
+    def test_live_statistics_preserve_publication_and_freeze(self):
+        self.assertTrue(s.view(self.state,"admin")["auto_stats"])
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"].append({"id":"","name":"Autre","number":8,"position":"AG","starter":True})
+        self.action("save_teams",teams=teams,roster_revision=1)
+        other=self.state["teams"][0]["players"][1]["id"]
+        def goal(pid):
+            s.mutate(self.state,{"action":"shot","team":0,"player":pid,"result":"goal","delta":1},operator=True)
+        self.action("prepare",team=0,kind="stats",player=self.pid)
+        pid=self.state["preview"]["id"]
+        with patch.object(s.time,"time",return_value=100):
+            goal(self.pid)
+            self.assertEqual(s.view(self.state,"admin")["preview"]["graphic"]["player"]["stats"]["goals"],1)
+            self.action("publish",id=pid,duration=10)
+            before=s.view(self.state,"display")
+            goal(other)
+            self.assertEqual(s.view(self.state,"display")["poll_revision"],before["poll_revision"])
+        with patch.object(s.time,"time",return_value=102):
+            goal(self.pid)
+            after=s.view(self.state,"display")
+            self.assertNotEqual(after["poll_revision"],before["poll_revision"])
+            self.assertEqual(after["program_revision"],before["program_revision"])
+            self.assertEqual(after["program_remaining"],8)
+            self.assertEqual(after["graphic"]["player"]["id"],self.pid)
+            self.assertEqual(after["graphic"]["player"]["stats"]["goals"],2)
+            self.assertEqual(s.view(self.state,"admin")["preview"]["id"],pid)
+            self.action("auto_stats",enabled=False)
+            goal(self.pid)
+            self.assertEqual(s.view(self.state,"display")["graphic"],after["graphic"])
+            self.assertEqual(s.view(self.state,"display")["poll_revision"],after["poll_revision"])
+            self.action("auto_stats",enabled=True)
+            self.assertEqual(s.view(self.state,"display")["graphic"]["player"]["stats"]["goals"],3)
+            self.assertEqual(s.view(self.state,"display")["program_remaining"],8)
+            self.action("hide")
+            goal(self.pid)
+            self.assertIsNone(s.view(self.state,"display")["graphic"])
+        with self.assertRaises(PermissionError):
+            s.mutate(self.state,{"action":"auto_stats","enabled":False},operator=True)
+        with self.assertRaises(ValueError): self.action("auto_stats",enabled="false")
+        self.action("auto_stats",enabled=False)
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"state.json";s.save(p,self.state)
+            self.assertFalse(s.read(p)["auto_stats"])
+            del self.state["auto_stats"];s.save(p,self.state)
+            self.assertTrue(s.read(p)["auto_stats"])
+
+    def test_live_possession_updates_without_mutation_and_expires(self):
+        with patch.object(s.time,"time",return_value=100):
+            self.action("possession",team=0)
+            self.action("prepare",kind="match")
+            self.action("publish",id=self.state["preview"]["id"],duration=10)
+            before=s.view(self.state,"display")
+            admin_before=s.view(self.state,"admin")
+            raw=copy.deepcopy(self.state)
+        with patch.object(s.time,"time",return_value=104):
+            after=s.view(self.state,"display")
+            self.assertEqual(after["graphic"]["teams"][0]["possession_seconds"],4)
+            self.assertNotEqual(after["poll_revision"],before["poll_revision"])
+            self.assertNotEqual(s.view(self.state,"admin")["poll_revision"],admin_before["poll_revision"])
+            self.assertEqual(after["program_revision"],before["program_revision"])
+            self.assertEqual(after["program_remaining"],6)
+            self.assertEqual(self.state,raw) # polling does not write or extend the deadline
+            self.action("auto_stats",enabled=False)
+        with patch.object(s.time,"time",return_value=106):
+            self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["possession_seconds"],4)
+            self.action("auto_stats",enabled=True)
+            self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][0]["possession_seconds"],6)
+        with patch.object(s.time,"time",return_value=110):
+            self.assertTrue(s.expire_program(self.state))
+            self.action("team_stat",team=0,key="turnovers",delta=1)
+            self.assertIsNone(s.view(self.state,"display")["graphic"])
+
     def test_timed_display(self):
         from unittest.mock import patch
         self.action("prepare",team=0,kind="stats",player=self.pid)

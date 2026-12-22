@@ -12,6 +12,7 @@ class Element {
  get textContent(){return (this._text||'')+this.children.map(c=>c.textContent).join('');}
  append(...children){this.children.push(...children);}
  replaceChildren(...children){this.children=children;this._text='';}
+ animate(){this.animations=(this.animations||0)+1;}
  setAttribute(name,value){this.attributes[name]=String(value);}
  getAttribute(name){return this.attributes[name];}
  querySelectorAll(selector){
@@ -141,6 +142,12 @@ for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
  assert.ok(card.children[0].textContent.includes(heading));assert.ok(card.children[0].textContent.includes(totalText));
  assert.ok(teams.children[0].textContent.includes(homeText));assert.ok(teams.children[1].textContent.includes(awayText));
  assert.equal(teams.children[0].children[1].style['--summary-cols'],String(columns));
+ const live={kind,teams:summaryTeams({...a,[Object.keys(a)[0]]:a[Object.keys(a)[0]]+1},b)};
+ patchStatistics(stage,live);
+ assert.equal(stage.children[0],g); // no entrance replay
+ const fresh=node('div');render(fresh,live);
+ assert.equal(stage.textContent,fresh.textContent);
+
 }
 render(stage,{kind:'shot_summary',teams:summaryTeams({goals:0,shots:0},{goals:3,shots:2})});
 assert.ok(stage.textContent.includes('0TIRS0MARQUÉS0MANQUÉS—EFFICACITÉ'));
@@ -291,6 +298,50 @@ assert.equal(sanctionStage.children[0].style['--side'],mockTeam.color);
 renderSanction(sanctionStage,{...sanction,key:'suspensions',label:'EXCLUSION 2 MIN',person:{name:'Coach Test',staff:true,role:'Entraîneur'}});
 assert.ok(sanctionStage.textContent.includes('EXCLUSION 2 MINSTAFFCoach TestDomicile · Entraîneur'));
 renderSanction(sanctionStage,null);assert.equal(sanctionStage.hidden,true);
+const counts={goals:1,shots:2,assists:0,saves:0,steals:0,suspensions:0,yellow_cards:0,red_cards:0,blue_cards:0};
+const individual={kind:'stats',team:mockTeam,player:{...mockPlayer(7),stats:counts},portrait_mode:'avatars'};
+render(stage,individual);
+const original=stage.children[0],values=original.children[0].children[1].children;
+const goal=values[0].children[0],shots=values[1].children[0];
+patchStatistics(stage,{...individual,player:{...individual.player,stats:{...counts,goals:2}}});
+assert.equal(stage.children[0],original);assert.equal(values[0].children[0],goal);
+assert.equal(goal.textContent,'2');assert.equal(goal.animations,1);
+assert.equal(shots.textContent,'2');assert.equal(shots.animations,undefined);
+patchStatistics(stage,{...individual,player:{...individual.player,stats:{...counts,goals:2}}});
+assert.equal(goal.animations,1);
+const all={kind:'match',teams:summaryTeams(counts,counts).map(t=>({...t,collective:{turnovers:0,substitutions:0,timeouts:0,seven_scored:0,seven_missed:0},possession_seconds:0}))};
+render(stage,all);const matchRoot=stage.children[0],bar=matchRoot.children[3];
+assert.equal(bar.children[0].style.width,'0%');
+all.teams[0].possession_seconds=3;all.teams[1].possession_seconds=1;
+patchStatistics(stage,all);
+assert.equal(stage.children[0],matchRoot);
+assert.equal(bar.children[0].style.width,'75%');assert.equal(bar.children[1].style.width,'25%');
+assert.ok(stage.textContent.includes('00:03 · 75 %'));
+render(stage,null);patchStatistics(stage,all);assert.equal(stage.children.length,0);
+
 
 `,sandbox);
+// OBS browser output: a new data revision must not create another timer.
+let now=0,timerId=0;const timers=new Map();
+const outputSandbox={document:doc,location:{pathname:'/sport-live/example'},assert,console,
+ performance:{now:()=>now},setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},
+ clearTimeout:id=>timers.delete(id)};
+vm.runInNewContext(logic+`
+const graphic={kind:'seven_summary',teams:[{name:'A',color:'#1689bb',collective:{seven_scored:1,seven_missed:1}},{name:'B',color:'#c73448',collective:{seven_scored:1,seven_missed:0}}]};
+const first={revision:1,program_revision:1,stats_revision:'a',graphic,program_remaining:5};
+apply(first);const root=q('output').children[0],timer=programTimer,deadline=programDeadline;
+graphic.teams[0].collective.seven_scored=2;
+apply({...first,stats_revision:'b',program_remaining:3});
+assert.equal(q('output').children[0],root);assert.equal(programTimer,timer);assert.equal(programDeadline,deadline);
+assert.ok(q('output').textContent.includes('2MARQUÉS'));
+`,outputSandbox);
+const timeout=[...timers.values()][0];assert.equal(timeout.delay,5000);
+now=5000;timeout.fn();
+vm.runInNewContext(`
+assert.equal(q('output').children.length,0);
+apply({...first,stats_revision:'c',program_remaining:0});
+assert.equal(q('output').children.length,0);
+apply({...first,revision:2,program_revision:2,graphic:null,stats_revision:''});
+assert.equal(q('output').children.length,0);
+`,outputSandbox);
 console.log('sports UI: fixed twelve-place graphics, full positions, heights and touch selection OK');

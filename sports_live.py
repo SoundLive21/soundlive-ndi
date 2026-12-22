@@ -238,6 +238,7 @@ def match_defaults(state):
     state.setdefault("program_expires_at",None)
     state.setdefault("auto_sanctions",True)
     state.setdefault("auto_goals",False)
+    state.setdefault("auto_stats",True)
     state.setdefault("sanction_queue",[])
     state.setdefault("sanction_revision",0)
     if "match_info" not in state: state["match_info"]=default_match_info()
@@ -367,7 +368,7 @@ def score_summary_snapshot(state,data,scoreboards,match_context=None):
 
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"auto_goals":False,"sanction_queue":[],
+    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,"sanction_revision":0,"auto_sanctions":True,"auto_goals":False,"auto_stats":True,"sanction_queue":[],
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
@@ -823,6 +824,55 @@ def snapshot(state,data,scoreboards=None,match_context=None):
         result["players"]=[portrait(p) for p in players]
     return result
 
+# Refresh counters only. Keep the published identities, titles, photos and
+# presentation choices independent of roster edits and operator selections.
+def refresh_statistics(state,graphic):
+    if not graphic or not state.get("auto_stats",True): return graphic
+    kind=graphic["kind"]
+    if kind in ("stats","comparison","seven"):
+        subjects={p["id"]:p for t in state["teams"] for p in t["players"]+t["staff"]}
+        key="seven_stats" if kind=="seven" else "stats"
+        def updated(p):
+            source=subjects.get(p.get("id"),{})
+            return {**p,key:dict(source[key])} if key in source else p
+        if kind=="stats": return {**graphic,"player":updated(graphic["player"])}
+        return {**graphic,"players":[{**item,"player":updated(item["player"])} for item in graphic["players"]]}
+    if kind=="match": fresh=match_snapshot(state)
+    elif kind=="seven_summary": fresh=seven_summary_snapshot(state)
+    elif kind=="suspension_summary": fresh=suspension_summary_snapshot(state)
+    elif kind in MATCH_RECAP_STATS: fresh=collective_recap_snapshot(state,kind)
+    else: return graphic # notably the OCR score recap is a deliberate snapshot
+    return {**graphic,"teams":[{**old,**{k:v for k,v in current.items() if k not in ("name","color")}}
+                               for old,current in zip(graphic["teams"],fresh["teams"])]}
+
+def refresh_preview(state,preview):
+    return {**preview,"graphic":refresh_statistics(state,preview["graphic"])} if preview else None
+
+def sync_statistics(state):
+    """Persist the latest values on writes, without creating a publication."""
+    state["preview"]=refresh_preview(state,state["preview"])
+    state["program"]=refresh_statistics(state,state["program"])
+    seven=state["seven"]
+    seven["preview"]=refresh_preview(state,seven["preview"])
+    updated=refresh_statistics(state,seven["graphic"])
+    if updated!=seven["graphic"]:
+        seven["graphic"]=updated
+        seven["revision"]+=1
+
+def stats_signature(graphic):
+    """Small fingerprint of the counters, not photos or static presentation."""
+    if not graphic: return ""
+    kind=graphic["kind"]
+    if kind=="stats": values=graphic["player"]["stats"]
+    elif kind in ("comparison","seven"):
+        key="seven_stats" if kind=="seven" else "stats"
+        values=[x["player"][key] for x in graphic["players"]]
+    elif kind in ("match","seven_summary","suspension_summary") or kind in MATCH_RECAP_STATS:
+        values=[{k:v for k,v in t.items() if k not in ("name","color")} for t in graphic["teams"]]
+    else: return ""
+    return hashlib.sha256(json.dumps(values,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:24]
+
+
 def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
@@ -863,19 +913,6 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         key,delta=data.get("key"),data.get("delta")
         if key not in ("scored","missed","saved","conceded") or type(delta) is not int or delta not in (-1,1): raise ValueError("Statistique 7 m invalide.")
         p["seven_stats"][key]=max(0,min(999,p["seven_stats"][key]+delta))
-        # The selected duel remains fixed; its counters follow the operator.
-        seven=state["seven"]
-        for graphic,is_live in ((seven["preview"]["graphic"] if seven["preview"] else None,False),
-                                (seven["graphic"],True)):
-            if not graphic: continue
-            changed=False
-            for item in graphic["players"]:
-                selected=item["player"]
-                if selected.get("id")==p["id"] and selected.get("seven_stats")!=p["seven_stats"]:
-                    selected["seven_stats"]=copy.deepcopy(p["seven_stats"])
-                    changed=True
-            if changed and is_live:
-                seven["revision"]+=1
     elif action=="shot":
         side=team_index(data.get("team"))
         p=player(state,side,data.get("player"))
@@ -927,7 +964,7 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         if not state["preview"] or data.get("id")!=state["preview"]["id"]: raise ValueError("Prévisualisation obsolète. Prépare à nouveau.")
         duration=data.get("duration",0)
         if type(duration) is not int or duration not in (0,3,5,10): raise ValueError("Durée de diffusion invalide.")
-        state["program"]=copy.deepcopy(state["preview"]["graphic"])
+        state["program"]=copy.deepcopy(refresh_statistics(state,state["preview"]["graphic"]))
         state["program_expires_at"]=time.time()+duration if duration else None
         state["program_revision"]+=1
     elif action=="hide":
@@ -935,6 +972,12 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
         state["program"]=None
         state["program_expires_at"]=None
         state["program_revision"]+=1
+    elif action=="auto_stats":
+        enabled=data.get("enabled")
+        if type(enabled) is not bool: raise ValueError("Réglage d’actualisation invalide.")
+        if state["auto_stats"] and not enabled:
+            sync_statistics(state) # freeze the values currently shown, including possession
+        state["auto_stats"]=enabled
     elif action in ("auto_sanctions","auto_goals"):
         enabled=data.get("enabled")
         if type(enabled) is not bool: raise ValueError("Réglage de diffusion automatique invalide.")
@@ -958,20 +1001,38 @@ def mutate(state,data,operator=False,scoreboards=None,match_context=None):
     elif action=="rotate_operator":
         state["operator"]=token()
     else: raise ValueError("Action invalide.")
+    if state["auto_stats"]: sync_statistics(state)
     state["revision"]+=1
 
 def view(state,mode):
-    if mode=="seven": return {"revision":state["seven"]["revision"]+state.get("sanction_revision",0),"program_revision":state["seven"]["revision"],"graphic":state["seven"]["graphic"],**sanction_view(state)}
-    if mode=="display": return {"revision":state["program_revision"]+state.get("sanction_revision",0),"program_revision":state["program_revision"],
-                                "graphic":state["program"],"program_remaining":program_remaining(state),**sanction_view(state)}
+    match_defaults(state)
+    if mode in ("display","seven"):
+        seven=mode=="seven"
+        publication=state["seven"]["revision"] if seven else state["program_revision"]
+        graphic=refresh_statistics(state,state["seven"]["graphic"] if seven else state["program"])
+        revision=publication+state["sanction_revision"]
+        signature=stats_signature(graphic)
+        data={"revision":revision,"poll_revision":f"{revision}:{signature}",
+              "program_revision":publication,"stats_revision":signature,"graphic":graphic,**sanction_view(state)}
+        if not seven: data["program_remaining"]=program_remaining(state)
+        return data
     possession=possession_view(state)
     data={k:state[k] for k in ("revision","roster_revision","teams","team_stats","unassigned_cards")}
     data["possession"]=possession
     data["auto_sanctions"]=state["auto_sanctions"]
     data["auto_goals"]=state["auto_goals"]
+    data["auto_stats"]=state["auto_stats"]
+    data["poll_revision"]=str(state["revision"])
     if mode=="operator":
         data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date","weight_kg")} for p in t["players"]],
                         "staff":[{k:v for k,v in p.items() if k not in ("photo",)} for p in t["staff"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(auto_sanctions=state["auto_sanctions"],**sanction_view(state),match_info=state["match_info"],seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
+        preview=refresh_preview(state,state["preview"])
+        program=refresh_statistics(state,state["program"])
+        seven={**state["seven"],"preview":refresh_preview(state,state["seven"]["preview"]),
+               "graphic":refresh_statistics(state,state["seven"]["graphic"])}
+        preview_sig=stats_signature(preview["graphic"] if preview else None)
+        program_sig=stats_signature(program)
+        data["poll_revision"]=f'{state["revision"]}:{preview_sig}:{program_sig}'
+        data.update(**sanction_view(state),match_info=state["match_info"],seven=seven,referees=state["referees"],officials=state["officials"],preview=preview,program=program,preview_stats_revision=preview_sig,stats_revision=program_sig,program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data
