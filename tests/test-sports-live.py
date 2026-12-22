@@ -251,6 +251,60 @@ class Live(unittest.TestCase):
             self.action("prepare",kind="suspension_summary")
             self.assertEqual([x["suspensions"] for x in self.state["preview"]["graphic"]["teams"]],[0,0])
 
+    def test_new_collective_recaps_and_score_snapshot(self):
+        teams=copy.deepcopy(self.state["teams"])
+        teams[0]["players"].append({"id":"","name":"Joueur C","number":8,"position":"P","starter":True})
+        teams[1]["players"].append({"id":"","name":"Joueur B","number":12,"position":"GB","starter":True})
+        self.action("save_teams",teams=teams,roster_revision=self.state["roster_revision"])
+        home,away=self.state["teams"]
+        def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
+        for side,team in enumerate((home,away)):
+            for num,p in enumerate(team["players"]):
+                for _ in range(2+side): op("shot",team=side,player=p["id"],result="goal",delta=1)
+                op("shot",team=side,player=p["id"],result="miss",delta=1)
+                op("stat",team=side,player=p["id"],key="saves",delta=1)
+                for _ in range(1+num): op("stat",team=side,player=p["id"],key="steals",delta=1)
+            for _ in range(3+side): op("team_stat",team=side,key="turnovers",delta=1)
+        expected={
+            "turnover_summary":[{"turnovers":3},{"turnovers":4}],
+            "keeper_summary":[{"goals_conceded":3,"saves":2},{"goals_conceded":4,"saves":1}],
+            "interception_summary":[{"steals":3},{"steals":1}],
+            "shot_summary":[{"goals":4,"shots":6},{"goals":3,"shots":4}]}
+        for kind,values in expected.items():
+            with self.subTest(kind=kind):
+                self.action("prepare",kind=kind)
+                preview=copy.deepcopy(self.state["preview"])
+                self.assertEqual(preview["graphic"]["kind"],kind)
+                self.assertEqual([t["stats"] for t in preview["graphic"]["teams"]],values)
+                self.action("publish",id=preview["id"],duration=3)
+                self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
+        # Validated metadata, server-side OCR source, and immutable preview.
+        info={"event":"Coupe de Côte-d’Or · Handball","event_date":"2026-12-22","score_host":"CAM 1"}
+        board={"cam 1":{"home":"23","away":"19","clock":"25:40","period":"2"}}
+        s.mutate(self.state,{"action":"prepare","kind":"score_summary",**info,"scores":{"home":"900"}},scoreboards=board)
+        preview=copy.deepcopy(self.state["preview"])
+        graphic=preview["graphic"]
+        self.assertEqual(graphic["event"],info["event"])
+        self.assertEqual(graphic["event_date"],info["event_date"])
+        self.assertEqual(graphic["scores"],board["cam 1"])
+        self.assertEqual(s.view(self.state,"admin")["match_info"],{**info,"score_host":"cam 1"})
+        board["cam 1"]["home"]="24"
+        self.action("publish",id=preview["id"],duration=5)
+        self.assertEqual(s.view(self.state,"display")["graphic"],graphic)
+        s.mutate(self.state,{"action":"prepare","kind":"score_summary"},scoreboards=board)
+        self.assertEqual(self.state["preview"]["graphic"]["scores"]["home"],"24")
+        self.action("prepare",kind="score_summary")
+        self.assertEqual(self.state["preview"]["graphic"]["scores"],dict.fromkeys(s.SCORE_FIELDS,"—"))
+        with self.assertRaises(ValueError): self.action("prepare",kind="score_summary",event_date="2026-02-31")
+        with self.assertRaises(ValueError): self.action("prepare",kind="score_summary",score_host="")
+        with self.assertRaises(PermissionError):
+            op("prepare",kind="score_summary",**info)
+        self.assertEqual(s.template_match_info("Match","2026-12-22","CAM 1"),{"event":"Match","event_date":"2026-12-22","score_host":"cam 1"})
+        self.action("reset_stats")
+        self.action("prepare",kind="shot_summary")
+        self.assertEqual([t["stats"] for t in self.state["preview"]["graphic"]["teams"]],[{"goals":0,"shots":0}]*2)
+        self.assertEqual(self.state["match_info"]["event"],info["event"])
+
     def test_match_stats_and_possession(self):
         def op(action,**kw): s.mutate(self.state,{"action":action,**kw},operator=True)
         with patch.object(s.time,"time",return_value=100):

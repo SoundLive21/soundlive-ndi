@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.298"
+SOFTWARE_VERSION = "1.4.299"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -2043,11 +2043,38 @@ EMITTER_PACKAGE = None
 EMITTER_AGENT_VERSION = agent_version((ROOT / "agent-emetteur.py").read_bytes())
 EMITTER_UPDATE_AGE = 1800
 EMITTER_KEYS = ROOT / ".soundlive-acces" / "emetteurs.json"
+SCOREBOARD_CACHE_FILE = REMOTE_ACCESS / "scoreboard-last.json"
 
 def emitter_keys():
     if not EMITTER_KEYS.is_file():
         return {}
     return json.loads(EMITTER_KEYS.read_text(encoding="utf-8"))
+
+# Recover the private last-confirmed match values even when the camera is offline.
+try:
+    EMITTER_SCOREBOARDS.update(sports_live.load_scoreboard_cache(SCOREBOARD_CACHE_FILE,emitter_keys()))
+except (OSError,ValueError) as error:
+    LOGGER.warning("Lecture des dernières valeurs OCR impossible : %s",error)
+
+def persist_scoreboard_cache():
+    # The caller holds LOCK; keep the in-memory values available even on I/O error.
+    try:
+        sports_live.save_scoreboard_cache(SCOREBOARD_CACHE_FILE,EMITTER_SCOREBOARDS)
+    except OSError as error:
+        LOGGER.warning("Sauvegarde des valeurs OCR impossible : %s",error)
+
+def reset_scoreboard_host(host):
+    host=sports_live.clean(host,128,True).casefold()
+    with LOCK:
+        if host not in emitter_keys():
+            raise ValueError("Caméra OCR inconnue.")
+        previous=EMITTER_SCOREBOARDS.pop(host,None)
+        try:
+            sports_live.save_scoreboard_cache(SCOREBOARD_CACHE_FILE,EMITTER_SCOREBOARDS)
+        except OSError:
+            if previous is not None: EMITTER_SCOREBOARDS[host]=previous
+            raise
+        EMITTER_REPORTS.get(host,{}).get("metrics",{}).pop("scoreboard",None)
 
 def emitter_key_change(host, revoke=False, allow_replace=True):
     if not isinstance(host,str) or not 1 <= len(host) <= 128 or not host.isprintable() or not host.strip():
@@ -2072,6 +2099,7 @@ def emitter_key_change(host, revoke=False, allow_replace=True):
             tmp.unlink(missing_ok=True)
         EMITTER_REPORTS.pop(host,None)
         EMITTER_SCOREBOARDS.pop(host,None)
+        persist_scoreboard_cache()
         EMITTER_UPDATES.pop(host,None)
     return token
 
@@ -2193,7 +2221,7 @@ def scoreboard_live(now=None, with_status=False):
 
     A report with unavailable values, or a disconnected camera, must never
     erase a valid score. The diagnostic report remains independent and honest.
-    This session cache is cleared on agent revocation/re-pairing or restart.
+    Match fields survive restarts; intentional reset or agent revocation clears them.
     """
     now=time.time() if now is None else now
     with LOCK:
@@ -2205,6 +2233,7 @@ def scoreboard_live(now=None, with_status=False):
             report=EMITTER_REPORTS.get(host,{})
             data=report.get("metrics",{}).get("scoreboard")
             recent=isinstance(data,dict) and 0<=now-report.get("seen",0)<=2.5
+            recent=recent and not sports_live.scoreboard_conflict(stored,data)
             values[host]={}
             fresh[host]={}
             for field in ("home","away","clock","period"):
@@ -2315,10 +2344,10 @@ def emitter_poll(value,payload,signature,ip):
         # Called under LOCK after signature and timestamp validation. Only
         # replace fields that contain a valid reading, including zero.
         stored=EMITTER_SCOREBOARDS.setdefault(host,{})
-        # Keep independent penalty clocks and filter false late increases.
-        sports_live.update_exclusion_clocks(stored,score,time.time())
-        stored.update({field:number for field,number in score.items()
-                       if number is not None and not field.startswith("penalty_")})
+        # Keep independent penalty clocks; reject obsolete period packets.
+        # Save only changed, validated match fields (not the transient timers).
+        if sports_live.update_scoreboard(stored,score,time.time()):
+            persist_scoreboard_cache()
         # Bind as soon as the agent reports a live clock, even when no overlay
         # is currently visible. Subsequent reads also allow a late stat entry.
         if any(stored.get(f"penalty_{team}_{slot}") for team in ("home","away") for slot in range(1,4)):
@@ -4685,7 +4714,14 @@ class Request(BaseHTTPRequestHandler):
                     else:
                         with SPORT_LIVE_LOCK:
                             state=sports_live.read(SPORT_LIVE_FILE)
-                            sports_live.mutate(state,value)
+                            if action=="reset_scoreboard":
+                                reset_scoreboard_host(value.get("score_host"))
+                                state["revision"]+=1
+                            else:
+                                # Never take score values from the browser; freeze the
+                                # current server-side cache in the preview snapshot.
+                                scores=scoreboard_live() if action=="prepare" and value.get("kind")=="score_summary" else None
+                                sports_live.mutate(state,value,scoreboards=scores)
                             sports_live.save(SPORT_LIVE_FILE,state)
                             self.reply(200,self.sport_view(state,"admin"))
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
@@ -4740,6 +4776,14 @@ class Request(BaseHTTPRequestHandler):
                                             sport_token=sports_live.read(SPORT_LIVE_FILE)["display"]
                                     result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""),sport_token)
                                 overlay_save(rows)
+                                if plan["pack"]=="sport":
+                                    info=sports_live.template_match_info(plan["event"],value.get("event_date"),value.get("score_host",""))
+                                    with SPORT_LIVE_LOCK:
+                                        state=sports_live.read(SPORT_LIVE_FILE)
+                                        if state["match_info"]!=info:
+                                            state["match_info"]=info
+                                            state["revision"]+=1
+                                            sports_live.save(SPORT_LIVE_FILE,state)
                             self.reply(200,result)
                         else:
                             raise ValueError("Action invalide.")

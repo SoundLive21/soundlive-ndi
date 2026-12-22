@@ -119,6 +119,37 @@ exclusions.teams[0].suspensions=1;
 render(stage,exclusions);
 assert.ok(stage.textContent.includes('1 exclusion · 2 min'));
 render(stage,null);assert.equal(stage.children.length,0);
+const summaryTeams=(a,b)=>[{name:'Domicile',color:'#1689bb',stats:a},{name:'Extérieur',color:'#b23445',stats:b}];
+for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
+ ['turnover_summary','PERTES DE BALLE',{turnovers:3},{turnovers:4},'3PERTES DE BALLE','4PERTES DE BALLE','TOTAL MATCH7',1],
+ ['keeper_summary','BUTS PRIS ET ARRÊTS',{goals_conceded:3,saves:2},{goals_conceded:4,saves:1},'3BUTS PRIS2ARRÊTS','4BUTS PRIS1ARRÊTS','7 buts pris · 3 arrêts',2],
+ ['interception_summary','INTERCEPTIONS',{steals:3},{steals:1},'3INTERCEPTIONS','1INTERCEPTIONS','TOTAL MATCH4',1],
+ ['shot_summary','TIRS ET EFFICACITÉ',{goals:4,shots:6},{goals:3,shots:4},'6TIRS4MARQUÉS2MANQUÉS67 %EFFICACITÉ','4TIRS3MARQUÉS1MANQUÉS75 %EFFICACITÉ','7 / 10 marqués · 70 %',4]
+]){
+ render(stage,{kind,teams:summaryTeams(a,b)});
+ const g=stage.children[0],card=g.children[0],teams=card.children[1];
+ assert.equal(g.className,'graphic');assert.equal(card.className,'stats-card seven-summary collective-summary');
+ assert.ok(card.children[0].textContent.includes(heading));assert.ok(card.children[0].textContent.includes(totalText));
+ assert.ok(teams.children[0].textContent.includes(homeText));assert.ok(teams.children[1].textContent.includes(awayText));
+ assert.equal(teams.children[0].children[1].style['--summary-cols'],String(columns));
+}
+render(stage,{kind:'shot_summary',teams:summaryTeams({goals:0,shots:0},{goals:3,shots:2})});
+assert.ok(stage.textContent.includes('0TIRS0MARQUÉS0MANQUÉS—EFFICACITÉ'));
+assert.ok(stage.textContent.includes('2TIRS3MARQUÉS—MANQUÉS—EFFICACITÉ'));
+assert.ok(!stage.textContent.includes('NaN'));
+const score={kind:'score_summary',event:'Coupe de handball',event_date:'2026-12-22',teams:summaryTeams({},{}),scores:{home:'23',away:'19',clock:'25:40',period:'2'}};
+render(stage,score);
+assert.equal(stage.children[0].className,'graphic');
+assert.equal(stage.children[0].children[0].className,'stats-card score-summary');
+assert.ok(stage.textContent.includes('Coupe de handball22/12/2026'));
+assert.ok(stage.textContent.includes('Domicile2325:402PExtérieur19'));
+score.scores={home:'—',away:'—',clock:'—',period:'—'};
+render(stage,score);assert.ok(stage.textContent.includes('Domicile———Extérieur—'));assert.ok(!stage.textContent.includes('—P'));
+syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
+assert.equal(q('matchEvent').value,'Match test');assert.equal(q('matchScoreHost').value,'cam-1');
+q('matchEvent').value='Nom saisi';
+syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
+assert.equal(q('matchEvent').value,'Nom saisi'); // do not overwrite an unsaved edit on a poll
 assert.equal(playerMeta({position:'DC'}),'Demi-centre');
 assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 190 cm');
 const away={name:'Extérieur',color:'#a52041',players:[{id:'away1',number:5,name:'Joueur extérieur',position:'AD'}]};
@@ -141,6 +172,11 @@ assert.equal(q('teamLabel').hidden,true);assert.equal(q('portraitLabel').hidden,
 assert.equal(q('playerLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 q('kind').value='suspension_summary';syncAdmin();
 for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
+for(const kind of ['score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary']){
+ q('kind').value=kind;syncAdmin();
+ for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel'])assert.equal(q(id).hidden,true);
+ assert.equal(q('scoreRecapOptions').hidden,kind!=='score_summary');
+}
 q('kind').value='officials';syncAdmin();
 assert.equal(q('teamLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 assert.equal(q('heightLabel').hidden,true);assert.equal(q('portraitLabel').hidden,false);

@@ -46,9 +46,83 @@ def clean_photo(value):
 POSITIONS=("GB","AG","ARG","DC","ARD","AD","P")
 STATS={"goals":"Buts","shots":"Tirs","assists":"Passes décisives","saves":"Arrêts","steals":"Interceptions","suspensions":"Exclusions 2 min"}
 TEAM_STATS={"turnovers":"Pertes de balle","seven_scored":"7 m marqués","seven_missed":"7 m manqués"}
+SCORE_FIELDS=("home","away","clock","period")
+MATCH_RECAP_STATS={
+    "turnover_summary": ("turnovers",),
+    "keeper_summary": ("goals_conceded","saves"),
+    "interception_summary": ("steals",),
+    "shot_summary": ("goals","shots"),
+}
+
+def default_match_info():
+    return {"event":"Match de handball","event_date":date.today().isoformat(),"score_host":""}
+
+def match_info(data):
+    event=clean(data.get("event"),120,True)
+    stamp=data.get("event_date")
+    if not isinstance(stamp,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",stamp):
+        raise ValueError("Renseigne la date de l’événement.")
+    try: date.fromisoformat(stamp)
+    except ValueError: raise ValueError("Date de l’événement invalide.")
+    host=clean(data.get("score_host",""),128).casefold()
+    return {"event":event,"event_date":stamp,"score_host":host}
+
+def template_match_info(event,stamp,host):
+    # The waiting slate may have its date hidden; use today's date if absent.
+    try:
+        stamp=date.fromisoformat(stamp).isoformat()
+    except (TypeError,ValueError):
+        stamp=date.today().isoformat()
+    return match_info({"event":event,"event_date":stamp,"score_host":host})
+
+def core_scores(raw):
+    """Only numeric, validated match fields may be persisted."""
+    if not isinstance(raw,dict): return {}
+    return {k:v for k in SCORE_FIELDS if type(v:=raw.get(k)) is int
+            and 0<=v<=9999 and (k!="clock" or v%100<60)}
+
+def load_scoreboard_cache(path,hosts):
+    try:
+        raw=json.loads(path.read_text(encoding="utf-8"))
+    except (OSError,ValueError):
+        return {}
+    if not isinstance(raw,dict): return {}
+    return {host:values for host in hosts if (values:=core_scores(raw.get(host)))}
+
+def save_scoreboard_cache(path,boards):
+    save(path,{host:values for host,board in boards.items() if (values:=core_scores(board))})
+
+def period_conflict(previous,current):
+    """An established period may not go backwards or skip a period.
+
+    A new match (or a correction after a missed period) uses an explicit reset.
+    """
+    return (type(previous) is int and previous>0 and type(current) is int
+            and not previous<=current<=previous+1)
+
+def scoreboard_conflict(stored,score):
+    if period_conflict(stored.get("period"),score.get("period")):
+        return True
+    # Some startup/reset packets contain an all-zero placeholder. An
+    # established nonzero score cannot become 0-0 at 00:00 in the same match,
+    # including at the transition between periods.
+    return (any((stored.get(k) or 0)>0 for k in ("home","away")) and
+            all(score.get(k)==0 for k in ("home","away","clock")))
+
+def update_scoreboard(stored,score,now):
+    # A previous-period packet may carry the previous score and clock, too.
+    # Do not let any part of it overwrite the current match.
+    if scoreboard_conflict(stored,score):
+        return False
+    before=core_scores(stored)
+    update_exclusion_clocks(stored,score,now)
+    stored.update(core_scores(score))
+    return core_scores(stored)!=before
+
 
 def match_defaults(state):
     state.setdefault("program_expires_at",None)
+    if "match_info" not in state: state["match_info"]=default_match_info()
     state.setdefault("suspension_events",[[],[]])
     state.setdefault("suspension_reset_at",0.0)
     state.setdefault("referees",[])
@@ -110,9 +184,34 @@ def suspension_summary_snapshot(state):
          "suspensions":sum(p["stats"].get("suspensions",0) for p in team["players"])}
         for team in state["teams"]]}
 
+def collective_recap_snapshot(state,kind):
+    """All four statistical recaps use the same manual match counters."""
+    match=match_snapshot(state)
+    teams=[]
+    for i,team in enumerate(match["teams"]):
+        stats=team["stats"]
+        other=match["teams"][1-i]["stats"]
+        values={**stats,"turnovers":team["collective"]["turnovers"],"goals_conceded":other["goals"]}
+        teams.append({"name":team["name"],"color":team["color"],
+                      "stats":{key:values[key] for key in MATCH_RECAP_STATS[kind]}})
+    return {"kind":kind,"teams":teams}
+
+def score_summary_snapshot(state,data,scoreboards):
+    info=match_info({**state["match_info"],**{k:data[k] for k in ("event","event_date","score_host") if k in data}})
+    if not info["score_host"]:
+        raise ValueError("Sélectionne la caméra OCR du tableau de marque.")
+    board=(scoreboards or {}).get(info["score_host"],{})
+    # The server supplies the last accepted readings, never a browser payload.
+    # A missing reading remains unknown; manual goals are not substituted.
+    values={k:board.get(k,"—") for k in SCORE_FIELDS}
+    state["match_info"]=info
+    return {"kind":"score_summary","event":info["event"],"event_date":info["event_date"],
+            "teams":[{"name":team["name"],"color":team["color"]} for team in state["teams"]],
+            "scores":values}
+
 def token(): return secrets.token_hex(24)
 def new_state():
-    return {"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
+    return {"match_info":default_match_info(),"referees":[],"officials":[],"suspension_events":[[],[]],"suspension_reset_at":0.0,"display":token(),"operator":token(),"roster_revision":0,"revision":0,"program_revision":0,
             "teams":[{"name":"Domicile","color":"#1689bb","coach":"","staff":[],"players":[]},{"name":"Extérieur","color":"#c73448","coach":"","staff":[],"players":[]}],
             "preview":None,"program":None,"program_expires_at":None,"seven":{"preview":None,"graphic":None,"revision":0,"default_camera":0},
             "team_stats":[dict.fromkeys(TEAM_STATS,0),dict.fromkeys(TEAM_STATS,0)],
@@ -397,11 +496,13 @@ def player(state,side,pid):
     if p is None: raise ValueError("Joueur introuvable.")
     return p
 
-def snapshot(state,data):
+def snapshot(state,data,scoreboards=None):
     kind=data.get("kind")
     if kind=="match": return match_snapshot(state)
     if kind=="seven_summary": return seven_summary_snapshot(state)
     if kind=="suspension_summary": return suspension_summary_snapshot(state)
+    if kind in MATCH_RECAP_STATS: return collective_recap_snapshot(state,kind)
+    if kind=="score_summary": return score_summary_snapshot(state,data,scoreboards)
     if kind not in ("roster","formation","stats","staff","referees","officials","comparison","seven"): raise ValueError("Habillage invalide.")
     mode=data.get("portrait_mode","none")
     if mode not in PORTRAIT_MODES: raise ValueError("Mode portrait invalide.")
@@ -448,7 +549,7 @@ def snapshot(state,data):
         result["players"]=[portrait(p) for p in players]
     return result
 
-def mutate(state,data,operator=False):
+def mutate(state,data,operator=False,scoreboards=None):
     if not isinstance(data,dict): raise ValueError("Requête invalide.")
     action=data.get("action")
     if operator and action not in ("stat","shot","team_stat","possession","possession_adjust","seven_stat"): raise PermissionError("Saisie statistique uniquement.")
@@ -529,7 +630,7 @@ def mutate(state,data,operator=False):
         state["seven"]["default_camera"]=camera
     elif action=="prepare":
         if data.get("kind")=="seven": raise ValueError("Utilise le pupitre dédié 7 m.")
-        state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data)}
+        state["preview"]={"id":secrets.token_hex(16),"graphic":snapshot(state,data,scoreboards)}
     elif action=="publish":
         if not state["preview"] or data.get("id")!=state["preview"]["id"]: raise ValueError("Prévisualisation obsolète. Prépare à nouveau.")
         duration=data.get("duration",0)
@@ -566,5 +667,5 @@ def view(state,mode):
     if mode=="operator":
         data["teams"]=[{k:v for k,v in t.items() if k not in ("staff","players")} | {"players":[{k:v for k,v in p.items() if k not in ("photo","birth_date")} for p in t["players"]]} for t in state["teams"]]
     if mode=="admin":
-        data.update(seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
+        data.update(match_info=state["match_info"],seven=state["seven"],referees=state["referees"],officials=state["officials"],preview=state["preview"],program=state["program"],program_revision=state["program_revision"],program_remaining=program_remaining(state),display=state["display"],operator=state["operator"])
     return data

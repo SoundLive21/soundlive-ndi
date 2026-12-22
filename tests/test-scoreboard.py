@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import sports_live
 src=(Path(__file__).resolve().parents[1]/"tableau.py").read_text()
-names={"scoreboard_report","scoreboard_live","overlay_score_values","overlay_validate_layout","overlay_default_layout","emitter_poll","emitter_key_change","emitter_keys"}
+names={"scoreboard_report","scoreboard_live","overlay_score_values","overlay_validate_layout","overlay_default_layout","emitter_poll","emitter_key_change","emitter_keys","persist_scoreboard_cache","reset_scoreboard_host"}
 tree=ast.parse(src)
 scope={"sports_live":sports_live,"time":time,"re":re,"LOCK":threading.Lock(),"EMITTER_REPORTS":{},"EMITTER_SCOREBOARDS":{},"EMITTER_UPDATES":{},"hmac":hmac,"sha256":hashlib.sha256,"secrets":secrets,"json":json,"Path":Path,"NamedTemporaryFile":NamedTemporaryFile,"replace_preserving_permissions":lambda src,dst:src.replace(dst),"emitter_update_view":lambda *args:None}
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),"tableau.py","exec"),scope)
@@ -29,6 +29,7 @@ class ScoreboardTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         scope["SPORT_LIVE_FILE"]=Path(tmp.name)/"sport-live.json"
         scope["EMITTER_KEYS"]=Path(tmp.name)/"emetteurs.json"
+        scope["SCOREBOARD_CACHE_FILE"]=Path(tmp.name)/"scoreboard-last.json"
         scope["EMITTER_KEYS"].write_text(json.dumps({"camera-test":"aa"*32,"camera-other":"bb"*32}))
 
     def poll(self,scoreboard,host="CAMERA-TEST",token="aa"*32,stamp=None,valid_signature=True):
@@ -85,6 +86,46 @@ class ScoreboardTests(unittest.TestCase):
             self.assertFalse(any(fresh["camera-test"].values()))
         self.assertEqual(self.poll({"enabled":True,"home":0,"away":140,"clock":5,"period":1}),200)
         self.assertEqual(live()["camera-test"],{"home":"0","away":"140","clock":"00:05","period":"1"})
+
+    def test_match_values_survive_loss_restart_and_period_rollback(self):
+        initial={"enabled":True,"home":23,"away":19,"clock":2540,"period":2}
+        self.assertEqual(self.poll(initial),200)
+        live=scope["scoreboard_live"]
+        host="camera-test"
+        expected={"home":"23","away":"19","clock":"25:40","period":"2"}
+        # An intermittent default or a delayed first-period report must not
+        # overwrite any of the four fields (the diagnostic remains raw).
+        for report in (
+            {"enabled":True,"home":11,"away":9,"clock":1000,"period":1},
+            {"enabled":True,"home":0,"away":0,"clock":0,"period":2},
+            {"enabled":True,"home":0,"away":0,"clock":0,"period":3},
+            {"enabled":True,"home":0,"away":0,"clock":0},
+            {"enabled":True,"period":8},
+            {"enabled":False},None):
+            self.assertEqual(self.poll(report),200)
+            values,fresh=live(with_status=True)
+            self.assertEqual(values[host],expected)
+            self.assertFalse(any(fresh[host].values()))
+        self.assertEqual(self.poll({"enabled":True,"period":1}),200)
+        self.assertEqual(scope["EMITTER_REPORTS"][host]["metrics"]["scoreboard"]["period"],1)
+        # Reconstruct the cache from disk, with no active agent reports.
+        scope["EMITTER_REPORTS"].clear()
+        scope["EMITTER_SCOREBOARDS"].clear()
+        scope["EMITTER_SCOREBOARDS"].update(sports_live.load_scoreboard_cache(scope["SCOREBOARD_CACHE_FILE"],scope["emitter_keys"]()))
+        values,fresh=live(with_status=True)
+        self.assertEqual(values[host],expected)
+        self.assertFalse(any(fresh[host].values()))
+        # Genuine next-period/reset of the clock works, while still allowing
+        # independent legitimate corrections to scores within the period.
+        self.assertEqual(self.poll({"enabled":True,"period":3,"clock":0,"home":22}),200)
+        self.assertEqual(live()[host],{"home":"22","away":"19","clock":"00:00","period":"3"})
+        scope["reset_scoreboard_host"](host)
+        self.assertNotIn(host,live())
+        self.assertNotIn(host,sports_live.load_scoreboard_cache(scope["SCOREBOARD_CACHE_FILE"],scope["emitter_keys"]()))
+        self.assertEqual(self.poll({"enabled":True,"period":1,"clock":0,"home":0,"away":0}),200)
+        self.assertEqual(live()[host],{"home":"0","away":"0","clock":"00:00","period":"1"})
+        scope["emitter_key_change"](host,revoke=True)
+        self.assertNotIn(host,sports_live.load_scoreboard_cache(scope["SCOREBOARD_CACHE_FILE"],scope["emitter_keys"]()))
 
     def test_independent_penalties_with_manual_numbers(self):
         state=sports_live.new_state()

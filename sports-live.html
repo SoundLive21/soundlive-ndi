@@ -24,6 +24,21 @@
 .seven-summary-value span{display:block;margin-top:.18cqw;font-size:.95cqw;color:#d2dfec;font-weight:700;white-space:nowrap}
 .seven-summary-value.rate{background:#29435c}
 .suspension-summary .seven-summary-values{grid-template-columns:repeat(2,minmax(0,1fr))}
+.seven-summary-values{grid-template-columns:repeat(var(--summary-cols,4),minmax(0,1fr))}
+.score-summary{padding:1cqw 1.5cqw;border-left:0;box-shadow:0 .25cqw .65cqw #0006}
+.score-summary-header{display:flex;align-items:center;justify-content:space-between;gap:1cqw;margin-bottom:.65cqw}
+.score-summary-header .event-name{font-size:2cqw;line-height:1.13;font-weight:800;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.score-summary-header .event-date{font-size:1.35cqw;white-space:nowrap;color:#c1d1e4;font-weight:700}
+.score-summary-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.52fr) minmax(0,1fr);gap:.65cqw;align-items:stretch}
+.score-summary-team{min-width:0;background:#20354b;border-bottom:.38cqw solid var(--side);padding:.5cqw .8cqw;text-align:center}
+.score-summary-team-name{font-size:1.6cqw;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.score-summary-team strong{display:block;font-size:3.6cqw;line-height:1.05;font-variant-numeric:tabular-nums}
+.score-summary-clock{background:#122236;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:.22cqw;padding:.5cqw}
+.score-summary-clock strong{font-size:2.5cqw;font-variant-numeric:tabular-nums;line-height:1}
+.score-summary-clock span{font-size:1.3cqw;font-weight:700;color:#d2dfec}
+.score-recap-options .row>label{flex:1 1 200px}
+.score-recap-options .row>button{flex:0 1 auto}
+
 /* Dedicated live 7m duel: bottom safe area, no full-frame backdrop. */
 .seven-overlay{position:absolute;left:4cqw;right:4cqw;bottom:3.4cqw;display:grid;grid-template-columns:1fr 8cqw 1fr;align-items:stretch;gap:0;filter:drop-shadow(0 .3cqw .65cqw #0009)}
 .seven-title{grid-column:1/-1;justify-self:center;background:#b32545;color:#fff;padding:.55cqw 2.8cqw;font-size:1.55cqw;font-weight:900;letter-spacing:.09em;border-radius:.32cqw .32cqw 0 0}
@@ -54,7 +69,12 @@
   <fieldset id="awayPlayerLabel" class="quick-field" hidden><legend>Joueur extérieur</legend><input id="awayPlayer" type="hidden"><div id="awayPlayerButtons" class="quick-grid quick-players"></div></fieldset>
  </div>
  <fieldset id="portraitLabel" class="quick-field"><legend>Portraits</legend><input id="portraitMode" type="hidden" value="photos"><div id="portraitModeButtons" class="quick-grid"></div></fieldset>
- <div class="row graphic-options"><label id="ageLabel" class="age-option"><input id="showAge" type="checkbox" checked> Afficher l’âge</label><label id="heightLabel" class="age-option"><input id="showHeight" type="checkbox" checked> Afficher la taille</label><button id="prepare">PRÉVISUALISER</button></div>
+ <fieldset id="scoreRecapOptions" class="quick-field score-recap-options" hidden><legend>Score et événement</legend>
+ <div class="row"><label>Nom de l’événement<input id="matchEvent" maxlength="120"></label><label>Date<input id="matchDate" type="date"></label></div>
+ <div class="row"><label>Caméra OCR<input id="matchScoreHost" list="matchScoreHosts" maxlength="128" autocomplete="off"></label><datalist id="matchScoreHosts"></datalist><button id="resetOCR" class="secondary" type="button">Nouveau match · Réinitialiser OCR</button></div>
+ <p id="matchScoreStatus" class="muted" role="status">Sélectionne la caméra du tableau de marque.</p>
+ </fieldset>
+<div class="row graphic-options"><label id="ageLabel" class="age-option"><input id="showAge" type="checkbox" checked> Afficher l’âge</label><label id="heightLabel" class="age-option"><input id="showHeight" type="checkbox" checked> Afficher la taille</label><button id="prepare">PRÉVISUALISER</button></div>
 </div>
 <div class="grid"><div><h3>Prévisualisation</h3><div class="stage" id="preview"></div></div><div><h3>Programme · <span id="airStatus">MASQUÉ</span></h3><div class="stage" id="program"></div></div></div>
 <fieldset class="quick-field duration-field"><legend>Durée d’affichage</legend><input id="displayDuration" type="hidden" value="0"><div id="displayDurationButtons" class="quick-grid"></div></fieldset><div class="row program-actions"><button class="primary" id="publish" disabled>DIFFUSER L’HABILLAGE</button><button class="live" id="hide">MASQUER</button></div><p id="controlStatus" class="status" role="status"></p></div>
@@ -101,7 +121,7 @@ function renderTeamSummary(stage,teams,heading,totalText,metrics,variant=''){
  const head=node('div','seven-summary-head');
  for(const [i,team] of teams.entries()){
   const card=node('div','seven-summary-card'),values=node('div','seven-summary-values');
-  card.style.setProperty('--side',team.color);const name=node('div','seven-summary-name',team.name);name.setAttribute('title',team.name);card.append(name);
+  values.style.setProperty('--summary-cols',String(metrics[i].length));card.style.setProperty('--side',team.color);const name=node('div','seven-summary-name',team.name);name.setAttribute('title',team.name);card.append(name);
   for(const [label,value,highlight] of metrics[i]){
    const cell=node('div','seven-summary-value'+(highlight?' rate':''));
    cell.append(node('strong','',String(value)),node('span','',label));values.append(cell);
@@ -119,6 +139,42 @@ function renderSuspensionSummary(stage,graphic){
  const total=graphic.teams.reduce((sum,t)=>sum+t.suspensions,0);
  renderTeamSummary(stage,graphic.teams,'EXCLUSIONS DE 2 MINUTES',total+' exclusion'+(total===1?'':'s')+' · '+(2*total)+' min',
   graphic.teams.map(t=>[['EXCLUSIONS',t.suspensions],['TEMPS SANCTIONNÉ',(2*t.suspensions)+' min',true]]),'suspension-summary');
+}
+function renderCollectiveSummary(stage,graphic){
+ const stats=graphic.teams.map(t=>t.stats),sum=key=>stats.reduce((n,t)=>n+t[key],0);
+ let heading,totalText,metrics;
+ switch(graphic.kind){
+ case 'turnover_summary':
+  heading='PERTES DE BALLE';totalText=String(sum('turnovers'));
+  metrics=stats.map(t=>[['PERTES DE BALLE',t.turnovers]]);break;
+ case 'keeper_summary':
+  heading='BUTS PRIS ET ARRÊTS';totalText=sum('goals_conceded')+' buts pris · '+sum('saves')+' arrêts';
+  metrics=stats.map(t=>[['BUTS PRIS',t.goals_conceded],['ARRÊTS',t.saves,true]]);break;
+ case 'interception_summary':
+  heading='INTERCEPTIONS';totalText=String(sum('steals'));
+  metrics=stats.map(t=>[['INTERCEPTIONS',t.steals]]);break;
+ case 'shot_summary': {
+  heading='TIRS ET EFFICACITÉ';
+  const combined={goals:sum('goals'),shots:sum('shots')},valid=stats.every(t=>t.goals<=t.shots);
+  totalText=combined.goals+' / '+combined.shots+' marqués · '+(valid?efficiency(combined):'—');
+  metrics=stats.map(t=>[['TIRS',t.shots],['MARQUÉS',t.goals],['MANQUÉS',t.goals<=t.shots?t.shots-t.goals:'—'],['EFFICACITÉ',efficiency(t),true]]);
+  break;
+ }
+ default:return;
+ }
+ renderTeamSummary(stage,graphic.teams,heading,totalText,metrics,'collective-summary');
+}
+function renderScoreSummary(stage,graphic){
+ const g=node('div','graphic'),card=node('div','stats-card score-summary'),header=node('div','score-summary-header'),row=node('div','score-summary-grid');
+ const stamp=graphic.event_date.split('-').reverse().join('/');
+ const event=node('div','event-name',graphic.event);event.setAttribute('title',graphic.event);
+ header.append(event,node('span','event-date',stamp));card.append(header);
+ for(const [i,t] of graphic.teams.entries()){
+  const team=node('div','score-summary-team'),name=node('div','score-summary-team-name',t.name);team.style.setProperty('--side',t.color);name.setAttribute('title',t.name);
+  team.append(name,node('strong','',graphic.scores[i===0?'home':'away']??'—'));row.append(team);
+  if(i===0){const clock=node('div','score-summary-clock'),period=graphic.scores.period??'—';clock.append(node('strong','',graphic.scores.clock??'—'),node('span','',/^\d+$/.test(period)?period+'P':period));row.append(clock);}
+ }
+ card.append(row);g.append(card);stage.append(g);
 }
 function renderMatch(stage,graphic){const g=node('div','graphic full match-graphic'),[a,b]=graphic.teams;g.append(node('h2','','STATISTIQUES DU MATCH'));const heads=node('div','match-head');for(const team of [a,b]){const n=node('div','match-team',team.name);n.style.setProperty('--side',team.color);heads.append(n);}g.append(heads);const pa=percent(a.possession_seconds,b.possession_seconds),pb=pa===null?null:100-pa;const format=(t,p)=>duration(t.possession_seconds)+(p===null?'':' · '+p+' %');const possession=node('div','match-possession');possession.append(node('span','',format(a,pa)),node('span','','POSSESSION'),node('span','',format(b,pb)));g.append(possession);const bar=node('div','match-bar');if(pa!==null){for(const [team,p] of [[a,pa],[b,pb]]){const fill=node('span');fill.style.width=p+'%';fill.style.background=team.color;bar.append(fill);}}g.append(bar);function line(name,x,y){const r=node('div','match-line');r.append(node('strong','',String(x)),node('span','',name),node('strong','',String(y)));g.append(r);}for(const [key,name] of [['goals','Buts'],['shots','Tirs'],['saves','Arrêts'],['steals','Interceptions'],['suspensions','Exclusions 2 min']])line(name,a.stats[key],b.stats[key]);line('Efficacité au tir',efficiency(a.stats),efficiency(b.stats));line('Pertes de balle',a.collective.turnovers,b.collective.turnovers);const seven=t=>{const v=sevenTotals(t);return v.scored+' / '+v.total+' · '+sevenPercent(v.rate);};line('Jets de 7 m (marqués / tirés)',seven(a),seven(b));stage.append(g);}
 function ageText(p){return Number.isInteger(p.age)?p.age+' ans':'';}
@@ -148,7 +204,7 @@ function renderSeven(stage,graphic){
  }
  g.append(bar);stage.append(g);stage._seven={key:sevenIdentity(graphic),rows};updateSevenStats(rows,graphic);
 }
-function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(graphic.kind==='suspension_summary'){renderSuspensionSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
+function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(graphic.kind==='suspension_summary'){renderSuspensionSummary(stage,graphic);return;}if(graphic.kind==='score_summary'){renderScoreSummary(stage,graphic);return;}if(['turnover_summary','keeper_summary','interception_summary','shot_summary'].includes(graphic.kind)){renderCollectiveSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
  if(graphic.kind==='stats'){const p=graphic.player,card=node('div','stats-card'),head=node('div','stats-head'),name=node('div');const face=portrait(p,graphic.portrait_mode);if(face)head.append(face);head.append(node('span','num',String(p.number)));name.append(node('h2','',p.name),node('div','sub',[graphic.team.name,playerMeta(p)].filter(Boolean).join(' · ')));head.append(name);card.append(head);const values=node('div','stats-values');for(const [key,label] of Object.entries(statNames)){const v=node('div','stat-value');v.append(node('strong','',String(p.stats[key])),node('span','',label));values.append(v);}const eff=node('div','stat-value');eff.append(node('strong','',efficiency(p.stats)),node('span','','Efficacité au tir'));values.append(eff);card.append(values);g.append(card);}
  else {g.classList.add('full');g.append(node('h2','',graphic.team.name),node('div','sub',graphic.kind==='roster'?'EFFECTIF COMPLET'+(graphic.team.coach?' · COACH '+graphic.team.coach:''):'SEPT DE DÉPART'));
  if(graphic.kind==='roster'){const count=graphic.players.length,split=Math.ceil(count/2),r=node('div','roster'+(count>12?' compact':''));r.style.setProperty('--rows',String(rosterRows(count)));for(const [i,p] of graphic.players.entries()){const row=node('div','player identity-row');row.style.gridColumn=i<split?'1':'2';row.style.gridRow=String(i%split+1);row.style.animationDelay=Math.min(.38,r.children.length*.03)+'s';row.append(node('span','num',String(p.number)));const face=portrait(p,graphic.portrait_mode);if(face){row.classList.add('with-portrait');row.append(face);}const identity=node('div','player-identity');identity.append(node('span','name',p.name),node('span','pos',playerMeta(p)||'—'));row.append(identity);r.append(row);}g.append(r);}
@@ -178,10 +234,36 @@ function syncAdmin(){
  q('awayPlayerLabel').querySelector('legend').textContent='Joueur · '+state.teams[1].name;
  const kind=q('kind').value,compare=kind==='comparison';
  q('playerLabel').hidden=kind!=='stats';q('comparisonChoices').hidden=q('homePlayerLabel').hidden=q('awayPlayerLabel').hidden=!compare;
- q('teamLabel').hidden=['match','seven_summary','suspension_summary','referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=['match','seven_summary','suspension_summary'].includes(kind);
+ const collective=['match','seven_summary','suspension_summary','score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary'].includes(kind);
+ q('teamLabel').hidden=collective||['referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=collective;
+ q('scoreRecapOptions').hidden=kind!=='score_summary';
  q('ageLabel').hidden=q('heightLabel').hidden=!['roster','formation','stats','comparison'].includes(kind);
 }
 
+let matchInfoSignature='',scoreSources={},scoreFreshness={},scoreSourcePolling=false;
+function syncMatchInfo(info){
+ if(!info)return;const signature=JSON.stringify(info);if(signature===matchInfoSignature)return;
+ matchInfoSignature=signature;q('matchEvent').value=info.event;q('matchDate').value=info.event_date;q('matchScoreHost').value=info.score_host;
+ updateMatchScoreStatus();
+}
+function updateMatchScoreStatus(){
+ const host=q('matchScoreHost').value.trim().toLowerCase(),board=scoreSources[host],fresh=scoreFreshness[host]||{};
+ if(!host||!board){q('matchScoreStatus').textContent=host?'Aucune valeur OCR mémorisée pour cette caméra.':'Sélectionne la caméra du tableau de marque.';return;}
+ const period=/^\d+$/.test(board.period)?board.period+'P':(board.period??'—');
+ const status=['home','away','clock','period'].every(k=>fresh[k])?'OCR actif':'Dernières valeurs conservées';
+ q('matchScoreStatus').textContent=status+' · '+(board.home??'—')+' - '+(board.away??'—')+' · '+(board.clock??'—')+' · '+period;
+}
+async function pollScoreSources(){
+ if(mode!=='admin'||q('kind').value!=='score_summary'||scoreSourcePolling)return;
+ scoreSourcePolling=true;
+ try{
+  const r=await fetch('/api/overlays/session',{cache:'no-store'});if(!r.ok)return;
+  const data=await r.json();scoreSources=data.scoreboards||{};scoreFreshness=data.scoreboard_fresh||{};
+  const hosts=Object.keys(scoreSources).sort();q('matchScoreHosts').replaceChildren();for(const host of hosts)q('matchScoreHosts').append(new Option(host));
+  if(!q('matchScoreHost').value&&hosts.length===1)q('matchScoreHost').value=hosts[0];
+  updateMatchScoreStatus();
+ }catch{}finally{scoreSourcePolling=false;}
+}
 function mutationButton(label,action){const b=node('button','',label);b.dataset.mutation='1';b.onclick=()=>command(action);return b;}
 function updatePossession(){if(!state||!state.possession)return;const p=state.possession,t=[...p.seconds];if(p.active!==null)t[p.active]+=Math.max(0,(performance.now()-possessionReceived)/1000);const a=percent(t[0],t[1]),values=[a,a===null?null:100-a];for(const [i,prefix] of [[0,'posHome'],[1,'posAway']]){q(prefix+'Name').textContent=state.teams[i].name;q(prefix+'Time').textContent=duration(t[i]);q(prefix+'Percent').textContent=values[i]===null?'—':values[i]+' %';q(prefix).classList.toggle('active',p.active===i);q(prefix).setAttribute('aria-pressed',String(p.active===i));q(prefix).disabled=busy;}q('posPause').classList.toggle('active',p.active===null);q('posPause').setAttribute('aria-pressed',String(p.active===null));q('posPause').disabled=busy;}
 function syncOperator(){const root=q('operatorTeams');root.replaceChildren();if(!state.teams[selectedSide].players.some(p=>p.id===selectedPlayer)){selectedPlayer=state.teams[selectedSide].players[0]?.id||'';if(!selectedPlayer&&state.teams[1-selectedSide].players.length){selectedSide=1-selectedSide;selectedPlayer=state.teams[selectedSide].players[0].id;}}
@@ -201,6 +283,7 @@ function renderEditor(){editRevision=state.roster_revision;const root=q('editTea
 function collectTeams(){return Array.from(q('editTeams').children,box=>{const [name,color]=box.querySelectorAll(':scope > label input');return {name:name.value,color:color.value,staff:collectPeople(box.querySelector('.staff-editor')),players:Array.from(box.querySelectorAll('.player-row'),r=>{const [number,name,pos,starter]=r.children;if(number.value==='')throw Error('Renseigne tous les numéros.');if(r._photoBusy)throw Error('Attends la fin de l’import photo.');return {id:r.dataset.id,number:Number(number.value),name:name.value,position:pos.value,starter:starter.checked,birth_date:r.querySelector('.birth-date').value,height_cm:r.querySelector('.height-cm').value===''?null:Number(r.querySelector('.height-cm').value),photo:r._photo||''};})};});}
 
 function apply(next,{editor=false}={}){state=next;if(mode==='output'){if(next.revision!==seen){seen=next.revision;timedGraphic(q('output'),next.graphic,next.program_remaining);}return;}if(mode==='operator'){possessionReceived=performance.now();if(next.roster_revision!==rosterVersion){rosterVersion=next.roster_revision;syncOperator();}else{updateTeamControls();renderStats();}return;}
+ syncMatchInfo(next.match_info);
  if(editor||editRevision===-1)renderEditor();
  if(next.roster_revision!==rosterVersion){rosterVersion=next.roster_revision;syncAdmin();syncSevenPlayers();}
  const origin=next.access_origin||location.origin;q('displayLink').value=origin+'/sport-live/'+next.display;q('sevenLink').value=origin+'/sport-seven/'+next.display;q('operatorLink').value=origin+'/sport-stats/'+next.operator;
@@ -223,10 +306,12 @@ q(mode).hidden=false;
 if(mode==='admin'){
  choiceButtons('sevenPortrait',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})),updateSevenButtons);
  q('sevenPrepare').onclick=()=>sevenAction('seven_prepare');q('sevenStart').onclick=()=>sevenAction('seven_start');q('sevenDirect').onclick=()=>sevenAction('seven_direct');q('sevenDefault').onclick=()=>sevenAction('seven_default');setInterval(sevenPoll,1200);
- choiceButtons('kind',[['roster','Effectif complet'],['formation','Sept de départ'],['stats','Statistiques joueur'],['match','Statistiques du match'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels'],['comparison','Comparatif joueurs']].map(([value,label])=>({value,label})),()=>state&&syncAdmin());
+ choiceButtons('kind',[['roster','Effectif complet'],['formation','Sept de départ'],['stats','Statistiques joueur'],['match','Statistiques du match'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['score_summary','Récapitulatif score'],['turnover_summary','Pertes de balle'],['keeper_summary','Buts pris / arrêts'],['interception_summary','Interceptions'],['shot_summary','Tirs / efficacité'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels'],['comparison','Comparatif joueurs']].map(([value,label])=>({value,label})),()=>{if(state)syncAdmin();pollScoreSources();});
  choiceButtons('portraitMode',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})));
  choiceButtons('displayDuration',[['0','Jusqu’à MASQUER'],['3','3 secondes'],['5','5 secondes'],['10','10 secondes']].map(([value,label])=>({value,label})));
- q('prepare').onclick=()=>command({action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,portrait_mode:q('portraitMode').value});
+ q('prepare').onclick=()=>{const data={action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,portrait_mode:q('portraitMode').value};if(data.kind==='score_summary')Object.assign(data,{event:q('matchEvent').value,event_date:q('matchDate').value,score_host:q('matchScoreHost').value});command(data);};
+ q('matchScoreHost').oninput=updateMatchScoreStatus;setInterval(pollScoreSources,1500);
+ q('resetOCR').onclick=async()=>{const host=q('matchScoreHost').value.trim();if(!host){message('Sélectionne la caméra OCR.',true);return;}if(confirm('Effacer les dernières valeurs OCR de cette caméra pour démarrer un nouveau match ? Vérifie que le tableau est réinitialisé. Les statistiques et la prévisualisation déjà préparée ne sont pas modifiées.')){await command({action:'reset_scoreboard',score_host:host});await pollScoreSources();}};
  setInterval(updateAirStatus,200);q('publish').onclick=()=>previewId&&command({action:'publish',id:previewId,duration:Number(q('displayDuration').value)});q('hide').onclick=()=>command({action:'hide'});
  q('saveTeams').onclick=()=>{try{command({action:'save_teams',teams:collectTeams(),referees:collectPeople(q('editReferees')),officials:collectPeople(q('editOfficials')),roster_revision:editRevision},true);}catch(e){message(e.message,true);}};
  q('resetStats').onclick=()=>{if(confirm('Remettre les statistiques individuelles, collectives et les temps de possession à zéro ? Le programme affiché ne change pas automatiquement.'))command({action:'reset_stats'});};
