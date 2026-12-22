@@ -28,6 +28,12 @@ jobs:
             echo "::error::Configure NDI_APPLE_SDK_URL, NDI_APPLE_SDK_SHA256 and IOS_IPA_PASSWORD."
             exit 1
           fi
+      - name: Test 25 FPS cadence and queued mobile sender
+        run: |
+          swiftc mobile-camera/ios/Sources/FrameCadence.swift mobile-camera/tests/FrameCadenceTest.swift -o /tmp/sl-ios-cadence
+          /tmp/sl-ios-cadence
+          c++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/native/queued_sender.cpp mobile-camera/tests/test_queued_sender.cpp -o /tmp/sl-ios-sender
+          /tmp/sl-ios-sender
       - name: Install build tools
         run: brew install xcodegen
       - name: Prepare licensed NDI SDK

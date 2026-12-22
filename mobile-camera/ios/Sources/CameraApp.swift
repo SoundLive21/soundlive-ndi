@@ -88,9 +88,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var micInput: AVCaptureDeviceInput?
     private var microphone = false
     private var fps = 25
-    private var frameCount = 0
-    private var captureCount = 0, dropCount = 0, pacedCount = 0, sendAttempts = 0
-    private var sendTotal = 0.0, sendMax = 0.0, ocrMax = 0.0
+    private var sensorFPS = 25
+    private var sensorCadence = "Capteur automatique"
+    private var cadence = FrameCadence()
+    private var captureCount = 0, dropCount = 0, pacedCount = 0
+    private var ocrMax = 0.0
+    private var lastVideoUyvy = false
     @Published private(set) var performance = "Mesure en cours…"
     @Published private(set) var resourceText = "CPU app — · RAM système —"
     private var resourceAt: Double?
@@ -118,22 +121,29 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         resourceText = "CPU app "+cpuText+" · RAM système ≈ "+ramText
     }
     private func resetPerformance() {
-        frameCount = 0; captureCount = 0; dropCount = 0; pacedCount = 0; sendAttempts = 0
-        sendTotal = 0; sendMax = 0; ocrMax = 0
+        captureCount = 0; dropCount = 0; pacedCount = 0; ocrMax = 0
         statsStart = ProcessInfo.processInfo.systemUptime
     }
-    private func publishPerformance(width: Int32, height: Int32, uyvy: Bool) {
+    private func publishPerformance() {
         let t = ProcessInfo.processInfo.systemUptime, elapsed = t - statsStart
-        guard elapsed >= 1 else { return }
-        let measured = Double(frameCount) / elapsed
+        guard elapsed >= 1, let s = sender else { return }
+        var values = [Int64](repeating: 0, count: 8)
+        guard values.withUnsafeMutableBufferPointer({ sl_queued_stats(s, $0.baseAddress, 8) }) != 0 else { return }
+        let measured = Double(values[0]) / elapsed
+        let average = values[1] > 0 ? Double(values[2]) / 1e6 / Double(values[1]) : 0
+        let waiting = values[7] >= 200 ? " · SDK en attente \(values[7]) ms" : ""
         let text = String(format: "Capture %.1f · NDI %.1f FPS\nPerdues %.1f · Limite %.1f FPS · Envoi %.1f / %.1f ms · OCR max %.1f ms",
                           Double(captureCount)/elapsed, measured, Double(dropCount)/elapsed, Double(pacedCount)/elapsed,
-                          sendAttempts > 0 ? sendTotal*1000/Double(sendAttempts) : 0, sendMax*1000, ocrMax*1000)
+                          average, Double(values[3])/1e6, ocrMax*1000)
+            + "\nImages remplacées : \(values[4])" + waiting + "\n" + sensorCadence + " → NDI \(fps) FPS"
+        let width = Int(values[5]), height = Int(values[6]), uyvy = lastVideoUyvy
         resetPerformance()
         DispatchQueue.main.async {
             guard self.live else { return }
-            self.actualWidth = Int(width); self.actualHeight = Int(height); self.actualFPS = measured; self.actualFormat = uyvy ? "UYVY" : "BGRA"
-            self.performance = text
+            if width > 0 && height > 0 {
+                self.actualWidth = width; self.actualHeight = height; self.actualFormat = uyvy ? "UYVY" : "BGRA"
+            }
+            self.actualFPS = measured; self.performance = text
         }
     }
     private var statsStart = ProcessInfo.processInfo.systemUptime
@@ -154,7 +164,6 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var tally: CameraTally = .off
     @Published private(set) var videoAspect: CGFloat = 9.0 / 16.0
     private var ready = false
-    private var lastTime: CMTime = .invalid
     @Published var live = false
     @Published private(set) var sourceName = ""
     @Published private(set) var receivers = 0
@@ -318,7 +327,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             var rows:[[Int]] = []
             if d.isExposureModeSupported(.custom) && d.isExposureModeSupported(.continuousAutoExposure) {
                 let lo = Int(ceil(CMTimeGetSeconds(d.activeFormat.minExposureDuration)*1e9))
-                let hi = Int(floor(min(1/Double(max(1,fps)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration))*1e9))
+                let hi = Int(floor(min(1/Double(max(1,sensorFPS)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration))*1e9))
                 let isoLo = Int(ceil(d.activeFormat.minISO)), isoHi = Int(floor(d.activeFormat.maxISO))
                 if hi >= lo && lo > 0 && isoHi >= isoLo {
                     rows += [choice(1,3,activePro.manualExposure ? 1:0),range(2,isoLo,isoHi,Int(d.iso.rounded())),range(3,lo,hi,Int((CMTimeGetSeconds(d.exposureDuration)*1e9).rounded()))]
@@ -370,7 +379,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             try d.lockForConfiguration(); defer {d.unlockForConfiguration()}
             if group==1 {
                 if next.manualExposure {
-                    let lo=CMTimeGetSeconds(d.activeFormat.minExposureDuration),hi=max(lo,min(1/Double(max(1,fps)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
+                    let lo=CMTimeGetSeconds(d.activeFormat.minExposureDuration),hi=max(lo,min(1/Double(max(1,sensorFPS)),CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
                     d.setExposureModeCustom(duration:CMTime(seconds:min(hi,max(lo,next.shutter)),preferredTimescale:1000000000),iso:min(d.activeFormat.maxISO,max(d.activeFormat.minISO,Float(next.iso))),completionHandler:nil)
                 } else if next.aeLock {d.exposureMode = .locked}
                 else if d.isExposureModeSupported(.continuousAutoExposure) {d.exposureMode = .continuousAutoExposure;d.setExposureTargetBias(min(d.maxExposureTargetBias,max(d.minExposureTargetBias,Float(next.ev))),completionHandler:nil)}
@@ -392,7 +401,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             return [0x90,0x50,sender == nil ? 0 : 1,0xff]
         }
         if type == 0x0110 && p[1] == 9 && a == 0x7e && b == 0x58 && p.count == 5 {
-            let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? remoteStreamName
+            let actual = sender.flatMap { sl_queued_name($0) }.map { String(cString: $0) } ?? remoteStreamName
             let name = actual.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty && name.utf8.count <= 112 else { return error }
             return [0x90,0x50] + Array(name.utf8) + [0xff]
@@ -437,7 +446,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             }
             if a == 0x7e && b == 0x54 && p.count == 5 {
                 guard let sender = sender else { return [0x90,0x50,0,0xff] }
-                let bits = sl_tally(sender)
+                let bits = sl_queued_tally(sender)
                 let state: UInt8 = (bits & 2) != 0 ? 3 : (bits & 1) != 0 ? 2 : 1
                 return [0x90,0x50,state,0xff]
             }
@@ -488,6 +497,32 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         return error
     }
     private func report(_ s: String) { DispatchQueue.main.async { self.status = s } }
+    // Call while the device is locked, and only for a supported duration.
+    private func setFixedSensorRate(_ d: AVCaptureDevice, _ rate: Int) {
+        let duration = CMTime(value: 1, timescale: Int32(rate))
+        // Set the upper duration first when slowing the sensor down.
+        if d.activeVideoMaxFrameDuration.isValid && CMTimeCompare(duration, d.activeVideoMaxFrameDuration) > 0 {
+            d.activeVideoMaxFrameDuration = duration
+            d.activeVideoMinFrameDuration = duration
+        } else {
+            d.activeVideoMinFrameDuration = duration
+            d.activeVideoMaxFrameDuration = duration
+        }
+    }
+    private func restoreSensorRate() {
+        guard ready, let d = device,
+              d.activeFormat.videoSupportedFrameRateRanges.contains(where: {
+                  $0.minFrameRate <= Double(sensorFPS) && $0.maxFrameRate >= Double(sensorFPS)
+              }) else { return }
+        let duration = CMTime(value: 1, timescale: Int32(sensorFPS))
+        guard CMTimeCompare(d.activeVideoMinFrameDuration,duration) != 0 ||
+              CMTimeCompare(d.activeVideoMaxFrameDuration,duration) != 0 else { return }
+        do {
+            try d.lockForConfiguration()
+            defer { d.unlockForConfiguration() }
+            setFixedSensorRate(d,sensorFPS)
+        } catch { sensorCadence = "Capteur automatique" }
+    }
     func configure(front: Bool, resolution: Int, rate: Int, fastYuv: Bool, lens: String) {
         AVCaptureDevice.requestAccess(for: .video) { granted in
             guard granted else { self.report("Autorisation caméra refusée"); return }
@@ -529,22 +564,33 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 self.focusToken += 1; self.zoomToken += 1
                 self.device = device
                 self.fps = rate
-                self.lastTime = .invalid
+                self.sensorFPS = rate
+                self.sensorCadence = "Capteur automatique"
+                self.cadence.reset()
                 self.session.commitConfiguration()
                 do {
                     try device.lockForConfiguration()
+                    defer { device.unlockForConfiguration() }
                     let rates = [25,30,50,60].filter { r in device.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(r) && $0.maxFrameRate >= Double(r) } }
-                    let actual = rates.contains(rate) ? rate : (rates.filter { $0 <= rate }.max() ?? rates.first ?? rate)
+                    // If the lens does not offer a fixed 25 FPS, retain a supported
+                    // faster sensor mode but keep the requested NDI rate at 25.
+                    let actual = rates.contains(rate) ? rate :
+                        (rate == 25 ? (rates.first(where: { $0 >= 25 }) ?? rates.last ?? rate) :
+                            (rates.filter { $0 <= rate }.max() ?? rates.first ?? rate))
                     if !rates.isEmpty {
-                        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: Int32(actual))
-                        device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: Int32(actual))
+                        self.setFixedSensorRate(device,actual)
+                        self.sensorCadence = "Capteur demandé \(actual) FPS"
                     }
-                    self.fps = actual
-                    DispatchQueue.main.async { self.supportedRates = rates.isEmpty ? [actual] : rates }
-                    device.unlockForConfiguration()
+                    self.sensorFPS = actual
+                    self.fps = rate == 25 && actual >= 25 ? 25 : actual
+                    // The picker advertises output rates: 25 is also valid when
+                    // the sensor is faster, and FrameCadence selects images.
+                    let outputRates = Array(Set(rates + (rates.contains(where: { $0 >= 25 }) ? [25] : []))).sorted()
+                    DispatchQueue.main.async { self.supportedRates = outputRates.isEmpty ? [rate] : outputRates }
                 } catch { self.report("Cadence caméra non garantie") }
                 if !self.session.isRunning { self.session.startRunning() }
                 self.ready = true
+                self.restoreSensorRate()
                 self.publishCapabilities(device)
                 self.applyProOnQueue(self.activePro)
                 self.publishAspect()
@@ -571,19 +617,19 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let config = try JSONSerialization.data(withJSONObject: ["ndi": ["machinename": machineName]])
             try config.write(to: configDir.appendingPathComponent("ndi-config.v1.json"), options: .atomic)
         } catch { report("Configuration NDI : " + error.localizedDescription); return false }
-        sender = clean.withCString { n in configDir.path.withCString { d in sl_open(n, d) } }
+        sender = clean.withCString { n in configDir.path.withCString { d in sl_queued_open(n, d) } }
         guard sender != nil else { report("Initialisation NDI impossible"); return false }
         applyImageOnQueue()
-        resetPerformance(); lastTime = .invalid
-        DispatchQueue.main.async { self.performance = "Mesure en cours…" }
-        let actual = sender.flatMap { sl_source_name($0) }.map { String(cString: $0) } ?? ""
+        resetPerformance(); cadence.reset(); lastVideoUyvy = false
+        DispatchQueue.main.async { self.performance = "Mesure en cours…"; self.actualWidth = 0; self.actualHeight = 0; self.actualFPS = 0; self.actualFormat = "—" }
+        let actual = sender.flatMap { sl_queued_name($0) }.map { String(cString: $0) } ?? ""
         DispatchQueue.main.async { self.sourceName = actual; self.liveStarted = ProcessInfo.processInfo.systemUptime; self.live = true; self.tally = .available; self.status = "Source NDI active" }
         setMicrophone(audio)
         return true
     }
     private func stopOnQueue() {
         removeMic()
-        if let s = sender { sl_close(s) }
+        if let s = sender { sl_queued_close(s) }
         sender = nil
         DispatchQueue.main.async { self.live = false; self.liveStarted = 0; self.sourceName = ""; self.receivers = 0; self.histBins = []; self.tally = .off; self.status = "Hors diffusion" }
     }
@@ -609,14 +655,14 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     guard let device = AVCaptureDevice.default(for: .audio) else { throw NSError(domain: "SoundLive", code: 1) }
                     let input = try AVCaptureDeviceInput(device: device)
                     self.session.beginConfiguration()
-                    defer { self.session.commitConfiguration() }
+                    defer { self.session.commitConfiguration(); self.restoreSensorRate() }
                     guard self.session.canAddInput(input), self.session.canAddOutput(self.audioOutput) else { self.report("Micro indisponible"); return }
                     self.session.addInput(input); self.micInput = input
                     self.audioOutput.setSampleBufferDelegate(self, queue: self.queue)
                     self.session.addOutput(self.audioOutput)
                     self.microphone = true
                     DispatchQueue.main.async { self.audioActive = true }
-                    sl_mute(self.sender, 0)
+                    sl_queued_mute(self.sender, 0)
                 } catch { self.report("Micro : " + error.localizedDescription) }
             }
         }
@@ -625,25 +671,27 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         microphone = false
         peakWindow = [0,0]; peakAt = 0
         DispatchQueue.main.async { self.audioActive = false; self.audioPeaks = [0,0] }
-        if let s = sender { sl_mute(s, 1) }
+        if let s = sender { sl_queued_mute(s, 1) }
         session.beginConfiguration()
         if let i = micInput { session.removeInput(i); micInput = nil }
         if session.outputs.contains(audioOutput) { session.removeOutput(audioOutput) }
         session.commitConfiguration()
+        restoreSensorRate()
         try? AVAudioSession.sharedInstance().setActive(false)
     }
     func applyImage(_ settings: ImageCorrection) { queue.async { self.imageCorrection = settings; self.applyImageOnQueue() } }
     private func applyImageOnQueue() {
         let p = imageCorrection
-        if let s = sender { sl_image_controls(s, Float(p.brightness), Float(p.contrast), Float(p.saturation), Float(p.gamma), p.histogram ? 1 : 0) }
+        if let s = sender { sl_queued_image_controls(s, Float(p.brightness), Float(p.contrast), Float(p.saturation), Float(p.gamma), p.histogram ? 1 : 0) }
         if !p.histogram { DispatchQueue.main.async { self.histBins = [] } }
     }
     func poll() {
         queue.async {
             guard let sender = self.sender else { return }
-            let count = sl_connections(sender), bits = sl_tally(sender)
+            self.publishPerformance()
+            let count = sl_queued_connections(sender), bits = sl_queued_tally(sender)
             var bins = [UInt32](repeating: 0,count: 64)
-            let valid = self.imageCorrection.histogram && bins.withUnsafeMutableBufferPointer { sl_histogram(sender, $0.baseAddress, 64) != 0 }
+            let valid = self.imageCorrection.histogram && bins.withUnsafeMutableBufferPointer { sl_queued_histogram(sender, $0.baseAddress, 64) != 0 }
             let next: CameraTally = (bits & 2) != 0 ? .program : (bits & 1) != 0 ? .preview : .available
             DispatchQueue.main.async {
                 guard self.live else { return }
@@ -674,7 +722,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         c.wbLock = d.isWhiteBalanceModeSupported(.locked)
         c.minISO = Double(d.activeFormat.minISO); c.maxISO = Double(d.activeFormat.maxISO)
         c.minDuration = max(0.000001, CMTimeGetSeconds(d.activeFormat.minExposureDuration))
-        c.maxDuration = max(c.minDuration, min(1.0 / Double(fps), CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
+        c.maxDuration = max(c.minDuration, min(1.0 / Double(sensorFPS), CMTimeGetSeconds(d.activeFormat.maxExposureDuration)))
         c.minEV = Double(d.minExposureTargetBias); c.maxEV = Double(d.maxExposureTargetBias)
         c.stabilization = self.videoOutput.connection(with: .video)?.isVideoStabilizationSupported == true
         let current = d.videoZoomFactor
@@ -720,7 +768,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             else if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
             if p.manualExposure && d.isExposureModeSupported(.custom) {
                 let lo = CMTimeGetSeconds(d.activeFormat.minExposureDuration)
-                let hi = max(lo, min(CMTimeGetSeconds(d.activeFormat.maxExposureDuration), 1.0 / Double(fps)))
+                let hi = max(lo, min(CMTimeGetSeconds(d.activeFormat.maxExposureDuration), 1.0 / Double(sensorFPS)))
                 let duration = CMTime(seconds: min(hi, max(lo, p.shutter)), preferredTimescale: 1000000000)
                 let iso = min(d.activeFormat.maxISO, max(d.activeFormat.minISO, Float(p.iso)))
                 d.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
@@ -745,14 +793,13 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         if output === videoOutput {
             let tracking = sender != nil
             if tracking { captureCount += 1 }
-            let time = CMSampleBufferGetPresentationTimeStamp(sample)
-            if lastTime.isValid && CMTimeGetSeconds(time - lastTime) < 0.9 / Double(fps) {
-                if tracking { pacedCount += 1 }
-                return
-            }
-            lastTime = time
-            guard let image = CMSampleBufferGetImageBuffer(sample) else { return }
-            CVPixelBufferLockBaseAddress(image, .readOnly)
+            let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+            let timestamp = seconds.isFinite && seconds >= 0 && seconds < 9_000_000_000 ? Int64((seconds*1e9).rounded()) : -1
+            let sendFrame = tracking && cadence.accept(timestampNs: timestamp, fps: fps)
+            if tracking && !sendFrame { pacedCount += 1 }
+            guard sendFrame || Scoreboard.enabled else { return }
+            guard let image = CMSampleBufferGetImageBuffer(sample),
+                  CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return }
             defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
             guard let p = CVPixelBufferGetBaseAddress(image) else { return }
             let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image)), stride = Int32(CVPixelBufferGetBytesPerRow(image))
@@ -764,14 +811,11 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                     _ = sl_score_enqueue_frame(bytes,nil,nil,w,h,stride,uyvy ? 2 : 4,0,0,0,0,uyvy ? 2 : 1,0)
                     ocrMax = max(ocrMax,ProcessInfo.processInfo.systemUptime-started)
                 }
-                if tracking { publishPerformance(width: w, height: h, uyvy: uyvy) }
             }
-            guard let s = sender else { return }
-            let started = ProcessInfo.processInfo.systemUptime
-            let sent = uyvy ? sl_video_uyvy(s, bytes, w, h, stride, Int32(fps)) : sl_video(s, bytes, w, h, stride, Int32(fps))
-            let duration = ProcessInfo.processInfo.systemUptime-started
-            sendAttempts += 1; sendTotal += duration; sendMax = max(sendMax,duration)
-            if sent != 0 { frameCount += 1 }
+            guard sendFrame, let s = sender else { return }
+            if sl_queued_video(s, bytes, w, h, stride, Int32(fps), uyvy ? 1 : 0) != 0 {
+                lastVideoUyvy = uyvy
+            }
         } else if output === audioOutput && microphone, let s = sender {
             guard let description = CMSampleBufferGetFormatDescription(sample),
                   let format = AVAudioFormat(cmAudioFormatDescription: description) as AVAudioFormat?,
@@ -798,7 +842,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 let peaks = peakWindow; peakWindow = [0,0]; peakAt = now
                 DispatchQueue.main.async { if self.audioActive { self.audioPeaks = peaks } }
             }
-            data.withUnsafeBufferPointer { _ = sl_audio(s, $0.baseAddress, Int32(frames), Int32(channels), Int32(format.sampleRate)) }
+            data.withUnsafeBufferPointer { sl_queued_audio(s, $0.baseAddress, Int32(frames), Int32(channels), Int32(format.sampleRate)) }
         }
     }
 }

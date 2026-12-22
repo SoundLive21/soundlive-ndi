@@ -33,6 +33,9 @@ inline void NDIlib_send_send_video_async_v2(NDIlib_send_instance_t s,const NDIli
  ++asyncCalls;lastPixel=f->p_data[0];s->previous=f->p_data;s->expected.assign(f->p_data,f->p_data+f->line_stride_in_bytes*f->yres);
 }
 #endif
-inline void NDIlib_send_send_audio_v2(NDIlib_send_instance_t,const NDIlib_audio_frame_v2_t*){}
+inline std::atomic<int> audioCalls{0},audioChannels{0},audioRate{0},audioFrames{0};
+inline void NDIlib_send_send_audio_v2(NDIlib_send_instance_t,const NDIlib_audio_frame_v2_t* f){
+ audioChannels=f->no_channels;audioRate=f->sample_rate;audioFrames=f->no_samples;++audioCalls;
+}
 inline int NDIlib_send_get_no_connections(NDIlib_send_instance_t,int){return preview?3:2;}
 inline bool NDIlib_send_get_tally(NDIlib_send_instance_t,NDIlib_tally_t* t,int){t->on_preview=preview;t->on_program=false;return true;}
