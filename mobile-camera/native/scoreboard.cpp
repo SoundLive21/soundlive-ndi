@@ -391,12 +391,29 @@ int stableDecode(const Cells& cells,int digits,int slot,int threshold,bool inver
 }
 // A dim but visible inactive LED can make every bar appear lit at a
 // permissive threshold (13 -> 88). Split the foreground only when it has
-// two well-separated intensity populations; do not ban the numeral 8.
-bool containsEight(int value){for(;value>0;value/=10)if(value%10==8)return true;return false;}
-bool changesOnlyEights(int weak,int strong){
+// two well-separated intensity populations; do not ban genuine 7 or 8.
+// Inspect every decimal position, including the tens of a score.
+bool containsSuspect(int value){for(;value>0;value/=10)if(value%10==8||value%10==7)return true;return false;}
+bool explainsDigit(int weak,int strong){return weak==strong||weak==8||(weak==7&&strong==1);}
+bool changesOnlySuspects(int weak,int strong){
     if(weak<0||strong<0)return false;
-    do{if(weak%10!=strong%10&&weak%10!=8)return false;weak/=10;strong/=10;}while(weak||strong);
+    do{if(!explainsDigit(weak%10,strong%10))return false;weak/=10;strong/=10;}while(weak||strong);
     return true;
+}
+// Only these visually plausible upward confusions are subject to an extra
+// confirmation. Real corrections/jumps remain possible on sustained reads.
+bool suspectedJump(int before,int after){
+    if(before<0||after<=before)return false;
+    bool changed=false;
+    do{
+        int a=before%10,b=after%10;
+        if(a!=b){
+            if(!((a==1&&b==7)||(a==2&&b==8)))return false;
+            changed=true;
+        }
+        before/=10;after/=10;
+    }while(before||after);
+    return changed;
 }
 int selectiveThreshold(const Cells& cells,int digits,int threshold,bool invert){
     const int cutoff=invert?256-threshold:threshold;
@@ -425,19 +442,19 @@ int selectiveThreshold(const Cells& cells,int digits,int threshold,bool invert){
     }
     return best<0?-1:invert?256-best:best;
 }
-int refineSegmentEight(const Cells& cells,int digits,int slot,int value,bool invert,bool fullClock,int& usedThreshold){
-    if(slot>=2||!containsEight(value))return value;
+int refineSegmentDigits(const Cells& cells,int digits,int slot,int value,bool invert,bool fullClock,int& usedThreshold){
+    if(slot==2||!containsSuspect(value))return value;
     int selective=selectiveThreshold(cells,digits,usedThreshold,invert);
     if(selective<0)return value;
     int actual=selective;
     int strong=stableDecode(cells,digits,slot,selective,invert,fullClock,actual,4);
-    // Only replace an 8 with a stronger, independently stable digit.
+    // Replace a ghosted 8 or 7 only with a stronger, independently stable digit.
     // If the evidence is contradictory retain the last confirmed reading.
-    if(strong<0||!changesOnlyEights(value,strong))return -1;
+    if(strong<0||!changesOnlySuspects(value,strong))return -1;
     usedThreshold=actual;return strong;
 }
-// A single global cutoff can mistake a dim 2 with ghosted upper-left
-// and lower-right bars for 8, especially beside a brighter 1. Validate
+// A single global cutoff can mistake a dim 2 for 8 or a 1 for 7,
+// especially beside a brighter digit. Validate
 // each fixed physical digit independently instead of guessing a number.
 int localSegmentScore(const Cells& cells,int digits,int weak,bool invert){
     if(digits<2||digits>3||weak<0)return -1;
@@ -450,23 +467,24 @@ int localSegmentScore(const Cells& cells,int digits,int weak,bool invert){
         int value=stableDecode(single,1,0,cutoff,invert,false,actual);
         if(value<0){
             // The threshold votes may straddle the dim/bright split.
-            // Only retry if the nominal mask is a valid 8.
-            if(decodeCells(single,1,0,cutoff,invert)!=8)return -1;
+            // Only retry if the nominal mask is a valid 7 or 8.
+            int suspect=decodeCells(single,1,0,cutoff,invert);
+            if(!containsSuspect(suspect))return -1;
             actual=cutoff;
-            value=refineSegmentEight(single,1,0,8,invert,false,actual);
-            if(value==8)return -1;
-        }else value=refineSegmentEight(single,1,0,value,invert,false,actual);
+            value=refineSegmentDigits(single,1,0,suspect,invert,false,actual);
+            if(value==suspect)return -1;
+        }else value=refineSegmentDigits(single,1,0,value,invert,false,actual);
         if(value<0)return -1;
         // A physically blank or split cell never implies a digit.
-        if(d==0&&value==0)return -1;
+        if(d==0&&value==0&&!(digits==2&&weak==7))return -1;
         result=result*10+value;
     }
     if(result==weak)return -1;
     // The local reading must explain every already identified digit.
-    // A missing leading digit or a ghosted 8 may change, nothing else.
+    // A missing leading digit, ghosted 8 or ghosted 7 may change, nothing else.
     int a=weak,b=result;
     while(a>0){
-        if(a%10!=b%10&&a%10!=8)return -1;
+        if(!explainsDigit(a%10,b%10))return -1;
         a/=10;b/=10;
     }
     if(weak==0)return -1;
@@ -714,7 +732,7 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
         if(restored==-2){usedThreshold=recoveredThreshold;mode=chosenMode;return -2;}
         if(restored==10){candidate=restored;chosenThreshold=recoveredThreshold;}
     }
-    if(slot<2&&containsEight(candidate)){
+    if(slot!=2&&containsSuspect(candidate)){
         bool invert=chosenMode==5;
         int selective=selectiveThreshold(raw,4,chosenThreshold,invert);
         if(selective>=0){
@@ -724,7 +742,7 @@ int recognizeText(const Frame& f,const Zone& z,int slot,int& usedThreshold,int& 
                 int count=0;bool merged=false;
                 int v=textAtThreshold(raw,z.digits,slot,t,invert,aspectScale,count,merged);
                 if(v<0)continue;
-                if(count!=candidateDigits||!changesOnlyEights(candidate,v)||(strong>=0&&strong!=v)){
+                if(count!=candidateDigits||!changesOnlySuspects(candidate,v)||(strong>=0&&strong!=v)){
                     usedThreshold=selective;mode=chosenMode;return -2;
                 }
                 strong=v;++strongVotes;
@@ -785,7 +803,7 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
         return text>=0?text:-1;
     }
     if(text==-2)return -1;
-    if(text>=0&&slot>=2)return text;
+    if(text>=0&&slot==2)return text;
     auto samples=[&](bool fullClock,bool coarse,bool interpolate,Cells& raw,Cells& chroma){
         double cell=fullClock?w/z.digits:nominal;
         for(int d=0;d<z.digits;++d){
@@ -812,19 +830,19 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
         auto decodeAt=[&](const Cells& cells,int t,bool invert,int method){
             usedThreshold=t;mode=method;correctedSegments=false;
             int value=stableDecode(cells,z.digits,slot,t,invert,fullClock,usedThreshold);
-            if(value<0&&slot<2&&!fullClock){
+            if(value<0&&slot!=2&&!fullClock){
                 // Wide threshold voting can straddle the dim/bright split
                 // and discard both candidates. Independently validate a
-                // stronger reading if the nominal mask contains an 8.
+                // stronger reading if the nominal mask contains a suspected 7 or 8.
                 usedThreshold=t;
                 const int weak=decodeCells(cells,z.digits,slot,t,invert);
-                if(containsEight(weak)){
-                    const int strong=refineSegmentEight(cells,z.digits,slot,weak,invert,false,usedThreshold);
+                if(containsSuspect(weak)){
+                    const int strong=refineSegmentDigits(cells,z.digits,slot,weak,invert,false,usedThreshold);
                     if(strong>=0&&strong!=weak){correctedSegments=true;return strong;}
                 }
                 return -1;
             }
-            int strong=refineSegmentEight(cells,z.digits,slot,value,invert,fullClock,usedThreshold);
+            int strong=refineSegmentDigits(cells,z.digits,slot,value,invert,fullClock,usedThreshold);
             if(penalty&&strong>=0&&strong%10==7){
                 // Validate the suspected 7 on the original intensity samples,
                 // rather than changing every trailing seven by fiat. A dim
@@ -880,16 +898,16 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     if(value<0&&distantClock)value=recognize(false,false,true);
     if(slot<2&&z.engine!=2&&!graphicLocked){
         // Independently validate a fixed-width display only if the global
-        // read contains an 8 or has lost a leading digit. Keep real 81.
+        // read contains a suspected 7/8 or has lost a leading digit. Keep real 71/81.
         const int weak=text>=0?text:value;
         int limit=1;for(int d=1;d<z.digits;++d)limit*=10;
-        if(weak>=0&&(containsEight(weak)||weak<limit)){
+        if(weak>=0&&(containsSuspect(weak)||weak<limit)){
             Cells raw{},chroma{};samples(false,false,false,raw,chroma);
             int local=localSegmentScore(raw,z.digits,weak,z.invert);
             if(local>=0){
                 // If a second global decoder saw a different intact digit,
                 // require the local reading to agree with it as well.
-                if(value<0||value==local||value==weak||changesOnlyEights(value,local)){
+                if(value<0||value==local||value==weak||changesOnlySuspects(value,local)){
                     usedThreshold=0;mode=6;return local;
                 }
             }
@@ -898,7 +916,7 @@ int readZoneSingle(const Frame& f,const Zone& z,int slot,int& usedThreshold,int&
     if(text>=0){
         // A confirmed dim-segment correction overrides an equivalent weak
         // text mask, but not an unrelated or already latched classic font.
-        if(correctedSegments&&value>=0&&value!=text&&containsEight(text)&&changesOnlyEights(text,value))return value;
+        if(correctedSegments&&value>=0&&value!=text&&containsSuspect(text)&&changesOnlySuspects(text,value))return value;
         if(slot<2&&text==1&&value==10)return value; // full independently stable segment read
         // In auto mode, only latch the graphic family after confirmation
         // when there was evidence that the traditional decoder disagrees.
@@ -1125,6 +1143,11 @@ void processFrame(const uint8_t* p,const uint8_t* u,const uint8_t* v,int w,int h
         // Score changes in graphic mode need one additional confirming frame.
         // Clocks/periods and initial observations retain their former cadence.
         int required=i<2&&r.value>=0&&value!=r.value&&(zones[i].engine==2||r.graphicLocked)?4:3;
+        // A brief reflection should not jump 01 -> 07, 12 -> 72, or
+        // period 2 -> 8. Keep the confirmed reading for an extra frame,
+        // never infer the score/period from match rules.
+        if((i<2||i==3)&&suspectedJump(r.value,value)&&now-r.last<std::chrono::milliseconds(1500))
+            required=4;
         // A running clock advances or recedes by seconds. A large apparent
         // jump (e.g. 19:46 -> 79:46) is more likely a transient LED read.
         // Confirm it with extra observations without assuming a direction

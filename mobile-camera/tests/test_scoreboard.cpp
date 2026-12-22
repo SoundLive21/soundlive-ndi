@@ -708,7 +708,78 @@ void verifyDimTrailingZero(){
   }
  }
 }
-int main(){
+// A ghost top bar over a 1 must not turn a score of 01/12/17 into
+// 07/72/77; the period uses exactly the same intensity validation.
+void verifyPeriodAndScoreConfusions(){
+ Config c{};c[0]=1;c[1]=1;c[2]=2;
+ zone(c,0,100,100,400,500,2);zone(c,1,550,100,400,500,2);
+ zone(c,3,420,650,160,300,1);
+ for(int engine:{0,1})for(bool invert:{false,true}){
+  c[3+16]=c[3+17+16]=c[3+3*17+16]=uint8_t((engine<<1)|invert);
+  // A true 7/8 must remain unchanged, including a real score of 07.
+  for(int value:{1,7,10,12,17,21,71,77,78}){
+   assert(sl_score_configure(c.data(),c.size()));
+   Image im;im.rect(0,0,W,H,30,30,30);
+   // Both score zones have the same number, with weaker top bars over 1s.
+   for(int scoreX:{100,550}){
+    for(int d=0;d<2;++d){
+     const int digit=d?value%10:value/10;
+     const double x=scoreX*W/1000.+d*128;
+     if(digit==1)im.rect(x+.31*128,36+.03*180,.38*128,.12*180,150,150,150);
+     im.digit(x,36,128,180,digit);
+    }
+   }
+   const int period=value==78?8:2; // real 8 is not coerced to 2
+   double px=.42*W,py=.65*H,pw=.16*W,ph=.30*H;
+   Image ghost;ghost.digit(px,py,pw,ph,8);
+   for(size_t i=0;i<im.data.size();i+=4)if(ghost.data[i]==255)
+      im.data[i]=im.data[i+1]=im.data[i+2]=150;
+   im.digit(px,py,pw,ph,period);
+   if(invert)for(size_t i=0;i<im.data.size();i+=4)for(int k=0;k<3;++k)im.data[i+k]=255-im.data[i+k];
+   im.process(4);int32_t values[4];sl_score_values(values,4);
+   if(values[0]!=value||values[1]!=value||values[3]!=period)
+    std::cerr<<"Confusions engine "<<engine<<" inverted "<<invert<<" score "<<value<<" period "<<period<<" -> "<<values[0]<<"/"<<values[1]<<"/"<<values[3]<<"\n";
+   assert(values[0]==value&&values[1]==value&&values[3]==period);
+  }
+ }
+ // The active strokes of one digit may be dimmer than the adjacent
+ // digit. A whole-zone cutoff can erase that digit; validate locally.
+ for(int engine:{0,1}){
+  c[3+16]=c[3+17+16]=c[3+3*17+16]=uint8_t(engine<<1);
+  assert(sl_score_configure(c.data(),c.size()));
+  Image im;im.rect(0,0,W,H,30,30,30);
+  for(int x:{100,550}){
+   double left=x*W/1000.;
+   Image one;one.digit(left,36,128,180,1);
+   for(size_t i=0;i<im.data.size();i+=4)if(one.data[i]==255)
+      im.data[i]=im.data[i+1]=im.data[i+2]=180;
+   im.rect(left+.31*128,36+.03*180,.38*128,.12*180,110,110,110);
+   im.digit(left+128,36,128,180,2);
+  }
+  im.process(4);int32_t values[4];sl_score_values(values,4);
+  if(values[0]!=12||values[1]!=12)std::cerr<<"Uneven 12 engine "<<engine<<" -> "<<values[0]<<"/"<<values[1]<<"\n";
+  assert(values[0]==12&&values[1]==12);
+ }
+ // A transient, fully bright wrong glyph may have no optical evidence of
+ // the confusion. Require the extra frame without forbidding real jumps.
+ c[3+16]=c[3+17+16]=c[3+3*17+16]=2;
+ assert(sl_score_configure(c.data(),c.size()));
+ Image before,after;
+ for(int x:{100,550}){
+  before.number(x,100,400,500,2,12);
+  after.number(x,100,400,500,2,72);
+ }
+ before.number(420,650,160,300,1,2);
+ after.number(420,650,160,300,1,8);
+ before.process();after.process(3);
+ int32_t values[4];sl_score_values(values,4);
+ assert(values[0]==12&&values[1]==12&&values[3]==2);
+ after.process(1);sl_score_values(values,4);
+ assert(values[0]==72&&values[1]==72&&values[3]==8);
+}
+int main(int argc,char** argv){
+ verifyPeriodAndScoreConfusions();
+ if(argc>1&&std::string(argv[1])=="--confusions-only")return 0;
  verifyUneven21();
  verifyDistantClock();
  verifyDimTrailingZero();
