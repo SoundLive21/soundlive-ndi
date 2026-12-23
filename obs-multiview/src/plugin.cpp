@@ -839,7 +839,7 @@ private:
     }
     QJsonObject remoteReplayState() const {
         auto state=replay_->remoteState(remoteAutomatic_->isChecked());
-        QStringList signals;
+        QStringList ndiStatuses;
         const auto now=Clock::now();
         for(const auto &[name,tile]:tiles_){
             if(!replay_->track(name)||!tile->receiver)continue;
@@ -848,9 +848,9 @@ private:
             const QString status=age<0?QString("NDI en attente"):
                 now-frame.received>=kLostDelay?QString("NDI SIGNAL PERDU (%1 s)").arg(age,0,'f',1):
                 QString("NDI %1 actif").arg(frame.high?"HIGH":"LOW");
-            signals<<name+" : "+status;
+            ndiStatuses<<name+" : "+status;
         }
-        if(!signals.isEmpty())state.insert("info",state.value("info").toString()+"\n"+signals.join(" · "));
+        if(!ndiStatuses.isEmpty())state.insert("info",state.value("info").toString()+"\n"+ndiStatuses.join(" · "));
         return state;
     }
     QImage remoteMosaic(QSize size) const {
