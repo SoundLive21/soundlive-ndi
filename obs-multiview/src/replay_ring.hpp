@@ -60,6 +60,7 @@ public:
         return entry && time-entry->time <= maxAge ? entry : nullptr;
     }
     std::size_t bytes() const { return bytes_; }
+    std::size_t size() const { return entries_.size(); }
     const Entry *first()const{return entries_.empty()?nullptr:&entries_.front();}
     const Entry *last()const{return entries_.empty()?nullptr:&entries_.back();}
 private:

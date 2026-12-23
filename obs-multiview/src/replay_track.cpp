@@ -1,4 +1,5 @@
 #include "replay_track.hpp"
+#include "replay_capture_policy.hpp"
 #include <QBuffer>
 
 namespace sl {
@@ -67,8 +68,9 @@ ReplayTrack::Stats ReplayTrack::stats() {
     const auto now = Clock::now();
     ring_.trim(now, std::chrono::seconds(seconds_));
     const auto *first=ring_.first(),*last=ring_.last();
-    return {ring_.bytes(), dropped_, first&&last?
-        std::chrono::duration<double>(last->time-first->time).count():0.0,
-        last&&now-last->time<=std::chrono::milliseconds(750)};
+    const double seconds=first&&last?std::chrono::duration<double>(last->time-first->time).count():0.0;
+    return {ring_.bytes(),dropped_,seconds,last&&now-last->time<=kReplayFresh,
+        seconds>0?(ring_.size()-1)/seconds:0.0,
+        last?static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(now-last->time).count()):-1};
 }
 }

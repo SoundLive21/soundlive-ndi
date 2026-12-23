@@ -197,6 +197,25 @@ public:
     QImage previewImage() const { return clips_.empty() ? QImage{} : lastImage_; }
     bool hasAngle(const QString &name) const { return clips_.count(name)!=0; }
     bool hasClip() const { return !clips_.empty(); }
+    bool angleAvailable(const QString &name) const {
+        const auto it=clips_.find(name);
+        return it!=clips_.end()&&replayFrameAt(it->second,playhead())!=nullptr;
+    }
+    QString angleStatus(const QString &name) const {
+        const auto it=clips_.find(name);
+        if(it==clips_.end()){
+            const auto reason=captureIssues_.find(name);
+            return reason==captureIssues_.end()?QString("Non enregistré pour cette action"):reason->second;
+        }
+        const auto *entry=replayFrameAt(it->second,playhead());
+        if(!entry) {
+            if(playhead()<it->second.front().time)return "Avant le début de cet angle";
+            if(playhead()>it->second.back().time)return "Après la fin de cet angle";
+            return "Coupure dans les images enregistrées";
+        }
+        if(playhead()-entry->time>kReplayFrameWarning)return "Image figée";
+        return partialAngles_.contains(name)?QString("Angle partiel"):QString{};
+    }
     bool viewingClip() const { return hasClip() && viewingClip_; }
     QString selectedAngle() const { return angle_->currentText(); }
     QStringList clipAngles() const {
@@ -210,7 +229,7 @@ public:
         if (name==selectedAngle()) return previewImage();
         const auto it=clips_.find(name);
         if(it==clips_.end()) return {};
-        const auto *entry=ReplayTrack::Ring::atFresh(it->second,playhead(),std::chrono::milliseconds(300));
+        const auto *entry=replayFrameAt(it->second,playhead());
         if(!entry) return {};
         auto &cache=thumbnailCache_[name];
         if(cache.payload!=entry->payload || cache.limit!=limit){
@@ -224,11 +243,14 @@ public:
         return cache.image;
     }
     QJsonObject remoteState(bool automatic) const {
-        QJsonArray angles;
-        for (int i=0;i<angle_->count();++i) angles.append(angle_->itemText(i));
+        QJsonArray angles,available,statuses;
+        for (int i=0;i<angle_->count();++i) {
+            const auto name=angle_->itemText(i);
+            angles.append(name);available.append(angleAvailable(name));statuses.append(angleStatus(name));
+        }
         return {{"armed",armed()},{"air",air_},{"playing",playing_},{"ready",ready_},
                 {"auto",automatic},{"hasClip",!clips_.empty()},{"canCapture",capture_->isEnabled()},
-                {"angles",angles},{"angle",angle_->currentIndex()},{"canSelectAngle",angle_->isEnabled()},
+                {"angles",angles},{"angleAvailable",available},{"angleStatus",statuses},{"angle",angle_->currentIndex()},{"canSelectAngle",angle_->isEnabled()},
                 {"canSeek",seek_->isEnabled()},{"canRestart",restartButton_->isEnabled()},
                 {"canPlayback",previewButton_->isEnabled()},{"canAir",airButton_->isEnabled()},
                 {"returning",pendingReturn_},{"scrubbing",scrub_.active()},
@@ -339,7 +361,7 @@ private:
     }
     void clearClip() {
         scrub_.cancel();viewingClip_=false;
-        clips_.clear();thumbnailCache_.clear();lastPayload_.reset();lastImage_=QImage{};
+        clips_.clear();captureIssues_.clear();partialAngles_.clear();thumbnailCache_.clear();lastPayload_.reset();lastImage_=QImage{};
         position_=0; begin_=Clock::time_point{}; end_=Clock::time_point{};
         {const QSignalBlocker block(angle_);angle_->clear();}
         {const QSignalBlocker block(seek_);seek_->setValue(0);}
@@ -352,12 +374,10 @@ private:
         const auto requested = std::chrono::seconds(std::min(duration_->currentData().toInt(),buffer_->currentData().toInt()));
         std::vector<std::pair<QString,Clip>> candidates;
         std::vector<ReplayCoverage> coverage;
+        std::map<QString,QString> issues;
         for (auto &[name, track] : tracks_) {
             auto clip = track->capture(now-requested,now);
-            if(clip.size()<2)continue;
-            const auto first=contiguousReplayTail(clip);
-            if(first)clip.erase(clip.begin(),clip.begin()+static_cast<std::ptrdiff_t>(first));
-            if(clip.size()<2)continue;
+            if(clip.size()<2){issues[name]="Moins de 2 images dans le buffer";continue;}
             coverage.push_back({clip.front().time,clip.back().time});
             candidates.emplace_back(name,std::move(clip));
         }
@@ -366,22 +386,38 @@ private:
             state_->setText("Pas encore de séquence utilisable · vérifiez les buffers caméra.");updateButtons();return;
         }
         std::map<QString,Clip> captured;
-        for(const auto i:selection.indices)captured.emplace(candidates[i].first,std::move(candidates[i].second));
+        const auto preferred=selectedAngle();
+        const auto anchor=candidates[selection.indices.front()].first;
+        partialAngles_.clear();
+        for(const auto i:selection.indices){
+            const auto &name=candidates[i].first;
+            auto &clip=candidates[i].second;
+            if(replayClipPartial(clip,selection.begin,selection.end))partialAngles_.insert(name);
+            captured.emplace(name,std::move(clip));
+        }
         clips_=std::move(captured);viewingClip_=true;
+        captureIssues_=std::move(issues);
+        for(const auto &[name,track]:tracks_)
+            if(!hasAngle(name)&&!captureIssues_.count(name))captureIssues_[name]="Moins de 0,5 s en commun avec l’action";
         begin_=selection.begin;end_=selection.end;position_=0;
         lastPayload_.reset();thumbnailCache_.clear();
         {
             const QSignalBlocker block(angle_);
             angle_->clear();
             for (const auto &[name, clip] : clips_) angle_->addItem(name);
+            QString initial=angleAvailable(preferred)?preferred:anchor;
+            if(!angleAvailable(initial))
+                for(const auto &[name,clip]:clips_)if(angleAvailable(name)){initial=name;break;}
+            angle_->setCurrentIndex(angle_->findText(initial));
             const QSignalBlocker seekBlock(seek_);
             seek_->setValue(0);
         }
         QStringList missing;
-        for(const auto &[name,track]:tracks_)if(!hasAngle(name))missing<<name;
-        state_->setText(QString("Action : %1 s · %2/%3 angles prêts (synchronisation à la réception)")
-            .arg(span(),0,'f',1).arg(static_cast<int>(clips_.size())).arg(static_cast<int>(tracks_.size()))+
-            (missing.isEmpty()?QString{}:QString(" · Non capturés (signal/buffer insuffisant) : ")+missing.join(", ")));
+        for(const auto &[name,reason]:captureIssues_)missing<<name;
+        state_->setText(QString("Action : %1 s · %2/%3 angles enregistrés · %4 partiels")
+            .arg(span(),0,'f',1).arg(static_cast<int>(clips_.size())).arg(static_cast<int>(tracks_.size()))
+            .arg(static_cast<int>(partialAngles_.size()))+
+            (missing.isEmpty()?QString{}:QString(" · Non capturés : ")+missing.join(", ")));
         render(); updateButtons();
     }
     bool render(bool preserveOnFailure = false) {
@@ -389,11 +425,11 @@ private:
         auto it = clips_.find(angle_->currentText());
         if (it == clips_.end()) return false;
         const auto time=playhead();
-        const auto *entry=ReplayTrack::Ring::atFresh(it->second,time,std::chrono::milliseconds(300));
+        const auto *entry=replayFrameAt(it->second,time);
         if (!entry) {
             if (preserveOnFailure) return false;
             lastPayload_.reset();lastImage_=QImage{};
-            preview_->clear();preview_->setText("Image indisponible");
+            preview_->clear();preview_->setText(angleStatus(selectedAngle()));
             return false;
         }
         if (entry->payload != lastPayload_) {
@@ -450,7 +486,7 @@ private:
     }
     void requestAir(bool automatic) {
         if(automatic)goAir();
-        else {scrub_.cancel();playing_=false;ready_=true;state_->setText("REPLAY PRÊT · valider DIFFUSER ou annuler DIRECT");updateButtons();}
+        else if(angleAvailable(selectedAngle())){scrub_.cancel();playing_=false;ready_=true;state_->setText("REPLAY PRÊT · valider DIFFUSER ou annuler DIRECT");updateButtons();}
     }
     void restartReplay(bool automatic) {
         if(!restartButton_->isEnabled())return;
@@ -736,7 +772,9 @@ private:
         position_ += elapsed_.restart() / 1000.0 * speed_->currentData().toInt() / 100.0;
         position_ = std::min(position_,span());
         { const QSignalBlocker block(seek_); seek_->setValue(static_cast<int>(position_/span()*1000)); }
-        if (!render() && air_) { finish("Rupture d'images : retour direct"); return; }
+        const bool rendered=render();
+        if (!rendered && air_) { finish("Rupture d'images : retour direct"); return; }
+        if(!air_)airButton_->setEnabled(rendered&&!sevenScene_&&!pendingReturn_);
         if (position_ >= span()) {
             if(air_) finish("Replay terminé · retour direct");
             else {playing_=false;state_->setText("Aperçu terminé · action conservée");updateButtons();}
@@ -751,8 +789,10 @@ private:
         for (auto &[name, track] : tracks_) {
             auto s = track->stats();
             bytes += s.bytes; drops += s.dropped; minSeconds = std::min(minSeconds,s.seconds);
-            buffers<<QString("%1 : %2 s%3").arg(name).arg(s.seconds,0,'f',1)
-                .arg(s.fresh?QString{}:QString(" (signal perdu / attente)"));
+            buffers<<QString("%1 : %2 s · %3 i/s · %4 perdues · %5").arg(name)
+                .arg(s.seconds,0,'f',1).arg(s.recordedFps,0,'f',1).arg(static_cast<qulonglong>(s.dropped))
+                .arg(s.lastAgeMs<0?QString("aucune image enregistrée"):
+                    s.fresh?QString("buffer actif"):QString("dernière image il y a %1 s").arg(s.lastAgeMs/1000.0,0,'f',1));
         }
         std::size_t clipBytes = 0;
         for (const auto &[name, clip] : clips_) for (const auto &e : clip) clipBytes += e.bytes;
@@ -771,7 +811,7 @@ private:
         const bool navigable=!clips_.empty()&&!ready_&&!pendingReturn_;
         previewButton_->setEnabled(navigable);
         previewButton_->setText(playing_?"PAUSE":air_?"REPRENDRE":"APERÇU");
-        airButton_->setEnabled(!clips_.empty() && !air_ && !sevenScene_ && !pendingReturn_);
+        airButton_->setEnabled(!clips_.empty() && !air_ && !sevenScene_ && !pendingReturn_ && angleAvailable(selectedAngle()));
         airButton_->setText(ready_?"DIFFUSION REPLAY · PRÊT":"DIFFUSION REPLAY");
         restartButton_->setEnabled(navigable&&!sevenScene_);
         seek_->setEnabled(navigable);
@@ -788,6 +828,8 @@ private:
     ReplayScrub scrub_;
     std::map<QString,std::shared_ptr<ReplayTrack>> tracks_;
     std::map<QString,Clip> clips_;
+    std::map<QString,QString> captureIssues_;
+    QSet<QString> partialAngles_;
     struct Thumbnail { std::shared_ptr<const QByteArray> payload; QSize limit; QImage image; };
     mutable std::map<QString,Thumbnail> thumbnailCache_;
     Clock::time_point begin_{},end_{};

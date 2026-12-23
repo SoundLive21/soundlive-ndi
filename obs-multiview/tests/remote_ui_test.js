@@ -92,6 +92,17 @@ async function key(key,expected,options={}){
  assert.equal(find('full').textContent,'QUITTER PLEIN ÉCRAN');
  find('full').onclick();await settle();
  assert.equal(find('full').textContent,'PLEIN ÉCRAN');
+ status.angleAvailable=[true,true,true,false,true,true,true,true];
+ status.angleStatus=['','','','Avant le début de cet angle','','','',''];
+ sandbox.testControls({...status});
+ assert.equal(find('angles').children[3].children[2].textContent,'Avant le début de cet angle');
+ assert.equal(find('angles').children[3].disabled,false);
+ status.air=true;sandbox.testControls({...status});
+ assert.equal(find('angles').children[3].disabled,true);
+ await key('4',null);
+ status.angleAvailable[3]=true;status.angleStatus[3]='Angle partiel';sandbox.testControls({...status});
+ assert.equal(find('angles').children[3].disabled,false);
+ await key('4',{action:'angle',value:3});
  assert.match(html,/main\{width:100%;/);
  assert.match(html,/\.deck\{display:grid;grid-template-columns:minmax\(0,\.92fr\) minmax\(0,1\.12fr\) minmax\(0,1fr\)/);
  assert.match(html,/\.replayBottom\{position:sticky;bottom:0/);

@@ -296,7 +296,7 @@ public:
         remoteRow->addWidget(remoteFps_);remoteRow->addWidget(remoteAutomatic_);
         remoteRow->addStretch();controlRows->addLayout(remoteRow);
         remote_ = new RemoteServer(this,
-            [this]{return replay_->remoteState(remoteAutomatic_->isChecked());},
+            [this]{return remoteReplayState();},
             [this](const QString &action,int value){if(regie())replay_->remoteAction(action,value,remoteAutomatic_->isChecked());},
             [this](QSize size){return remoteMosaic(size);});
         connect(remoteButton_,&QPushButton::clicked,this,[this]{toggleRemote();});
@@ -837,6 +837,22 @@ private:
         QApplication::clipboard()->setText(remote_->url());
         QMessageBox::information(this,"Replay distant","Lien copié. Ouvrez-le sur le PC tactile. Le transport HTTP est réservé à votre réseau privé.\n\n"+remote_->url());
     }
+    QJsonObject remoteReplayState() const {
+        auto state=replay_->remoteState(remoteAutomatic_->isChecked());
+        QStringList signals;
+        const auto now=Clock::now();
+        for(const auto &[name,tile]:tiles_){
+            if(!replay_->track(name)||!tile->receiver)continue;
+            const auto frame=tile->receiver->snapshot();
+            const auto age=frame.received==Clock::time_point{}?-1.0:std::max(0.0,std::chrono::duration<double>(now-frame.received).count());
+            const QString status=age<0?QString("NDI en attente"):
+                now-frame.received>=kLostDelay?QString("NDI SIGNAL PERDU (%1 s)").arg(age,0,'f',1):
+                QString("NDI %1 actif").arg(frame.high?"HIGH":"LOW");
+            signals<<name+" : "+status;
+        }
+        if(!signals.isEmpty())state.insert("info",state.value("info").toString()+"\n"+signals.join(" · "));
+        return state;
+    }
     QImage remoteMosaic(QSize size) const {
         QImage canvas(size,QImage::Format_RGB32);canvas.fill(QColor("#0c1018"));
         QPainter p(&canvas);p.setRenderHint(QPainter::TextAntialiasing);
@@ -879,15 +895,16 @@ private:
         auto liveImage=[&](const QString &name){return valid(liveFrame(name));};
         auto liveError=[&](const QString &name){
             const auto f=liveFrame(name);
-            return f.receiverError?QString("Reconnexion NDI…"):
-                f.received==Clock::time_point{}?QString("Attente du flux NDI…"):QString("Signal perdu · reconnexion");
+            return f.received==Clock::time_point{}?QString("Attente du flux NDI…"):
+                QString("Signal NDI perdu · %1 s%2").arg(std::chrono::duration<double>(Clock::now()-f.received).count(),0,'f',1)
+                .arg(f.receiverError?QString(" · reconnexion"):QString{});
         };
         QString selected=replayMode?replay_->selectedAngle():selectedCamera_;
         if(!replayMode&&!names.contains(selected))selected=names.value(0);
         draw(QRect(0,0,W/2,top),replayMode?replay_->previewImage():liveImage(selected),
              replayMode?QString("%1 · %2 · %3 · %4 %").arg(state.value("air").toBool()?"ANGLE DIFFUSÉ":"APERÇU",selected,offset).arg(state.value("speed").toInt()):
                         QString("APERÇU DIRECT · %1").arg(selected),QColor("#26b972"),
-             replayMode?QString("Image absente à cette position"):liveError(selected));
+             replayMode?replay_->angleStatus(selected):liveError(selected));
         draw(QRect(W/2,0,W-W/2,top),valid(outputFrame()),
              (state.value("air").toBool()?QString("PROGRAMME · REPLAY"):QString("PROGRAMME · DIRECT"))+
              (localProgram()?QString(" · OBS LOCAL"):QString(" · NDI")),QColor("#ef4655"),outputMessage());
@@ -901,13 +918,15 @@ private:
             const QRect rect(x,y,(col+1)*W/columns-x,top+(row+1)*(H-top)/rows-y);
             const auto img=replayMode?replay_->angleImage(name,rect.size()):liveImage(name);
             const bool captured=!replayMode||replay_->hasAngle(name);
-            const auto label=replayMode?(captured?QString("%1 · %2 · %3").arg(name,status,offset):
+            const auto angleStatus=replayMode?replay_->angleStatus(name):QString{};
+            const auto label=replayMode?(captured?QString("%1 · %2 · %3").arg(name,status,offset)+
+                                                   (angleStatus.isEmpty()?QString{}:QString(" · ")+angleStatus.toUpper()):
                                                QString("%1 · NON CAPTURÉ").arg(name)):
                                         QString("%1 · DIRECT").arg(name);
-            const QColor accent=!captured?QColor("#71464a"):name==selected?QColor(state.value("air").toBool()?"#ef4655":"#26b972"):replayMode?QColor("#dca13f"):
+            const QColor accent=!captured||(replayMode&&img.isNull())?QColor("#71464a"):
+                name==selected?QColor(state.value("air").toBool()?"#ef4655":"#26b972"):replayMode?QColor("#dca13f"):
                 program_.contains(name)?QColor("#ef4655"):QColor("#526376");
-            draw(rect,img,label,accent,!captured?QString("Signal / buffer insuffisant lors de la capture"):
-                 replayMode?QString("Image absente à cette position"):liveError(name));
+            draw(rect,img,label,accent,replayMode?(angleStatus.isEmpty()?QString("Image indisponible"):angleStatus):liveError(name));
         }
         p.end();
         return canvas;

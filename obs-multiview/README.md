@@ -417,3 +417,22 @@ plein écran. Les libellés de lecture et diffusion peuvent changer sans
 effacer les indications clavier. Le multiview distant et les paramètres
 du buffer de la version précédente sont conservés. Installer le plugin
 sur le PC OBS et recharger la page web du poste Replay.
+
+
+## 0.4.16 — angles partiels et diagnostic de signal
+
+- Une interruption brève ne supprime plus tout le début de la capture.
+  Les angles couvrant une partie de l'action (au moins 0,5 s en commun)
+  restent disponibles sur la même chronologie que les autres.
+- Une image enregistrée peut être conservée pendant 600 ms de temps source
+  au maximum ; au-delà de 250 ms, la mosaïque indique IMAGE FIGÉE.
+  Une absence plus longue est signalée à sa position réelle. Aucun flux
+  direct ni image future ne remplace un angle absent. Le changement d'angle
+  vers une position indisponible à l'antenne est refusé ; une rupture réelle
+  de l'angle diffusé conserve le retour direct de sécurité.
+- Le diagnostic distingue les secondes réellement enregistrées, la cadence
+  moyenne du buffer, les abandons du compresseur et l'état de réception NDI.
+  Vérifier ces mesures caméra par caméra. Si une caméra perd le signal
+  uniquement lorsque le replay est armé, tester à 720p25, buffer 30 s,
+  mosaïque 720p10 et fermer les récepteurs NDI inutiles.
+  Le replay partage les récepteurs du multiview ; il n'en ouvre aucun de plus.

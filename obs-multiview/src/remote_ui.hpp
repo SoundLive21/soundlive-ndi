@@ -32,6 +32,7 @@ kbd{font:800 clamp(12px,.9vw,16px) system-ui,sans-serif;display:inline-flex;alig
 #captures button:last-child{grid-column:span 2}
 #angles button{min-height:74px;font-size:clamp(15px,1.2vw,23px)}
 #angles button.onAir{background:#b42636;border-color:#ff7882}
+#angles button.angleMissing{border:2px dashed #e2a04b}#angles button small{font-size:clamp(11px,.8vw,14px);color:#ffd69a;font-weight:700;line-height:1.15}
 #angles:empty::after{content:"Capture une action pour sélectionner un angle.";display:grid;place-items:center;grid-column:1/-1;color:#9daec2;text-align:center;padding:20px}
 .navigation{gap:16px}.control-group{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
 .control-group h2{margin-bottom:0}
@@ -165,15 +166,21 @@ function controls(s){
  if(angles.dataset.signature!==signature){
   angles.replaceChildren();
   s.angles.forEach((name,i)=>{
-   const b=document.createElement('button'),label=document.createElement('span'),kbd=document.createElement('kbd');
+   const b=document.createElement('button'),label=document.createElement('span'),kbd=document.createElement('kbd'),detail=document.createElement('small');
    b.className='key-button';label.textContent=name;kbd.textContent=(i+1)+' / '+(azertyCameraKeys[i]||'');
-   b.append(label,kbd);b.title=name+' · Touche '+kbd.textContent;
+   detail.hidden=true;b.append(label,kbd,detail);b.title=name+' · Touche '+kbd.textContent;
    b.setAttribute('aria-keyshortcuts',String(i+1));
    b.onclick=()=>action('angle',i);angles.append(b);
   });
   angles.dataset.signature=signature;
  }
- [...angles.children].forEach((b,i)=>{b.classList.toggle('active',i===s.angle);b.classList.toggle('onAir',s.air&&i===s.angle);b.setAttribute('aria-pressed',String(i===s.angle));b.disabled=s.canSelectAngle===false||s.ready});
+ [...angles.children].forEach((b,i)=>{
+  const missing=s.angleAvailable?.[i]===false,detail=s.angleStatus?.[i]||'';
+  b.classList.toggle('active',i===s.angle);b.classList.toggle('onAir',s.air&&i===s.angle);b.classList.toggle('angleMissing',missing);
+  b.children[2].textContent=detail;b.children[2].hidden=!detail;
+  b.title=s.angles[i]+' · Touche '+b.children[1].textContent+(detail?' · '+detail:'');
+  b.setAttribute('aria-pressed',String(i===s.angle));b.disabled=s.canSelectAngle===false||s.ready||(s.air&&missing);
+ });
  document.querySelectorAll('[data-capture]').forEach(b=>b.disabled=!s.canCapture||s.ready||Number(b.dataset.capture)>s.bufferSeconds);
  document.querySelectorAll('[data-offset]').forEach(b=>b.disabled=!s.canSeek);
  document.querySelectorAll('[data-speed]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.speed)===s.speed);b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===s.speed));b.disabled=!s.hasClip||s.ready||s.returning});
