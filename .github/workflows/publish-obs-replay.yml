@@ -82,7 +82,7 @@ jobs:
           cd "$RUNNER_TEMP/replay"
           tag="obs-replay-v$REPLAY_VERSION"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview $REPLAY_VERSION (bêta)" --notes "Retour programme OBS local, buffers multicaméra et mosaïque distante optimisés. Quatre builds validés sur le commit $GITHUB_SHA. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
+            gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview $REPLAY_VERSION (bêta)" --notes "Pupitre web tactile pleine largeur, raccourcis visibles, retour programme OBS local et mosaïque distante optimisée. Quatre builds validés sur le commit $GITHUB_SHA. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
           fi
           # Never publish a portal link unless every expected asset is really uploaded.
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")

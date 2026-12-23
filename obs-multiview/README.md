@@ -393,3 +393,27 @@ Le plein écran du multiview Replay n’est plus une fenêtre possédée par la 
   une caméra puis la reconnecter : les autres angles doivent rester
   disponibles. Aucun changement de scène ni de qualité de diffusion OBS
   n'est demandé par le retour programme local.
+
+## 0.4.15 — pupitre Replay tactile pleine largeur
+
+La télécommande web occupe toute la largeur du navigateur, y compris sur un
+écran 1920 × 1080. Trois groupes sur écran large : captures, caméras/angles,
+navigation et vitesse. Les grands boutons DIFFUSION REPLAY, RELANCER REPLAY
+et REVENIR DIRECT restent en bas, au-dessus du curseur tactile. En écran
+plus étroit les groupes se réorganisent sans colonne horizontale défilante.
+
+Les raccourcis sont indiqués directement sur leurs boutons :
+
+- X / C / V : capture 5 / 10 / 15 s ;
+- 1–8, pavé numérique ou touches AZERTY & é " ' ( - è _ : sélection de l’angle ;
+- ↑ / ↓ : image suivante / précédente ; ← / → : déplacement 1 s,
+  avec Maj 5 s ; Espace : lecture/pause ;
+- F / G / H / J : vitesse 25 / 50 / 75 / 100 % ;
+- Entrée : diffusion/proposition puis retour direct ; D : diffusion,
+  L : direct, R : relancer.
+
+Le bouton PLEIN ÉCRAN indique désormais l’état réel et permet de quitter le
+plein écran. Les libellés de lecture et diffusion peuvent changer sans
+effacer les indications clavier. Le multiview distant et les paramètres
+du buffer de la version précédente sont conservés. Installer le plugin
+sur le PC OBS et recharger la page web du poste Replay.

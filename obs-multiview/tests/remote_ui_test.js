@@ -1,0 +1,100 @@
+/* Browser-independent regression test of the actual web replay controller. */
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const hpp=fs.readFileSync(path.join(__dirname,'..','src','remote_ui.hpp'),'utf8');
+const html=[...hpp.matchAll(/R"SLHTML\(([\s\S]*?)\)SLHTML"/g)].map(x=>x[1]).join('');
+const script=html.split('<script>')[1].split('</script>')[0];
+class Element{
+ constructor(tag='button'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.disabled=false;this.style={};this._text='';this._classes=new Set();this.classList={toggle:(k,on)=>{if(on)this._classes.add(k);else this._classes.delete(k);},add:k=>this._classes.add(k)};}
+ set className(value){this._classes=new Set(value.split(/\s+/).filter(Boolean));}
+ get className(){return [...this._classes].join(' ');}
+ set textContent(value){this._text=String(value);this.children=[];}
+ get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
+ append(...nodes){this.children.push(...nodes);}
+ replaceChildren(...nodes){this.children=nodes;this._text='';}
+ setAttribute(k,v){this.attributes[k]=String(v);}
+ getAttribute(k){return this.attributes[k];}
+ matches(){return false;}
+}
+const elements=new Map(),find=id=>{if(!elements.has(id)){const e=new Element();e.id=id;elements.set(id,e);}return elements.get(id);};
+const groups={};
+for(const name of ['capture','speed','offset']){
+ groups[name]=[...html.matchAll(new RegExp('data-'+name+'="(-?\\d+)"','g'))].map(m=>{const b=new Element();b.dataset[name]=m[1];return b;});
+}
+for(const [id,label,key] of [['preview','previewLabel','ESPACE'],['air','airLabel','ENTRÉE / D']]){
+ const kbd=new Element('kbd');kbd.textContent=key;find(id).append(find(label),kbd);
+}
+const listeners={},docListeners={},actions=[];
+const status={armed:true,air:false,playing:false,ready:false,auto:true,hasClip:true,canCapture:true,angles:Array.from({length:8},(_,i)=>'CAM '+(i+1)+' · NDI'),angle:0,canSelectAngle:true,canSeek:true,canRestart:true,canPlayback:true,canAir:true,returning:false,scrubbing:false,seek:250,positionMs:2500,bufferSeconds:60,durationMs:10000,speed:50,message:'8 angles prêts',info:'8/8 caméras HIGH'};
+const document={
+ getElementById:find,createElement:t=>new Element(t),fullscreenElement:null,
+ documentElement:{requestFullscreen:async()=>{document.fullscreenElement=document.documentElement;docListeners.fullscreenchange();}},
+ exitFullscreen:async()=>{document.fullscreenElement=null;docListeners.fullscreenchange();},
+ addEventListener:(k,fn)=>docListeners[k]=fn,
+ querySelectorAll:selector=>{const m=/^\[data-(capture|speed|offset)\]$/.exec(selector);return m?groups[m[1]]:[];},
+ querySelector:selector=>{const m=/^\[data-(capture|speed|offset)="(-?\d+)"\]$/.exec(selector);return m&&groups[m[1]].find(e=>e.dataset[m[1]]===m[2]);}
+};
+const sandbox={document,window:{addEventListener:(k,fn)=>listeners[k]=fn},location:{hash:'#test',pathname:'/'},performance:{now:()=>1000},
+ console,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},AbortSignal,URL,
+ fetch:async(url,options)=>{
+  if(url==='/api/action'){
+   const a=JSON.parse(options.body);actions.push(a);
+   if(a.action==='air'){status.air=true;status.canAir=false;status.canCapture=false;}
+   if(a.action==='direct'){status.air=false;status.canAir=true;status.canCapture=true;}
+   if(a.action==='angle')status.angle=a.value;
+   if(a.action==='speed')status.speed=a.value;
+   if(a.action==='preview')status.playing=!status.playing;
+   if(a.action==='capture')status.durationMs=a.value*1000;
+  }
+  return {ok:true,json:async()=>({...status})};
+ }
+};
+const context=vm.createContext(sandbox);
+vm.runInContext(script.slice(0,script.lastIndexOf('if(monitor){document.body'))+'\n globalThis.testControls=controls;',context);
+sandbox.testControls({...status});
+const settle=()=>new Promise(r=>setImmediate(r));
+async function key(key,expected,options={}){
+ const before=actions.length;let prevented=false;
+ listeners.keydown({key,target:find('seek'),preventDefault(){prevented=true;},stopImmediatePropagation(){},...options});
+ await settle();
+ if(expected){assert.ok(prevented,key+' must prevent default focus/slider action');assert.deepEqual(actions[before],expected,key);}
+ else assert.equal(actions.length,before,key+' must not send command');
+}
+(async()=>{
+ assert.equal(find('angles').children.length,8);
+ assert.equal(find('angles').children[0].children[1].textContent,'1 / &');
+ assert.equal(find('angles').children[7].children[1].textContent,'8 / _');
+ await key('ArrowUp',{action:'step',value:1});
+ await key('ArrowDown',{action:'step',value:-1});
+ await key('ArrowLeft',{action:'offset',value:-1});
+ await key('ArrowRight',{action:'offset',value:5},{shiftKey:true});
+ await key('8',{action:'angle',value:7},{code:'Numpad8'});
+ await key('é',{action:'angle',value:1},{code:'Digit2'});
+ await key('x',{action:'capture',value:5});
+ await key('c',{action:'capture',value:10});
+ await key('v',{action:'capture',value:15});
+ for(const [k,value] of [['f',25],['g',50],['h',75],['j',100]])await key(k,{action:'speed',value});
+ await key(' ',{action:'preview',value:0});
+ assert.equal(find('previewLabel').textContent,'PAUSE');
+ assert.equal(find('preview').children[1].textContent,'ESPACE');
+ await key('Enter',{action:'air',value:0});
+ await key('Enter',{action:'direct',value:0});
+ await key('r',{action:'restart',value:0});
+ await key('Enter',null,{repeat:true});
+ await key('c',null,{ctrlKey:true});
+ document.querySelector('[data-speed="50"]').onclick();await settle();
+ assert.deepEqual(actions.at(-1),{action:'speed',value:50});
+ assert.equal(document.querySelector('[data-speed="50"]').getAttribute('aria-pressed'),'true');
+ status.auto=false;sandbox.testControls({...status});
+ assert.equal(find('airLabel').textContent,'PROPOSER REPLAY');
+ assert.equal(find('air').children[1].textContent,'ENTRÉE / D');
+ find('full').onclick();await settle();
+ assert.equal(find('full').textContent,'QUITTER PLEIN ÉCRAN');
+ find('full').onclick();await settle();
+ assert.equal(find('full').textContent,'PLEIN ÉCRAN');
+ assert.match(html,/main\{width:100%;/);
+ assert.match(html,/\.deck\{display:grid;grid-template-columns:minmax\(0,\.92fr\) minmax\(0,1\.12fr\) minmax\(0,1fr\)/);
+ assert.match(html,/\.replayBottom\{position:sticky;bottom:0/);
+ assert.ok(html.indexOf('id="live"')<html.indexOf('id="seek"'));
+ console.log('Replay web: 8 angles, AZERTY, pavé numérique, raccourcis, tactile et plein écran OK.');
+})().catch(e=>{console.error(e);process.exit(1)});

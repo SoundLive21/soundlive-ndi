@@ -3,19 +3,134 @@ namespace sl {
 inline constexpr char RemoteHtml[] = R"SLHTML(<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundLive Replay</title>
 <style>
-:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#10141c;color:#edf2f7}*{box-sizing:border-box}body{margin:0}main{max-width:1100px;margin:auto;padding:16px;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}.replayBottom{position:sticky;bottom:0;z-index:5;margin-top:auto;padding:8px 0 max(8px,env(safe-area-inset-bottom));background:#10141c;border-top:1px solid #495970;box-shadow:0 -8px 14px #10141cbb}.replayBottom .grid{margin:0 0 10px}header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:12px}h1{font-size:clamp(20px,3vw,30px);margin:0}button,select{background:#27364c;color:white;border:1px solid #495970;border-radius:8px;min-height:54px;padding:12px;font-size:17px;font-weight:bold;touch-action:manipulation;cursor:pointer}button:disabled,select:disabled{opacity:.42;cursor:default}button.active{background:#126a43;border-color:#37c889}button.capture{background:#1b5794}button.air{background:#a44d09}button.live{background:#17643e}button:active{filter:brightness(1.3)}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:9px 0}.grid.two{grid-template-columns:1fr 1fr}.grid.three{grid-template-columns:repeat(3,1fr)}.panel{background:#1a222f;border:1px solid #344155;padding:13px;border-radius:10px;margin-bottom:10px}.status{border-radius:24px;padding:8px 13px;background:#344155;font-weight:bold}.on{background:#b42636}.good{background:#126a43}.warning{background:#a44d09}small{color:#b4c0d0}.positionHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.positionValue{display:block;text-align:center;font-size:clamp(34px,6vw,58px);font-weight:800;font-variant-numeric:tabular-nums;color:#ffca68;margin:4px 0}.timeScale{display:flex;justify-content:space-between;gap:8px;color:#b4c0d0;font-size:14px}.timeline{padding:10px 0 0}input[type=range]{appearance:none;-webkit-appearance:none;width:100%;height:68px;margin:0;background:transparent;touch-action:none;cursor:pointer}input[type=range]::-webkit-slider-runnable-track{height:20px;border-radius:12px;background:#46566d}input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:48px;height:48px;margin-top:-14px;border:3px solid #fff0cc;border-radius:50%;background:#ffbf4d;box-shadow:0 2px 6px #0008}input[type=range]::-moz-range-track{height:20px;border-radius:12px;background:#46566d}input[type=range]::-moz-range-thumb{width:44px;height:44px;border:3px solid #fff0cc;border-radius:50%;background:#ffbf4d}input[type=range]:disabled{opacity:.45}input[type=range]:focus-visible{outline:2px solid #91caff;outline-offset:3px}#captures button,#offsets button{min-height:64px;font-size:clamp(18px,3vw,26px)}#preview{min-height:70px;font-size:clamp(17px,2.4vw,24px)}#restart{background:#1b5794}#air,#restart,#live{min-height:100px;font-size:clamp(18px,3.2vw,34px);font-weight:900;white-space:normal;overflow-wrap:anywhere}#shortcuts{margin-top:12px;margin-bottom:8px;color:#b4c0d0}#shortcuts summary{cursor:pointer;font-weight:bold}#shortcuts p{line-height:1.6}#preview{background:#1b5794}#angles button{min-height:64px}#angles button.onAir{background:#b42636;border-color:#ff7882}#angles button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#message{font-weight:bold;min-height:24px}#monitor{display:none;position:fixed;inset:0;background:#090c12;align-items:center;justify-content:center}#mosaic{width:100%;height:100%;object-fit:contain}#monitorTools{position:absolute;top:8px;right:8px;display:flex;gap:6px;opacity:.65}#monitorTools:hover{opacity:1}#monitorTools button{min-height:36px;font-size:13px;padding:7px}#monitorStatus{position:absolute;bottom:15px;left:15px;background:#161d28df;padding:8px;border-radius:6px}body.monitor main{display:none}body.monitor #monitor{display:flex}@media(max-width:600px){main{padding:9px}button{font-size:14px;min-height:48px;padding:6px}.grid{gap:5px}}
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#10141c;color:#edf2f7}
+*{box-sizing:border-box}body{margin:0}
+main{width:100%;min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;padding:clamp(10px,1.2vw,24px)}
+header,.toolbar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:clamp(23px,2.1vw,36px);margin:0;white-space:nowrap}h2{font-size:clamp(15px,1.15vw,20px);margin:0 0 12px;color:#cbd5e1;letter-spacing:.045em;font-weight:800}
+.toolbar{justify-content:flex-end;flex:1}
+button{background:#27364c;color:white;border:1px solid #495970;border-radius:9px;min-height:54px;padding:10px 12px;font:700 clamp(15px,1.15vw,21px) system-ui,sans-serif;touch-action:manipulation;cursor:pointer;min-width:0}
+button:disabled{opacity:.42;cursor:default}button.active{background:#126a43;border-color:#37c889}button.capture{background:#1b5794;border-color:#337bc0}button.air{background:#a44d09;border-color:#e48c36}button.live{background:#17643e;border-color:#309f6b}button:active:not(:disabled){filter:brightness(1.3)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #91caff;outline-offset:3px}
+.toolbar button{min-height:48px;font-size:clamp(13px,.95vw,17px)}
+.status{border-radius:8px;padding:11px 15px;background:#344155;font-weight:800;text-align:center;min-width:145px}.status.on{background:#b42636}.status.good{background:#126a43}.status.warning{background:#a44d09}
+.panel{background:#1a222f;border:1px solid #344155;padding:clamp(10px,1vw,18px);border-radius:11px;min-width:0}
+.diagnostics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px 20px;align-items:center}
+.diagnostics .row{justify-content:space-between;align-items:flex-start}
+#mode{font-size:13px;font-weight:800;color:#a6c8ed;text-transform:uppercase;letter-spacing:.035em}
+#message{font-size:clamp(14px,1.1vw,18px);font-weight:750;margin:5px 0 0;overflow-wrap:anywhere;white-space:pre-line}
+#info{font-size:clamp(12px,.85vw,15px);color:#bac7d7;white-space:pre-line;overflow-wrap:anywhere}
+#shortcuts{color:#b4c0d0;font-size:13px}#shortcuts summary{cursor:pointer;font-weight:700}#shortcuts p{line-height:1.55;margin:6px 0 0}
+.deck{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.12fr) minmax(0,1fr);gap:12px;min-width:0}
+.deck>.panel,.navigation{display:flex;flex-direction:column;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.key-button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;line-height:1.13;text-align:center;overflow-wrap:anywhere}
+.key-button>span{display:block;min-width:0;max-width:100%}
+kbd{font:800 clamp(12px,.9vw,16px) system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;min-height:26px;min-width:28px;padding:3px 8px;border:1px solid #ffffff50;border-bottom-width:2px;background:#0b152480;border-radius:5px;line-height:1.15;white-space:nowrap;color:#f7fbff}
+#captures,#angles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(68px,1fr);flex:1}
+#captures button{font-size:clamp(24px,2.2vw,40px);min-height:75px}
+#captures button:last-child{grid-column:span 2}
+#angles button{min-height:74px;font-size:clamp(15px,1.2vw,23px)}
+#angles button.onAir{background:#b42636;border-color:#ff7882}
+#angles:empty::after{content:"Capture une action pour sélectionner un angle.";display:grid;place-items:center;grid-column:1/-1;color:#9daec2;text-align:center;padding:20px}
+.navigation{gap:16px}.control-group{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
+.control-group h2{margin-bottom:0}
+#offsets,#speeds{grid-template-columns:repeat(2,minmax(0,1fr));flex:1;grid-auto-rows:minmax(60px,1fr)}
+#offsets button,#speeds button{font-size:clamp(18px,1.6vw,29px)}
+#frameControls{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);flex:1}
+#frameControls button{min-height:72px;font-size:clamp(15px,1.2vw,22px)}
+#preview,#restart{background:#1b5794;border-color:#337bc0}
+.replayBottom{position:sticky;bottom:0;z-index:5;padding:12px 0 max(6px,env(safe-area-inset-bottom));background:#10141c;border-top:1px solid #495970;box-shadow:0 -8px 14px #10141cbb}
+.replayBottom>.grid{margin:0 0 10px}
+#air,#restart,#live{min-height:108px;font-size:clamp(20px,2.3vw,40px);font-weight:900;white-space:normal;overflow-wrap:anywhere}
+.positionHeading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.positionHeading strong{font-size:clamp(15px,1.1vw,22px)}
+.positionHeading small{color:#b4c0d0;display:block;margin-top:3px}
+.positionValue{font-size:clamp(32px,3vw,55px);font-weight:800;font-variant-numeric:tabular-nums;color:#ffca68}
+.timeScale{display:flex;justify-content:space-between;gap:8px;color:#b4c0d0;font-size:14px}
+.timeline{padding:0 0 2px}
+input[type=range]{appearance:none;-webkit-appearance:none;width:100%;height:66px;margin:0;background:transparent;touch-action:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:20px;border-radius:12px;background:#46566d}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:48px;height:48px;margin-top:-14px;border:3px solid #fff0cc;border-radius:50%;background:#ffbf4d;box-shadow:0 2px 6px #0008}
+input[type=range]::-moz-range-track{height:20px;border-radius:12px;background:#46566d}
+input[type=range]::-moz-range-thumb{width:44px;height:44px;border:3px solid #fff0cc;border-radius:50%;background:#ffbf4d}
+input[type=range]:disabled{opacity:.45}
+#monitor{display:none;position:fixed;inset:0;background:#090c12;align-items:center;justify-content:center}
+#mosaic{width:100%;height:100%;object-fit:contain}
+#monitorTools{position:absolute;top:8px;right:8px;display:flex;gap:6px;opacity:.65}#monitorTools:hover{opacity:1}#monitorTools button{min-height:36px;font-size:13px;padding:7px}
+#monitorStatus{position:absolute;bottom:15px;left:15px;background:#161d28df;padding:8px;border-radius:6px}
+body.monitor main{display:none}body.monitor #monitor{display:flex}
+@media(min-width:1200px) and (max-height:940px){
+ main{gap:8px;padding:10px}.panel{padding:10px}.navigation{gap:9px}.control-group{gap:5px}
+ h2{margin-bottom:7px}.grid{gap:6px}#captures,#angles{grid-auto-rows:minmax(48px,1fr)}
+ #captures button,#angles button,#frameControls button{min-height:52px}
+ #offsets,#speeds{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(48px,1fr)}
+ #air,#restart,#live{min-height:76px;font-size:clamp(19px,2.1vw,30px)}
+ .key-button{gap:4px;padding:6px}kbd{min-height:20px;padding:2px 5px;font-size:12px}
+ .replayBottom{padding-top:8px}.positionValue{font-size:34px}input[type=range]{height:54px}
+}
+@media(max-width:1199px){
+ main{grid-template-rows:auto auto 1fr auto;padding:12px}.deck{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .navigation{grid-column:1/-1;display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+ #captures,#angles{grid-auto-rows:minmax(64px,1fr)}#air,#restart,#live{min-height:85px}
+}
+@media(max-width:720px){
+ main{padding:8px;gap:8px}header{gap:8px}.toolbar{flex-basis:100%;justify-content:stretch}.toolbar button{flex:1 1 30%;min-height:44px}
+ .status{min-width:0;font-size:13px;padding:8px}.diagnostics,.deck{grid-template-columns:1fr}
+ .navigation{grid-column:auto;display:flex!important}.grid{gap:5px}
+ #captures,#angles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(56px,1fr)}
+ #captures button:last-child{grid-column:span 2}
+ #captures button,#angles button,#frameControls button{min-height:58px}
+ #offsets,#speeds{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #offsets button,#speeds button{font-size:16px}
+ .key-button{gap:5px;padding:6px}kbd{font-size:11px;min-height:21px;padding:2px 5px}
+ #air,#restart,#live{min-height:66px;font-size:15px}
+ .replayBottom{padding-top:8px}.positionValue{font-size:28px}.positionHeading{gap:5px}
+ input[type=range]{height:53px}.timeScale{font-size:12px}
+}
 </style></head>
-<body><main><header><h1>SoundLive Replay</h1><span id="status" class="status">Connexion…</span></header>
-<div class="panel"><div class="row"><button id="openMonitor">OUVRIR MULTIVIEW</button><button id="full">PLEIN ÉCRAN</button><button id="arm">ACTIVER REPLAY</button><span id="mode"></span></div><p id="message" aria-live="polite"></p><small id="info"></small></div>
-<div class="panel">
-<div class="grid" id="offsets"><button data-offset="-5">−5 s</button><button data-offset="-1">−1 s</button><button data-offset="1">+1 s</button><button data-offset="5">+5 s</button></div>
-<strong>CAPTURER LES DERNIÈRES SECONDES</strong><div class="grid" id="captures">
-<button class="capture" data-capture="5" title="Capture 5 s (X)">−5 s</button><button class="capture" data-capture="10" title="Capture 10 s (C)">−10 s</button><button class="capture" data-capture="15" title="Capture 15 s (V)">−15 s</button><button class="capture" data-capture="20">−20 s</button><button class="capture" data-capture="30">−30 s</button><button class="capture" data-capture="45">−45 s</button><button class="capture" data-capture="60">−60 s</button></div>
-<strong>CAMÉRA SÉLECTIONNÉE</strong><div class="grid" id="angles"></div>
-<div class="grid three"><button id="back">−1 image</button><button id="preview">APERÇU</button><button id="forward">+1 image</button></div>
-<strong>VITESSE</strong><div id="speeds" class="grid"><button data-speed="25">25 %</button><button data-speed="50">50 %</button><button data-speed="75">75 %</button><button data-speed="100">100 %</button></div></div>
-<details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Espace</b> : lecture / pause · <b>R</b> : relancer le replay · <b>Entrée</b> : diffuser / proposer, puis retour direct · <b>D</b> : diffuser · <b>L</b> : direct<br><b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : caméra (AZERTY sans Maj) · <b>← / →</b> : −/+ 1 s · <b>Maj + ← / →</b> : −/+ 5 s<br><b>↑ / ↓</b> : image suivante / précédente (ou . / ,) · <b>X</b> : capture 5 s · <b>C</b> : capture 10 s · <b>V</b> : capture 15 s</p></details><small>Multiview : une mosaïque JPEG du PC OBS. Aucun flux NDI ouvert sur ce poste.</small><section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid three"><button id="air" class="air">DIFFUSION REPLAY</button><button id="restart">RELANCER REPLAY</button><button id="live" class="live">REVENIR DIRECT</button></div><div class="positionHeading"><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div>
-<output class="positionValue" id="position" for="seek">DIRECT</output>
+<body><main>
+<header><h1>SoundLive Replay</h1><span id="status" class="status" role="status">Connexion…</span>
+<div class="toolbar"><button id="openMonitor">OUVRIR MULTIVIEW</button><button id="full">PLEIN ÉCRAN</button><button id="arm">ACTIVER REPLAY</button></div></header>
+<section class="panel diagnostics" aria-label="État replay">
+<div><div class="row"><span id="mode"></span><details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Entrée</b> : replay / retour direct · <b>D</b> : diffuser · <b>L</b> : direct · <b>R</b> : relancer · <b>Espace</b> : lecture/pause · <b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : angle · <b>↑ ↓</b> : image · <b>← →</b> : 1 s · <b>Maj + ← →</b> : 5 s · <b>X C V</b> : capture · <b>F G H J</b> : vitesse</p></details></div><p id="message" aria-live="polite"></p></div>
+<small id="info"></small></section>
+<div class="deck">
+<section class="panel"><h2>CAPTURER LES DERNIÈRES SECONDES</h2><div class="grid" id="captures">
+<button class="capture key-button" data-capture="5" aria-keyshortcuts="X"><span>−5 s</span><kbd>X</kbd></button>
+<button class="capture key-button" data-capture="10" aria-keyshortcuts="C"><span>−10 s</span><kbd>C</kbd></button>
+<button class="capture key-button" data-capture="15" aria-keyshortcuts="V"><span>−15 s</span><kbd>V</kbd></button>
+<button class="capture key-button" data-capture="20"><span>−20 s</span></button>
+<button class="capture key-button" data-capture="30"><span>−30 s</span></button>
+<button class="capture key-button" data-capture="45"><span>−45 s</span></button>
+<button class="capture key-button" data-capture="60"><span>−60 s</span></button>
+</div></section>
+<section class="panel"><h2>CAMÉRAS / ANGLES REPLAY</h2><div class="grid" id="angles"></div></section>
+<section class="panel navigation"><div class="control-group"><h2>DÉPLACEMENT DANS LE REPLAY</h2>
+<div class="grid" id="offsets">
+<button class="key-button" data-offset="-5" aria-keyshortcuts="Shift+ArrowLeft"><span>−5 s</span><kbd>MAJ + ←</kbd></button>
+<button class="key-button" data-offset="5" aria-keyshortcuts="Shift+ArrowRight"><span>+5 s</span><kbd>MAJ + →</kbd></button>
+<button class="key-button" data-offset="-1" aria-keyshortcuts="ArrowLeft"><span>−1 s</span><kbd>←</kbd></button>
+<button class="key-button" data-offset="1" aria-keyshortcuts="ArrowRight"><span>+1 s</span><kbd>→</kbd></button>
+</div></div>
+<div class="control-group"><h2>LECTURE / IMAGE PAR IMAGE</h2><div class="grid" id="frameControls">
+<button class="key-button" id="back" aria-keyshortcuts="ArrowDown"><span>−1 image</span><kbd>↓</kbd></button>
+<button class="key-button" id="preview" aria-keyshortcuts="Space"><span id="previewLabel">APERÇU</span><kbd>ESPACE</kbd></button>
+<button class="key-button" id="forward" aria-keyshortcuts="ArrowUp"><span>+1 image</span><kbd>↑</kbd></button>
+</div></div>
+<div class="control-group"><h2>VITESSE</h2><div id="speeds" class="grid">
+<button class="key-button" data-speed="25" aria-keyshortcuts="F"><span>25 %</span><kbd>F</kbd></button>
+<button class="key-button" data-speed="50" aria-keyshortcuts="G"><span>50 %</span><kbd>G</kbd></button>
+<button class="key-button" data-speed="75" aria-keyshortcuts="H"><span>75 %</span><kbd>H</kbd></button>
+<button class="key-button" data-speed="100" aria-keyshortcuts="J"><span>100 %</span><kbd>J</kbd></button>
+</div></div></section>
+</div>
+<section class="replayBottom" aria-label="Commandes de diffusion"><div class="grid three">
+<button id="air" class="air key-button" aria-keyshortcuts="Enter D"><span id="airLabel">DIFFUSION REPLAY</span><kbd>ENTRÉE / D</kbd></button>
+<button id="restart" class="key-button" aria-keyshortcuts="R"><span>RELANCER REPLAY</span><kbd>R</kbd></button>
+<button id="live" class="live key-button" aria-keyshortcuts="Enter L"><span>REVENIR DIRECT</span><kbd>ENTRÉE / L</kbd></button>
+</div>
+<div class="positionHeading"><div><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div><output class="positionValue" id="position" for="seek">DIRECT</output></div>
 <div class="timeline"><input id="seek" aria-label="Position dans le replay" type="range" min="0" max="1000" value="0" disabled><div class="timeScale"><span id="timeStart">Début</span><span>Fin de l’action · 0 s</span></div></div>
 </section></main>
 <div id="monitor"><img id="mosaic" alt="Mosaïque distante"><div id="monitorTools"><button id="monitorFull">PLEIN ÉCRAN</button><button id="monitorControl">COMMANDES</button></div><span id="monitorStatus">Connexion…</span></div>)SLHTML"
@@ -27,7 +142,9 @@ const $=id=>document.getElementById(id);
 let state=null, busy=false, inFlightAction=null, seeking=false, lastObject=null, lastFrame="", online=false, pending=[], generation=0, seekTimer=null, queuedSeek=null, lastSeekAt=0, seekHeartbeat=null;
 const azertyCameraKeys="&é\"'(-è_";
 const headers={'Authorization':'Bearer '+token};
-function full(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{});}
+function full(){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else document.documentElement.requestFullscreen().catch(()=>{});}
+function updateFullscreen(){const active=!!document.fullscreenElement;for(const id of ['full','monitorFull']){const b=$(id);b.textContent=active?'QUITTER PLEIN ÉCRAN':'PLEIN ÉCRAN';b.setAttribute('aria-pressed',String(active));}}
+document.addEventListener('fullscreenchange',updateFullscreen);updateFullscreen();
 $('full').onclick=full;$('monitorFull').onclick=full;
 $('openMonitor').onclick=()=>window.open('/monitor#'+token,'SoundLiveReplayMonitor','popup,width=1280,height=720');
 $('monitorControl').onclick=()=>window.open('/#'+token,'SoundLiveReplayController');
@@ -45,15 +162,25 @@ function controls(s){
  if(!seeking&&seekTimer===null&&!pending.some(x=>x.action.startsWith('seek'))&&inFlightAction!=='seek_begin'&&inFlightAction!=='seek'){$('seek').value=s.seek;$('position').textContent=s.hasClip?positionLabel(s.durationMs-s.positionMs):'DIRECT';}
  $('seek').disabled=!s.canSeek;
  const angles=$('angles'), signature=JSON.stringify(s.angles);
- if(angles.dataset.signature!==signature){angles.replaceChildren();s.angles.forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.title=name;b.onclick=()=>action('angle',i);b.title=name+' · Touche '+(i+1)+' / '+(azertyCameraKeys[i]||'');angles.append(b);});angles.dataset.signature=signature;}
- [...angles.children].forEach((b,i)=>{b.classList.toggle('active',i===s.angle);b.classList.toggle('onAir',s.air&&i===s.angle);b.disabled=s.canSelectAngle===false||s.ready});
+ if(angles.dataset.signature!==signature){
+  angles.replaceChildren();
+  s.angles.forEach((name,i)=>{
+   const b=document.createElement('button'),label=document.createElement('span'),kbd=document.createElement('kbd');
+   b.className='key-button';label.textContent=name;kbd.textContent=(i+1)+' / '+(azertyCameraKeys[i]||'');
+   b.append(label,kbd);b.title=name+' · Touche '+kbd.textContent;
+   b.setAttribute('aria-keyshortcuts',String(i+1));
+   b.onclick=()=>action('angle',i);angles.append(b);
+  });
+  angles.dataset.signature=signature;
+ }
+ [...angles.children].forEach((b,i)=>{b.classList.toggle('active',i===s.angle);b.classList.toggle('onAir',s.air&&i===s.angle);b.setAttribute('aria-pressed',String(i===s.angle));b.disabled=s.canSelectAngle===false||s.ready});
  document.querySelectorAll('[data-capture]').forEach(b=>b.disabled=!s.canCapture||s.ready||Number(b.dataset.capture)>s.bufferSeconds);
  document.querySelectorAll('[data-offset]').forEach(b=>b.disabled=!s.canSeek);
- document.querySelectorAll('[data-speed]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.speed)===s.speed);b.disabled=!s.hasClip||s.ready||s.returning});
- $('preview').textContent=s.playing?'PAUSE':s.air?'REPRENDRE':'APERÇU';
+ document.querySelectorAll('[data-speed]').forEach(b=>{b.classList.toggle('active',Number(b.dataset.speed)===s.speed);b.setAttribute('aria-pressed',String(Number(b.dataset.speed)===s.speed));b.disabled=!s.hasClip||s.ready||s.returning});
+ $('previewLabel').textContent=s.playing?'PAUSE':s.air?'REPRENDRE':'APERÇU';
  $('preview').disabled=!s.canPlayback;
  $('back').disabled=$('forward').disabled=!s.canSeek;
- $('air').textContent=s.auto?'DIFFUSION REPLAY':'PROPOSER REPLAY';$('air').title=s.auto?'Diffuser le replay (Entrée / D)':'Proposer le replay au réalisateur (Entrée / D)';$('air').disabled=!s.canAir||s.ready;
+ $('airLabel').textContent=s.auto?'DIFFUSION REPLAY':'PROPOSER REPLAY';$('air').title=s.auto?'Diffuser le replay (Entrée / D)':'Proposer le replay au réalisateur (Entrée / D)';$('air').disabled=!s.canAir||s.ready;
  $('restart').disabled=!s.canRestart;$('restart').title='Relancer la même action depuis le début (R)';
  $('live').disabled=!s.hasClip&&!s.air&&!s.ready;
 }
@@ -149,6 +276,7 @@ window.addEventListener('keydown',e=>{
  else if(key==='r'){command='restart';button=$('restart');}
  else if(key==='l'){command='direct';button=$('live');}
  else if(['x','c','v'].includes(key)){command='capture';value={x:5,c:10,v:15}[key];button=document.querySelector('[data-capture="'+value+'"]');}
+ else if(['f','g','h','j'].includes(key)){command='speed';value={f:25,g:50,h:75,j:100}[key];button=document.querySelector('[data-speed="'+value+'"]');}
  else if(key==='arrowleft'||key==='arrowright'){command='offset';value=(key==='arrowleft'?-1:1)*(e.shiftKey?5:1);button=document.querySelector('[data-offset="'+value+'"]');}
  else if(key==='arrowdown'||key===','||key===';'){command='step';value=-1;button=$('back');}
  else if(key==='arrowup'||key==='.'||key===':'){command='step';value=1;button=$('forward');}
