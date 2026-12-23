@@ -361,3 +361,35 @@ l’aperçu OBS restent activés.
 ## 0.4.13 — fenêtre Replay indépendante
 
 Le plein écran du multiview Replay n’est plus une fenêtre possédée par la fenêtre principale OBS. Un changement de scène, une reprise du focus de la régie ou un rafraîchissement du tally ne doit plus ramener Replay devant le multiview OBS natif. Ouvrez volontairement Outils → SoundLive NDI Multiview pour le remettre au premier plan. Le contrôle distant, la capture et la diffusion continuent lorsque la fenêtre est recouverte.
+
+## 0.4.14 — quatre caméras et retour OBS local
+
+- En mode Régie, choisir **Programme OBS local (recommandé)** dans Sortie
+  programme. Le programme final (habillages, transitions et replay compris)
+  est capturé directement par libobs en maximum 960 × 540 et 15 images/s
+  pour la surveillance ; aucun retour NDI DistroAV n'est ouvert dans ce mode.
+  Une sélection NDI manuelle reste disponible. L'ancien mode automatique vide
+  est migré vers le programme local. Fermer le multiview avant de modifier
+  les paramètres vidéo OBS si OBS demande d'arrêter les sorties actives.
+- Lorsque le replay est armé, seuls les flux caméras configurés dans OBS
+  (jusqu'à huit) alimentent le buffer HIGH ; les autres flux découverts ne
+  consomment pas de réception supplémentaire. Sans caméra configurée, la
+  découverte réseau reste possible si « Sources OBS uniquement » est décoché.
+  Les noms NDI courts sont résolus uniquement lorsqu'ils sont non ambigus.
+- Les buffers par caméra apparaissent dans le diagnostic. Une caméra nouvelle
+  ou sans suffisamment d'images ne raccourcit plus toute l'action. Un angle
+  non capturé ou une image manquante est signalé distinctement dans la
+  mosaïque ; les boutons restent limités aux angles disponibles. Une réception
+  bloquée est relancée après huit secondes sans image valide.
+- Les aperçus directs sont redimensionnés et limités à environ 15 i/s pendant
+  l'enregistrement replay. Le buffer et le ralenti gardent la cadence
+  configurée (25/50/60 i/s selon la source). Le lien distant attend réellement
+  la nouvelle mosaïque JPEG ; il ne redemande plus en boucle une image identique.
+  Une coupure réseau laisse la dernière mosaïque visible, clairement signalée
+  comme figée. Recharger le navigateur du poste tactile.
+- Test conseillé : 4 sources NDI 720p25 dans une collection OBS, buffer 30 s
+  à 25 i/s, mosaïque distante 720p 10–15 i/s. Attendre 15 s, capturer 10 s,
+  changer d'angle, naviguer puis diffuser et revenir au direct. Débrancher
+  une caméra puis la reconnecter : les autres angles doivent rester
+  disponibles. Aucun changement de scène ni de qualité de diffusion OBS
+  n'est demandé par le retour programme local.

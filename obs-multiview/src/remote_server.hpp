@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <chrono>
 #include "remote_ui.hpp"
 
 namespace sl {
@@ -33,8 +34,12 @@ public:
         if (!pending_.isNull() || busy_) return; // never queue stale frames
         pending_=std::move(img); cv_.notify_one();
     }
+    bool readyForFrame(){
+        std::lock_guard<std::mutex> l(m_);return !busy_&&pending_.isNull();
+    }
     std::pair<QByteArray,quint64> latest(){
-        std::lock_guard<std::mutex> l(m_); return {jpeg_,serial_};
+        std::lock_guard<std::mutex> l(m_);
+        return {std::chrono::steady_clock::now()-encodedAt_>std::chrono::seconds(2)?QByteArray{}:jpeg_,serial_};
     }
 private:
     void run(){
@@ -44,11 +49,13 @@ private:
              if(stop_) return; img=std::move(pending_); pending_=QImage{}; busy_=true;}
             QByteArray jpeg; QBuffer buffer(&jpeg); buffer.open(QIODevice::WriteOnly);
             const bool ok=img.save(&buffer,"JPEG",62);
-            {std::lock_guard<std::mutex> l(m_); if(ok){jpeg_=std::move(jpeg);++serial_;}busy_=false;}
+            {std::lock_guard<std::mutex> l(m_); if(ok){jpeg_=std::move(jpeg);++serial_;encodedAt_=std::chrono::steady_clock::now();}busy_=false;}
         }
     }
     std::mutex m_; std::condition_variable cv_; QImage pending_; QByteArray jpeg_;
-    bool stop_=false,busy_=false; quint64 serial_=0; std::thread worker_;
+    bool stop_=false,busy_=false; quint64 serial_=0;
+    std::chrono::steady_clock::time_point encodedAt_{};
+    std::thread worker_;
 };
 
 class RemoteServer final : public QObject {
@@ -60,7 +67,8 @@ public:
         :QObject(parent),state_(std::move(state)),action_(std::move(action)),mosaic_(std::move(mosaic)){
         connect(&server_,&QTcpServer::newConnection,this,[this]{accept();});
         connect(&timer_,&QTimer::timeout,this,[this]{
-            if(jpeg_ && demand_.isValid() && demand_.elapsed()<2000) jpeg_->submit(mosaic_(size_));
+            if(jpeg_ && demand_.isValid() && demand_.elapsed()<2000 && jpeg_->readyForFrame())
+                jpeg_->submit(mosaic_(size_));
         });
     }
     bool start(const QHostAddress &address, int fps, QSize size){
@@ -132,11 +140,29 @@ private:
         if(method=="GET"&&path=="/mosaic.jpg"){
             demand_.start();
             if(!jpeg_){send(s,503,"text/plain","Mosaic warming up");return;}
-            const auto frame=jpeg_->latest();
-            const auto id=QByteArray::number(frame.second);
-            if(frame.first.isEmpty())send(s,503,"text/plain","Mosaic warming up");
-            else if(frameId==id)send(s,204,"text/plain",{});
-            else send(s,200,"image/jpeg",frame.first,"X-Frame-Id: "+id+"\r\n");
+            // Long-poll a new frame rather than returning 204 repeatedly at
+            // 30 HTTP connections/s for a 5–15 fps mosaic. Each socket still
+            // has the existing 4-second lifetime and 16-client limit.
+            auto replyIfNew=[this,s,frameId](){
+                if(!jpeg_||s->state()!=QAbstractSocket::ConnectedState)return true;
+                const auto frame=jpeg_->latest();
+                const auto id=QByteArray::number(frame.second);
+                if(frame.first.isEmpty()||frameId==id)return false;
+                send(s,200,"image/jpeg",frame.first,"X-Frame-Id: "+id+"\r\n");
+                return true;
+            };
+            if(replyIfNew())return;
+            auto *waiter=new QTimer(s);waiter->setInterval(15);
+            auto elapsed=std::make_shared<QElapsedTimer>();elapsed->start();
+            connect(waiter,&QTimer::timeout,s,[this,s,waiter,elapsed,replyIfNew]{
+                if(replyIfNew()){waiter->stop();return;}
+                if(elapsed->elapsed()>=700){
+                    waiter->stop();
+                    if(jpeg_&& !jpeg_->latest().first.isEmpty())send(s,204,"text/plain",{});
+                    else send(s,503,"text/plain","Mosaic warming up");
+                }
+            });
+            waiter->start();
             return;
         }
         if(method=="POST"&&path=="/api/action"){

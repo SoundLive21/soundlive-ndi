@@ -1,4 +1,5 @@
 #include "remote_server.hpp"
+#include "camera_source_policy.hpp"
 #include <QCoreApplication>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -14,6 +15,12 @@ void require(bool ok,const char *label) {
 }
 int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
+    using sl::resolveCameraName;
+    require(resolveCameraName("PC (CAM4)",{"PC (CAM4)","PC2 (CAM4)"})=="PC (CAM4)","exact NDI camera");
+    require(resolveCameraName("CAM4",{"PC (CAM4)","PC (CAM3)"})=="PC (CAM4)","unique short camera");
+    require(resolveCameraName("CAM4",{"PC (CAM4)","PC2 (CAM4)"})=="CAM4","ambiguous name untouched");
+    require(resolveCameraName("CAM4",{"PC (CAM3)"},"PC (CAM4)")=="PC (CAM4)","discovery loss retains identity");
+    require(resolveCameraName("pc (cam4)",{"PC (CAM4)"})=="PC (CAM4)","case mismatch");
     int actionValue=0;
     sl::RemoteServer server(nullptr,[&]{return QJsonObject{{"value",actionValue}};},
         [&](QString key,int value){if(key=="capture")actionValue=value;},

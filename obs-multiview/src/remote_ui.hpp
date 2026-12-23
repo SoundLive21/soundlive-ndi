@@ -85,7 +85,32 @@ async function action(action,value=0){
 }
 const windowAction=action;
 async function poll(){if(!busy){const version=generation;try{const s=await (await request('/api/state')).json();if(!busy&&version===generation)controls(s);}catch(e){if(!busy&&version===generation)disconnected();}}setTimeout(poll,300);}
-async function video(){try{const r=await request('/mosaic.jpg',{headers:{'X-Frame-Id':lastFrame}});if(r.status===204){setTimeout(video,35);return;}lastFrame=r.headers.get('X-Frame-Id')||'';const blob=await r.blob();const object=URL.createObjectURL(blob);const img=$('mosaic');img.onload=()=>{if(lastObject)URL.revokeObjectURL(lastObject);lastObject=object;};img.onerror=()=>URL.revokeObjectURL(object);img.src=object;$('monitorStatus').textContent='Multiview connecté';$('monitorStatus').style.opacity='.6';}catch(e){$('monitorStatus').textContent='Signal distant indisponible';$('monitorStatus').style.opacity='1';$('mosaic').removeAttribute('src');lastFrame='';}setTimeout(video,35);}
+let lastVideoAt=0;
+function videoStatus(message,good){
+ $('monitorStatus').textContent=message;$('monitorStatus').style.opacity=good?'.6':'1';
+}
+async function video(){
+ if(document.hidden){setTimeout(video,300);return;}
+ let delay=0;
+ try{
+  const r=await request('/mosaic.jpg',{headers:{'X-Frame-Id':lastFrame}});
+  if(r.status===204){
+   if(performance.now()-lastVideoAt>2500)videoStatus('Multiview · attente de nouvelles images',false);
+  }else{
+   const blob=await r.blob(),object=URL.createObjectURL(blob),img=$('mosaic');
+   const previous=lastObject;
+   img.src=object;
+   try{await img.decode();}catch(e){if(previous)img.src=previous;else img.removeAttribute('src');URL.revokeObjectURL(object);throw e;}
+   lastObject=object;lastFrame=r.headers.get('X-Frame-Id')||'';lastVideoAt=performance.now();
+   if(previous)URL.revokeObjectURL(previous);
+   videoStatus('Multiview connecté',true);
+  }
+ }catch(e){
+  videoStatus(lastObject?'Connexion interrompue · dernière mosaïque figée':'Signal distant indisponible',false);
+  lastFrame='';delay=300;
+ }
+ setTimeout(video,delay);
+}
 $('arm').onclick=()=>action('arm',state&&state.armed?0:1);
 document.querySelectorAll('[data-capture]').forEach(b=>b.onclick=()=>action('capture',Number(b.dataset.capture)));
 document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>action('speed',Number(b.dataset.speed)));

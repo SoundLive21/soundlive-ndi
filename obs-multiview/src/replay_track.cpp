@@ -66,8 +66,9 @@ ReplayTrack::Stats ReplayTrack::stats() {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = Clock::now();
     ring_.trim(now, std::chrono::seconds(seconds_));
-    const auto clip = ring_.capture(now - std::chrono::seconds(seconds_), now);
-    return {ring_.bytes(), dropped_, clip.size() < 2 ? 0.0 :
-        std::chrono::duration<double>(clip.back().time - clip.front().time).count()};
+    const auto *first=ring_.first(),*last=ring_.last();
+    return {ring_.bytes(), dropped_, first&&last?
+        std::chrono::duration<double>(last->time-first->time).count():0.0,
+        last&&now-last->time<=std::chrono::milliseconds(750)};
 }
 }

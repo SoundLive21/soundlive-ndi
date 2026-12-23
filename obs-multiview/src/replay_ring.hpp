@@ -60,6 +60,8 @@ public:
         return entry && time-entry->time <= maxAge ? entry : nullptr;
     }
     std::size_t bytes() const { return bytes_; }
+    const Entry *first()const{return entries_.empty()?nullptr:&entries_.front();}
+    const Entry *last()const{return entries_.empty()?nullptr:&entries_.back();}
 private:
     std::size_t maxBytes_, bytes_ = 0;
     std::deque<Entry> entries_;

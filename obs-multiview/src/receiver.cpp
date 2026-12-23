@@ -108,7 +108,8 @@ Frame Receiver::snapshot() const
 void Receiver::resetFrame(bool high, bool error)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    frame_ = Frame{};
+    // Keep the most recent image through a short reconnect. Its original
+    // reception timestamp still expires in the UI, never masquerading as live.
     frame_.high = high;
     frame_.receiverError = error;
 }
@@ -119,7 +120,6 @@ void Receiver::run()
     const auto receiverName = QString("SoundLive Multiview - %1").arg(name_).toUtf8();
     while (!stopping_.load()) {
         const bool high = high_.load();
-        resetFrame(high);
         NDIlib_recv_create_v3_t cfg{};
         cfg.source_to_connect_to.p_ndi_name = source.constData();
         cfg.source_to_connect_to.p_url_address = nullptr;
@@ -135,6 +135,7 @@ void Receiver::run()
             continue;
         }
         auto lastPaint = Clock::time_point{};
+        auto lastVideo = Clock::now();
         while (!stopping_.load() && high_.load() == high) {
             NDIlib_video_frame_v2_t video{};
             // NDI audio and metadata are not needed by this independent monitor.
@@ -144,7 +145,10 @@ void Receiver::run()
                 // after a short backoff rather than spinning the CPU.
                 break;
             }
-            if (type != NDIlib_frame_type_video) continue;
+            if (type != NDIlib_frame_type_video) {
+                if(Clock::now()-lastVideo>std::chrono::seconds(8))break;
+                continue;
+            }
             const auto now = Clock::now();
             if (video.p_data && video.xres > 0 && video.yres > 0 &&
                 video.xres <= 8192 && video.yres <= 8192 &&
@@ -153,13 +157,18 @@ void Receiver::run()
                  video.FourCC == NDIlib_FourCC_video_type_BGRA)) {
                 const QImage view(video.p_data, video.xres, video.yres,
                                   video.line_stride_in_bytes, QImage::Format_RGB32);
-                // Replay consumes the existing HIGH receiver before preview scaling.
-                if (high)
-                    if (auto track = std::atomic_load(&replay_)) track->submit(view, now);
-                if (now - lastPaint >= std::chrono::milliseconds(32)) {
+                lastVideo=now;
+                // Replay records all available frames at its configured cadence.
+                // The live mosaic is only a monitor: reduce redundant copies
+                // and scaling while the independent compressor is active.
+                auto track=high?std::atomic_load(&replay_):nullptr;
+                if(track)track->submit(view,now);
+                const auto paintInterval=track?std::chrono::milliseconds(65):std::chrono::milliseconds(32);
+                if (now - lastPaint >= paintInterval) {
                 // Keep copies bounded; full NDI reception still uses the selected bandwidth.
                 const bool focused = focused_.load();
-                const QSize limit = focused ? QSize(1920, 1080) : QSize(960, 540);
+                const QSize limit = track?(focused?QSize(1280,720):QSize(640,360)):
+                    (focused?QSize(1920,1080):QSize(960,540));
                 const QSize size = view.size().boundedTo(limit);
                 // Preserve portrait and non-16:9 sources, never stretch them.
                 QImage image;
@@ -181,10 +190,14 @@ void Receiver::run()
                 }
             }
             api_->recv_free_video_v2(receiver, &video);
+            if(Clock::now()-lastVideo>std::chrono::seconds(8))break;
         }
         api_->recv_destroy(receiver);
-        if (!stopping_.load() && high_.load() == high)
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        if (!stopping_.load() && high_.load() == high){
+            resetFrame(high,true);
+            for(int i=0;i<5&&!stopping_.load()&&high_.load()==high;++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
     }
 }
 }

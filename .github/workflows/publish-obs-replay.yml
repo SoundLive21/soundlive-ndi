@@ -82,7 +82,7 @@ jobs:
           cd "$RUNNER_TEMP/replay"
           tag="obs-replay-v$REPLAY_VERSION"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview $REPLAY_VERSION (bêta)" --notes "Fenêtre Replay indépendante du premier plan OBS. Quatre builds validés sur le commit $GITHUB_SHA. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
+            gh release create "$tag" ./*.zip GO-Replay-1080p60.webm JET-7M-1080p60.webm SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "SoundLive NDI Replay / Multiview $REPLAY_VERSION (bêta)" --notes "Retour programme OBS local, buffers multicaméra et mosaïque distante optimisés. Quatre builds validés sur le commit $GITHUB_SHA. Sommes SHA-256 incluses. Installer uniquement sur le PC OBS."
           fi
           # Never publish a portal link unless every expected asset is really uploaded.
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
@@ -108,27 +108,40 @@ jobs:
           setup = Path("setup.html")
           data = setup.read_text(encoding="utf-8")
           matches = set(re.findall(r"releases/download/obs-replay-v(\d+\.\d+\.\d+)/", data))
-          if matches == {version}:
-              raise SystemExit(0)
-          if matches != {"0.4.12"}:
-              raise SystemExit("Portail modifié entre-temps : ne pas écraser les autres liens.")
           regie = Path("tableau.py")
           source = regie.read_text(encoding="utf-8")
-          if 'SOFTWARE_VERSION = "1.4.309"' not in source:
-              raise SystemExit("Version régie modifiée entre-temps : mise à jour des liens manuelle requise.")
-          changed = data.replace("0.4.12", version)
-          for suffix in ("OBS33-Windows-x64", "OBS32-Windows-x64", "OBS33-Ubuntu-x64", "OBS32-Ubuntu-x64"):
-              assert f"/obs-replay-v{version}/SoundLive-Replay-v{version}-{suffix}.zip" in changed
-          setup.write_text(changed, encoding="utf-8")
-          regie.write_text(source.replace('SOFTWARE_VERSION = "1.4.309"', 'SOFTWARE_VERSION = "1.4.310"', 1), encoding="utf-8")
+          current = re.search(r'^SOFTWARE_VERSION = "(\d+\.\d+\.\d+)"$', source, re.M)
+          if not current:
+              raise SystemExit("Version régie introuvable.")
+          target_regie = current.group(1)
+          if matches != {version}:
+              if len(matches) != 1:
+                  raise SystemExit("Liens Replay incohérents dans le portail.")
+              previous = matches.pop()
+              parse = lambda v: tuple(map(int, v.split(".")))
+              if parse(previous) >= parse(version):
+                  raise SystemExit("Portail déjà sur une version Replay plus récente.")
+              major, minor, patch = parse(target_regie)
+              target_regie = f"{major}.{minor}.{patch+1}"
+              changed = data.replace(previous, version)
+              for suffix in ("OBS33-Windows-x64", "OBS32-Windows-x64", "OBS33-Ubuntu-x64", "OBS32-Ubuntu-x64"):
+                  assert f"/obs-replay-v{version}/SoundLive-Replay-v{version}-{suffix}.zip" in changed
+              setup.write_text(changed, encoding="utf-8")
+              regie.write_text(source[:current.start(1)] + target_regie + source[current.end(1):], encoding="utf-8")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"PUBLISHED_REGIE_VERSION={target_regie}\n")
+          # Also export to the current shell using a validated version file.
+          Path(os.environ["RUNNER_TEMP"], "replay-regie-version").write_text(target_regie)
           PY
+          regie_version=$(cat "$RUNNER_TEMP/replay-regie-version")
+          [[ "$regie_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if ! git diff --quiet; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add setup.html tableau.py
-            git commit -m "Régie 1.4.310 - liens Replay $REPLAY_VERSION vérifiés"
+            git commit -m "Régie $regie_version - liens Replay $REPLAY_VERSION vérifiés"
             git push origin HEAD:main
           fi
-          if ! gh release view v1.4.310 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if ! gh release view "v$regie_version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh workflow run publish-release.yml --ref main --repo "$GITHUB_REPOSITORY"
           fi

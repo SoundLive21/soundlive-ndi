@@ -1,5 +1,7 @@
 #include "layout.hpp"
 #include "receiver.hpp"
+#include "local_program.hpp"
+#include "camera_source_policy.hpp"
 #include "replay_panel.hpp"
 #include "remote_server.hpp"
 #include <QClipboard>
@@ -57,6 +59,8 @@ MODULE_EXPORT const char *obs_module_description(void)
 namespace sl {
 namespace {
 constexpr int kMaxSources = 32;
+const QString kLocalProgram=QStringLiteral("@soundlive-obs-program");
+const QString kDistroAuto=QStringLiteral("@soundlive-distroav-auto");
 constexpr auto kLostDelay = std::chrono::seconds(3);
 constexpr auto kDiscoveryGrace = std::chrono::seconds(5);
 
@@ -254,13 +258,14 @@ public:
         layoutMode_ = new QComboBox(controls_);
         layoutMode_->addItems({"Mosaïque", "Régie"});
         layoutMode_->setCurrentIndex(config_.value("regie", false).toBool() ? 1 : 0);
-        layoutMode_->setToolTip("Régie : caméra sélectionnée et retour NDI DistroAV en grand");
+        layoutMode_->setToolTip("Régie : caméra sélectionnée et retour programme OBS en grand");
         outputLabel_ = new QLabel("Sortie programme", controls_);
         output_ = new QComboBox(controls_);
         output_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         output_->setMinimumContentsLength(25);
-        output_->setToolTip("Retour NDI réel : détection de la sortie principale DistroAV ou choix manuel d'un flux réseau");
+        output_->setToolTip("Programme OBS local (sans réception NDI), ou retour NDI au choix");
         outputChoice_ = config_.value("programNdiName").toString();
+        if(outputChoice_.isEmpty())outputChoice_=kLocalProgram;
         selectedCamera_ = config_.value("selectedCamera").toString();
         modeRow->addWidget(layoutMode_);
         modeRow->addWidget(outputLabel_);
@@ -272,7 +277,11 @@ public:
         root->addWidget(controls_);
         canvas_ = new Canvas(this);
         root->addWidget(canvas_, 1);
-        replay_ = new ReplayPanel(this, [this] { applyQuality(); });
+        replay_ = new ReplayPanel(this, [this] {
+            if (!stoppingMonitoring_ && regie() && runtime_.api() && (isVisible() || (remote_ && remote_->running())))
+                refreshSources();
+            else applyQuality();
+        });
         root->addWidget(replay_);
         replay_->setVisible(regie());
         auto *remoteRow = new QHBoxLayout;
@@ -363,7 +372,7 @@ public:
     }
 
     ~Window() override { stopMonitoring(); }
-    void shutdownReplay() { stopRemote(); replay_->shutdown(); }
+    void shutdownReplay() { stopRemote(); replay_->shutdown(); localProgram_.stop(); }
 
     void openManually()
     {
@@ -394,10 +403,15 @@ public:
     bool regie() const { return layoutMode_->currentIndex() == 1; }
     const QString &selectedCamera() const { return selectedCamera_; }
     const QString &outputName() const { return outputName_; }
-    Frame outputFrame() const { return programReceiver_ ? programReceiver_->snapshot() : Frame{}; }
+    bool localProgram() const { return outputChoice_==kLocalProgram; }
+    Frame outputFrame() const { return localProgram()?localProgram_.snapshot():programReceiver_ ? programReceiver_->snapshot() : Frame{}; }
+    QString programHeading() const {return localProgram()?QString("PROGRAMME · OBS LOCAL"):QString("PROGRAMME · RETOUR NDI");}
+    void suspendLocalProgram(){programSuspended_=true;localProgram_.stop();}
+    void resumeLocalProgram(){programSuspended_=false;}
     QString outputMessage() const {
+        if (localProgram()) return "Attente du programme OBS local…";
         if (!runtime_.api()) return emptyText();
-        if (!outputChoice_.isEmpty()) return "Connexion au retour NDI…";
+        if (outputChoice_!=kDistroAuto) return "Connexion au retour NDI…";
         return autoOutputName_.isEmpty() ? "Activez la sortie principale DistroAV ou choisissez un flux NDI"
             : "Recherche de la sortie locale : " + autoOutputName_;
     }
@@ -591,13 +605,8 @@ private:
         // The replay engine shares exactly these existing NDI receivers.
         if (replay_->armed() && regie()) {
             QStringList candidates;
-            const auto configured = configuredSources();
             for (const auto &[name, tile] : tiles_)
-                if (configured.contains(name) && name != outputName_) candidates << name;
-            // Where no OBS camera has been configured, use discovered camera tiles.
-            if (configured.isEmpty())
-                for (const auto &[name, tile] : tiles_)
-                    if (name != outputName_) candidates << name;
+                if (name != outputName_) candidates << name;
             replay_->sync(candidates);
         }
         for (auto &[name, tile] : tiles_) {
@@ -615,13 +624,14 @@ private:
     void refreshProgram(const QStringList &discovered)
     {
         if (!regie()) {
+            localProgram_.stop();
             programReceiver_.reset();
             outputName_.clear();
             return;
         }
         autoOutputName_ = distroavMainName();
-        QString target = outputChoice_;
-        if (target.isEmpty()) {
+        QString target = localProgram()?QString{}:outputChoice_;
+        if (outputChoice_==kDistroAuto) {
             target = localNdiMatch(discovered, autoOutputName_);
             // Retain a once-discovered return through temporary signal loss,
             // but discard it if DistroAV changes or disables its output.
@@ -630,25 +640,33 @@ private:
                 target = outputName_;
         }
         previousAutoOutput_ = autoOutputName_;
-        outputWasAuto_ = outputChoice_.isEmpty();
+        outputWasAuto_ = outputChoice_==kDistroAuto;
         // Preserve the dropdown while the operator is choosing a program source.
         if (!output_->view()->isVisible()) {
             const auto autoLabel = autoOutputName_.isEmpty() ? QString("Automatique (DistroAV)")
                 : QString("Automatique · %1").arg(autoOutputName_);
             auto choices = discovered;
-            if (!outputChoice_.isEmpty() && !choices.contains(outputChoice_)) choices << outputChoice_;
+            if (!localProgram() && outputChoice_!=kDistroAuto && !choices.contains(outputChoice_)) choices << outputChoice_;
             choices.removeDuplicates();
             choices.sort(Qt::CaseInsensitive);
             if (choices != lastOutputChoices_ || autoLabel != lastAutoLabel_) {
                 const QSignalBlocker blocker(output_);
                 output_->clear();
-                output_->addItem(autoLabel, QString{});
+                output_->addItem("Programme OBS local (recommandé)", kLocalProgram);
+                output_->addItem(autoLabel, kDistroAuto);
                 for (const auto &name : choices) output_->addItem(name, name);
                 output_->setCurrentIndex(std::max(0, output_->findData(outputChoice_)));
                 lastOutputChoices_ = choices;
                 lastAutoLabel_ = autoLabel;
             }
         }
+        if(localProgram()){
+            programReceiver_.reset();
+            outputName_="OBS local";
+            if(!programSuspended_)localProgram_.start();
+            return;
+        }
+        localProgram_.stop();
         if (target != outputName_) {
             programReceiver_.reset();
             outputName_ = target;
@@ -672,27 +690,49 @@ private:
         }
 
         const auto now = Clock::now();
-        const auto configured = configuredSources();
+        const auto obsNames = configuredSources();
         const auto discovered = runtime_.discover();
         refreshProgram(discovered);
+        // Match the exact discovered name to the identity stored in OBS.
+        // Retain a once-resolved short name through temporary discovery loss.
+        QSet<QString> configured;
+        std::map<QString,QString> aliases;
+        for(const auto &name:obsNames){
+            const auto old=sourceAliases_.find(name);
+            const auto resolved=resolveCameraName(name,discovered,old==sourceAliases_.end()?QString{}:old->second);
+            aliases.emplace(name,resolved);configured.insert(resolved);
+        }
+        sourceAliases_=std::move(aliases);
         QSet<QString> wanted = configured;
-        if (!onlyObs_->isChecked())
+        // While recording, prefer cameras actually configured in this OBS
+        // collection. Do not start HIGH receivers for unrelated NDI outputs,
+        // OCR cameras, or network-only previews.
+        const bool recording=regie()&&replay_->armed();
+        const bool allowDiscovery=!onlyObs_->isChecked()&&(!recording||configured.isEmpty());
+        if (allowDiscovery)
             for (const auto &name : discovered) wanted.insert(name);
 
         // A registered OBS source is retained even when temporarily offline.
         // Network-only sources get a short grace period to avoid a jumping grid.
         for (auto &[name, tile] : tiles_) {
             if (wanted.contains(name)) tile->lastSeen = now;
-            if (!onlyObs_->isChecked() && now - tile->lastSeen < kDiscoveryGrace)
+            if (allowDiscovery && now - tile->lastSeen < kDiscoveryGrace)
                 wanted.insert(name);
         }
 
         // The program return already has its own large pane and receiver.
-        if (regie() && !outputName_.isEmpty()) wanted.remove(outputName_);
+        if (regie()){
+            if(!outputName_.isEmpty())wanted.remove(outputName_);
+            // The local DistroAV programme must never become a camera/angle.
+            const auto localReturn=localNdiMatch(discovered,autoOutputName_);
+            if(!localReturn.isEmpty())wanted.remove(localReturn);
+            if(!autoOutputName_.isEmpty())wanted.remove(autoOutputName_);
+        }
         QStringList names = wanted.values();
         names.sort(Qt::CaseInsensitive);
         const auto total = names.size();
-        if (names.size() > kMaxSources) names = names.mid(0, kMaxSources);
+        const int maxSources=recording?8:kMaxSources;
+        if (names.size() > maxSources) names = names.mid(0, maxSources);
         QSet<QString> selected;
         for (const auto &name : names) selected.insert(name);
 
@@ -714,7 +754,7 @@ private:
             tile->mode = savedOverride(name);
             tile->lastSeen = now;
             tile->receiver = std::make_unique<Receiver>(
-                runtime_.api(), name, highBandwidth(global, tile->mode, false));
+                runtime_.api(), name, recording || highBandwidth(global, tile->mode, false));
             tiles_.emplace(name, std::move(tile));
         }
 
@@ -729,8 +769,8 @@ private:
         });
         status_->setText(QString("%1 / %2 sources avec image · %3")
             .arg(static_cast<qlonglong>(connected)).arg(static_cast<qlonglong>(tiles_.size()))
-            .arg(total > kMaxSources
-                ? QString("Limite de %1 sur %2 sources").arg(kMaxSources).arg(total)
+            .arg(total > maxSources
+                ? QString("Limite de %1 sur %2 sources").arg(maxSources).arg(total)
                 : regie() ? QString("Clic : sélection caméra · Clic droit : qualité · F11 : plein écran · M : commandes")
                           : QString("Double-clic : agrandir · Clic droit : qualité · F11 : plein écran · M : commandes")));
         canvas_->update();
@@ -738,10 +778,18 @@ private:
 
     void updateTally()
     {
-        program_ = visibleSources(obs_frontend_get_current_scene());
+        auto mapped=[this](const QSet<QString> &names){
+            QSet<QString> result;
+            for(const auto &name:names){
+                const auto it=sourceAliases_.find(name);
+                result.insert(it==sourceAliases_.end()?name:it->second);
+            }
+            return result;
+        };
+        program_ = mapped(visibleSources(obs_frontend_get_current_scene()));
         preview_.clear();
         if (obs_frontend_preview_program_mode_active())
-            preview_ = visibleSources(obs_frontend_get_current_preview_scene());
+            preview_ = mapped(visibleSources(obs_frontend_get_current_preview_scene()));
         canvas_->update();
     }
 
@@ -793,7 +841,7 @@ private:
         QImage canvas(size,QImage::Format_RGB32);canvas.fill(QColor("#0c1018"));
         QPainter p(&canvas);p.setRenderHint(QPainter::TextAntialiasing);
         const int W=size.width(),H=size.height(),gap=6,top=H*53/100;
-        auto draw=[&](QRect rect,const QImage &img,const QString &label,QColor accent){
+        auto draw=[&](QRect rect,const QImage &img,const QString &label,QColor accent,const QString &missing){
             rect.adjust(gap,gap,-gap,-gap);
             p.fillRect(rect,accent);
             const QRect in=rect.adjusted(2,2,-2,-2);
@@ -803,7 +851,7 @@ private:
             if(!img.isNull()){
                 const QSize fitted=img.size().scaled(picture.size(),Qt::KeepAspectRatio);
                 p.drawImage(QRect(QPoint(picture.x()+(picture.width()-fitted.width())/2,picture.y()+(picture.height()-fitted.height())/2),fitted),img);
-            } else {p.setPen(QColor("#9aa9bb"));p.drawText(picture,Qt::AlignCenter,"Aucune image");}
+            } else {p.setPen(QColor("#9aa9bb"));p.drawText(picture.adjusted(6,4,-6,-4),Qt::AlignCenter|Qt::TextWordWrap,missing);}
             const QRect textRect(in.x()+5,picture.bottom()+1,in.width()-10,bar);
             QFont f=p.font();f.setPixelSize(std::max(13,H/50));f.setBold(true);p.setFont(f);
             p.setPen(Qt::white);p.drawText(textRect,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(label,Qt::ElideMiddle,textRect.width()));
@@ -824,17 +872,25 @@ private:
             if(replay_->armed()&&!replay_->track(name))continue;
             names<<name;
         }
-        auto liveImage=[&](const QString &name){
+        auto liveFrame=[&](const QString &name){
             const auto it=tiles_.find(name);
-            return it!=tiles_.end()&&it->second->receiver?valid(it->second->receiver->snapshot()):QImage{};
+            return it!=tiles_.end()&&it->second->receiver?it->second->receiver->snapshot():Frame{};
+        };
+        auto liveImage=[&](const QString &name){return valid(liveFrame(name));};
+        auto liveError=[&](const QString &name){
+            const auto f=liveFrame(name);
+            return f.receiverError?QString("Reconnexion NDI…"):
+                f.received==Clock::time_point{}?QString("Attente du flux NDI…"):QString("Signal perdu · reconnexion");
         };
         QString selected=replayMode?replay_->selectedAngle():selectedCamera_;
         if(!replayMode&&!names.contains(selected))selected=names.value(0);
         draw(QRect(0,0,W/2,top),replayMode?replay_->previewImage():liveImage(selected),
              replayMode?QString("%1 · %2 · %3 · %4 %").arg(state.value("air").toBool()?"ANGLE DIFFUSÉ":"APERÇU",selected,offset).arg(state.value("speed").toInt()):
-                        QString("APERÇU DIRECT · %1").arg(selected),QColor("#26b972"));
+                        QString("APERÇU DIRECT · %1").arg(selected),QColor("#26b972"),
+             replayMode?QString("Image absente à cette position"):liveError(selected));
         draw(QRect(W/2,0,W-W/2,top),valid(outputFrame()),
-             state.value("air").toBool()?"PROGRAMME · REPLAY":"PROGRAMME · DIRECT",QColor("#ef4655"));
+             (state.value("air").toBool()?QString("PROGRAMME · REPLAY"):QString("PROGRAMME · DIRECT"))+
+             (localProgram()?QString(" · OBS LOCAL"):QString(" · NDI")),QColor("#ef4655"),outputMessage());
         const int count=static_cast<int>(names.size());
         const int columns=std::max(1,std::min(4,count));
         const int rows=std::max(1,(count+columns-1)/columns);
@@ -844,17 +900,21 @@ private:
             const int x=col*W/columns,y=top+row*(H-top)/rows;
             const QRect rect(x,y,(col+1)*W/columns-x,top+(row+1)*(H-top)/rows-y);
             const auto img=replayMode?replay_->angleImage(name,rect.size()):liveImage(name);
-            const auto label=replayMode?QString("%1 · %2 · %3").arg(name,status,offset):
+            const bool captured=!replayMode||replay_->hasAngle(name);
+            const auto label=replayMode?(captured?QString("%1 · %2 · %3").arg(name,status,offset):
+                                               QString("%1 · NON CAPTURÉ").arg(name)):
                                         QString("%1 · DIRECT").arg(name);
-            const QColor accent=name==selected?QColor(state.value("air").toBool()?"#ef4655":"#26b972"):replayMode?QColor("#dca13f"):
+            const QColor accent=!captured?QColor("#71464a"):name==selected?QColor(state.value("air").toBool()?"#ef4655":"#26b972"):replayMode?QColor("#dca13f"):
                 program_.contains(name)?QColor("#ef4655"):QColor("#526376");
-            draw(rect,img,label,accent);
+            draw(rect,img,label,accent,!captured?QString("Signal / buffer insuffisant lors de la capture"):
+                 replayMode?QString("Image absente à cette position"):liveError(name));
         }
         p.end();
         return canvas;
     }
     void stopMonitoring()
     {
+        stoppingMonitoring_=true;
         stopRemote();
         replay_->disarm();
         discoverTimer_.stop();
@@ -865,20 +925,27 @@ private:
         if (programReceiver_) programReceiver_->stop();
         tiles_.clear();
         programReceiver_.reset();
+        localProgram_.stop();
         outputName_.clear();
+        sourceAliases_.clear();
         focused_.clear();
+        stoppingMonitoring_=false;
     }
 
     QSettings config_;
     // Runtime must outlive all receiver threads.
     Runtime runtime_;
     std::map<QString, std::unique_ptr<Tile>> tiles_;
+    std::map<QString,QString> sourceAliases_;
+    bool stoppingMonitoring_=false;
     QSet<QString> program_, preview_;
     QString focused_, selectedCamera_, outputChoice_, outputName_, autoOutputName_, previousAutoOutput_;
     QStringList lastOutputChoices_;
     QString lastAutoLabel_;
     bool outputWasAuto_ = true;
     std::unique_ptr<Receiver> programReceiver_;
+    LocalProgram localProgram_;
+    bool programSuspended_=false;
     int screenIndex_ = 2;
     QString screenId_;
     bool waitingForScreen_ = false;
@@ -935,8 +1002,8 @@ void Canvas::paintEvent(QPaintEvent *)
         const auto programFrame = owner_->outputFrame();
         const bool programOnline = !programFrame.image.isNull() && Clock::now() - programFrame.received < kLostDelay;
         drawTile(p, right.adjusted(3,3,-3,-3), programFrame, owner_->outputName(),
-                 "PROGRAMME · RETOUR NDI", programOnline, false, false,
-                 owner_->outputName().isEmpty() ? owner_->outputMessage() : QString{});
+                 owner_->programHeading(), programOnline, false, false,
+                 !programOnline ? owner_->outputMessage() : QString{});
         gridArea = QRect(0, topHeight, width(), height()-topHeight);
     }
     if (visible.empty()) {
@@ -1091,6 +1158,10 @@ void frontendEvent(enum obs_frontend_event event, void *)
 {
     if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
         if (auto *w = getWindow()) w->startup();
+    } else if (event == OBS_FRONTEND_EVENT_PROFILE_CHANGING) {
+        if(window)window->suspendLocalProgram();
+    } else if (event == OBS_FRONTEND_EVENT_PROFILE_CHANGED) {
+        if(window)window->resumeLocalProgram();
     } else if (event == OBS_FRONTEND_EVENT_EXIT) {
         if (window) window->shutdownReplay();
         delete window.data();

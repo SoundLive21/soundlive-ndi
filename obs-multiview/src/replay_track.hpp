@@ -15,7 +15,7 @@ class ReplayTrack {
 public:
     using Ring = ReplayRing<QByteArray>;
     using Clip = Ring::Clip;
-    struct Stats { std::size_t bytes = 0; std::uint64_t dropped = 0; double seconds = 0; };
+    struct Stats { std::size_t bytes = 0; std::uint64_t dropped = 0; double seconds = 0; bool fresh = false; };
     static constexpr std::size_t MaxBytes = 96u * 1024u * 1024u;
     ReplayTrack(int seconds, int fps);
     ~ReplayTrack();

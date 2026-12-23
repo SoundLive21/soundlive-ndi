@@ -3,6 +3,7 @@
 #include "replay_output.hpp"
 #include "replay_preview_policy.hpp"
 #include "replay_scrub.hpp"
+#include "replay_capture_policy.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
@@ -194,6 +195,7 @@ public:
         return it == tracks_.end() ? nullptr : it->second;
     }
     QImage previewImage() const { return clips_.empty() ? QImage{} : lastImage_; }
+    bool hasAngle(const QString &name) const { return clips_.count(name)!=0; }
     bool hasClip() const { return !clips_.empty(); }
     bool viewingClip() const { return hasClip() && viewingClip_; }
     QString selectedAngle() const { return angle_->currentText(); }
@@ -348,22 +350,25 @@ private:
         playing_ = false;scrub_.cancel();
         const auto now = Clock::now();
         const auto requested = std::chrono::seconds(std::min(duration_->currentData().toInt(),buffer_->currentData().toInt()));
-        std::map<QString,Clip> captured;
-        auto begin = now - requested;
-        auto end = now;
+        std::vector<std::pair<QString,Clip>> candidates;
+        std::vector<ReplayCoverage> coverage;
         for (auto &[name, track] : tracks_) {
             auto clip = track->capture(now-requested,now);
-            // An offline or completely stalled source cannot block the other angles.
-            if (clip.size() < 2 || now - clip.back().time > std::chrono::milliseconds(750)) continue;
-            begin = std::max(begin,clip.front().time);
-            end = std::min(end,clip.back().time);
-            captured.emplace(name,std::move(clip));
+            if(clip.size()<2)continue;
+            const auto first=contiguousReplayTail(clip);
+            if(first)clip.erase(clip.begin(),clip.begin()+static_cast<std::ptrdiff_t>(first));
+            if(clip.size()<2)continue;
+            coverage.push_back({clip.front().time,clip.back().time});
+            candidates.emplace_back(name,std::move(clip));
         }
-        if (captured.empty() || end - begin < std::chrono::milliseconds(500)) {
-            state_->setText("Pas encore de séquence commune utilisable."); updateButtons(); return;
+        const auto selection=selectReplayWindow(coverage,now,requested);
+        if(selection.indices.empty()){
+            state_->setText("Pas encore de séquence utilisable · vérifiez les buffers caméra.");updateButtons();return;
         }
-        clips_ = std::move(captured);viewingClip_=true;
-        begin_ = begin; end_ = end; position_ = 0;
+        std::map<QString,Clip> captured;
+        for(const auto i:selection.indices)captured.emplace(candidates[i].first,std::move(candidates[i].second));
+        clips_=std::move(captured);viewingClip_=true;
+        begin_=selection.begin;end_=selection.end;position_=0;
         lastPayload_.reset();thumbnailCache_.clear();
         {
             const QSignalBlocker block(angle_);
@@ -372,8 +377,11 @@ private:
             const QSignalBlocker seekBlock(seek_);
             seek_->setValue(0);
         }
+        QStringList missing;
+        for(const auto &[name,track]:tracks_)if(!hasAngle(name))missing<<name;
         state_->setText(QString("Action : %1 s · %2/%3 angles prêts (synchronisation à la réception)")
-            .arg(span(),0,'f',1).arg(static_cast<int>(clips_.size())).arg(static_cast<int>(tracks_.size())));
+            .arg(span(),0,'f',1).arg(static_cast<int>(clips_.size())).arg(static_cast<int>(tracks_.size()))+
+            (missing.isEmpty()?QString{}:QString(" · Non capturés (signal/buffer insuffisant) : ")+missing.join(", ")));
         render(); updateButtons();
     }
     bool render(bool preserveOnFailure = false) {
@@ -739,16 +747,20 @@ private:
         std::size_t bytes = 0;
         std::uint64_t drops = 0;
         double minSeconds = tracks_.empty() ? 0 : 120;
+        QStringList buffers;
         for (auto &[name, track] : tracks_) {
             auto s = track->stats();
             bytes += s.bytes; drops += s.dropped; minSeconds = std::min(minSeconds,s.seconds);
+            buffers<<QString("%1 : %2 s%3").arg(name).arg(s.seconds,0,'f',1)
+                .arg(s.fresh?QString{}:QString(" (signal perdu / attente)"));
         }
         std::size_t clipBytes = 0;
         for (const auto &[name, clip] : clips_) for (const auto &e : clip) clipBytes += e.bytes;
         info_->setText(QString("%1/8 caméras HIGH · buffer min. %2 s · %3 Mio + action ≤ %4 Mio · %5 images abandonnées par le compresseur")
             .arg(static_cast<int>(tracks_.size())).arg(minSeconds,0,'f',1)
             .arg(static_cast<qulonglong>(bytes/1048576)).arg(static_cast<qulonglong>(clipBytes/1048576))
-            .arg(static_cast<qulonglong>(drops)) + (stingerConfigured("GO REPLAY","GO-Replay-1080p60.webm")?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)"));
+            .arg(static_cast<qulonglong>(drops)) + (stingerConfigured("GO REPLAY","GO-Replay-1080p60.webm")?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)")+
+            (buffers.isEmpty()?QString{}:QString("\n")+buffers.join(" · ")));
     }
     void updateButtons() {
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
