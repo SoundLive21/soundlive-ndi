@@ -42,6 +42,11 @@ for(const id of ['adminDiffusion','sevenPanel','adminRoster','adminConfig','prev
 assert.match(adminHtml,/<footer class="panel admin-command-bar"[\s\S]*id="publish"[\s\S]*id="hide"/);
 assert.match(html,/#admin\{max-width:none;width:100%/);
 assert.match(html,/#admin \.admin-command-bar\{position:sticky;bottom:0/);
+assert.match(adminHtml,/id="adminFullscreen"/);
+assert.match(html,/id="operatorFullscreen"/);
+assert.match(html,/document\.addEventListener\('keydown',handleAdminKey,true\)/);
+assert.match(html,/document\.addEventListener\('fullscreenchange',updateFullscreenButton\)/);
+
 assert.match(html,/function sevenPoll\(\)\{if\(sevenBusy\|\|sevenPolling\|\|!state\)return/);
 
 // The operator's two dynamic mounts must not replace the central stats panel.
@@ -242,7 +247,7 @@ state={teams:[mockTeam,away]};
 q('teamSelect').value='0';q('kind').value='stats';
 syncAdmin();
 assert.equal(q('playerSelectButtons').children.length,20);
-assert.equal(q('playerSelectButtons').children[0].textContent,'1Joueur 1Arrière gauche');
+assert.equal(q('playerSelectButtons').children[0].textContent,'1Joueur 1Arrière gauche&');
 const second=q('playerSelectButtons').children[1];second.onclick();
 assert.equal(q('playerSelect').value,'player2');assert.equal(second.getAttribute('aria-pressed'),'true');
 syncAdmin();assert.equal(q('playerSelect').value,'player2');assert.equal(q('playerSelectButtons').children[1],second);
@@ -520,7 +525,61 @@ const undoneKeyboard={...beforeKeyboard,stat_edit_revision:12};
 recordOperatorAction(afterKeyboard,undoneKeyboard,sent,true);
 assert.equal(operatorUndoStack.length,0);
 
-
+// Director keyboard commands use exactly the same buttons as touch.
+// Prefixes must not accidentally fall through to a live command.
+pollScoreSources=()=>{};sevenPoll=()=>{};selectAdminTab('diffusion');
+choiceButtons('kind',HABILLAGES,syncAdmin);choiceButtons('displayDuration',adminDurationOptions);
+assert.equal(new Set(HABILLAGES.map(h=>h.shortcut)).size,HABILLAGES.length);
+const adminButtons=q('kindButtons').querySelectorAll('button[data-value]');
+for(const h of HABILLAGES)assert.ok(adminButtons.find(b=>b.dataset.value===h.value).textContent.includes(h.keyHint));
+const calls=[];for(const id of ['prepare','publish','hide','sevenPrepare','sevenStart','adminReturnDirect']){
+ q(id).onclick=()=>calls.push(id);q(id).disabled=false;q(id).hidden=false;
+}
+function adminKeypress(key,code,extra={}){let prevented=false;handleAdminKey({key,code,target:node('button'),preventDefault(){prevented=true;},...extra});return prevented;}
+assert.ok(adminKeypress('h','KeyH'));assert.equal(adminPrefix,'habillage');
+assert.ok(adminKeypress('f','KeyF'));assert.equal(q('kind').value,'stats');assert.equal(adminTab,'diffusion');
+assert.ok(adminKeypress('e','KeyE'));assert.equal(q('teamSelect').value,'1');
+assert.ok(adminKeypress('=','Equal'));assert.equal(q('playerSelect').value,'1p11');
+assert.ok(adminKeypress('n','KeyN'));assert.equal(adminNumberPick.side,1);
+assert.ok(adminKeypress('&','Digit1',{target:q('adminPlayerNumber')}));
+assert.ok(adminKeypress('é','Digit2',{target:q('adminPlayerNumber')}));
+assert.ok(adminKeypress('Enter','Enter',{target:q('adminPlayerNumber')}));assert.equal(q('playerSelect').value,'1p2');assert.equal(adminNumberPick,null);
+assert.ok(adminKeypress('s','KeyS'));assert.ok(adminKeypress('&','Digit1'));assert.equal(q('playerSelect').value,'1s0');
+assert.ok(adminKeypress('h','KeyH'));assert.ok(adminKeypress('g','KeyG'));assert.equal(q('kind').value,'comparison');
+assert.ok(adminKeypress('d','KeyD'));assert.ok(q('homePlayerLabel').className.includes('admin-key-target'));
+assert.ok(adminKeypress('=','Equal'));assert.equal(q('homePlayer').value,'0p11');
+assert.ok(adminKeypress('e','KeyE'));assert.ok(adminKeypress('é','Digit2'));assert.equal(q('awayPlayer').value,'1p1');
+assert.ok(adminKeypress('t','KeyT'));assert.ok(adminKeypress('"','Digit3'));assert.equal(q('displayDuration').value,'5');
+assert.ok(adminKeypress('p','KeyP'));assert.equal(calls.at(-1),'prepare');
+previewId='test-admin-preview';adminPreparedId=previewId;adminPreparedKey=adminSelectionKey();
+assert.ok(adminKeypress('Enter','Enter'));assert.equal(calls.at(-1),'publish');
+const publishedCount=calls.length;
+assert.ok(adminKeypress('Enter','Enter',{repeat:true}));assert.equal(calls.length,publishedCount);
+assert.ok(adminKeypress('&','Digit1'));assert.ok(adminKeypress('Enter','Enter'));assert.equal(calls.length,publishedCount); // stale preview
+assert.ok(!adminKeypress('m','KeyM',{target:node('input')}));assert.equal(calls.length,publishedCount);
+assert.ok(!adminKeypress('Enter','Enter',{target:node('summary')}));assert.equal(calls.length,publishedCount);
+assert.ok(adminKeypress('h','KeyH'));assert.ok(adminKeypress('p','KeyP'));assert.equal(q('kind').value,HABILLAGES[15].value);assert.equal(calls.length,publishedCount);
+assert.ok(adminKeypress('h','KeyH'));assert.ok(adminKeypress('Enter','Enter'));assert.equal(calls.length,publishedCount);
+assert.ok(adminKeypress('m','KeyM'));assert.equal(calls.at(-1),'hide');
+assert.ok(adminKeypress('j','KeyJ'));assert.equal(adminTab,'seven');
+q('sevenTeam').value='0';syncSevenPlayers();
+sevenCameraInitialized=false;syncSevenObs({sevenAir:false,sevenBusy:false,sevenCameras:[{id:1,label:'CAM1'},{id:2,label:'CAM2'}]});
+assert.ok(adminKeypress('e','KeyE'));assert.equal(q('sevenTeam').value,'1');
+assert.ok(adminKeypress('é','Digit2'));assert.equal(q('sevenShooter').value,'1p1');
+assert.ok(adminKeypress('g','KeyG'));assert.ok(adminKeypress('&','Digit1'));assert.equal(q('sevenKeeper').value,'0p0');
+assert.ok(adminKeypress('g','KeyG'));assert.ok(adminKeypress('n','KeyN'));assert.equal(adminNumberPick.id,'sevenKeeper');
+q('adminPlayerNumber').value='12';assert.ok(adminKeypress('Enter','Enter',{target:q('adminPlayerNumber')}));assert.equal(q('sevenKeeper').value,'0p2');
+assert.ok(adminKeypress('a','KeyA'));assert.ok(adminKeypress('é','Digit2'));assert.equal(q('sevenCamera').value,'2');
+assert.ok(adminKeypress('p','KeyP'));assert.equal(calls.at(-1),'sevenPrepare');
+q('sevenStart').disabled=false;assert.ok(adminKeypress('Enter','Enter'));assert.equal(calls.at(-1),'sevenStart');
+sevenObs={sevenAir:true,sevenBusy:false,sevenCameras:[{id:2,label:'CAM2'}]};updateSevenButtons();
+assert.ok(adminKeypress('o','KeyO'));assert.equal(adminTab,'roster');
+assert.ok(adminKeypress('r','KeyR'));assert.equal(calls.at(-1),'adminReturnDirect');
+assert.ok(!adminKeypress('Enter','Enter'));assert.equal(calls.at(-1),'adminReturnDirect');
+assert.ok(adminKeypress('k','KeyK'));assert.equal(adminTab,'config');
+assert.ok(!adminKeypress('j','KeyJ',{target:node('textarea')}));assert.equal(adminTab,'config');
+document.fullscreenElement={};updateFullscreenButton();assert.equal(q('adminFullscreen').getAttribute('aria-pressed'),'true');
+assert.ok(q('adminFullscreen').textContent.includes('QUITTER'));document.fullscreenElement=null;updateFullscreenButton();assert.equal(q('adminFullscreen').getAttribute('aria-pressed'),'false');
 
 `,sandbox);
 // OBS browser output: a new data revision must not create another timer.
@@ -546,4 +605,16 @@ assert.equal(q('output').children.length,0);
 apply({...first,revision:2,program_revision:2,graphic:null,stats_revision:''});
 assert.equal(q('output').children.length,0);
 `,outputSandbox);
-console.log('sports UI: fixed twelve-place graphics, full positions, heights and touch selection OK');
+const fullscreenDoc={...doc,fullscreenElement:null};
+fullscreenDoc.documentElement={requestFullscreen:async()=>{fullscreenDoc.fullscreenElement=fullscreenDoc.documentElement;}};
+fullscreenDoc.exitFullscreen=async()=>{fullscreenDoc.fullscreenElement=null;};
+const fullscreenSandbox={document:fullscreenDoc,location:{pathname:'/sport-control'},assert,console};
+const fullscreenTest=vm.runInNewContext(logic+`
+(async()=>{
+ await toggleSportsFullscreen();
+ assert.equal(document.fullscreenElement,document.documentElement);assert.equal(q('adminFullscreen').getAttribute('aria-pressed'),'true');
+ await toggleSportsFullscreen();
+ assert.equal(document.fullscreenElement,null);assert.equal(q('adminFullscreen').getAttribute('aria-pressed'),'false');
+})()
+`,fullscreenSandbox);
+fullscreenTest.then(()=>console.log('sports UI: graphics, operator/director keyboard and fullscreen OK')).catch(error=>{console.error(error);process.exitCode=1;});

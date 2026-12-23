@@ -371,9 +371,33 @@
  #admin .admin-roster .player-row{grid-template-columns:42px minmax(70px,1fr) minmax(65px,.8fr) 32px 32px;gap:4px;padding:4px}
 }
 
+
+/* Visible keyboard legends and native full-screen controls. */
+#admin .admin-header #adminFullscreen,#operator #operatorFullscreen{min-height:44px;font-size:13px;border-color:#7893a9}
+#admin .admin-header #adminFullscreen[aria-pressed="true"],#operator #operatorFullscreen[aria-pressed="true"]{background:#17643e;border-color:#59c58a}
+#admin .admin-key-help{position:relative;max-width:100%;font-size:12px}
+#admin .admin-key-help summary{cursor:pointer;font-weight:750;color:#c5d7e8;min-height:34px;display:flex;align-items:center;padding:5px 8px;border:1px solid #495d71;border-radius:6px}
+#admin .admin-key-help[open]{flex-basis:100%}
+#admin .admin-key-help p{margin:5px 0 0;padding:7px 9px;border-radius:6px;background:#1f3040;line-height:1.55}
+#admin .admin-key-status{display:block;color:#b9daef;font-size:12px;font-weight:700;line-height:1.3;margin:4px 0 0;overflow-wrap:anywhere}
+#admin .admin-live-actions .op-key,#admin .admin-tabs .op-key,#admin #prepare .op-key,#admin .admin-seven-monitor button .op-key{margin-left:5px}
+#admin .kind-group .quick-choice{display:flex;align-items:center;justify-content:space-between;gap:4px;text-align:left}
+#admin .kind-group .quick-choice .op-key{flex:0 0 auto;font-size:9px;padding:2px 3px}
+#admin .quick-choice .op-key{font-size:10px;padding:2px 4px;justify-self:start}
+#admin .admin-options .quick-player .op-key,#admin .admin-seven-players .quick-player .op-key{grid-column:1/-1;grid-row:auto}
+#admin .admin-options .quick-player{grid-template-rows:auto auto auto auto}
+#admin .admin-seven-players .quick-player strong{grid-row:span 2}
+#admin .admin-pick-tools{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 5px}
+#admin .admin-pick-tools button{flex:1;min-height:38px;font-size:12px;padding:5px;white-space:normal}
+#admin .admin-key-target{border-color:#86c9ee;box-shadow:0 0 0 1px #86c9ee}
+#admin .admin-number-entry{grid-column:1/-1;margin:0;gap:8px;justify-content:flex-start}
+#admin .admin-number-entry label{flex:0 1 auto;margin:0}
+#admin .admin-number-entry input{flex:0 0 90px}
+#admin .admin-number-entry button{min-height:38px;padding:5px 10px}
+
 </style></head><body>
 <main id="admin" hidden>
-<header class="admin-header"><h1>Équipes et statistiques · Handball</h1><nav class="row"><a class="nav-button" href="/templates-obs">← Retour aux templates</a><a class="nav-button" href="/production-obs">Production OBS</a><a class="nav-button" href="/">← Retour à la régie</a></nav></header>
+<header class="admin-header"><h1>Équipes et statistiques · Handball</h1><nav class="row"><button id="adminFullscreen" class="secondary" type="button">⛶ PLEIN ÉCRAN</button><a class="nav-button" href="/templates-obs">← Retour aux templates</a><a class="nav-button" href="/production-obs">Production OBS</a><a class="nav-button" href="/">← Retour à la régie</a></nav></header>
 <div class="admin-topbar">
  <nav class="admin-tabs" aria-label="Gestion équipes et statistiques">
   <button id="adminTabDiffusion" aria-controls="adminDiffusion" aria-pressed="true">DIFFUSION</button>
@@ -383,6 +407,7 @@
  </nav>
  <span id="adminObsStatus" class="admin-indicator" role="status">OBS · Connexion…</span>
  <button id="adminOperatorShortcut" class="secondary">OUVRIR LA SAISIE STATS ↗</button>
+ <details class="admin-key-help"><summary>Raccourcis clavier</summary><p>F : diffusion · J : jet de 7 m · O : effectifs · K : configuration. H puis la lettre affichée : habillage · D/E : équipe · touches &amp; é " ' ( - è _ ç à ) = : joueurs · N : numéro de maillot + Entrée · S puis touche : staff. P : prévisualiser · Entrée : diffuser · M : masquer · T puis touche : durée. En jet de 7 m, G puis touche : gardien, A puis touche : caméra, R : revenir direct. Échap : annuler une sélection clavier.</p></details>
 </div>
 <section id="adminDiffusion" class="admin-tab-content admin-diffusion" aria-label="Préparation et diffusion">
  <aside class="panel admin-catalog" aria-label="Habillages"> <fieldset id="kindLabel" class="quick-field"><legend>Habillage</legend><input id="kind" type="hidden" value="roster"><div id="kindButtons" class="kind-groups"></div></fieldset>
@@ -401,7 +426,7 @@
   </div>
   <div class="panel admin-auto"><h2>Diffusions automatiques</h2><div class="admin-auto-grid"><label class="age-option auto-sanctions"><input type="checkbox" id="autoStats" checked> Actualisation automatique des statistiques en direct</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoSanctions" checked> Diffuser automatiquement les sanctions pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoGoals"> Diffuser automatiquement les buts pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoTimeouts"> Diffuser automatiquement les temps morts pendant 5 secondes</label></div></div>
  </section>
- <aside class="panel admin-options" aria-label="Paramètres de l’habillage"><h2>Paramètres</h2> <fieldset id="teamLabel" class="quick-field"><legend>Équipe</legend><input id="teamSelect" type="hidden" value="0"><div id="teamSelectButtons" class="quick-grid team-choices"></div></fieldset>
+ <aside class="panel admin-options" aria-label="Paramètres de l’habillage"><h2>Paramètres</h2><div id="adminPickTools" class="admin-pick-tools" hidden><button id="adminNumberOpen" class="secondary">N° MAILLOT <kbd class="op-key">N</kbd></button><button id="adminStaffOpen" class="secondary">STAFF <kbd class="op-key">S</kbd></button></div> <fieldset id="teamLabel" class="quick-field"><legend>Équipe</legend><input id="teamSelect" type="hidden" value="0"><div id="teamSelectButtons" class="quick-grid team-choices"></div></fieldset>
  <fieldset id="playerLabel" class="quick-field" hidden><legend>Joueur ou staff</legend><input id="playerSelect" type="hidden"><div id="playerSelectButtons" class="quick-grid quick-players"></div></fieldset>
  <div id="comparisonChoices" class="grid comparison-choices" hidden>
   <fieldset id="homePlayerLabel" class="quick-field" hidden><legend>Joueur domicile</legend><input id="homePlayer" type="hidden"><div id="homePlayerButtons" class="quick-grid quick-players"></div></fieldset>
@@ -417,7 +442,7 @@
 <p id="collectiveInfo" class="muted" hidden>Les chiffres sont issus des statistiques saisies pendant le match.</p></aside>
 </section>
 <section class="admin-tab-content admin-seven" id="sevenPanel" hidden aria-label="Jet de 7 mètres">
- <div class="panel admin-seven-players"><h2>Sélection du duel</h2><fieldset class="quick-field"><legend>Équipe qui tire</legend><input id="sevenTeam" type="hidden" value="0"><div id="sevenTeamButtons" class="quick-grid team-choices"></div></fieldset>
+ <div class="panel admin-seven-players"><h2>Sélection du duel</h2><div class="admin-pick-tools"><button id="adminSevenNumberOpen" class="secondary">N° TIREUR <kbd class="op-key">N</kbd></button><button id="adminKeeperNumberOpen" class="secondary">N° GARDIEN <kbd class="op-key">G puis N</kbd></button></div><fieldset class="quick-field"><legend>Équipe qui tire</legend><input id="sevenTeam" type="hidden" value="0"><div id="sevenTeamButtons" class="quick-grid team-choices"></div></fieldset>
 <div class="grid" style="margin-top:10px">
 <fieldset class="quick-field"><legend id="sevenShooterLabel">Tireur</legend><input id="sevenShooter" type="hidden"><div id="sevenShooterButtons" class="quick-grid quick-players"></div></fieldset>
 <fieldset class="quick-field"><legend id="sevenKeeperLabel">Gardien adverse</legend><input id="sevenKeeper" type="hidden"><div id="sevenKeeperButtons" class="quick-grid quick-players"></div></fieldset>
@@ -448,13 +473,14 @@
  </section>
 </section>
 <footer class="panel admin-command-bar" aria-label="Commandes de diffusion">
- <div class="admin-live-info"><span id="adminGlobalAirStatus" class="admin-indicator">PROGRAMME · MASQUÉ</span><p id="controlStatus" class="status" role="status"></p></div>
+ <div id="adminNumberEntry" class="row admin-number-entry" hidden><label id="adminNumberLabel" for="adminPlayerNumber">N° du maillot</label><input id="adminPlayerNumber" type="text" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="12"><button id="adminNumberConfirm">VALIDER ↵</button><button id="adminNumberCancel" class="secondary">ANNULER</button></div>
+ <div class="admin-live-info"><span id="adminGlobalAirStatus" class="admin-indicator">PROGRAMME · MASQUÉ</span><span id="adminKeyStatus" class="admin-key-status" role="status">H puis lettre : habillage</span><p id="controlStatus" class="status" role="status"></p></div>
 <fieldset class="quick-field duration-field admin-duration"><legend>Durée d’affichage</legend><input id="displayDuration" type="hidden" value="0"><div id="displayDurationButtons" class="quick-grid"></div></fieldset>
  <div class="admin-live-actions"><button class="live" id="publish" disabled>DIFFUSER L’HABILLAGE</button><button class="primary" id="hide">MASQUER</button><button class="secondary" id="adminReturnDirect" hidden disabled>REVENIR DIRECT · 7 M</button></div>
 </footer>
 </main>
 <main id="operator" hidden>
-<header class="operator-header"><div class="operator-heading"><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></div><section class="panel operator-period"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section></header>
+<header class="operator-header"><div class="operator-heading"><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></div><button id="operatorFullscreen" class="secondary" type="button">⛶ PLEIN ÉCRAN</button><section class="panel operator-period"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section></header>
 <div class="panel possession-panel"><h2>Possession de balle</h2><div class="possession-buttons"><button id="posHome" data-mutation="1"><span id="posHomeName">Domicile</span><strong id="posHomeTime">00:00</strong><small id="posHomePercent">—</small></button><button id="posPause" data-mutation="1">⏸ STOP<br><small>Ballon neutre / arrêt</small></button><button id="posAway" data-mutation="1"><span id="posAwayName">Extérieur</span><strong id="posAwayTime">00:00</strong><small id="posAwayPercent">—</small></button></div><p class="muted">← Domicile · → Extérieur · Espace STOP. La possession ne change pas le joueur sélectionné.</p></div>
 <div id="operatorTeams" class="operator-teams">
  <div id="operatorHome" class="operator-team-mount operator-home"></div>
@@ -486,7 +512,7 @@ const HABILLAGES=[
  ['Présentation des équipes et officiels', [['roster','Effectif complet'],['formation','Sept de départ'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels']]],
  ['Statistiques individuelles', [['stats','Statistiques joueur / staff'],['comparison','Comparatif joueurs']]],
  ['Score et récapitulatifs du match', [['score_summary','Récapitulatif score'],['match','Statistiques du match'],['shot_summary','Tirs / efficacité'],['keeper_summary','Buts pris / arrêts'],['possession_summary','Possession de balle'],['turnover_summary','Pertes de balle'],['interception_summary','Interceptions'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['substitution_summary','Changements de joueurs'],['card_summary','Cartons'],['timeout_summary','Temps morts']]]
-].flatMap(([group,items])=>items.map(([value,label])=>({group,value,label})));
+].flatMap(([group,items])=>items.map(([value,label])=>({group,value,label}))).map((option,i)=>({...option,shortcut:String.fromCharCode(65+i),keyHint:'H · '+String.fromCharCode(65+i)}));
 function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;if(str!==undefined)e.textContent=str;return e;}
 function liveValue(tag,cls,str){const e=node(tag,cls,String(str));e.dataset.liveValue="1";return e;}
 function changeValue(e,value,animate=true){value=String(value);if(e.textContent===value)return;e.textContent=value;if(animate&&e.animate)e.animate([{opacity:.55,transform:"scale(.97)"},{opacity:1,transform:"scale(1)"}],{duration:220,easing:"ease-out"});}
@@ -710,25 +736,27 @@ function choiceButtons(id,options,onChange){
  const refresh=()=>{for(const b of root.querySelectorAll('button[data-value]'))b.setAttribute('aria-pressed',String(b.dataset.value===input.value));};
  if(root.dataset.signature!==signature){
   root.replaceChildren();const groups=new Map();
-  for(const o of options){let target=root;if(o.group){if(!groups.has(o.group)){const section=node('section','kind-group'),grid=node('div','quick-grid');section.append(node('h3','kind-group-title',o.group),grid);root.append(section);groups.set(o.group,grid);}target=groups.get(o.group);}const b=node('button','quick-choice'+(o.number!==undefined?' quick-player':''));b.type='button';b.dataset.value=o.value;b.setAttribute('aria-label',[o.number,o.label,o.detail].filter(v=>v!==undefined&&v!=='').join(' · '));if(o.color)b.style.setProperty('--choice-team',o.color);if(o.number!==undefined)b.append(node('strong','',String(o.number)),node('span','',o.label),node('small','',o.detail||'Poste non renseigné'));else b.textContent=o.label;b.onclick=()=>{input.value=o.value;refresh();if(onChange)onChange();};target.append(b);}
+  for(const o of options){let target=root;if(o.group){if(!groups.has(o.group)){const section=node('section','kind-group'),grid=node('div','quick-grid');section.append(node('h3','kind-group-title',o.group),grid);root.append(section);groups.set(o.group,grid);}target=groups.get(o.group);}const b=node('button','quick-choice'+(o.number!==undefined?' quick-player':''));b.type='button';b.dataset.value=o.value;b.setAttribute('aria-label',[o.number,o.label,o.detail].filter(v=>v!==undefined&&v!=='').join(' · '));if(o.color)b.style.setProperty('--choice-team',o.color);if(o.number!==undefined)b.append(node('strong','',String(o.number)),node('span','',o.label),node('small','',o.detail||'Poste non renseigné'));else b.textContent=o.label;if(o.keyHint)keyboardBadge(b,o.keyHint);b.onclick=()=>{if(mode==='admin'&&(adminPrefix||adminNumberPick))cancelAdminPick();input.value=o.value;refresh();if(onChange)onChange();};target.append(b);}
   if(!options.length)root.append(node('div','muted','Aucun joueur enregistré'));
   root.dataset.signature=signature;
  }
  refresh();
 }
-function selectPlayers(id,team){choiceButtons(id,[...team.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'})));}
-function subjectOptions(team){return [...[...team.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'})),...(team.staff||[]).map(p=>({value:p.id,label:p.name,number:'STAFF',detail:p.role||'Membre du staff'}))];}
+function adminSlotHint(index,prefix=''){return index<operatorSlotLabels.length?(prefix?prefix+' · ':'')+operatorSlotLabels[index]:'';}
+function adminPlayerOptions(people,prefix=''){return [...people].sort((a,b)=>a.number-b.number).map((p,i)=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné',keyHint:adminSlotHint(i,prefix)}));}
+function selectPlayers(id,team){choiceButtons(id,adminPlayerOptions(team.players,id==='homePlayer'?'D':'E'));}
+function subjectOptions(team){return [...adminPlayerOptions(team.players),...(team.staff||[]).map((p,i)=>({value:p.id,label:p.name,number:'STAFF',detail:p.role||'Membre du staff',keyHint:adminSlotHint(i,'S')}))];}
 const adminTabs=[['diffusion','adminTabDiffusion','adminDiffusion'],['seven','adminTabSeven','sevenPanel'],['roster','adminTabRoster','adminRoster'],['config','adminTabConfig','adminConfig']];
 let adminTab='diffusion';
 function selectAdminTab(tab){
  if(!adminTabs.some(item=>item[0]===tab))return;
- adminTab=tab;
+ cancelAdminPick();adminTab=tab;
  for(const [name,button,panel] of adminTabs){q(button).setAttribute('aria-pressed',String(name===tab));q(panel).hidden=name!==tab;}
  if(mode==='admin'&&tab==='config')pollScoreSources();
- if(mode==='admin'&&tab==='seven')sevenPoll();
+ if(mode==='admin'&&tab==='seven')sevenPoll();updateAdminKeyStatus();
 }
 function syncAdmin(){
- choiceButtons('teamSelect',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color})),syncAdmin);
+ choiceButtons('teamSelect',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color,keyHint:i===0?'D':'E'})),syncAdmin);
  const activeTeam=state.teams[Number(q('teamSelect').value)];
  choiceButtons('playerSelect',subjectOptions(activeTeam),syncAdmin);
  selectPlayers('homePlayer',state.teams[0]);selectPlayers('awayPlayer',state.teams[1]);
@@ -739,8 +767,9 @@ function syncAdmin(){
  const collective=['match','seven_summary','suspension_summary','score_summary','possession_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(kind);
  q('teamLabel').hidden=collective||['referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=collective;
  q('scoreRecapOptions').hidden=kind!=='score_summary';q('collectiveInfo').hidden=!collective||kind==='score_summary';
+ q('adminPickTools').hidden=!['stats','comparison'].includes(kind);q('adminStaffOpen').hidden=kind!=='stats';
  const selectedStaff=kind==='stats'&&(activeTeam.staff||[]).some(p=>p.id===q('playerSelect').value);
- q('ageLabel').hidden=q('heightLabel').hidden=q('weightLabel').hidden=selectedStaff||!['roster','formation','stats','comparison'].includes(kind);
+ q('ageLabel').hidden=q('heightLabel').hidden=q('weightLabel').hidden=selectedStaff||!['roster','formation','stats','comparison'].includes(kind);updateAdminKeyStatus();
 }
 
 let matchInfoSignature='',scoreSources={},scoreFreshness={},scoreSourcePolling=false,matchContext=null,matchDirty=false,matchManual=false;
@@ -842,6 +871,171 @@ function getOperatorDigit(e){
  if(/^Numpad[0-9]$/.test(e.code||''))return e.code.slice(-1);
  return /^[0-9]$/.test(e.key||'')?e.key:null;
 }
+
+const adminDurationOptions=[['0','Jusqu’à MASQUER'],['3','3 secondes'],['5','5 secondes'],['10','10 secondes']].map(([value,label],i)=>({value,label,keyHint:adminSlotHint(i,'T')}));
+let adminPrefix='',adminCompareSide=0,adminNumberPick=null,adminPreparedKey=null,adminPreparedId=null;
+function updateAdminKeyStatus(){
+ if(mode!=='admin')return;
+ const compare=adminTab==='diffusion'&&q('kind').value==='comparison';
+ q('homePlayerLabel').classList.toggle('admin-key-target',compare&&adminCompareSide===0);
+ q('awayPlayerLabel').classList.toggle('admin-key-target',compare&&adminCompareSide===1);
+ const keeper=adminTab==='seven'&&(adminPrefix==='keeper'||adminNumberPick?.id==='sevenKeeper');
+ q('sevenKeeperLabel').parentElement?.classList.toggle('admin-key-target',keeper);
+ let text=adminTab==='diffusion'?'H puis lettre : habillage':adminTab==='seven'?'D/E : tireur · G : gardien · A : caméra':'F : diffusion · J : jet de 7 m';
+ if(state&&compare)text='CLAVIER · '+state.teams[adminCompareSide].name+' · D/E pour changer';
+ if(adminPrefix)text=({habillage:'H · Choisis la lettre de l’habillage',duration:'T · Choisis la durée affichée',camera:'A · Choisis la caméra',staff:'S · Choisis le membre du staff',keeper:'G · Choisis le gardien ou N pour son numéro'})[adminPrefix]||text;
+ if(adminNumberPick)text='Saisie du numéro · '+(state?.teams[adminNumberPick.side]?.name||'')+' · Entrée';
+ q('adminKeyStatus').textContent=text;
+}
+function cancelAdminPick(){
+ adminPrefix='';adminNumberPick=null;q('adminNumberEntry').hidden=true;q('adminPlayerNumber').blur?.();updateAdminKeyStatus();
+}
+function setAdminPrefix(prefix){
+ cancelAdminPick();adminPrefix=prefix;updateAdminKeyStatus();
+}
+function adminChoice(id,value){
+ const b=Array.from(q(id+'Buttons').querySelectorAll('button[data-value]')).find(el=>el.dataset.value===String(value));
+ if(!b||b.disabled){message('Sélection indisponible.',true);return false;}
+ b.onclick();return true;
+}
+function adminButton(id){
+ const b=q(id);if(b.disabled||b.hidden||typeof b.onclick!=='function'){message('Commande indisponible.',true);return false;}
+ b.onclick();return true;
+}
+function adminSelectionKey(){
+ const kind=q('kind').value,ids=['kind'];
+ if(kind==='score_summary')ids.push('matchGroup','matchEvent','matchDate','matchScoreHost');
+ if(['roster','formation','staff','stats'].includes(kind))ids.push('teamSelect');
+ if(kind==='stats')ids.push('playerSelect');
+ if(kind==='comparison')ids.push('homePlayer','awayPlayer');
+ if(['roster','formation','staff','stats','comparison','referees','officials'].includes(kind))ids.push('portraitMode');
+ const measures=['roster','formation','stats','comparison'].includes(kind)?['showAge','showHeight','showWeight'].map(id=>!!q(id).checked):[];
+ return JSON.stringify([state?.roster_revision,ids.map(id=>q(id).value),measures]);
+}
+function adminPickContext(keeper=false){
+ if(!state)return null;
+ if(adminTab==='seven'){const side=Number(q('sevenTeam').value)||0;return {id:keeper?'sevenKeeper':'sevenShooter',side:keeper?1-side:side};}
+ if(adminTab!=='diffusion')return null;
+ if(q('kind').value==='stats')return {id:'playerSelect',side:Number(q('teamSelect').value)||0};
+ if(q('kind').value==='comparison')return {id:adminCompareSide?'awayPlayer':'homePlayer',side:adminCompareSide};
+ return null;
+}
+function adminPeople(context,staff=false){
+ const team=state?.teams[context?.side];if(!team)return [];
+ if(staff)return team.staff||[];
+ const players=team.players||[];
+ return sortedPlayers({players:context.id==='sevenKeeper'?players.filter(p=>p.position==='GB'||!p.position):players});
+}
+function adminSelectSlot(index){
+ if(index<0)return false;
+ const prefix=adminPrefix;
+ if(prefix==='duration'||prefix==='camera'){
+  const id=prefix==='duration'?'displayDuration':'sevenCamera';
+  const options=Array.from(q(id+'Buttons').querySelectorAll('button[data-value]')),b=options[index];
+  if(!b||b.disabled){message('Emplacement indisponible.',true);return false;}
+  cancelAdminPick();b.onclick();return true;
+ }
+ const context=adminPickContext(prefix==='keeper'),staff=prefix==='staff';
+ if(!context||(staff&&context.id!=='playerSelect')){cancelAdminPick();message('Choisis d’abord un habillage joueur ou le jet de 7 m.',true);return false;}
+ const person=adminPeople(context,staff)[index];if(!person){message('Aucun joueur ou staff à cet emplacement.',true);return false;}
+ cancelAdminPick();return adminChoice(context.id,person.id);
+}
+function openAdminNumber(keeper=false,initial=''){
+ const context=adminPickContext(keeper);
+ if(!context){message('Sélectionne un habillage joueur ou le jet de 7 m.',true);return;}
+ if(adminTab==='seven'&&sevenObs?.sevenAir){message('Sélection verrouillée pendant le jet.',true);return;}
+ cancelAdminPick();adminNumberPick=context;q('adminNumberEntry').hidden=false;
+ q('adminNumberLabel').textContent=(context.id==='sevenKeeper'?'N° gardien':context.id==='sevenShooter'?'N° tireur':'N° maillot')+' · '+state.teams[context.side].name;
+ const input=q('adminPlayerNumber');input.value=initial;input.focus?.();updateAdminKeyStatus();
+}
+function submitAdminNumber(){
+ if(!adminNumberPick)return false;
+ const context=adminNumberPick,current=adminPickContext(context.id==='sevenKeeper');
+ if(!current||current.id!==context.id||current.side!==context.side){cancelAdminPick();message('La sélection a changé. Recommence la recherche.',true);return false;}
+ const value=q('adminPlayerNumber').value.trim();if(!/^\d{1,2}$/.test(value)){message('Saisis un numéro de maillot de 0 à 99.',true);return false;}
+ const person=adminPeople(context).find(p=>p.number===Number(value));
+ if(!person){message('Aucun joueur n° '+Number(value)+' dans cette sélection.',true);return false;}
+ cancelAdminPick();return adminChoice(context.id,person.id);
+}
+function handleAdminKey(e){
+ if(e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;
+ const key=(e.key||'').toLowerCase(),target=e.target,editable=target?.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/i.test(target?.tagName||'');
+ const stop=()=>{e.preventDefault();e.stopPropagation?.();};
+ if(adminNumberPick&&target===q('adminPlayerNumber')){
+  const digit=getOperatorDigit(e);
+  if(e.repeat){if(key==='enter'||digit!==null)stop();return;}
+  if(key==='enter'){stop();submitAdminNumber();return;}
+  if(key==='escape'){stop();cancelAdminPick();return;}
+  if(digit!==null){stop();const input=q('adminPlayerNumber'),start=input.selectionStart??input.value.length,end=input.selectionEnd??start,val=input.value.slice(0,start)+digit+input.value.slice(end);if(val.length<=2){input.value=val;input.setSelectionRange?.(start+1,start+1);}return;}
+  return;
+ }
+ if(editable)return;
+ if(key==='escape'&&(adminPrefix||adminNumberPick)){stop();if(!e.repeat)cancelAdminPick();return;}
+ if(adminNumberPick&&key==='enter'&&['adminNumberConfirm','adminNumberCancel'].includes(target?.id))return;
+ if(adminNumberPick)cancelAdminPick();
+ // Habillage prefix consumes the next letter instead of triggering any live action.
+ if(adminPrefix==='habillage'&&/^[a-z]$/.test(key)){
+  stop();if(e.repeat)return;const option=HABILLAGES.find(h=>h.shortcut.toLowerCase()===key);
+  cancelAdminPick();if(option)adminChoice('kind',option.value);else message('Aucun habillage pour cette lettre.',true);return;
+ }
+ const slot=operatorSlots.indexOf(e.code),pad=/^Numpad[0-9]$/.test(e.code||'')?Number(e.code.slice(-1)):-1;
+ if(adminPrefix){
+  if(slot>=0||pad>=0){stop();if(!e.repeat)adminSelectSlot(slot>=0?slot:pad-1);return;}
+  if(adminPrefix==='keeper'&&key==='n'){stop();if(!e.repeat)openAdminNumber(true);return;}
+  // Unknown prefix combinations never fall through to a broadcast command.
+  if(/^[a-z]$/.test(key)||key==='enter'){stop();if(!e.repeat)cancelAdminPick();return;}
+  return;
+ }
+ const tabKey={f:'diffusion',j:'seven',o:'roster',k:'config'}[key];
+ if(tabKey){stop();if(!e.repeat)selectAdminTab(tabKey);return;}
+ if(!state)return;
+ if(key==='r'&&sevenObs?.sevenAir){stop();if(!e.repeat&&!busy&&!sevenBusy)adminButton('adminReturnDirect');return;}
+ const live=adminTab==='diffusion'||adminTab==='seven';if(!live)return;
+ // Do not steal normal keyboard activation of navigation or full-screen buttons.
+ if(key==='enter'){
+  const tag=(target?.tagName||'').toUpperCase();
+  if(['A','SUMMARY'].includes(tag)||(tag==='BUTTON'&&target?.id&&!['prepare','publish','sevenPrepare','sevenStart'].includes(target.id)))return;
+ }
+ const recognized=slot>=0||pad>=0||['d','e','h','t','s','n','g','a','p','enter','m'].includes(key);
+ if(!recognized)return;stop();if(e.repeat)return;
+ if(key==='h'&&adminTab==='diffusion'){setAdminPrefix('habillage');return;}
+ if(key==='t'){setAdminPrefix('duration');return;}
+ if(key==='s'&&adminTab==='diffusion'&&q('kind').value==='stats'){setAdminPrefix('staff');return;}
+ if(key==='g'&&adminTab==='seven'){setAdminPrefix('keeper');return;}
+ if(key==='a'&&adminTab==='seven'){setAdminPrefix('camera');return;}
+ if(key==='d'||key==='e'){
+  const side=key==='d'?0:1;
+  if(adminTab==='seven')adminChoice('sevenTeam',side);
+  else if(q('kind').value==='comparison'){adminCompareSide=side;updateAdminKeyStatus();}
+  else if(!q('teamLabel').hidden)adminChoice('teamSelect',side);
+  return;
+ }
+ if(key==='n'){openAdminNumber();return;}
+ if(slot>=0){adminSelectSlot(slot);return;}
+ if(pad>=0){openAdminNumber(false,String(pad));return;}
+ if(busy||sevenBusy){message('Commande en cours, réessaie.',true);return;}
+ if(key==='p'){target?.blur?.();adminButton(adminTab==='seven'?'sevenPrepare':'prepare');return;}
+ if(key==='enter'){
+  if(adminTab==='seven'){adminButton('sevenStart');return;}
+  if(!previewId||adminPreparedId!==previewId||adminPreparedKey!==adminSelectionKey()){message('Prévisualise la sélection avec P avant de diffuser.',true);return;}
+  adminButton('publish');return;
+ }
+ if(key==='m'){adminButton('hide');return;}
+}
+function updateFullscreenButton(){
+ const id=mode==='admin'?'adminFullscreen':mode==='operator'?'operatorFullscreen':null;if(!id)return;
+ const active=!!(document.fullscreenElement||document.webkitFullscreenElement),b=q(id);
+ b.textContent=active?'⛶ QUITTER LE PLEIN ÉCRAN':'⛶ PLEIN ÉCRAN';b.setAttribute('aria-pressed',String(active));b.title=active?'Quitter le plein écran (Échap)':'Mettre la page en plein écran (ou F11)';
+}
+async function toggleSportsFullscreen(){
+ try{
+  const active=document.fullscreenElement||document.webkitFullscreenElement;
+  if(active){const exit=document.exitFullscreen||document.webkitExitFullscreen;if(!exit)throw Error('Indisponible');await exit.call(document);}
+  else{const root=document.documentElement,enter=root.requestFullscreen||root.webkitRequestFullscreen;if(!enter)throw Error('Indisponible');await enter.call(root);}
+ }catch(_){message('Plein écran indisponible dans ce navigateur. Utilise F11.',true);}
+ finally{updateFullscreenButton();}
+}
+
 function operatorStatAction(e){
  const key=(e.key||'').toLowerCase(),side=selectedSide,{p,staff}=selectedSubject();
  if(e.shiftKey&&Object.hasOwn(operatorSevenKeys,key))return p&&!staff?{action:'seven_event',team:side,player:p.id,key:operatorSevenKeys[key],delta:1}:null;
@@ -1080,7 +1274,7 @@ function apply(next,{editor=false}={}){const previous=state;state=next;if(mode==
  q('autoStats').checked=next.auto_stats!==false;q('autoSanctions').checked=!!next.auto_sanctions;q('autoGoals').checked=!!next.auto_goals;q('autoTimeouts').checked=next.auto_timeouts!==false;syncSanction(next,q('programSanction'));
  if(next.seven?.preview?.id===sevenPreparedId&&sevenPreparedId)render(q('sevenPreview'),next.seven.preview.graphic);
  updateAirStatus();q('publish').disabled=busy||!previewId;updateSevenButtons();}
-async function command(data,editor=false,undo=false){if(busy)return;const before=state;busy=true;if(mode==='operator')q('operator').querySelectorAll('[data-mutation]').forEach(b=>b.disabled=true);try{const next=await api(data);if(data.action==='prepare'&&data.kind==='score_summary'){matchDirty=matchManual=false;matchInfoSignature='';}if(mode==='operator')recordOperatorAction(before,next,data,undo);apply(next,{editor});message(undo?'Dernière saisie annulée.':data.action==='prepare'?'Prévisualisation prête.':data.action==='publish'?'Habillage diffusé.':data.action==='hide'?'Habillage masqué.':'Enregistré.');}catch(e){message(e.message,true);}finally{busy=false;if(mode==='operator'&&state){updateTeamControls();renderStats();}if(mode==='admin')q('publish').disabled=!previewId;}}
+async function command(data,editor=false,undo=false){if(busy)return;const before=state,preparedKey=mode==='admin'&&data.action==='prepare'?adminSelectionKey():null;busy=true;if(mode==='operator')q('operator').querySelectorAll('[data-mutation]').forEach(b=>b.disabled=true);try{const next=await api(data);if(data.action==='prepare'&&data.kind==='score_summary'){matchDirty=matchManual=false;matchInfoSignature='';}if(mode==='operator')recordOperatorAction(before,next,data,undo);const selectionUnchanged=preparedKey!==null&&adminSelectionKey()===preparedKey;apply(next,{editor});if(preparedKey!==null){adminPreparedKey=selectionUnchanged?adminSelectionKey():preparedKey;adminPreparedId=next.preview?.id||null;}message(undo?'Dernière saisie annulée.':data.action==='prepare'?'Prévisualisation prête.':data.action==='publish'?'Habillage diffusé.':data.action==='hide'?'Habillage masqué.':'Enregistré.');}catch(e){message(e.message,true);}finally{busy=false;if(mode==='operator'&&state){updateTeamControls();renderStats();}if(mode==='admin')q('publish').disabled=!previewId;}}
 async function poll(){if(!busy){try{const before=state,next=await api();if(!busy&&state===before&&!next.unchanged&&(!state||next.revision>=state.revision))apply(next);}catch(e){if(mode!=='output')message(e.message,true);}}setTimeout(poll,mode==='output'?250:1000);}
 let sevenObs=null,sevenBusy=false,sevenPolling=false,sevenPreparedId=null,sevenPreparedKey='',sevenCameraInitialized=false;
 function sevenKey(){return [q('sevenTeam').value,q('sevenShooter').value,q('sevenKeeper').value,q('sevenPortrait').value].join('|');}
@@ -1089,14 +1283,29 @@ function updateSevenButtons(){if(mode!=='admin')return;const valid=!!sevenObs&&!
  const connection=q('adminObsStatus');
  connection.textContent=air?'JET DE 7 M · À L’ANTENNE':!sevenObs?'OBS · État indisponible':sevenObs.sevenBlocked?'REPLAY · 7 M VERROUILLÉ':sevenObs.sevenCameras?.length?'OBS · CONNECTÉ':'OBS · SCÈNE 7 M ABSENTE';
  connection.dataset.status=air?'air':!sevenObs||sevenObs.sevenBlocked||!sevenObs.sevenCameras?.length?'blocked':'ready';q('sevenDefault').disabled=sevenBusy||!valid||air;for(const id of ['sevenTeam','sevenShooter','sevenKeeper','sevenPortrait','sevenCamera'])for(const b of q(id+'Buttons').querySelectorAll('button[data-value]'))b.disabled=sevenBusy||(id==='sevenCamera'?locked:air);}
-function syncSevenPlayers(){if(!state)return;const refresh=()=>updateSevenButtons();choiceButtons('sevenTeam',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color})),syncSevenPlayers);const side=Number(q('sevenTeam').value),home=state.teams[side],away=state.teams[1-side],options=t=>[...t.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'}));q('sevenShooterLabel').textContent='Tireur · '+home.name;q('sevenKeeperLabel').textContent='Gardien · '+away.name;choiceButtons('sevenShooter',options(home),refresh);choiceButtons('sevenKeeper',options({...away,players:away.players.filter(p=>p.position==='GB'||!p.position)}),refresh);refresh();}
-function syncSevenObs(next){sevenObs=next;const options=next.sevenCameras.map(c=>({value:String(c.id),label:c.label}));if(!sevenCameraInitialized||next.sevenAir){const selected=next.sevenAir?next.sevenCameras.find(c=>c.selected):next.sevenCameras.find(c=>c.id===state?.seven?.default_camera)||next.sevenCameras.find(c=>c.selected);if(selected)q('sevenCamera').value=String(selected.id);sevenCameraInitialized=!!options.length;}choiceButtons('sevenCamera',options,()=>{if(sevenObs?.sevenAir)sevenAction('seven_angle');else updateSevenButtons();});q('sevenStatus').textContent=next.sevenAir?'À L’ANTENNE · JET DE 7 MÈTRES':next.sevenBlocked?'REPLAY EN COURS · 7 M VERROUILLÉ':options.length?'OBS CONNECTÉ · PRÊT':'Scène « SoundLive 7 mètres » absente dans OBS';updateSevenButtons();}
+function syncSevenPlayers(){
+ if(!state)return;const refresh=()=>updateSevenButtons();
+ choiceButtons('sevenTeam',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color,keyHint:i===0?'D':'E'})),syncSevenPlayers);
+ const side=Number(q('sevenTeam').value),home=state.teams[side],away=state.teams[1-side];
+ q('sevenShooterLabel').textContent='Tireur · '+home.name;q('sevenKeeperLabel').textContent='Gardien · '+away.name;
+ choiceButtons('sevenShooter',adminPlayerOptions(home.players),refresh);
+ choiceButtons('sevenKeeper',adminPlayerOptions(away.players.filter(p=>p.position==='GB'||!p.position),'G'),refresh);refresh();updateAdminKeyStatus();
+}
+function syncSevenObs(next){sevenObs=next;const options=next.sevenCameras.map((c,i)=>({value:String(c.id),label:c.label,keyHint:adminSlotHint(i,'A')}));if(!sevenCameraInitialized||next.sevenAir){const selected=next.sevenAir?next.sevenCameras.find(c=>c.selected):next.sevenCameras.find(c=>c.id===state?.seven?.default_camera)||next.sevenCameras.find(c=>c.selected);if(selected)q('sevenCamera').value=String(selected.id);sevenCameraInitialized=!!options.length;}choiceButtons('sevenCamera',options,()=>{if(sevenObs?.sevenAir)sevenAction('seven_angle');else updateSevenButtons();});q('sevenStatus').textContent=next.sevenAir?'À L’ANTENNE · JET DE 7 MÈTRES':next.sevenBlocked?'REPLAY EN COURS · 7 M VERROUILLÉ':options.length?'OBS CONNECTÉ · PRÊT':'Scène « SoundLive 7 mètres » absente dans OBS';updateSevenButtons();}
 async function sevenPoll(){if(sevenBusy||sevenPolling||!state)return;sevenPolling=true;try{const next=await api({action:'seven_status'});if(!sevenBusy)syncSevenObs(next);}catch(e){if(!sevenBusy){sevenObs=null;q('sevenStatus').textContent=e.message;updateSevenButtons();}}finally{sevenPolling=false;}}
 async function sevenAction(action){if(sevenBusy)return;sevenBusy=true;updateSevenButtons();try{const data={action,camera:Number(q('sevenCamera').value)};if(action==='seven_prepare')Object.assign(data,{team:Number(q('sevenTeam').value),shooter:q('sevenShooter').value,keeper:q('sevenKeeper').value,portrait_mode:q('sevenPortrait').value});if(action==='seven_start')data.id=sevenPreparedId;const next=await api(data);if(action==='seven_prepare'){apply(next);sevenPreparedId=next.seven.preview.id;sevenPreparedKey=sevenKey();render(q('sevenPreview'),next.seven.preview.graphic);q('sevenMessage').textContent='Duel prêt.';}else if(action==='seven_default'){apply(next);q('sevenMessage').textContent='Caméra par défaut enregistrée.';}else{syncSevenObs(next);q('sevenMessage').textContent=next.sevenMessage||'';}}catch(e){q('sevenMessage').textContent=e.message;}finally{sevenBusy=false;updateSevenButtons();}}
 document.documentElement.classList.add(mode);
 if(mode==='output')document.body.classList.add('output');
 q(mode).hidden=false;
+if(mode==='admin'||mode==='operator'){
+ const fullscreenButton=q(mode==='admin'?'adminFullscreen':'operatorFullscreen');fullscreenButton.onclick=toggleSportsFullscreen;
+ document.addEventListener('fullscreenchange',updateFullscreenButton);document.addEventListener('webkitfullscreenchange',updateFullscreenButton);updateFullscreenButton();
+}
 if(mode==='admin'){
+ document.addEventListener('keydown',handleAdminKey,true);
+ for(const [id,hint] of [['adminTabDiffusion','F'],['adminTabSeven','J'],['adminTabRoster','O'],['adminTabConfig','K'],['prepare','P'],['publish','Entrée'],['hide','M'],['sevenPrepare','P'],['sevenStart','Entrée'],['sevenDirect','R'],['adminReturnDirect','R']])keyboardBadge(q(id),hint);
+ q('adminNumberOpen').onclick=()=>openAdminNumber();q('adminSevenNumberOpen').onclick=()=>openAdminNumber();q('adminKeeperNumberOpen').onclick=()=>openAdminNumber(true);
+ q('adminStaffOpen').onclick=()=>setAdminPrefix('staff');q('adminNumberConfirm').onclick=submitAdminNumber;q('adminNumberCancel').onclick=cancelAdminPick;
  for(const [name,button] of adminTabs)q(button).onclick=()=>selectAdminTab(name);
  q('openMatchConfig').onclick=()=>selectAdminTab('config');
  q('adminOperatorShortcut').onclick=()=>q('openOperator').onclick();
@@ -1106,12 +1315,12 @@ if(mode==='admin'){
  q('sevenPrepare').onclick=()=>sevenAction('seven_prepare');q('sevenStart').onclick=()=>sevenAction('seven_start');q('sevenDirect').onclick=()=>sevenAction('seven_direct');q('sevenDefault').onclick=()=>sevenAction('seven_default');setInterval(sevenPoll,1200);
  choiceButtons('kind',HABILLAGES,()=>{if(state)syncAdmin();pollScoreSources();});
  choiceButtons('portraitMode',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})));
- choiceButtons('displayDuration',[['0','Jusqu’à MASQUER'],['3','3 secondes'],['5','5 secondes'],['10','10 secondes']].map(([value,label])=>({value,label})));
- q('prepare').onclick=()=>{const data={action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,show_weight:q('showWeight').checked,portrait_mode:q('portraitMode').value};if(data.kind==='score_summary'){if(q('matchGroup').value)data.match_group=q('matchGroup').value;if(matchManual)Object.assign(data,{event:q('matchEvent').value,event_date:q('matchDate').value,score_host:q('matchScoreHost').value});}command(data);};
+ choiceButtons('displayDuration',adminDurationOptions);
+ q('prepare').onclick=()=>{cancelAdminPick();const data={action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,show_weight:q('showWeight').checked,portrait_mode:q('portraitMode').value};if(data.kind==='score_summary'){if(q('matchGroup').value)data.match_group=q('matchGroup').value;if(matchManual)Object.assign(data,{event:q('matchEvent').value,event_date:q('matchDate').value,score_host:q('matchScoreHost').value});}command(data);};
  q('matchGroup').onchange=selectMatchGroup;for(const id of ['matchEvent','matchDate','matchScoreHost'])q(id).oninput=()=>{matchDirty=matchManual=true;updateMatchScoreStatus();};setInterval(pollScoreSources,1500);
  q('resetOCR').onclick=async()=>{const host=q('matchScoreHost').value.trim();if(!host){message('Sélectionne la caméra OCR.',true);return;}if(confirm('Effacer les dernières valeurs OCR de cette caméra pour démarrer un nouveau match ? Vérifie que le tableau est réinitialisé. Les statistiques et la prévisualisation déjà préparée ne sont pas modifiées.')){await command({action:'reset_scoreboard',score_host:host});await pollScoreSources();}};
  q('autoStats').onchange=()=>command({action:'auto_stats',enabled:q('autoStats').checked});q('autoSanctions').onchange=()=>command({action:'auto_sanctions',enabled:q('autoSanctions').checked});q('autoGoals').onchange=()=>command({action:'auto_goals',enabled:q('autoGoals').checked});q('autoTimeouts').onchange=()=>command({action:'auto_timeouts',enabled:q('autoTimeouts').checked});
- setInterval(updateAirStatus,200);q('publish').onclick=()=>previewId&&command({action:'publish',id:previewId,duration:Number(q('displayDuration').value)});q('hide').onclick=()=>command({action:'hide'});
+ setInterval(updateAirStatus,200);q('publish').onclick=()=>{cancelAdminPick();if(previewId)command({action:'publish',id:previewId,duration:Number(q('displayDuration').value)});};q('hide').onclick=()=>{cancelAdminPick();command({action:'hide'});};
  q('saveTeams').onclick=()=>{try{command({action:'save_teams',teams:collectTeams(),referees:collectPeople(q('editReferees')),officials:collectPeople(q('editOfficials')),roster_revision:editRevision},true);}catch(e){message(e.message,true);}};
  q('resetStats').onclick=()=>{if(confirm('Remettre les statistiques individuelles, collectives et les temps de possession à zéro ? Le programme affiché ne change pas automatiquement.'))command({action:'reset_stats'});};
  q('rotate').onclick=()=>{if(confirm('Révoquer le lien de saisie actuel ?'))command({action:'rotate_operator'});};
