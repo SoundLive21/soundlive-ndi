@@ -814,6 +814,32 @@ class Live(unittest.TestCase):
             self.action("team_stat",team=0,key="turnovers",delta=1)
             self.assertIsNone(s.view(self.state,"display")["graphic"])
 
+    def test_possession_recap_live_values_and_no_republication(self):
+        with patch.object(s.time,"time",return_value=100):
+            self.action("possession",team=0)
+        with patch.object(s.time,"time",return_value=165):
+            self.action("possession",team=1)
+        with patch.object(s.time,"time",return_value=190):
+            self.action("prepare",kind="possession_summary")
+            preview=self.state["preview"]
+            self.assertEqual([t["stats"]["possession_seconds"] for t in preview["graphic"]["teams"]],[65,25])
+            self.action("publish",id=preview["id"],duration=10)
+            before=s.view(self.state,"display")
+            admin_before=s.view(self.state,"admin")
+            raw=copy.deepcopy(self.state)
+        with patch.object(s.time,"time",return_value=194):
+            after=s.view(self.state,"display")
+            self.assertEqual([t["stats"]["possession_seconds"] for t in after["graphic"]["teams"]],[65,29])
+            self.assertEqual(after["program_revision"],before["program_revision"])
+            self.assertNotEqual(after["stats_revision"],before["stats_revision"])
+            self.assertNotEqual(s.view(self.state,"admin")["poll_revision"],admin_before["poll_revision"])
+            self.assertEqual(after["program_remaining"],6)
+            self.assertEqual(self.state,raw)
+            self.action("possession",team=None)
+        with patch.object(s.time,"time",return_value=197):
+            self.assertEqual(s.view(self.state,"display")["graphic"]["teams"][1]["stats"]["possession_seconds"],29)
+            self.assertEqual(s.view(self.state,"display")["program_remaining"],3)
+
     def test_timed_display(self):
         from unittest.mock import patch
         self.action("prepare",team=0,kind="stats",player=self.pid)

@@ -52,6 +52,7 @@ STATS={"goals":"Buts","shots":"Tirs","assists":"Passes d√©cisives","saves":"Arr√
 TEAM_STATS={"turnovers":"Pertes de balle","substitutions":"Changements de joueurs","timeouts":"Temps morts"}
 SCORE_FIELDS=("home","away","clock","period")
 MATCH_RECAP_STATS={
+    "possession_summary": ("possession_seconds",),
     "turnover_summary": ("turnovers",),
     "substitution_summary": ("substitutions",),
     "card_summary": ("yellow_cards","red_cards","blue_cards"),
@@ -381,7 +382,7 @@ def collective_recap_snapshot(state,kind):
     for i,team in enumerate(match["teams"]):
         stats=team["stats"]
         other=match["teams"][1-i]["stats"]
-        values={**stats,**team["collective"],"goals_conceded":other["goals"]}
+        values={**stats,**team["collective"],"goals_conceded":other["goals"],"possession_seconds":team["possession_seconds"]}
         teams.append({"name":team["name"],"color":team["color"],
                       "stats":{key:values[key] for key in MATCH_RECAP_STATS[kind]}})
     return {"kind":kind,"teams":teams}

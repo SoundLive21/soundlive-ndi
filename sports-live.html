@@ -219,13 +219,189 @@
  #operator .operator-period .timeout-period{width:100%}
 }
 
+
+/* Full-width graphics director console; operator and OBS output stay unchanged. */
+#admin{max-width:none;width:100%;min-height:100vh;display:flex;flex-direction:column;gap:10px;padding:12px 16px}
+#admin .admin-header{margin:0;gap:8px 16px}
+#admin .admin-header h1{font-size:24px}
+#admin .admin-header nav{flex-wrap:wrap}
+#admin .admin-topbar{position:sticky;top:0;z-index:6;background:#10151d;padding:3px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#admin .admin-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:1}
+#admin .admin-tabs button{min-height:48px;font-size:15px;background:#253545;padding:8px 12px}
+#admin .admin-tabs button[aria-pressed="true"]{background:#a91f39;border-color:#ef637d}
+#admin .admin-topbar>button{min-height:48px;font-size:13px}
+#admin .admin-indicator{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:6px 9px;border:1px solid #495d71;border-radius:6px;background:#202e3d;font-size:12px;font-weight:800;line-height:1.2}
+#admin .admin-indicator[data-status="ready"]{background:#16412f;border-color:#32945e;color:#b8f5d2}
+#admin .admin-indicator[data-status="air"]{background:#82283b;border-color:#ff8294;color:#fff}
+#admin .admin-indicator[data-status="blocked"]{background:#663f1e;border-color:#b98248;color:#ffe0b1}
+#admin .admin-tab-content{flex:1;min-width:0}
+#admin .panel{min-width:0;margin:0;padding:12px}
+#admin .admin-diffusion{display:grid;grid-template-columns:minmax(265px,.83fr) minmax(0,2.65fr) minmax(300px,.98fr);gap:10px;align-items:start}
+#admin .admin-catalog,#admin .admin-options{max-height:calc(100dvh - 195px);overflow-y:auto;scrollbar-gutter:stable}
+#admin .admin-catalog .quick-field{padding:0;border:0}
+#admin .admin-catalog .quick-field>legend{font-size:18px;padding:0 0 7px}
+#admin .kind-groups{gap:7px}
+#admin .kind-group{padding:7px;min-width:0}
+#admin .kind-group-title{font-size:12px;line-height:1.25;margin:0 0 6px}
+#admin .kind-group .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#admin .kind-group .quick-choice{min-height:43px;padding:5px;font-size:12px;line-height:1.22;overflow-wrap:anywhere;white-space:normal}
+#admin .admin-monitor{display:grid;gap:10px;min-width:0}
+#admin .admin-monitors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+#admin .admin-preview-card,#admin .admin-program-card{min-width:0;display:grid;gap:7px}
+#admin .admin-monitors h2{font-size:14px;min-height:35px;margin:0;display:flex;align-items:center;flex-wrap:wrap;gap:4px;line-height:1.2}
+#admin .admin-preview-card h2{color:#ffd69a}
+#admin .admin-program-card h2{color:#ffabb6}
+#admin .admin-preview-card .stage{border:2px solid #d5a142}
+#admin .admin-program-card .stage{border:2px solid #d24c63}
+#admin .admin-preview-card #prepare{width:100%;min-height:51px;font-size:17px}
+#admin .admin-program-card .muted{margin:2px 0}
+#admin .admin-auto h2{font-size:16px;margin:0 0 7px}
+#admin .admin-auto-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#admin .admin-auto-grid label{display:flex;align-items:center;gap:8px;margin:0;padding:8px;background:#223344;border-radius:6px;min-height:44px;font-size:13px}
+#admin .admin-auto-grid input[type=checkbox]{width:17px;height:17px;flex:0 0 17px;margin:0}
+#admin .admin-options{display:flex;flex-direction:column;gap:6px}
+#admin .admin-options h2,#admin .admin-seven h2{margin:0 0 4px;font-size:17px}
+#admin .admin-options .quick-field,#admin .admin-seven .quick-field{padding:6px 7px 8px}
+#admin .admin-options .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#admin .admin-options .quick-choice{min-width:0;min-height:43px;padding:6px 4px;font-size:12px;overflow-wrap:anywhere}
+#admin .admin-options .quick-players{grid-template-columns:repeat(3,minmax(0,1fr))}
+#admin .admin-options .quick-player{min-height:64px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto;gap:2px;align-content:center;text-align:left}
+#admin .admin-options .quick-player strong{grid-row:auto;font-size:22px;line-height:1}
+#admin .admin-options .quick-player span,#admin .admin-options .quick-player small{white-space:normal;overflow-wrap:anywhere;line-height:1.15;font-size:11px}
+#admin .admin-options .quick-player small{font-size:10px}
+#admin .admin-options .comparison-choices{grid-template-columns:1fr;gap:7px}
+#admin .admin-options .graphic-options{gap:5px;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#admin .admin-options .graphic-options label{margin:0;padding:6px;min-height:32px}
+#admin .admin-options .graphic-options input{margin:0 4px 0 0}
+#admin .admin-options .muted{margin:4px 0;font-size:12px}
+#admin .admin-options #openMatchConfig{width:100%;font-size:12px}
+#admin .admin-command-bar{position:sticky;bottom:0;z-index:5;display:grid;grid-template-columns:minmax(170px,.65fr) minmax(270px,1fr) minmax(330px,1.35fr);gap:10px;align-items:center;margin-top:auto;border-color:#566d83;box-shadow:0 -4px 14px #0005;background:#1a2532;padding:10px 12px}
+#admin .admin-live-info{min-width:0}
+#admin .admin-live-info .status{font-size:12px;margin:4px 0 0;min-height:0;overflow-wrap:anywhere}
+#admin .admin-live-info .status:empty{display:none}
+#admin .admin-duration{margin:0;padding:5px 7px 7px}
+#admin .admin-duration .quick-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+#admin .admin-duration .quick-choice{min-height:40px;padding:5px 4px;font-size:12px}
+#admin .admin-live-actions{display:flex;gap:7px;align-items:stretch}
+#admin .admin-live-actions button{flex:1;min-width:0;min-height:56px;padding:7px 10px;font-size:16px;line-height:1.2}
+#admin .admin-live-actions #adminReturnDirect{background:#91541b;border-color:#e7a152}
+#admin .admin-seven{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.65fr) minmax(260px,.78fr);gap:10px;align-items:start}
+#admin .admin-seven-players>.grid{grid-template-columns:1fr;gap:8px}
+#admin .admin-seven-players .quick-players{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#admin .admin-seven-players .quick-player{min-height:64px;padding:5px;font-size:12px}
+#admin .admin-seven-players .quick-player strong{font-size:22px}
+#admin .admin-seven-monitor .stage{width:100%;max-width:none;border:2px solid #d5a142}
+#admin .admin-seven-monitor .row{margin-top:8px;gap:6px}
+#admin .admin-seven-monitor .row button{flex:1;min-height:52px;font-size:16px}
+#admin .admin-seven-monitor .seven-actions button{min-height:65px}
+#admin .admin-seven-options .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#admin .admin-seven-options button{min-height:44px;min-width:0;overflow-wrap:anywhere}
+#admin .admin-seven-options #sevenDefault{width:100%;margin-top:6px}
+#admin .admin-seven #sevenStatus{margin:4px 0 8px;font-size:13px;min-height:22px}
+#admin .admin-config{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start}
+#admin .admin-links .grid{grid-template-columns:1fr;gap:6px}
+#admin .admin-links .panel{margin-top:10px}
+#admin .admin-links .admin-link-group{padding:6px 0}
+#admin .admin-links .url{min-width:0;flex-wrap:wrap}
+#admin .admin-links .url input{flex:1 1 180px}
+#admin .admin-match #matchAdjustments{padding:8px;border:1px solid #40566c;border-radius:6px}
+#admin .admin-match #matchAdjustments summary{cursor:pointer;font-weight:800}
+#admin .admin-match #matchAdjustments .row{align-items:flex-end}
+#admin .admin-match #matchAdjustments .row>label{flex:1 1 170px}
+#admin .admin-match #matchAdjustments .row>button{min-width:0;max-width:100%;white-space:normal}
+#admin .admin-roster #editTeams{gap:10px}
+#admin .admin-roster #editTeams>.panel{background:#192430;align-self:start}
+#admin .admin-roster .player-row{grid-template-columns:55px minmax(110px,1.25fr) minmax(90px,1fr) 46px 39px;gap:6px;margin:6px 0;padding:6px;border:1px solid #35495e;border-radius:6px}
+#admin .admin-roster .player-row label{margin:0}
+#admin .admin-roster #editTeams>.panel h3{margin:6px 0}
+@media(min-width:1550px){
+ #admin .admin-roster .player-row{grid-template-columns:50px minmax(115px,1.3fr) minmax(95px,.9fr) 42px minmax(118px,.95fr) 66px 66px 36px;grid-template-areas:"number name position starter birth height weight remove" "portrait portrait portrait portrait portrait portrait portrait portrait"}
+ #admin .admin-roster .player-row>input:nth-child(1){grid-area:number}
+ #admin .admin-roster .player-row>input:nth-child(2){grid-area:name}
+ #admin .admin-roster .player-row>select{grid-area:position}
+ #admin .admin-roster .player-row>input[type=checkbox]{grid-area:starter}
+ #admin .admin-roster .player-row>button{grid-area:remove}
+ #admin .admin-roster .player-row .birth-field{grid-area:birth}
+ #admin .admin-roster .player-row .height-field{grid-area:height}
+ #admin .admin-roster .player-row .weight-field{grid-area:weight}
+ #admin .admin-roster .player-row .birth-field,#admin .admin-roster .player-row .height-field,#admin .admin-roster .player-row .weight-field{display:flex;flex-direction:column;align-items:stretch;gap:3px;font-size:10px;line-height:1.15}
+ #admin .admin-roster .player-row .birth-field input,#admin .admin-roster .player-row .height-field input,#admin .admin-roster .player-row .weight-field input{width:100%;min-width:0;font-size:12px;padding:5px}
+ #admin .admin-roster .player-row .portrait-tools{grid-area:portrait;padding:2px 0;border:0}
+}
+@media(min-width:1440px) and (max-height:980px){
+ #admin{padding:8px 12px;gap:7px}
+ #admin .admin-tabs button,#admin .admin-topbar>button{min-height:42px}
+ #admin .panel{padding:9px}
+ #admin .admin-catalog,#admin .admin-options{max-height:calc(100dvh - 173px)}
+ #admin .kind-group .quick-choice{min-height:39px}
+ #admin .admin-live-actions button{min-height:50px}
+}
+@media(max-width:1439px){
+ #admin .admin-diffusion{grid-template-columns:minmax(220px,.8fr) minmax(0,2fr) minmax(250px,.95fr);gap:8px}
+ #admin .admin-monitors{gap:6px}
+ #admin .admin-command-bar{grid-template-columns:minmax(150px,.8fr) minmax(230px,1fr) minmax(260px,1.3fr)}
+ #admin .admin-live-actions button{font-size:13px}
+}
+@media(max-width:1150px){
+ #admin .admin-diffusion{grid-template-columns:minmax(235px,.8fr) minmax(0,1.3fr);grid-template-areas:"catalog monitor" "params monitor"}
+ #admin .admin-catalog{grid-area:catalog}
+ #admin .admin-monitor{grid-area:monitor}
+ #admin .admin-options{grid-area:params}
+ #admin .admin-catalog,#admin .admin-options{max-height:none;overflow:visible}
+ #admin .admin-monitors{grid-template-columns:1fr}
+ #admin .admin-seven{grid-template-columns:minmax(215px,1fr) minmax(0,1.3fr)}
+ #admin .admin-seven-options{grid-column:1/-1}
+ #admin .admin-command-bar{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+ #admin .admin-live-info{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ #admin .admin-live-info .status{margin:0}
+ #admin .admin-tabs{flex-basis:100%}
+}
+@media(max-width:700px){
+ #admin{padding:8px;gap:8px}
+ #admin .admin-header nav{width:100%}
+ #admin .admin-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #admin .admin-tabs button{font-size:12px;padding:6px}
+ #admin .admin-diffusion{grid-template-columns:1fr;grid-template-areas:"catalog" "params" "monitor"}
+ #admin .admin-monitors,#admin .admin-auto-grid,#admin .admin-config,#admin .admin-seven{grid-template-columns:1fr}
+ #admin .admin-seven-options{grid-column:auto}
+ #admin .admin-command-bar{grid-template-columns:1fr;padding:6px;gap:5px}
+ #admin .admin-live-info{grid-column:auto}
+ #admin .admin-live-actions button{min-height:44px;font-size:12px;padding:5px}
+ #admin .admin-duration .quick-choice{min-height:34px;font-size:11px}
+ #admin .admin-roster .player-row{grid-template-columns:42px minmax(70px,1fr) minmax(65px,.8fr) 32px 32px;gap:4px;padding:4px}
+}
+
 </style></head><body>
-<main id="admin" hidden><header><h1>Équipes et statistiques · Handball</h1><nav class="row"><a class="nav-button" href="/templates-obs">← Retour aux templates</a><a class="nav-button" href="/production-obs">Production OBS</a><a class="nav-button" href="/">← Retour à la régie</a></nav></header>
-<div class="panel"><div class="grid"><div><label>URL de la source navigateur OBS (1920 × 1080)</label><div class="url"><input id="displayLink" readonly><button data-copy="displayLink">Copier</button></div><p class="muted">Les nouvelles collections Sport l’intègrent automatiquement. Pour une ancienne collection, ajoute cette même source au-dessus des autres calques.</p></div><div><label>Lien dédié à l'opérateur statistiques</label><div class="url"><input id="operatorLink" readonly><button data-copy="operatorLink">Copier</button><button id="openOperator">Ouvrir</button></div><button id="rotate" class="secondary">Révoquer et régénérer le lien</button></div></div></div>
-<div class="panel"><h2>Préparation et diffusion</h2>
-<div class="quick-controls">
- <fieldset id="kindLabel" class="quick-field"><legend>Habillage</legend><input id="kind" type="hidden" value="roster"><div id="kindButtons" class="kind-groups"></div></fieldset>
- <fieldset id="teamLabel" class="quick-field"><legend>Équipe</legend><input id="teamSelect" type="hidden" value="0"><div id="teamSelectButtons" class="quick-grid team-choices"></div></fieldset>
+<main id="admin" hidden>
+<header class="admin-header"><h1>Équipes et statistiques · Handball</h1><nav class="row"><a class="nav-button" href="/templates-obs">← Retour aux templates</a><a class="nav-button" href="/production-obs">Production OBS</a><a class="nav-button" href="/">← Retour à la régie</a></nav></header>
+<div class="admin-topbar">
+ <nav class="admin-tabs" aria-label="Gestion équipes et statistiques">
+  <button id="adminTabDiffusion" aria-controls="adminDiffusion" aria-pressed="true">DIFFUSION</button>
+  <button id="adminTabSeven" aria-controls="sevenPanel" aria-pressed="false">JET DE 7 MÈTRES</button>
+  <button id="adminTabRoster" aria-controls="adminRoster" aria-pressed="false">EFFECTIFS</button>
+  <button id="adminTabConfig" aria-controls="adminConfig" aria-pressed="false">CONFIGURATION</button>
+ </nav>
+ <span id="adminObsStatus" class="admin-indicator" role="status">OBS · Connexion…</span>
+ <button id="adminOperatorShortcut" class="secondary">OUVRIR LA SAISIE STATS ↗</button>
+</div>
+<section id="adminDiffusion" class="admin-tab-content admin-diffusion" aria-label="Préparation et diffusion">
+ <aside class="panel admin-catalog" aria-label="Habillages"> <fieldset id="kindLabel" class="quick-field"><legend>Habillage</legend><input id="kind" type="hidden" value="roster"><div id="kindButtons" class="kind-groups"></div></fieldset>
+</aside>
+ <section class="admin-monitor" aria-label="Prévisualisation et programme">
+  <div class="panel admin-monitors">
+   <div class="admin-preview-card">
+    <h2>PRÉVISUALISATION</h2><div class="stage" id="preview"></div>
+    <button id="prepare" class="secondary">PRÉVISUALISER</button>
+   </div>
+   <div class="admin-program-card">
+    <h2>PROGRAMME · <span id="airStatus">MASQUÉ</span></h2>
+    <div class="program-wrap"><div class="stage" id="program"></div><div class="sanction-stage" id="programSanction" hidden></div></div>
+    <p class="muted">Habillage actuellement diffusé</p>
+   </div>
+  </div>
+  <div class="panel admin-auto"><h2>Diffusions automatiques</h2><div class="admin-auto-grid"><label class="age-option auto-sanctions"><input type="checkbox" id="autoStats" checked> Actualisation automatique des statistiques en direct</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoSanctions" checked> Diffuser automatiquement les sanctions pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoGoals"> Diffuser automatiquement les buts pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoTimeouts"> Diffuser automatiquement les temps morts pendant 5 secondes</label></div></div>
+ </section>
+ <aside class="panel admin-options" aria-label="Paramètres de l’habillage"><h2>Paramètres</h2> <fieldset id="teamLabel" class="quick-field"><legend>Équipe</legend><input id="teamSelect" type="hidden" value="0"><div id="teamSelectButtons" class="quick-grid team-choices"></div></fieldset>
  <fieldset id="playerLabel" class="quick-field" hidden><legend>Joueur ou staff</legend><input id="playerSelect" type="hidden"><div id="playerSelectButtons" class="quick-grid quick-players"></div></fieldset>
  <div id="comparisonChoices" class="grid comparison-choices" hidden>
   <fieldset id="homePlayerLabel" class="quick-field" hidden><legend>Joueur domicile</legend><input id="homePlayer" type="hidden"><div id="homePlayerButtons" class="quick-grid quick-players"></div></fieldset>
@@ -235,31 +411,47 @@
  <fieldset id="scoreRecapOptions" class="quick-field score-recap-options" hidden><legend>Score et événement</legend>
  <p id="matchMetadata" class="match-metadata">Récupération du match…</p>
  <p id="matchScoreStatus" class="muted" role="status">Recherche du tableau de marque…</p>
- <details id="matchAdjustments"><summary>Modifier les paramètres / nouveau match</summary>
- <label id="matchGroupLabel" hidden>Groupe Sport<select id="matchGroup"></select></label>
- <div class="row"><label>Nom de l’événement<input id="matchEvent" maxlength="120"></label><label>Date<input id="matchDate" type="date"></label></div>
- <div class="row"><label>Caméra OCR<input id="matchScoreHost" list="matchScoreHosts" maxlength="128" autocomplete="off"></label><datalist id="matchScoreHosts"></datalist><button id="resetOCR" class="secondary" type="button">Nouveau match · Réinitialiser OCR</button></div>
- </details>
+ <button id="openMatchConfig" class="secondary">PARAMÈTRES DU MATCH</button>
  </fieldset>
-<div class="row graphic-options"><label id="ageLabel" class="age-option"><input id="showAge" type="checkbox" checked> Afficher l’âge</label><label id="heightLabel" class="age-option"><input id="showHeight" type="checkbox" checked> Afficher la taille</label><label id="weightLabel" class="age-option"><input id="showWeight" type="checkbox"> Afficher le poids</label><button id="prepare">PRÉVISUALISER</button></div>
-</div>
-<div class="grid"><div><h3>Prévisualisation</h3><div class="stage" id="preview"></div></div><div><h3>Programme · <span id="airStatus">MASQUÉ</span></h3><div class="program-wrap"><div class="stage" id="program"></div><div class="sanction-stage" id="programSanction" hidden></div></div></div></div>
-<fieldset class="quick-field duration-field"><legend>Durée d’affichage</legend><input id="displayDuration" type="hidden" value="0"><div id="displayDurationButtons" class="quick-grid"></div></fieldset><div class="row program-actions"><button class="primary" id="publish" disabled>DIFFUSER L’HABILLAGE</button><button class="live" id="hide">MASQUER</button></div><label class="age-option auto-sanctions"><input type="checkbox" id="autoStats" checked> Actualisation automatique des statistiques en direct</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoSanctions" checked> Diffuser automatiquement les sanctions pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoGoals"> Diffuser automatiquement les buts pendant 5 secondes</label><label class="age-option auto-sanctions"><input type="checkbox" id="autoTimeouts"> Diffuser automatiquement les temps morts pendant 5 secondes</label><p id="controlStatus" class="status" role="status"></p></div>
-<details class="panel seven-panel" id="sevenPanel" open><summary>JET DE 7 MÈTRES · Contrôle live</summary>
-<p id="sevenStatus" class="status" role="status">Connexion OBS…</p>
-<fieldset class="quick-field"><legend>Équipe qui tire</legend><input id="sevenTeam" type="hidden" value="0"><div id="sevenTeamButtons" class="quick-grid team-choices"></div></fieldset>
+<div class="row graphic-options"><label id="ageLabel" class="age-option"><input id="showAge" type="checkbox" checked> Afficher l’âge</label><label id="heightLabel" class="age-option"><input id="showHeight" type="checkbox" checked> Afficher la taille</label><label id="weightLabel" class="age-option"><input id="showWeight" type="checkbox"> Afficher le poids</label></div>
+<p id="collectiveInfo" class="muted" hidden>Les chiffres sont issus des statistiques saisies pendant le match.</p></aside>
+</section>
+<section class="admin-tab-content admin-seven" id="sevenPanel" hidden aria-label="Jet de 7 mètres">
+ <div class="panel admin-seven-players"><h2>Sélection du duel</h2><fieldset class="quick-field"><legend>Équipe qui tire</legend><input id="sevenTeam" type="hidden" value="0"><div id="sevenTeamButtons" class="quick-grid team-choices"></div></fieldset>
 <div class="grid" style="margin-top:10px">
 <fieldset class="quick-field"><legend id="sevenShooterLabel">Tireur</legend><input id="sevenShooter" type="hidden"><div id="sevenShooterButtons" class="quick-grid quick-players"></div></fieldset>
 <fieldset class="quick-field"><legend id="sevenKeeperLabel">Gardien adverse</legend><input id="sevenKeeper" type="hidden"><div id="sevenKeeperButtons" class="quick-grid quick-players"></div></fieldset>
 </div>
-<fieldset class="quick-field" style="margin-top:10px"><legend>Caméra du jet</legend><input id="sevenCamera" type="hidden"><div id="sevenCameraButtons" class="quick-grid"></div><button id="sevenDefault" class="secondary" disabled>Enregistrer cette caméra par défaut</button></fieldset>
-<label>Portraits</label><input id="sevenPortrait" type="hidden" value="photos_or_avatar"><div id="sevenPortraitButtons" class="quick-grid"></div>
-<div class="row"><button id="sevenPrepare">PRÉVISUALISER LE DUEL</button></div>
+</div>
+ <div class="panel admin-seven-monitor"><h2>PRÉVISUALISATION · JET DE 7 MÈTRES</h2><p id="sevenStatus" class="status" role="status">Connexion OBS…</p>
 <div class="stage" id="sevenPreview" aria-label="Prévisualisation du bandeau 7 mètres"></div>
-<div class="row seven-actions"><button class="primary" id="sevenStart" disabled>DIFFUSER JET DE 7 MÈTRES</button><button class="live" id="sevenDirect" disabled>REVENIR DIRECT</button></div>
+<div class="row"><button id="sevenPrepare" class="secondary">PRÉVISUALISER LE DUEL</button></div><div class="row seven-actions"><button class="primary" id="sevenStart" disabled>DIFFUSER JET DE 7 MÈTRES</button><button class="live" id="sevenDirect" disabled>REVENIR DIRECT</button></div>
 <p class="muted">Les angles peuvent être changés pendant le jet. Le score et le chrono restent visibles dans la scène OBS. Les statistiques 7 m proviennent de la saisie individuelle.</p>
-<p class="status" id="sevenMessage" role="status"></p><label>Source navigateur dédiée OBS (1920 × 1080)</label><div class="url"><input id="sevenLink" readonly><button data-copy="sevenLink">Copier</button></div>
-</details><div class="panel"><h2>Effectifs et composition</h2><p class="muted">Coche les sept titulaires (un seul par poste). Les statistiques et sanctions restent associées aux joueurs et au staff conservés. Tu peux importer une photo FFHB par joueur (si tu disposes du droit de diffusion) ou utiliser un avatar neutre.</p><div class="grid" id="editTeams"></div><div class="grid"><div class="panel"><h3>Arbitres</h3><div id="editReferees"></div></div><div class="panel"><h3>Officiels du match</h3><div id="editOfficials"></div></div></div><div class="row"><button id="saveTeams" class="primary">ENREGISTRER LES ÉQUIPES</button><button id="resetStats" class="secondary">Remettre les statistiques à zéro</button></div></div>
+<p class="status" id="sevenMessage" role="status"></p></div>
+ <div class="panel admin-seven-options"><h2>Caméra et portraits</h2><fieldset class="quick-field" style="margin-top:10px"><legend>Caméra du jet</legend><input id="sevenCamera" type="hidden"><div id="sevenCameraButtons" class="quick-grid"></div><button id="sevenDefault" class="secondary" disabled>Enregistrer cette caméra par défaut</button></fieldset>
+<label>Portraits</label><input id="sevenPortrait" type="hidden" value="photos_or_avatar"><div id="sevenPortraitButtons" class="quick-grid"></div>
+</div>
+</section>
+<section id="adminRoster" class="admin-tab-content panel admin-roster" hidden><h2>Effectifs et composition</h2><p class="muted">Coche les sept titulaires (un seul par poste). Les statistiques et sanctions restent associées aux joueurs et au staff conservés. Tu peux importer une photo FFHB par joueur (si tu disposes du droit de diffusion) ou utiliser un avatar neutre.</p><div class="grid" id="editTeams"></div><div class="grid"><div class="panel"><h3>Arbitres</h3><div id="editReferees"></div></div><div class="panel"><h3>Officiels du match</h3><div id="editOfficials"></div></div></div><div class="row"><button id="saveTeams" class="primary">ENREGISTRER LES ÉQUIPES</button><button id="resetStats" class="secondary">Remettre les statistiques à zéro</button></div></section>
+<section id="adminConfig" class="admin-tab-content admin-config" hidden>
+ <section class="panel admin-links"><h2>Liens et accès</h2><div class="admin-link-group"><div class="grid"><div><label>URL de la source navigateur OBS (1920 × 1080)</label><div class="url"><input id="displayLink" readonly><button data-copy="displayLink">Copier</button></div><p class="muted">Les nouvelles collections Sport l’intègrent automatiquement. Pour une ancienne collection, ajoute cette même source au-dessus des autres calques.</p></div><div><label>Lien dédié à l'opérateur statistiques</label><div class="url"><input id="operatorLink" readonly><button data-copy="operatorLink">Copier</button><button id="openOperator">Ouvrir</button></div><button id="rotate" class="secondary">Révoquer et régénérer le lien</button></div></div></div>
+<div class="panel"><label>Source navigateur dédiée OBS (1920 × 1080)</label><div class="url"><input id="sevenLink" readonly><button data-copy="sevenLink">Copier</button></div></div></section>
+ <section class="panel admin-match"><h2>Match et tableau des scores</h2>
+ <p id="configMatchMetadata" class="match-metadata"></p><p id="configMatchScoreStatus" class="muted" role="status"></p>
+ <details id="matchAdjustments" open><summary>Modifier les paramètres / nouveau match</summary>
+ <label id="matchGroupLabel" hidden>Groupe Sport<select id="matchGroup"></select></label>
+ <div class="row"><label>Nom de l’événement<input id="matchEvent" maxlength="120"></label><label>Date<input id="matchDate" type="date"></label></div>
+ <div class="row"><label>Caméra OCR<input id="matchScoreHost" list="matchScoreHosts" maxlength="128" autocomplete="off"></label><datalist id="matchScoreHosts"></datalist><button id="resetOCR" class="secondary" type="button">Nouveau match · Réinitialiser OCR</button></div>
+ </details>
+<p class="muted">Les paramètres du score sont appliqués à la préparation du récapitulatif. Cette action ne lance aucune diffusion.</p>
+ <button id="previewConfiguredScore" class="secondary">PRÉVISUALISER LE RÉCAPITULATIF SCORE</button>
+ </section>
+</section>
+<footer class="panel admin-command-bar" aria-label="Commandes de diffusion">
+ <div class="admin-live-info"><span id="adminGlobalAirStatus" class="admin-indicator">PROGRAMME · MASQUÉ</span><p id="controlStatus" class="status" role="status"></p></div>
+<fieldset class="quick-field duration-field admin-duration"><legend>Durée d’affichage</legend><input id="displayDuration" type="hidden" value="0"><div id="displayDurationButtons" class="quick-grid"></div></fieldset>
+ <div class="admin-live-actions"><button class="live" id="publish" disabled>DIFFUSER L’HABILLAGE</button><button class="primary" id="hide">MASQUER</button><button class="secondary" id="adminReturnDirect" hidden disabled>REVENIR DIRECT · 7 M</button></div>
+</footer>
 </main>
 <main id="operator" hidden>
 <header class="operator-header"><div class="operator-heading"><h1>Saisie statistiques · Handball</h1><span class="muted" id="operatorSanctionStatus">Saisie des statistiques · sanctions automatiques si activées</span></div><section class="panel operator-period"><h2>Mi-temps · temps morts</h2><div class="timeout-period" role="group" aria-label="Mi-temps du match"><button id="timeoutHalfAuto" data-mutation="1">AUTO OCR</button><button id="timeoutHalf1" data-mutation="1">1RE MI-TEMPS</button><button id="timeoutHalf2" data-mutation="1">2E MI-TEMPS</button></div><p id="timeoutPeriodStatus" class="muted" aria-live="polite"></p></section></header>
@@ -280,14 +472,20 @@ const q=id=>document.getElementById(id),isOutput=location.pathname.startsWith('/
 const positions=['GB','AG','ARG','DC','ARD','AD','P'],posNames={GB:'Gardien',AG:'Ailier gauche',ARG:'Arrière gauche',DC:'Demi-centre',ARD:'Arrière droit',AD:'Ailier droit',P:'Pivot'},statNames={goals:'Buts',shots:'Tirs',assists:'Passes décisives',saves:'Arrêts',steals:'Interceptions',suspensions:'Exclusions 2 min'},coords={GB:[50,81],AG:[10,30],ARG:[28,55],DC:[50,57],ARD:[72,55],AD:[90,30],P:[50,33]};
 let state=null,busy=false,seen=-1,rosterVersion=-1,editRevision=-1,previewId=null,programRev=-1,selectedSide=0,selectedPlayer='',possessionReceived=0,programTimer=null,programDeadline=null,sanctionRev=-1,sanctionTimer=null,sanctionDeadline=null;
 function timedGraphic(stage,graphic,remaining){clearTimeout(programTimer);programDeadline=null;render(stage,graphic);if(graphic&&remaining!=null){programDeadline=performance.now()+Math.max(0,remaining)*1000;programTimer=setTimeout(()=>{render(stage,null);updateAirStatus();},Math.max(0,remaining)*1000);}}
-function updateAirStatus(){if(mode!=='admin'||!state)return;if(sanctionDeadline!==null&&performance.now()<sanctionDeadline){q('airStatus').textContent=(state.sanction?.key==='goals'?'BUT':state.sanction?.key==='timeouts'?'TEMPS MORT':'SANCTION')+' · '+Math.ceil((sanctionDeadline-performance.now())/1000)+' s';return;}const remaining=programDeadline===null?null:Math.max(0,Math.ceil((programDeadline-performance.now())/1000));q('airStatus').textContent=!state.program?'MASQUÉ':remaining===null?'DIFFUSÉ · MANUEL':remaining?`DIFFUSÉ · ${remaining} s`:'MASQUÉ';}
+function updateAirStatus(){
+ if(mode!=='admin'||!state)return;
+ let status;
+ if(sanctionDeadline!==null&&performance.now()<sanctionDeadline)status=(state.sanction?.key==='goals'?'BUT':state.sanction?.key==='timeouts'?'TEMPS MORT':'SANCTION')+' · '+Math.ceil((sanctionDeadline-performance.now())/1000)+' s';
+ else{const remaining=programDeadline===null?null:Math.max(0,Math.ceil((programDeadline-performance.now())/1000));status=!state.program?'MASQUÉ':remaining===null?'DIFFUSÉ · MANUEL':remaining?`DIFFUSÉ · ${remaining} s`:'MASQUÉ';}
+ q('airStatus').textContent=status;const global=q('adminGlobalAirStatus');global.textContent='PROGRAMME · '+status;global.dataset.status=status==='MASQUÉ'?'':'air';
+}
 const cardNames={yellow_cards:'Carton jaune',red_cards:'Carton rouge',blue_cards:'Carton bleu'};
 const disciplineNames={suspensions:'Exclusion 2 min',...cardNames};
 const teamStatNames={turnovers:'Pertes de balle',substitutions:'Changements de joueurs',timeouts:'Temps morts'};
 const HABILLAGES=[
  ['Présentation des équipes et officiels', [['roster','Effectif complet'],['formation','Sept de départ'],['staff','Staff'],['referees','Arbitres'],['officials','Officiels']]],
  ['Statistiques individuelles', [['stats','Statistiques joueur / staff'],['comparison','Comparatif joueurs']]],
- ['Score et récapitulatifs du match', [['score_summary','Récapitulatif score'],['match','Statistiques du match'],['shot_summary','Tirs / efficacité'],['keeper_summary','Buts pris / arrêts'],['turnover_summary','Pertes de balle'],['interception_summary','Interceptions'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['substitution_summary','Changements de joueurs'],['card_summary','Cartons'],['timeout_summary','Temps morts']]]
+ ['Score et récapitulatifs du match', [['score_summary','Récapitulatif score'],['match','Statistiques du match'],['shot_summary','Tirs / efficacité'],['keeper_summary','Buts pris / arrêts'],['possession_summary','Possession de balle'],['turnover_summary','Pertes de balle'],['interception_summary','Interceptions'],['seven_summary','Récapitulatif 7 mètres'],['suspension_summary','Récapitulatif 2 min'],['substitution_summary','Changements de joueurs'],['card_summary','Cartons'],['timeout_summary','Temps morts']]]
 ].flatMap(([group,items])=>items.map(([value,label])=>({group,value,label})));
 function node(tag,cls='',str=''){const e=document.createElement(tag);e.className=cls;if(str!==undefined)e.textContent=str;return e;}
 function liveValue(tag,cls,str){const e=node(tag,cls,String(str));e.dataset.liveValue="1";return e;}
@@ -314,9 +512,9 @@ function matchShares(values){
 }
 function saveEfficiency(stats){return sevenPercent(percent(stats.saves,stats.goals_conceded));}
 
-function renderTeamSummary(stage,teams,heading,totalText,metrics,variant=''){
+function renderTeamSummary(stage,teams,heading,totalText,metrics,variant='',totalLabel='TOTAL MATCH'){
  const g=node('div','graphic'),bar=node('div','stats-card seven-summary'+(variant?' '+variant:'')),header=node('div','seven-summary-header'),footer=node('div','seven-summary-total');
- footer.append(node('span','','TOTAL MATCH'),liveValue('strong','',totalText));
+ footer.append(node('span','',totalLabel),liveValue('strong','',totalText));
  header.append(node('h2','summary-heading',heading),footer);bar.append(header);
  const head=node('div','seven-summary-head');
  for(const [i,team] of teams.entries()){
@@ -343,8 +541,13 @@ function renderSuspensionSummary(stage,graphic){
 }
 function renderCollectiveSummary(stage,graphic){
  const stats=graphic.teams.map(t=>t.stats),sum=key=>stats.reduce((n,t)=>n+t[key],0),shares=key=>matchShares(stats.map(t=>t[key]));
- let heading,totalText,metrics;
+ let heading,totalText,metrics,totalLabel='TOTAL MATCH';
  switch(graphic.kind){
+ case 'possession_summary': {
+  heading='POSSESSION DE BALLE';totalText=duration(sum('possession_seconds'));totalLabel='TEMPS MESURÉ';
+  const rates=shares('possession_seconds');
+  metrics=stats.map((t,i)=>[['TEMPS',duration(t.possession_seconds)],['POSSESSION',rates[i],true]]);break;
+ }
  case 'turnover_summary': {
   heading='PERTES DE BALLE';totalText=String(sum('turnovers'));const rates=shares('turnovers');
   metrics=stats.map((t,i)=>[['PERTES DE BALLE',t.turnovers],['PART DES PERTES',rates[i],true]]);break;
@@ -379,7 +582,7 @@ function renderCollectiveSummary(stage,graphic){
  }
  default:return;
  }
- renderTeamSummary(stage,graphic.teams,heading,totalText,metrics,'collective-summary');
+ renderTeamSummary(stage,graphic.teams,heading,totalText,metrics,'collective-summary',totalLabel);
 }
 function renderScoreSummary(stage,graphic){
  const g=node('div','graphic'),card=node('div','stats-card score-summary'),header=node('div','score-summary-header'),row=node('div','score-summary-grid');
@@ -464,7 +667,7 @@ function renderSeven(stage,graphic){
  }
  g.append(bar);stage.append(g);stage._seven={key:sevenIdentity(graphic),rows};updateSevenStats(rows,graphic,false);
 }
-function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(graphic.kind==='suspension_summary'){renderSuspensionSummary(stage,graphic);return;}if(graphic.kind==='score_summary'){renderScoreSummary(stage,graphic);return;}if(['turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(graphic.kind)){renderCollectiveSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
+function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===sevenIdentity(graphic)){updateSevenStats(stage._seven.rows,graphic);return;}stage._seven=null;stage.replaceChildren();if(!graphic)return;if(graphic.kind==='seven'){renderSeven(stage,graphic);return;}if(graphic.kind==='match'){renderMatch(stage,graphic);return;}if(graphic.kind==='seven_summary'){renderSevenSummary(stage,graphic);return;}if(graphic.kind==='suspension_summary'){renderSuspensionSummary(stage,graphic);return;}if(graphic.kind==='score_summary'){renderScoreSummary(stage,graphic);return;}if(['possession_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(graphic.kind)){renderCollectiveSummary(stage,graphic);return;}if(['staff','referees','officials'].includes(graphic.kind)){renderPeople(stage,graphic);return;}if(graphic.kind==='comparison'){renderComparison(stage,graphic);return;}const g=node('div','graphic');g.style.setProperty('--team',graphic.team.color);
  if(graphic.kind==='stats'){
   const p=graphic.player,staff=!!graphic.staff_member,card=node('div','stats-card'),head=node('div','stats-head'),name=node('div');const face=portrait(p,graphic.portrait_mode);
   if(face)head.append(face);head.append(node('span','num',staff?'STAFF':String(p.number)));name.append(node('h2','',p.name),node('div','sub',[graphic.team.name,staff?p.role:playerMeta(p)].filter(Boolean).join(' · ')));head.append(name);card.append(head);
@@ -486,7 +689,7 @@ function render(stage,graphic){if(graphic?.kind==='seven'&&stage._seven?.key===s
 function patchStatistics(stage,graphic){
  if(!graphic||!stage.children.length)return; // masked or locally expired: never resurrect
  if(graphic.kind==='seven'){if(stage._seven?.key===sevenIdentity(graphic))updateSevenStats(stage._seven.rows,graphic);return;}
- if(!['stats','comparison','match','seven_summary','suspension_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(graphic.kind))return;
+ if(!['stats','comparison','match','seven_summary','suspension_summary','possession_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(graphic.kind))return;
  const fresh=node('div');render(fresh,graphic);
  const marked=(root,key)=>{const found=[];function visit(el){if(el.dataset[key])found.push(el);for(const child of el.children)visit(child);}visit(root);return found;};
  for(const key of ['liveValue','liveBar']){
@@ -515,6 +718,15 @@ function choiceButtons(id,options,onChange){
 }
 function selectPlayers(id,team){choiceButtons(id,[...team.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'})));}
 function subjectOptions(team){return [...[...team.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'})),...(team.staff||[]).map(p=>({value:p.id,label:p.name,number:'STAFF',detail:p.role||'Membre du staff'}))];}
+const adminTabs=[['diffusion','adminTabDiffusion','adminDiffusion'],['seven','adminTabSeven','sevenPanel'],['roster','adminTabRoster','adminRoster'],['config','adminTabConfig','adminConfig']];
+let adminTab='diffusion';
+function selectAdminTab(tab){
+ if(!adminTabs.some(item=>item[0]===tab))return;
+ adminTab=tab;
+ for(const [name,button,panel] of adminTabs){q(button).setAttribute('aria-pressed',String(name===tab));q(panel).hidden=name!==tab;}
+ if(mode==='admin'&&tab==='config')pollScoreSources();
+ if(mode==='admin'&&tab==='seven')sevenPoll();
+}
 function syncAdmin(){
  choiceButtons('teamSelect',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color})),syncAdmin);
  const activeTeam=state.teams[Number(q('teamSelect').value)];
@@ -524,9 +736,9 @@ function syncAdmin(){
  q('awayPlayerLabel').querySelector('legend').textContent='Joueur · '+state.teams[1].name;
  const kind=q('kind').value,compare=kind==='comparison';
  q('playerLabel').hidden=kind!=='stats';q('comparisonChoices').hidden=q('homePlayerLabel').hidden=q('awayPlayerLabel').hidden=!compare;
- const collective=['match','seven_summary','suspension_summary','score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(kind);
+ const collective=['match','seven_summary','suspension_summary','score_summary','possession_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary'].includes(kind);
  q('teamLabel').hidden=collective||['referees','officials','comparison'].includes(kind);q('portraitLabel').hidden=collective;
- q('scoreRecapOptions').hidden=kind!=='score_summary';
+ q('scoreRecapOptions').hidden=kind!=='score_summary';q('collectiveInfo').hidden=!collective||kind==='score_summary';
  const selectedStaff=kind==='stats'&&(activeTeam.staff||[]).some(p=>p.id===q('playerSelect').value);
  q('ageLabel').hidden=q('heightLabel').hidden=q('weightLabel').hidden=selectedStaff||!['roster','formation','stats','comparison'].includes(kind);
 }
@@ -551,14 +763,15 @@ function selectMatchGroup(){
 function updateMatchScoreStatus(){
  const host=q('matchScoreHost').value.trim().toLowerCase(),board=scoreSources[host],fresh=scoreFreshness[host]||{};
  const stamp=q('matchDate').value?q('matchDate').value.split('-').reverse().join('/'):'Date non renseignée';
- q('matchMetadata').textContent=[q('matchEvent').value,stamp,host?'OCR : '+host:'Caméra OCR non identifiée'].filter(Boolean).join(' · ');
- if(!host||!board){q('matchScoreStatus').textContent=host?'Aucune valeur OCR mémorisée pour cette caméra.':'La Régie recherchera la source OCR lors de la prévisualisation. Si plusieurs caméras sont possibles, choisis-la dans les paramètres.';return;}
+ const meta=[q('matchEvent').value,stamp,host?'OCR : '+host:'Caméra OCR non identifiée'].filter(Boolean).join(' · ');
+ q('matchMetadata').textContent=q('configMatchMetadata').textContent=meta;
+ if(!host||!board){q('matchScoreStatus').textContent=q('configMatchScoreStatus').textContent=host?'Aucune valeur OCR mémorisée pour cette caméra.':'La Régie recherchera la source OCR lors de la prévisualisation. Si plusieurs caméras sont possibles, choisis-la dans les paramètres.';return;}
  const period=/^\d+$/.test(board.period)?board.period+'P':(board.period??'—');
  const status=['home','away','clock','period'].every(k=>fresh[k])?'OCR actif':'Dernières valeurs conservées';
- q('matchScoreStatus').textContent=status+' · '+(board.home??'—')+' - '+(board.away??'—')+' · '+(board.clock??'—')+' · '+period;
+ q('matchScoreStatus').textContent=q('configMatchScoreStatus').textContent=status+' · '+(board.home??'—')+' - '+(board.away??'—')+' · '+(board.clock??'—')+' · '+period;
 }
 async function pollScoreSources(){
- if(mode!=='admin'||q('kind').value!=='score_summary'||scoreSourcePolling)return;
+ if(mode!=='admin'||(q('kind').value!=='score_summary'&&adminTab!=='config')||scoreSourcePolling)return;
  scoreSourcePolling=true;
  try{
   const r=await fetch('/api/overlays/session',{cache:'no-store'});if(!r.ok)return;
@@ -871,15 +1084,24 @@ async function command(data,editor=false,undo=false){if(busy)return;const before
 async function poll(){if(!busy){try{const before=state,next=await api();if(!busy&&state===before&&!next.unchanged&&(!state||next.revision>=state.revision))apply(next);}catch(e){if(mode!=='output')message(e.message,true);}}setTimeout(poll,mode==='output'?250:1000);}
 let sevenObs=null,sevenBusy=false,sevenPolling=false,sevenPreparedId=null,sevenPreparedKey='',sevenCameraInitialized=false;
 function sevenKey(){return [q('sevenTeam').value,q('sevenShooter').value,q('sevenKeeper').value,q('sevenPortrait').value].join('|');}
-function updateSevenButtons(){if(mode!=='admin')return;const valid=!!sevenObs&&!!q('sevenCamera').value,air=!!sevenObs?.sevenAir,locked=!!sevenObs?.sevenBusy;const complete=!!q('sevenShooter').value&&!!q('sevenKeeper').value;q('sevenPrepare').disabled=sevenBusy||air||!complete;q('sevenStart').disabled=sevenBusy||!valid||air||locked||!!sevenObs?.sevenBlocked||!sevenPreparedId||sevenPreparedKey!==sevenKey();q('sevenDirect').disabled=sevenBusy||!air||locked;q('sevenDefault').disabled=sevenBusy||!valid||air;for(const id of ['sevenTeam','sevenShooter','sevenKeeper','sevenPortrait','sevenCamera'])for(const b of q(id+'Buttons').querySelectorAll('button[data-value]'))b.disabled=sevenBusy||(id==='sevenCamera'?locked:air);}
+function updateSevenButtons(){if(mode!=='admin')return;const valid=!!sevenObs&&!!q('sevenCamera').value,air=!!sevenObs?.sevenAir,locked=!!sevenObs?.sevenBusy;const complete=!!q('sevenShooter').value&&!!q('sevenKeeper').value;q('sevenPrepare').disabled=sevenBusy||air||!complete;q('sevenStart').disabled=sevenBusy||!valid||air||locked||!!sevenObs?.sevenBlocked||!sevenPreparedId||sevenPreparedKey!==sevenKey();q('sevenDirect').disabled=sevenBusy||!air||locked;
+ const globalDirect=q('adminReturnDirect');globalDirect.hidden=!air;globalDirect.disabled=q('sevenDirect').disabled;
+ const connection=q('adminObsStatus');
+ connection.textContent=air?'JET DE 7 M · À L’ANTENNE':!sevenObs?'OBS · État indisponible':sevenObs.sevenBlocked?'REPLAY · 7 M VERROUILLÉ':sevenObs.sevenCameras?.length?'OBS · CONNECTÉ':'OBS · SCÈNE 7 M ABSENTE';
+ connection.dataset.status=air?'air':!sevenObs||sevenObs.sevenBlocked||!sevenObs.sevenCameras?.length?'blocked':'ready';q('sevenDefault').disabled=sevenBusy||!valid||air;for(const id of ['sevenTeam','sevenShooter','sevenKeeper','sevenPortrait','sevenCamera'])for(const b of q(id+'Buttons').querySelectorAll('button[data-value]'))b.disabled=sevenBusy||(id==='sevenCamera'?locked:air);}
 function syncSevenPlayers(){if(!state)return;const refresh=()=>updateSevenButtons();choiceButtons('sevenTeam',state.teams.map((t,i)=>({value:String(i),label:t.name,color:t.color})),syncSevenPlayers);const side=Number(q('sevenTeam').value),home=state.teams[side],away=state.teams[1-side],options=t=>[...t.players].sort((a,b)=>a.number-b.number).map(p=>({value:p.id,label:p.name,number:p.number,detail:posNames[p.position]||'Poste non renseigné'}));q('sevenShooterLabel').textContent='Tireur · '+home.name;q('sevenKeeperLabel').textContent='Gardien · '+away.name;choiceButtons('sevenShooter',options(home),refresh);choiceButtons('sevenKeeper',options({...away,players:away.players.filter(p=>p.position==='GB'||!p.position)}),refresh);refresh();}
 function syncSevenObs(next){sevenObs=next;const options=next.sevenCameras.map(c=>({value:String(c.id),label:c.label}));if(!sevenCameraInitialized||next.sevenAir){const selected=next.sevenAir?next.sevenCameras.find(c=>c.selected):next.sevenCameras.find(c=>c.id===state?.seven?.default_camera)||next.sevenCameras.find(c=>c.selected);if(selected)q('sevenCamera').value=String(selected.id);sevenCameraInitialized=!!options.length;}choiceButtons('sevenCamera',options,()=>{if(sevenObs?.sevenAir)sevenAction('seven_angle');else updateSevenButtons();});q('sevenStatus').textContent=next.sevenAir?'À L’ANTENNE · JET DE 7 MÈTRES':next.sevenBlocked?'REPLAY EN COURS · 7 M VERROUILLÉ':options.length?'OBS CONNECTÉ · PRÊT':'Scène « SoundLive 7 mètres » absente dans OBS';updateSevenButtons();}
-async function sevenPoll(){if(sevenBusy||sevenPolling||!state||!q('sevenPanel').open)return;sevenPolling=true;try{const next=await api({action:'seven_status'});if(!sevenBusy)syncSevenObs(next);}catch(e){if(!sevenBusy){sevenObs=null;q('sevenStatus').textContent=e.message;updateSevenButtons();}}finally{sevenPolling=false;}}
+async function sevenPoll(){if(sevenBusy||sevenPolling||!state)return;sevenPolling=true;try{const next=await api({action:'seven_status'});if(!sevenBusy)syncSevenObs(next);}catch(e){if(!sevenBusy){sevenObs=null;q('sevenStatus').textContent=e.message;updateSevenButtons();}}finally{sevenPolling=false;}}
 async function sevenAction(action){if(sevenBusy)return;sevenBusy=true;updateSevenButtons();try{const data={action,camera:Number(q('sevenCamera').value)};if(action==='seven_prepare')Object.assign(data,{team:Number(q('sevenTeam').value),shooter:q('sevenShooter').value,keeper:q('sevenKeeper').value,portrait_mode:q('sevenPortrait').value});if(action==='seven_start')data.id=sevenPreparedId;const next=await api(data);if(action==='seven_prepare'){apply(next);sevenPreparedId=next.seven.preview.id;sevenPreparedKey=sevenKey();render(q('sevenPreview'),next.seven.preview.graphic);q('sevenMessage').textContent='Duel prêt.';}else if(action==='seven_default'){apply(next);q('sevenMessage').textContent='Caméra par défaut enregistrée.';}else{syncSevenObs(next);q('sevenMessage').textContent=next.sevenMessage||'';}}catch(e){q('sevenMessage').textContent=e.message;}finally{sevenBusy=false;updateSevenButtons();}}
 document.documentElement.classList.add(mode);
 if(mode==='output')document.body.classList.add('output');
 q(mode).hidden=false;
 if(mode==='admin'){
+ for(const [name,button] of adminTabs)q(button).onclick=()=>selectAdminTab(name);
+ q('openMatchConfig').onclick=()=>selectAdminTab('config');
+ q('adminOperatorShortcut').onclick=()=>q('openOperator').onclick();
+ q('adminReturnDirect').onclick=()=>sevenAction('seven_direct');
+ q('previewConfiguredScore').onclick=()=>{if(!state||busy){message('Régie non disponible ou saisie en cours.',true);return;}q('kind').value='score_summary';choiceButtons('kind',HABILLAGES,()=>{if(state)syncAdmin();pollScoreSources();});if(state)syncAdmin();selectAdminTab('diffusion');q('prepare').onclick();};
  choiceButtons('sevenPortrait',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})),updateSevenButtons);
  q('sevenPrepare').onclick=()=>sevenAction('seven_prepare');q('sevenStart').onclick=()=>sevenAction('seven_start');q('sevenDirect').onclick=()=>sevenAction('seven_direct');q('sevenDefault').onclick=()=>sevenAction('seven_default');setInterval(sevenPoll,1200);
  choiceButtons('kind',HABILLAGES,()=>{if(state)syncAdmin();pollScoreSources();});

@@ -35,6 +35,15 @@ assert.match(html,/\.full\.formation-graphic\{[^}]*background:[^}]*var\(--team\)
 const script=html.split('<script>')[1].split('</script>')[0];
 const logic=script.slice(0,script.indexOf('document.documentElement.classList.add(mode);'));
 assert.ok(logic.length>0);
+const adminHtml=html.slice(html.indexOf('<main id="admin"'),html.indexOf('<main id="operator"'));
+for(const id of ['adminDiffusion','sevenPanel','adminRoster','adminConfig','preview','program','prepare','publish','hide','adminReturnDirect','sevenPrepare','sevenStart','sevenDirect','matchScoreHost','controlStatus','editTeams']){
+ assert.equal([...adminHtml.matchAll(new RegExp('id="'+id+'"','g'))].length,1,id+' must be unique');
+}
+assert.match(adminHtml,/<footer class="panel admin-command-bar"[\s\S]*id="publish"[\s\S]*id="hide"/);
+assert.match(html,/#admin\{max-width:none;width:100%/);
+assert.match(html,/#admin \.admin-command-bar\{position:sticky;bottom:0/);
+assert.match(html,/function sevenPoll\(\)\{if\(sevenBusy\|\|sevenPolling\|\|!state\)return/);
+
 // The operator's two dynamic mounts must not replace the central stats panel.
 const operatorHtml=html.slice(html.indexOf('<main id="operator"'),html.indexOf('<div id="output"'));
 assert.match(operatorHtml,/id="operatorHome"[\s\S]*id="opTitle"[\s\S]*id="operatorAway"[\s\S]*id="operatorLastEntry"/);
@@ -45,7 +54,7 @@ assert.match(html,/grid-template-areas:"home" "away" "stats"/);
 for(const id of ['operatorTeams','operatorHome','operatorAway','opTitle','statControls','operatorLastEntry','numberEntry','operatorHistory','posHome','posAway','posPause','opStatus']){
  assert.equal([...operatorHtml.matchAll(new RegExp('id="'+id+'"','g'))].length,1,id+' must be unique');
 }
-const sandbox={document:doc,location:{pathname:'/sport-control'},assert,console};
+const sandbox={document:doc,location:{pathname:'/sport-control'},assert,console,performance:{now:()=>1000}};
 vm.runInNewContext(logic+`
 const mockPlayer=(i)=>({id:'player'+i,number:i,name:'Joueur '+i,position:'ARG',height_cm:187,weight_kg:84.5,age:25,starter:true});
 const mockTeam={name:'Domicile',color:'#1689bb',players:Array.from({length:20},(_,i)=>mockPlayer(i+1))};
@@ -142,6 +151,7 @@ assert.ok(stage.textContent.includes('0 %PART DES EXCLUSIONS'));
 render(stage,null);assert.equal(stage.children.length,0);
 const summaryTeams=(a,b)=>[{name:'Domicile',color:'#1689bb',stats:a},{name:'Extérieur',color:'#b23445',stats:b}];
 for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
+ ['possession_summary','POSSESSION DE BALLE',{possession_seconds:65},{possession_seconds:25},'01:05TEMPS72 %POSSESSION','00:25TEMPS28 %POSSESSION','TEMPS MESURÉ01:30',2],
  ['substitution_summary','CHANGEMENTS DE JOUEURS',{substitutions:6},{substitutions:2},'6CHANGEMENTS75 %PART DES CHANGEMENTS','2CHANGEMENTS25 %PART DES CHANGEMENTS','TOTAL MATCH8',2],
  ['timeout_summary','TEMPS MORTS',{timeouts:2},{timeouts:1},'2TEMPS MORTS67 %PART DES TEMPS MORTS','1TEMPS MORTS33 %PART DES TEMPS MORTS','TOTAL MATCH3',2],
  ['card_summary','CARTONS',{yellow_cards:1,red_cards:2,blue_cards:0},{yellow_cards:1,red_cards:0,blue_cards:0},'1 · 50 %JAUNES2 · 100 %ROUGES0 · —BLEUS','1 · 50 %JAUNES0 · 0 %ROUGES0 · —BLEUS','2 J · 2 R · 0 B',3],
@@ -163,6 +173,8 @@ for(const [kind,heading,a,b,homeText,awayText,totalText,columns] of [
  assert.equal(stage.textContent,fresh.textContent);
 
 }
+render(stage,{kind:'possession_summary',teams:summaryTeams({possession_seconds:0},{possession_seconds:0})});
+assert.ok(stage.textContent.includes('00:00TEMPS—POSSESSION'));assert.ok(!stage.textContent.includes('NaN'));
 render(stage,{kind:'shot_summary',teams:summaryTeams({goals:0,shots:0},{goals:3,shots:2})});
 assert.ok(stage.textContent.includes('0TIRS0MARQUÉS0MANQUÉS—EFFICACITÉ'));
 assert.ok(stage.textContent.includes('2TIRS3MARQUÉS—MANQUÉS—EFFICACITÉ'));
@@ -245,7 +257,7 @@ assert.equal(q('teamLabel').hidden,true);assert.equal(q('portraitLabel').hidden,
 assert.equal(q('playerLabel').hidden,true);assert.equal(q('comparisonChoices').hidden,true);
 q('kind').value='suspension_summary';syncAdmin();
 for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel','weightLabel'])assert.equal(q(id).hidden,true);
-for(const kind of ['score_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary']){
+for(const kind of ['score_summary','possession_summary','turnover_summary','keeper_summary','interception_summary','shot_summary','substitution_summary','card_summary','timeout_summary']){
  q('kind').value=kind;syncAdmin();
  for(const id of ['teamLabel','portraitLabel','playerLabel','comparisonChoices','ageLabel','heightLabel','weightLabel'])assert.equal(q(id).hidden,true);
  assert.equal(q('scoreRecapOptions').hidden,kind!=='score_summary');
@@ -262,11 +274,42 @@ assert.equal(kindButtons.length,HABILLAGES.length);
 kindButtons.find(b=>b.dataset.value==='card_summary').onclick();
 assert.equal(q('kind').value,'card_summary');
 assert.equal(kindButtons.filter(b=>b.getAttribute('aria-pressed')==='true').length,1);
+// Switching tabs does not rebuild the monitor, reset selections or interrupt live.
+const oldPollScore=pollScoreSources,oldSevenPoll=sevenPoll;
+let configPolls=0,jetPolls=0;pollScoreSources=()=>{configPolls++;};sevenPoll=()=>{jetPolls++;};
+q('matchEvent').value='Saisie non enregistrée';q('displayDuration').value='10';
+const previewStage=q('preview'),programStage=q('program'),existingKind=q('kind').value;
+selectAdminTab('config');
+assert.equal(q('adminConfig').hidden,false);assert.equal(q('adminDiffusion').hidden,true);assert.equal(q('adminTabConfig').getAttribute('aria-pressed'),'true');assert.equal(configPolls,1);
+selectAdminTab('seven');assert.equal(q('sevenPanel').hidden,false);assert.equal(jetPolls,1);
+selectAdminTab('roster');assert.equal(q('adminRoster').hidden,false);assert.equal(q('sevenPanel').hidden,true);
+selectAdminTab('diffusion');assert.equal(q('adminDiffusion').hidden,false);
+assert.equal(q('preview'),previewStage);assert.equal(q('program'),programStage);assert.equal(q('kind').value,existingKind);
+assert.equal(q('matchEvent').value,'Saisie non enregistrée');assert.equal(q('displayDuration').value,'10');
+pollScoreSources=oldPollScore;sevenPoll=oldSevenPoll;
+// The return-to-live control remains available outside the jet tab.
+sevenObs={sevenAir:true,sevenBusy:false,sevenCameras:[{id:1,label:'CAM1'}]};
+updateSevenButtons();assert.equal(q('adminReturnDirect').hidden,false);assert.equal(q('adminReturnDirect').disabled,false);assert.equal(q('adminObsStatus').dataset.status,'air');
+sevenObs.sevenBusy=true;updateSevenButtons();assert.equal(q('adminReturnDirect').disabled,true);
+sevenObs={sevenAir:false,sevenBlocked:true,sevenCameras:[{id:1,label:'CAM1'}]};updateSevenButtons();assert.equal(q('adminReturnDirect').hidden,true);assert.equal(q('adminObsStatus').dataset.status,'blocked');
+sevenObs=null;updateSevenButtons();assert.equal(q('adminObsStatus').textContent,'OBS · État indisponible');
+const previousAdminState=state,previousDeadline=programDeadline;
+state={...state,program:{kind:'possession_summary'}};programDeadline=8000;
+selectAdminTab('roster');updateAirStatus();
+assert.equal(q('adminGlobalAirStatus').textContent,'PROGRAMME · DIFFUSÉ · 7 s');
+assert.equal(q('adminGlobalAirStatus').dataset.status,'air');
+programDeadline=1000;updateAirStatus();
+assert.equal(q('adminGlobalAirStatus').textContent,'PROGRAMME · MASQUÉ');
+state=previousAdminState;programDeadline=previousDeadline;selectAdminTab('diffusion');
+
+
 syncMatchContext({group:'current',groups:[{id:'current',info:{event:'Match actuel',event_date:'2026-12-22',score_host:'cam-1'}},{id:'old',info:{event:'Ancien match',event_date:'2026-12-21',score_host:'cam-2'}}],info:{event:'Match actuel',event_date:'2026-12-22',score_host:'cam-1'},hosts:['cam-1']});
 assert.equal(q('matchEvent').value,'Match actuel');
 assert.ok(q('matchMetadata').textContent.includes('22/12/2026'));
 q('matchGroup').value='old';selectMatchGroup();
 assert.equal(q('matchScoreHost').value,'cam-2');
+assert.equal(q('configMatchMetadata').textContent,q('matchMetadata').textContent);
+assert.equal(q('configMatchScoreStatus').textContent,q('matchScoreStatus').textContent);
 assert.equal(matchDirty,true);assert.equal(matchManual,false);
 q('displayDuration').value='0';choiceButtons('displayDuration',[{value:'0',label:'Jusqu’à MASQUER'},{value:'5',label:'5 secondes'}]);
 q('displayDurationButtons').children[1].onclick();assert.equal(q('displayDuration').value,'5');
