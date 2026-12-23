@@ -4,6 +4,7 @@
 #include "replay_preview_policy.hpp"
 #include "replay_scrub.hpp"
 #include "replay_capture_policy.hpp"
+#include "replay_memory_policy.hpp"
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
@@ -53,6 +54,9 @@ public:
         buffer_ = new QComboBox(this);
         for (int n : {15,30,60,90,120}) buffer_->addItem(QString("Buffer %1 s").arg(n),n);
         buffer_->setCurrentIndex(2);
+        budget_=new QComboBox(this);
+        for(int n:{512,1024,2048,4096})budget_->addItem(QString("RAM buffer %1 Mio max").arg(n),n);
+        budget_->setCurrentIndex(1);
         fps_ = new QComboBox(this);
         fps_->addItem("25 i/s",25);
         fps_->addItem("50 i/s",50);
@@ -61,7 +65,7 @@ public:
         for (int n : {5,10,15,20,30,45,60}) duration_->addItem(QString("%1 s").arg(n),n);
         duration_->setCurrentIndex(1);
         capture_ = new QPushButton("CAPTURER", this);
-        setup->addWidget(enabled_); setup->addWidget(buffer_); setup->addWidget(fps_);
+        setup->addWidget(enabled_); setup->addWidget(buffer_); setup->addWidget(budget_); setup->addWidget(fps_);
         setup->addWidget(duration_); setup->addWidget(capture_); setup->addStretch();
         auto *quick = new QHBoxLayout;
         right->addLayout(quick);
@@ -120,6 +124,7 @@ public:
         });
         connect(buffer_, &QComboBox::currentIndexChanged, this, [this](int) { configure(); });
         connect(fps_, &QComboBox::currentIndexChanged, this, [this](int) { configure(); });
+        connect(budget_, &QComboBox::currentIndexChanged, this, [this](int) { configure(); });
         connect(capture_, &QPushButton::clicked, this, [this] { capture(); });
         connect(previewButton_, &QPushButton::clicked, this, [this] {
             scrub_.cancel();
@@ -172,6 +177,7 @@ public:
         releaseScenes();
         releaseSeven();
     }
+    bool onAirOrProposed() const {return air_||ready_||pendingReturn_||sevenScene_!=nullptr;}
     bool armed() const { return enabled_->isChecked(); }
     void disarm() {
         if (armed()) enabled_->setChecked(false);
@@ -185,9 +191,11 @@ public:
         for (auto it = tracks_.begin(); it != tracks_.end();) {
             if (!selected.contains(it->first)) it = tracks_.erase(it); else ++it;
         }
+        const auto limit=replayTrackBudget(buffer_->currentData().toInt(),selected.size(),budget_->currentData().toInt());
         for (const auto &name : selected)
             if (!tracks_.count(name))
-                tracks_.emplace(name,std::make_shared<ReplayTrack>(buffer_->currentData().toInt(),fps_->currentData().toInt()));
+                tracks_.emplace(name,std::make_shared<ReplayTrack>(buffer_->currentData().toInt(),fps_->currentData().toInt(),limit));
+        configure();
         updateButtons();
     }
     std::shared_ptr<ReplayTrack> track(const QString &name) const {
@@ -346,7 +354,7 @@ private:
     using Clip = ReplayTrack::Clip;
     void configure() {
         for (auto &[name, track] : tracks_)
-            track->configure(buffer_->currentData().toInt(),fps_->currentData().toInt());
+            track->configure(buffer_->currentData().toInt(),fps_->currentData().toInt(),replayTrackBudget(buffer_->currentData().toInt(),tracks_.size(),budget_->currentData().toInt()));
     }
     void reset() {
         finish("Replay désactivé");
@@ -789,14 +797,15 @@ private:
         for (auto &[name, track] : tracks_) {
             auto s = track->stats();
             bytes += s.bytes; drops += s.dropped; minSeconds = std::min(minSeconds,s.seconds);
-            buffers<<QString("%1 : %2 s · %3 i/s · %4 perdues · %5").arg(name)
+            buffers<<QString("%1 : %2 s · %3 i/s · %4 perdues · %5 · %6/%7 Mio").arg(name)
                 .arg(s.seconds,0,'f',1).arg(s.recordedFps,0,'f',1).arg(static_cast<qulonglong>(s.dropped))
                 .arg(s.lastAgeMs<0?QString("aucune image enregistrée"):
-                    s.fresh?QString("buffer actif"):QString("dernière image il y a %1 s").arg(s.lastAgeMs/1000.0,0,'f',1));
+                    s.fresh?QString("buffer actif"):QString("dernière image il y a %1 s").arg(s.lastAgeMs/1000.0,0,'f',1))
+                .arg(static_cast<qulonglong>(s.bytes/MiB)).arg(static_cast<qulonglong>(s.limit/MiB));
         }
         std::size_t clipBytes = 0;
         for (const auto &[name, clip] : clips_) for (const auto &e : clip) clipBytes += e.bytes;
-        info_->setText(QString("%1/8 caméras HIGH · buffer min. %2 s · %3 Mio + action ≤ %4 Mio · %5 images abandonnées par le compresseur")
+        info_->setText(QString("%1/8 caméras · buffer min. %2 s · %3 Mio + action ≤ %4 Mio · %5 images abandonnées par le compresseur")
             .arg(static_cast<int>(tracks_.size())).arg(minSeconds,0,'f',1)
             .arg(static_cast<qulonglong>(bytes/1048576)).arg(static_cast<qulonglong>(clipBytes/1048576))
             .arg(static_cast<qulonglong>(drops)) + (stingerConfigured("GO REPLAY","GO-Replay-1080p60.webm")?" · GO REPLAY prête":" · GO REPLAY non configurée (transition OBS habituelle)")+
@@ -819,7 +828,7 @@ private:
     }
     std::function<void()> changed_;
     QCheckBox *enabled_;
-    QComboBox *buffer_, *fps_, *duration_, *angle_, *speed_;
+    QComboBox *buffer_, *budget_, *fps_, *duration_, *angle_, *speed_;
     QPushButton *capture_, *previewButton_, *airButton_, *liveButton_, *restartButton_;
     QLabel *preview_, *state_, *info_;
     QSlider *seek_;

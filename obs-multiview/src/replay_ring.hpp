@@ -61,6 +61,8 @@ public:
     }
     std::size_t bytes() const { return bytes_; }
     std::size_t size() const { return entries_.size(); }
+    std::size_t limit() const { return maxBytes_; }
+    void setLimit(std::size_t bytes, Clock::time_point now, Clock::duration span) { maxBytes_=bytes; trim(now,span); }
     const Entry *first()const{return entries_.empty()?nullptr:&entries_.front();}
     const Entry *last()const{return entries_.empty()?nullptr:&entries_.back();}
 private:

@@ -1,6 +1,7 @@
 #include "layout.hpp"
 #include "receiver.hpp"
 #include "local_program.hpp"
+#include "local_camera.hpp"
 #include "camera_source_policy.hpp"
 #include "replay_panel.hpp"
 #include "remote_server.hpp"
@@ -177,6 +178,8 @@ struct Tile {
     Override mode = Override::Global;
     Clock::time_point lastSeen = Clock::now();
     std::unique_ptr<Receiver> receiver;
+    std::unique_ptr<LocalCamera> local;
+    Frame snapshot() const {return local?local->snapshot():receiver?receiver->snapshot():Frame{};}
 };
 
 class Window;
@@ -246,6 +249,13 @@ public:
         fullscreen_ = new QPushButton("Plein écran", controls_);
         fullscreen_->setCheckable(true);
         auto *refresh = new QPushButton("Actualiser", controls_);
+        localMode_=new QCheckBox("Caméras OBS locales (bêta)",controls_);
+        localMode_->setChecked(config_.value("localCameras",false).toBool());
+        localMode_->setToolTip("Capture les sources DistroAV déjà décodées, sans récepteur NDI supplémentaire.");
+        relayMode_=new QCheckBox("Relais NDI vers PTZ",controls_);
+        relayMode_->setChecked(config_.value("cameraRelay",false).toBool());
+        relayMode_->setEnabled(localMode_->isChecked());
+        auto *prepare=new QPushButton("PRÉPARER CAMÉRAS OBS",controls_);
         controls->addWidget(quality_);
         controls->addWidget(onlyObs_);
         controls->addWidget(stats_);
@@ -272,6 +282,9 @@ public:
         modeRow->addWidget(output_, 1);
         modeRow->addStretch();
         controlRows->addLayout(modeRow);
+        auto *sourceRow=new QHBoxLayout;
+        sourceRow->addWidget(localMode_);sourceRow->addWidget(relayMode_);sourceRow->addWidget(prepare);sourceRow->addStretch();
+        controlRows->addLayout(sourceRow);
         outputLabel_->setVisible(regie());
         output_->setVisible(regie());
         root->addWidget(controls_);
@@ -327,6 +340,24 @@ public:
         connect(quality_, &QComboBox::currentIndexChanged, this, [this](int) {
             save(); applyQuality();
         });
+        connect(localMode_,&QCheckBox::toggled,this,[this](bool on){
+            if(replay_->onAirOrProposed()){
+                const QSignalBlocker block(localMode_);localMode_->setChecked(!on);return;
+            }
+            if(replay_->armed()){
+                if(QMessageBox::question(this,"Capture caméra","Changer de mode efface le buffer et l’action mémorisée. Continuer ?")!=QMessageBox::Yes){
+                    const QSignalBlocker block(localMode_);localMode_->setChecked(!on);return;
+                }
+                // Avoid a nested refresh creating receivers during the switch.
+                stoppingMonitoring_=true;replay_->disarm();stoppingMonitoring_=false;
+            }
+            for(auto &[name,tile]:tiles_)if(tile->receiver)tile->receiver->stop();
+            tiles_.clear();sourceAliases_.clear();
+            relayMode_->setEnabled(on);save();refreshSources(true);
+            if(on)QMessageBox::information(this,"Caméras OBS locales","Utilisez une seule source DistroAV par caméra, en HIGH, et le comportement « Toujours active ». Le bouton PRÉPARER CAMÉRAS OBS peut régler ce comportement hors production. Le replay reste désarmé après un changement de mode.");
+        });
+        connect(relayMode_,&QCheckBox::toggled,this,[this](bool){save();applyQuality();});
+        connect(prepare,&QPushButton::clicked,this,[this]{prepareLocalSources();});
         connect(onlyObs_, &QCheckBox::toggled, this, [this](bool) {
             save(); if (isVisible()) refreshSources();
         });
@@ -507,6 +538,8 @@ private:
         config_.setValue("programNdiName", outputChoice_);
         config_.setValue("selectedCamera", selectedCamera_);
         config_.setValue("quality", quality_->currentIndex());
+        config_.setValue("localCameras",localMode_->isChecked());
+        config_.setValue("cameraRelay",relayMode_->isChecked());
         config_.setValue("onlyObs", onlyObs_->isChecked());
         config_.setValue("autoStart", autoStart_->isChecked());
         config_.setValue("stats", stats_->isChecked());
@@ -598,6 +631,26 @@ private:
         return static_cast<Override>(std::clamp(config_.value("perSource/" + key, 0).toInt(), 0, 2));
     }
 
+    bool localCameras() const {return localMode_->isChecked();}
+    void prepareLocalSources(){
+        if(replay_->onAirOrProposed()||obs_frontend_streaming_active()||obs_frontend_recording_active()){
+            QMessageBox::warning(this,"Préparation caméras","Arrêtez l’enregistrement, le stream et le replay avant d’ajuster les sources DistroAV.");return;
+        }
+        if(QMessageBox::question(this,"Préparation DistroAV","Régler les sources NDI configurées dans OBS sur HIGH et « Toujours active » ? Cela peut reconnecter brièvement les caméras.")!=QMessageBox::Yes)return;
+        obs_enum_sources([](void*,obs_source_t *src){
+            if(ndiName(src).isEmpty()||relayName(ndiName(src)))return true;
+            auto *settings=obs_source_get_settings(src);
+            if(settings){
+                bool changed=false;
+                if(obs_data_get_int(settings,"ndi_behavior")!=0){obs_data_set_int(settings,"ndi_behavior",0);changed=true;}
+                if(obs_data_get_int(settings,"ndi_bw_mode")!=0){obs_data_set_int(settings,"ndi_bw_mode",0);changed=true;}
+                if(changed)obs_source_update(src,settings);
+                obs_data_release(settings);
+            }
+            return true;
+        },nullptr);
+        refreshSources(true);
+    }
     void applyQuality()
     {
         const auto global = static_cast<Quality>(quality_->currentIndex());
@@ -610,8 +663,12 @@ private:
             replay_->sync(candidates);
         }
         for (auto &[name, tile] : tiles_) {
+            auto track = replay_->track(name);
+            if(tile->local){
+                tile->local->attach(track);
+                tile->local->relay(runtime_.api(),name,localCameras()&&relayMode_->isChecked());
+            }
             if (tile->receiver) {
-                auto track = replay_->track(name);
                 tile->receiver->attachReplay(track);
                 tile->receiver->configure(static_cast<bool>(track) ||
                     highBandwidth(global, tile->mode, name == large), name == large);
@@ -690,7 +747,9 @@ private:
         }
 
         const auto now = Clock::now();
-        const auto obsNames = configuredSources();
+        auto obsNames = configuredSources();
+        if(localCameras())for(auto it=obsNames.begin();it!=obsNames.end();)
+            if(relayName(*it))it=obsNames.erase(it);else ++it;
         const auto discovered = runtime_.discover();
         refreshProgram(discovered);
         // Match the exact discovered name to the identity stored in OBS.
@@ -708,9 +767,9 @@ private:
         // collection. Do not start HIGH receivers for unrelated NDI outputs,
         // OCR cameras, or network-only previews.
         const bool recording=regie()&&replay_->armed();
-        const bool allowDiscovery=!onlyObs_->isChecked()&&(!recording||configured.isEmpty());
+        const bool allowDiscovery=!localCameras()&&!onlyObs_->isChecked()&&(!recording||configured.isEmpty());
         if (allowDiscovery)
-            for (const auto &name : discovered) wanted.insert(name);
+            for (const auto &name : discovered) if(!relayName(name))wanted.insert(name);
 
         // A registered OBS source is retained even when temporarily offline.
         // Network-only sources get a short grace period to avoid a jumping grid.
@@ -731,11 +790,30 @@ private:
         QStringList names = wanted.values();
         names.sort(Qt::CaseInsensitive);
         const auto total = names.size();
-        const int maxSources=recording?8:kMaxSources;
+        const int maxSources=(recording||localCameras())?8:kMaxSources;
         if (names.size() > maxSources) names = names.mid(0, maxSources);
         QSet<QString> selected;
         for (const auto &name : names) selected.insert(name);
 
+        // Resolve OBS sources by the same configured identity as the tally.
+        // OBS references protect sources through collection changes; choose
+        // a single existing input even when a duplicate source was created.
+        struct SourceRefs {
+            std::map<QString,obs_source_t*> byName;
+            std::map<QString,int> count;
+            const std::map<QString,QString> *aliases=nullptr;
+            ~SourceRefs(){for(auto &[n,s]:byName)obs_source_release(s);}
+        } refs;
+        refs.aliases=&sourceAliases_;
+        if(localCameras())obs_enum_sources([](void *data,obs_source_t *src){
+            auto &r=*static_cast<SourceRefs*>(data);
+            const auto alias=r.aliases->find(ndiName(src));
+            if(alias==r.aliases->end())return true;
+            const auto &name=alias->second;
+            ++r.count[name];
+            if(!r.byName.count(name))if(auto *ref=obs_source_get_ref(src))r.byName.emplace(name,ref);
+            return true;
+        },&refs);
         // Stop workers in parallel before joining them individually.
         for (auto &[name, tile] : tiles_)
             if (!selected.contains(name) && tile->receiver) tile->receiver->stop();
@@ -748,12 +826,20 @@ private:
 
         const auto global = static_cast<Quality>(quality_->currentIndex());
         for (const auto &name : names) {
-            if (tiles_.count(name)) continue;
+            auto existing=tiles_.find(name);
+            const auto source=refs.byName.find(name);
+            if(existing!=tiles_.end()){
+                if(!localCameras()||(existing->second->local&&source!=refs.byName.end()&&existing->second->local->matches(source->second)))continue;
+                tiles_.erase(existing);
+            }
             auto tile = std::make_unique<Tile>();
             tile->name = name;
             tile->mode = savedOverride(name);
             tile->lastSeen = now;
-            tile->receiver = std::make_unique<Receiver>(
+            if(localCameras()){
+                if(source==refs.byName.end())continue; // never silently open NDI
+                tile->local=std::make_unique<LocalCamera>(source->second);
+            }else tile->receiver = std::make_unique<Receiver>(
                 runtime_.api(), name, recording || highBandwidth(global, tile->mode, false));
             tiles_.emplace(name, std::move(tile));
         }
@@ -764,7 +850,7 @@ private:
         }
         applyQuality();
         const auto connected = std::count_if(tiles_.begin(), tiles_.end(), [now](const auto &entry) {
-            const auto frame = entry.second->receiver->snapshot();
+            const auto frame = entry.second->snapshot();
             return !frame.image.isNull() && now - frame.received < kLostDelay;
         });
         status_->setText(QString("%1 / %2 sources avec image · %3")
@@ -773,6 +859,12 @@ private:
                 ? QString("Limite de %1 sur %2 sources").arg(maxSources).arg(total)
                 : regie() ? QString("Clic : sélection caméra · Clic droit : qualité · F11 : plein écran · M : commandes")
                           : QString("Double-clic : agrandir · Clic droit : qualité · F11 : plein écran · M : commandes")));
+        if(localCameras()){
+            QStringList duplicates;
+            for(const auto &[name,count]:refs.count)if(count>1)duplicates<<name;
+            status_->setText(status_->text()+" · OBS LOCAL (aucune réception ajoutée)"+
+                (duplicates.isEmpty()?QString{}:QString(" · Sources OBS dupliquées : ")+duplicates.join(", ")));
+        }
         canvas_->update();
     }
 
@@ -842,12 +934,19 @@ private:
         QStringList ndiStatuses;
         const auto now=Clock::now();
         for(const auto &[name,tile]:tiles_){
-            if(!replay_->track(name)||!tile->receiver)continue;
-            const auto frame=tile->receiver->snapshot();
+            if(!replay_->track(name)&&!tile->local)continue;
+            const auto frame=tile->snapshot();
             const auto age=frame.received==Clock::time_point{}?-1.0:std::max(0.0,std::chrono::duration<double>(now-frame.received).count());
-            const QString status=age<0?QString("NDI en attente"):
+            QString status=age<0?QString("NDI en attente"):
                 now-frame.received>=kLostDelay?QString("NDI SIGNAL PERDU (%1 s)").arg(age,0,'f',1):
                 QString("NDI %1 actif").arg(frame.high?"HIGH":"LOW");
+            if(tile->local){
+                const auto st=tile->local->stats();
+                status=QString("OBS LOCAL · %1 i/s entrée · %2 abandons capture · %3 clients relais")
+                    .arg(st.fps,0,'f',1).arg(static_cast<qulonglong>(st.dropped)).arg(tile->local->relayClients());
+                if(!tile->local->attached())status+=" · FILTRE INDISPONIBLE";
+                else if(st.age<0||st.age>=3000)status+=" · SIGNAL OBS ABSENT (vérifier Toujours active)";
+            }
             ndiStatuses<<name+" : "+status;
         }
         if(!ndiStatuses.isEmpty())state.insert("info",state.value("info").toString()+"\n"+ndiStatuses.join(" · "));
@@ -890,7 +989,7 @@ private:
         }
         auto liveFrame=[&](const QString &name){
             const auto it=tiles_.find(name);
-            return it!=tiles_.end()&&it->second->receiver?it->second->receiver->snapshot():Frame{};
+            return it!=tiles_.end()?it->second->snapshot():Frame{};
         };
         auto liveImage=[&](const QString &name){return valid(liveFrame(name));};
         auto liveError=[&](const QString &name){
@@ -974,7 +1073,7 @@ private:
     QLabel *status_ = nullptr;
     QComboBox *quality_ = nullptr, *screens_ = nullptr, *layoutMode_ = nullptr, *output_ = nullptr;
     QLabel *outputLabel_ = nullptr;
-    QCheckBox *onlyObs_ = nullptr, *autoStart_ = nullptr, *stats_ = nullptr;
+    QCheckBox *onlyObs_ = nullptr, *autoStart_ = nullptr, *stats_ = nullptr,*localMode_=nullptr,*relayMode_=nullptr;
     QPushButton *fullscreen_ = nullptr;
     QTimer discoverTimer_, paintTimer_, tallyTimer_;
     RemoteServer *remote_=nullptr;
@@ -1004,7 +1103,7 @@ void Canvas::paintEvent(QPaintEvent *)
     const int gap = 6;
     auto cameraTile = [&](const Tile *tile, const QRect &cell, const QString &heading = {}) {
         if (cell.width() <= 4 || cell.height() <= 4) return;
-        drawTile(p, cell, tile->receiver->snapshot(), tile->name, heading,
+        drawTile(p, cell, tile->snapshot(), tile->name, heading,
                  owner_->program().contains(tile->name), owner_->preview().contains(tile->name),
                  regie && owner_->selectedCamera() == tile->name);
     };
@@ -1090,7 +1189,7 @@ void Canvas::drawTile(QPainter &p, const QRect &cell, const Frame &frame, const 
     labelFont.setBold(true);
     p.setFont(labelFont);
     p.setPen(QColor("#edf0f5"));
-    const auto quality = name.isEmpty() ? QString{} : frame.high ? QString("HIGH") : QString("LOW");
+    const auto quality = name.isEmpty() ? QString{} : owner_->tiles().count(name)&&owner_->tiles().at(name)->local?QString("OBS LOCAL"):frame.high ? QString("HIGH") : QString("LOW");
     const int qualityWidth = p.fontMetrics().horizontalAdvance(quality) + 14;
     const QRect nameRect = QRect(bar.x() + 6, bar.y(), std::max(0, bar.width() - qualityWidth - 10),
                                 owner_->showStats() ? barHeight / 2 + 2 : barHeight);
@@ -1193,6 +1292,7 @@ void frontendEvent(enum obs_frontend_event event, void *)
 bool obs_module_load(void)
 {
     sl::registerReplaySource();
+    sl::registerLocalCameraTap();
     auto *a = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("SoundLive NDI Multiview"));
     if (!a) return false;
     sl::action = a;

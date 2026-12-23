@@ -1,4 +1,6 @@
 #include "replay_ring.hpp"
+#include "replay_memory_policy.hpp"
+#include "replay_cadence.hpp"
 #include <iostream>
 #include <cstdlib>
 using namespace sl;
@@ -36,5 +38,26 @@ int main() {
     ring.trim(t+10s, 5s);
     require(ring.bytes() == 0);
     require(saved.size() == 2);
-    std::cout << "Replay ring OK\n";
+    require(replayTrackBudget(60,4,1024)==256*MiB);
+    require(replayTrackBudget(60,8,1024)==128*MiB);
+    require(replayTrackBudget(120,8,2048)==256*MiB);
+    require(replayTrackBudget(30,4,1024)==128*MiB);
+    ReplayRing<int> resized(12);
+    require(resized.push({t,std::make_shared<int>(1),4},60s));
+    require(resized.push({t+1s,std::make_shared<int>(2),4},60s));
+    resized.setLimit(4,t+1s,60s);
+    require(resized.size()==1&&resized.limit()==4);
+    resized.setLimit(12,t+1s,60s);
+    require(resized.push({t+2s,std::make_shared<int>(3),4},60s));
+    require(resized.size()==2);
+    ReplayCadence gate;
+    int accepted=0;
+    for(int i=0;i<100;++i)if(gate.accept(t+i*40ms+(i%2?7ms:0ms),25))++accepted;
+    require(accepted==100);
+    ReplayCadence thirty;
+    accepted=0;
+    for(int i=0;i<300;++i)if(thirty.accept(t+i*33333us,25))++accepted;
+    require(accepted>=249&&accepted<=252);
+    require(thirty.accept(t+20s,25));
+    std::cout << "Replay ring, memory budget and cadence OK\n";
 }

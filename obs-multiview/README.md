@@ -436,3 +436,39 @@ sur le PC OBS et recharger la page web du poste Replay.
   uniquement lorsque le replay est armé, tester à 720p25, buffer 30 s,
   mosaïque 720p10 et fermer les récepteurs NDI inutiles.
   Le replay partage les récepteurs du multiview ; il n'en ouvre aucun de plus.
+
+
+## 0.4.17 — capture locale OBS et relais PTZ (bêta)
+
+- Préparer les caméras en dehors du direct : une **source DistroAV unique**
+  par caméra, qualité HIGH, comportement Toujours active. Le bouton
+  PRÉPARER CAMÉRAS OBS propose ce réglage avec confirmation ; il est bloqué
+  pendant l’enregistrement, le stream ou un replay à l’antenne.
+- Cocher Caméras OBS locales (bêta) dans SoundLive Multiview. Le filtre vidéo
+  transparent observe les images asynchrones DistroAV sans jamais prendre
+  la frame hors de la file OBS ni modifier son contenu. Le mode ne crée
+  aucun récepteur NDI caméra et ne force pas les compteurs d’activation/tally.
+  Si l'image est indisponible, vérifier la source dans OBS et son comportement.
+  Décocher le mode pour revenir au récepteur indépendant historique ;
+  le changement de mode exige l'arrêt du replay et efface son buffer.
+- Les buffers sont limités par durée (64/128/256/512 Mio par caméra) et par
+  un budget global réglable (512 à 4096 Mio, 1024 par défaut). Le clip
+  conservé, les trames temporaires et OBS lui-même consomment de la mémoire
+  supplémentaire. Vérifier la durée réelle, elle dépend de la taille des JPEG.
+- Cocher Relais NDI vers PTZ pour publier les images OBS, **vidéo seulement**,
+  sur le réseau sous « PC OBS (SL RELAY - identité NDI d'origine) ».
+  Une émission par caméra à 720p maximum / 15 i/s pour la surveillance,
+  encodage/réseau indépendant du filtre et du compresseur replay. Les clients
+  NDI se connectent à OBS, et non aux téléphones ; le contrôle VISCA reste
+  direct. Les relais sans client ne traitent qu'une image d'amorçage par seconde.
+  Les aperçus distants Replay et le retour programme OBS local restent inchangés.
+- PTZ Android 0.2.75 : appuyer sur HDMI (qualité), choisir RELAIS OBS LOW ou
+  HD, saisir l'IPv4 du PC OBS. Le nom NDI d'origine doit être renseigné pour
+  chaque caméra, le mode relais ne se rabat jamais sur son flux direct.
+  L'aperçu OCR passe aussi par le relais si ce mode est choisi ; une caméra
+  OCR doit donc être ajoutée à OBS pour être relayée. La lecture OCR et VISCA
+  restent sur la caméra. Le mode NDI direct est toujours disponible.
+- Diagnostic : comparer i/s entrée OBS, abandons capture, i/s buffer,
+  abandons compresseur, mémoire et clients relais. Les sources OBS dupliquées
+  (créées séparément pour une même caméra) sont signalées ; utiliser
+  Ajouter existante dans les scènes pour conserver une réception unique.

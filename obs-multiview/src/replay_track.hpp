@@ -1,5 +1,6 @@
 #pragma once
 #include "replay_ring.hpp"
+#include "replay_cadence.hpp"
 #include <QByteArray>
 #include <QImage>
 #include <QSize>
@@ -15,12 +16,13 @@ class ReplayTrack {
 public:
     using Ring = ReplayRing<QByteArray>;
     using Clip = Ring::Clip;
-    struct Stats { std::size_t bytes = 0; std::uint64_t dropped = 0; double seconds = 0; bool fresh = false; double recordedFps = 0; long long lastAgeMs = -1; };
-    static constexpr std::size_t MaxBytes = 96u * 1024u * 1024u;
-    ReplayTrack(int seconds, int fps);
+    struct Stats { std::size_t bytes = 0; std::uint64_t dropped = 0; double seconds = 0; bool fresh = false; double recordedFps = 0; long long lastAgeMs = -1; std::size_t limit = 0; };
+    static constexpr std::size_t DefaultBytes = 96u * 1024u * 1024u;
+    ReplayTrack(int seconds, int fps, std::size_t bytes=DefaultBytes);
     ~ReplayTrack();
     void submit(const QImage &view, Clock::time_point time);
-    void configure(int seconds, int fps);
+    void submitOwned(QImage image, Clock::time_point time);
+    void configure(int seconds, int fps, std::size_t bytes);
     Clip capture(Clock::time_point begin, Clock::time_point end);
     Stats stats();
 private:
@@ -29,10 +31,12 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<Pending> pending_;
-    Ring ring_{MaxBytes};
+    Ring ring_;
     bool stopping_ = false;
     int seconds_, fps_;
-    Clock::time_point last_{};
+    ReplayCadence cadence_;
+    bool accept(Clock::time_point time);
+    void enqueue(QImage image,Clock::time_point time);
     std::uint64_t dropped_ = 0;
     std::thread worker_;
 };
