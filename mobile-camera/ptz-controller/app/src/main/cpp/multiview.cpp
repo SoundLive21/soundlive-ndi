@@ -1,3 +1,4 @@
+#include "relay_match.hpp"
 #include <jni.h>
 #include <android/native_window_jni.h>
 #include <Processing.NDI.Lib.h>
@@ -118,12 +119,13 @@ struct Receiver {
   while(!stop){
    phase=0;
    uint32_t count=0;const auto* sources=NDIlib_find_get_current_sources(finder,&count);
-   const NDIlib_source_t* chosen=nullptr;unsigned matches=0;
+   const NDIlib_source_t* chosen=nullptr;unsigned matches=0;int bestMatch=0;
    for(uint32_t i=0;sources&&i<count;i++){
     const auto& s=sources[i];std::string url=s.p_url_address?s.p_url_address:"";
     bool sameIp=url==ip||url.rfind(ip+":",0)==0||url.rfind("ndi://"+ip+":",0)==0||url.rfind("ndi://"+ip+"/",0)==0;
-    bool match=sameIp&&(name.empty()||(s.p_ndi_name&&name==s.p_ndi_name));
-    if(match){chosen=&s;++matches;}
+    int match=sameIp&&s.p_ndi_name?sl::relayMatch(s.p_ndi_name,name):0;
+    if(match>bestMatch){bestMatch=match;chosen=&s;matches=1;}
+    else if(match!=0&&match==bestMatch){chosen=&s;++matches;}
    }
    if(matches!=1){state=matches>1?-2:0;NDIlib_find_wait_for_sources(finder,250);continue;}
    // The receive bandwidth is a session setting, never a consequence of selection.

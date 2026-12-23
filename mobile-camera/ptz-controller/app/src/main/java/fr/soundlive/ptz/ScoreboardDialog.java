@@ -16,7 +16,7 @@ import java.util.function.IntConsumer;
  */
 final class ScoreboardDialog extends Dialog {
  private static final String[] NAMES={"Score domicile","Score extérieur","Chronomètre","Période","2 min domicile 1","2 min domicile 2","2 min domicile 3","2 min extérieur 1","2 min extérieur 2","2 min extérieur 3"};
- private final String ip,source;
+ private final String ip,source,relayHost;
  private final boolean receiveHigh;private final IntConsumer onOcrState;
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -48,7 +48,7 @@ final class ScoreboardDialog extends Dialog {
  private static final int BLUE=0xff17679a,TEAL=0xff18766e,GREEN=0xff17784e,RED=0xffb52c42,PURPLE=0xff7443a2,AMBER=0xff9a5d19,GRAY=0xff445266;
  private int[] values={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
  private final int[] colors={0xff4ade80,0xff38bdf8,0xfffbbf24,0xffe879f9,0xff4ade80,0xff4ade80,0xff4ade80,0xff38bdf8,0xff38bdf8,0xff38bdf8};
- ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh,IntConsumer onOcrState){super(context);this.ip=ip;this.source=source;this.receiveHigh=receiveHigh;this.onOcrState=onOcrState;}
+ ScoreboardDialog(Activity context,String ip,String source,boolean receiveHigh,String relayHost,IntConsumer onOcrState){super(context);this.ip=ip;this.source=source;this.relayHost=relayHost;this.receiveHigh=receiveHigh;this.onOcrState=onOcrState;}
  private int dp(float s){return Math.round(s*getContext().getResources().getDisplayMetrics().density);}
  private TextView text(String t){TextView v=new TextView(getContext());v.setText(t);v.setTextColor(Color.WHITE);v.setTextSize(15);return v;}
  private void buttonColor(Button b,int color){
@@ -154,13 +154,13 @@ final class ScoreboardDialog extends Dialog {
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setBackgroundDrawableResource(android.R.color.black);
   LinearLayout root=new LinearLayout(getContext());root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(0xff151b25);
-  TextView title=text("RECONNAISSANCE OCR · "+ip);title.setTypeface(null,Typeface.BOLD);root.addView(title);
+  TextView title=text("RECONNAISSANCE OCR · "+ip+(relayHost.isEmpty()?"":" · VIDÉO RELAIS OBS (non recadrée)"));title.setTypeface(null,Typeface.BOLD);root.addView(title);
   status=text("Lecture de la configuration caméra…");root.addView(status);
   frame=new FrameLayout(getContext());frame.setBackgroundColor(Color.BLACK);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
   video=new TextureView(getContext());frame.addView(video,new FrameLayout.LayoutParams(1,1,Gravity.CENTER));
   regions=new Regions(getContext());frame.addView(regions,new FrameLayout.LayoutParams(-1,-1));
   video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
-   public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){if(!closed&&NdiReceiver.AVAILABLE){previewSurface=new Surface(t);receiver=NdiReceiver.open(previewSurface,ip,source,true,receiveHigh);}}
+   public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){if(!closed&&NdiReceiver.AVAILABLE&&(relayHost.isEmpty()||!source.isEmpty())){previewSurface=new Surface(t);receiver=NdiReceiver.open(previewSurface,relayHost.isEmpty()?ip:relayHost,relayHost.isEmpty()?source:"@sl-relay:"+source,true,receiveHigh);}}
    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){applyVideoTransform();}
    public boolean onSurfaceTextureDestroyed(SurfaceTexture t){closePreview();return true;}
    public void onSurfaceTextureUpdated(SurfaceTexture t){}

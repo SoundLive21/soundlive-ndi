@@ -17,6 +17,10 @@ final class Multiview extends Presentation {
  private final String[] ips=new String[8],names=new String[8],sources=new String[8];
  private final ArrayList<Tile> tiles=new ArrayList<>();
  private final boolean receiveHigh;
+ private final String relayHost;
+ private String videoIp(String ip){return relayHost.isEmpty()?ip:relayHost;}
+ private String videoName(String n){return relayHost.isEmpty()?n:n.isEmpty()?"":"@sl-relay:"+n;}
+ private boolean videoConfigured(String ip,String n){return !ip.isEmpty()&&(relayHost.isEmpty()||!n.isEmpty());}
  private final long[] pins=new long[8];
  private final String[] pinnedIps=new String[8],pinnedNames=new String[8];
  private LinearLayout root,strip;
@@ -90,7 +94,7 @@ final class Multiview extends Presentation {
   networkPrevious=current;networkTime=now;sampleDevice(now);
  }
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;sampleNetwork();for(Tile t:tiles)t.update();updateHeading();ui.postDelayed(this,500);}};
- Multiview(Context context,Display display,boolean receiveHigh){super(context,display);this.receiveHigh=receiveHigh;java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
+ Multiview(Context context,Display display,boolean receiveHigh,String relayHost){super(context,display);this.receiveHigh=receiveHigh;this.relayHost=relayHost;java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
  private int dp(float n){return Math.round(n*getContext().getResources().getDisplayMetrics().density);}
  @Override protected void onCreate(Bundle b){
   super.onCreate(b);
@@ -115,7 +119,7 @@ final class Multiview extends Presentation {
   for(int i=0;i<8;i++){
    if(Objects.equals(pinnedIps[i],ips[i])&&Objects.equals(pinnedNames[i],sources[i])&&(pins[i]!=0||ips[i].isEmpty()))continue;
    long old=pins[i];
-   pins[i]=ips[i].isEmpty()||!NdiReceiver.AVAILABLE?0:NdiReceiver.pin(ips[i],sources[i],receiveHigh);
+   pins[i]=!videoConfigured(ips[i],sources[i])||!NdiReceiver.AVAILABLE?0:NdiReceiver.pin(videoIp(ips[i]),videoName(sources[i]),receiveHigh);
    pinnedIps[i]=ips[i];pinnedNames[i]=sources[i];
    if(old!=0)NdiReceiver.close(old);
   }
@@ -135,7 +139,7 @@ final class Multiview extends Presentation {
  private void updateHeading(){
   int online=0,configured=0;for(int i=0;i<8;i++)if(!ips[i].isEmpty())configured++;
   for(Tile t:tiles)if(!t.high&&t.handle!=0&&NdiReceiver.status(t.handle)==1)online++;
-  heading.setText("SoundLive | MULTIVIEW   •   "+online+"/8 flux actifs   •   "+configured+" configurés   •   "+clockFormat.format(new java.util.Date()));
+  heading.setText("SoundLive | MULTIVIEW"+(relayHost.isEmpty()?"":" · RELAIS OBS "+relayHost)+"   •   "+online+"/8 flux actifs   •   "+configured+" configurés   •   "+clockFormat.format(new java.util.Date()));
  }
  void captureSelected(int slot,java.util.function.Consumer<android.graphics.Bitmap> callback){
   if(main==null||main.slot!=slot||main.handle==0||NdiReceiver.status(main.handle)!=1||NdiReceiver.renderStatus(main.handle)!=1||!main.video.getHolder().getSurface().isValid()){callback.accept(null);return;}
@@ -292,10 +296,10 @@ final class Multiview extends Presentation {
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){start();update();return;}
    // Reuse the main display surface and its renderer on every selection.
    // Native rebind attaches it to the already pinned source without reconnecting NDI.
-   if(handle!=0&&(ip.isEmpty()||!NdiReceiver.rebind(handle,ip,n,receiveHigh)))release();
+   if(handle!=0&&(!videoConfigured(ip,n)||!NdiReceiver.rebind(handle,videoIp(ip),videoName(n),receiveHigh)))release();
    assignmentRevision++;histogramBins=null;aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
   }
-  void start(){if(!ended&&valid&&handle==0&&!address.isEmpty()&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),address,source,high,receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
+  void start(){if(!ended&&valid&&handle==0&&videoConfigured(address,source)&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),videoIp(address),videoName(source),high,receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void update(){
    boolean active=slot>=0&&slot==selected;
@@ -324,7 +328,7 @@ final class Multiview extends Presentation {
    warning.setVisibility(alert?View.VISIBLE:View.GONE);
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
-   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":state==1?(NdiReceiver.quality(handle)==1?" • HD":" • LOW")+(NdiReceiver.consumers(handle)>1?" partagé":""):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":phase==3?" • Format vidéo non pris en charge":phase==1?" • Attente images":" • Recherche NDI";
+   String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":!relayHost.isEmpty()&&source.isEmpty()?" • Nom NDI requis":state==1?(NdiReceiver.quality(handle)==1?" • HD":" • LOW")+(NdiReceiver.consumers(handle)>1?" partagé":""):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":phase==3?" • Format vidéo non pris en charge":phase==1?" • Attente images":relayHost.isEmpty()?" • Recherche NDI":" • Recherche relais OBS";
    caption.setText(high?label:label+info);
    {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
@@ -334,7 +338,7 @@ final class Multiview extends Presentation {
    }
    if(high&&statsPanel!=null){
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
-    signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":"●  Recherche de la source NDI");
+    signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":relayHost.isEmpty()?"●  Recherche de la source NDI":"●  Recherche du relais OBS");
     signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
     String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
     int[] camera=slot>=0&&!empty?cameraTelemetry[slot]:null;
@@ -351,7 +355,7 @@ final class Multiview extends Presentation {
       values[2]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f",data[0]/1000.0,data[1]/1000.0);
       values[4]=Long.toString(data[3]);
      }
-     values[5]=(NdiReceiver.quality(handle)==1?"NDI HD":"NDI LOW")+" · "+NdiReceiver.consumers(handle)+" vue(s)";
+     values[5]=(relayHost.isEmpty()?"NDI ":"OBS RELAIS ")+(NdiReceiver.quality(handle)==1?"HD":"LOW")+" · "+NdiReceiver.consumers(handle)+" vue(s)";
     }
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");

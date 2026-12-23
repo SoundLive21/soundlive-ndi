@@ -9,8 +9,8 @@ android {
   externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + ndiSdkDir } }
   minSdk 26
   targetSdk 35
-  versionCode 77
-  versionName '0.2.74'
+  versionCode 78
+  versionName '0.2.75'
  }
  externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

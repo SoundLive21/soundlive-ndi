@@ -225,15 +225,27 @@ public final class MainActivity extends Activity {
  private android.hardware.display.DisplayManager displays;
  private Multiview multiview;
  private boolean multiviewHigh(){return getPreferences(MODE_PRIVATE).getBoolean("multiviewReceiveHigh",false);}
- private String hdmiQuality(){return multiviewHigh()?"HD":"LOW";}
+ private String relayHost(){return getPreferences(MODE_PRIVATE).getString("obsRelayHost","");}
+ private String hdmiQuality(){return (relayHost().isEmpty()?"":"RELAIS OBS · ")+(multiviewHigh()?"HD":"LOW");}
+ private void configurePreview(String relay,boolean high){
+  getPreferences(MODE_PRIVATE).edit().putBoolean("multiviewReceiveHigh",high).putString("obsRelayHost",relay).apply();
+  closeHdmi();refreshHdmi();notifyMessage("Multiview • "+hdmiQuality(),0xff23794b);
+ }
  private void selectMultiviewQuality(){
-  int current=multiviewHigh()?1:0;
-  new AlertDialog.Builder(this).setTitle("Qualité NDI du PTZ")
-   .setSingleChoiceItems(new String[]{"LOW · économiser la bande passante","HD · meilleure définition"},current,(dialog,choice)->{
-    dialog.dismiss();if(choice==current)return;
-    getPreferences(MODE_PRIVATE).edit().putBoolean("multiviewReceiveHigh",choice==1).apply();
-    closeHdmi();refreshHdmi();
-    notifyMessage("Multiview NDI • "+hdmiQuality(),0xff23794b);
+  int current=(relayHost().isEmpty()?0:2)+(multiviewHigh()?1:0);
+  new AlertDialog.Builder(this).setTitle("Origine vidéo du PTZ")
+   .setSingleChoiceItems(new String[]{"CAMÉRAS DIRECT · NDI LOW","CAMÉRAS DIRECT · NDI HD","RELAIS OBS · LOW (recommandé)","RELAIS OBS · HD"},current,(dialog,choice)->{
+    dialog.dismiss();
+    if(choice<2){configurePreview("",choice==1);return;}
+    EditText ip=field("Adresse IPv4 du PC OBS");
+    ip.setText(relayHost().isEmpty()?"10.10.2.162":relayHost());ip.setSingleLine(true);ip.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+    AlertDialog address=new AlertDialog.Builder(this).setTitle("PC OBS · relais vidéo").setMessage("Activez Caméras OBS locales et Relais NDI vers PTZ dans SoundLive Multiview. Le pilotage VISCA reste connecté aux caméras. Aucun retour automatique vers le flux direct.").setView(ip).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+    address.setOnShowListener(v->address.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
+     String value=ip.getText().toString().trim();String[] parts=value.split("\\.",-1);boolean ok=parts.length==4;
+     for(String part:parts)try{if(part.isEmpty()||!part.matches("[0-9]{1,3}")||Integer.parseInt(part)>255)ok=false;}catch(Exception e){ok=false;}
+     if(!ok){ip.setError("Adresse IPv4 invalide");return;}
+     address.dismiss();configurePreview(value,choice==3);
+    }));address.show();
    }).setNegativeButton("Annuler",null).show();
  }
  private android.net.wifi.WifiManager.MulticastLock ndiMulticast;
@@ -307,7 +319,7 @@ public final class MainActivity extends Activity {
   try{
    android.net.wifi.WifiManager wifi=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
    if(wifi!=null){ndiMulticast=wifi.createMulticastLock("SoundLivePTZ-NDI");ndiMulticast.setReferenceCounted(false);ndiMulticast.acquire();}
-   multiview=new Multiview(this,target,multiviewHigh());syncMultiview();multiview.show();
+   multiview=new Multiview(this,target,multiviewHigh(),relayHost());syncMultiview();multiview.show();
    if(hdmiStatus!=null)hdmiStatus.setText("HDMI : multiview "+hdmiQuality()+" ▾");notifyMessage("HDMI • multiview actif",0xff23794b);
   }catch(RuntimeException e){closeHdmi();if(hdmiStatus!=null)hdmiStatus.setText("HDMI : erreur");notifyMessage("HDMI • "+e.getMessage(),RED);}
  }
@@ -393,7 +405,7 @@ public final class MainActivity extends Activity {
   if(!NdiReceiver.AVAILABLE){notifyMessage("Aperçu NDI indisponible",RED);return;}
   String source=streamNames[cam]==null||streamNames[cam].isEmpty()?cameraSource(cam):streamNames[cam];
   final long g=generation;
-  new ScoreboardDialog(this,cameraAddress(cam),source,multiviewHigh(),value->{if(g==generation&&cam==connectedCamera)setOcrState(value);}).show();
+  new ScoreboardDialog(this,cameraAddress(cam),source,multiviewHigh(),relayHost(),value->{if(g==generation&&cam==connectedCamera)setOcrState(value);}).show();
  }
  private void openCameraOptions(){
   if(connectedCamera<0||connecting||streamBusy||!cameraOnline[connectedCamera])return;
@@ -763,7 +775,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   LinearLayout root=column();root.setPadding(dp(16),dp(8),dp(16),dp(8));root.setBackgroundColor(BG);
-  LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran • "+hdmiQuality()+" ▾",12);hdmiStatus.setGravity(Gravity.RIGHT);hdmiStatus.setOnClickListener(v->selectMultiviewQuality());hdmiStatus.setContentDescription("Réglage qualité NDI du PTZ");connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
+  LinearLayout header=row();TextView title=label("SoundLive  |  PTZ",25);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));LinearLayout connectionInfo=column();connectionInfo.setGravity(Gravity.RIGHT);status=label("Hors connexion",14);status.setGravity(Gravity.RIGHT);connectionInfo.addView(status);hdmiStatus=label("HDMI : aucun écran • "+hdmiQuality()+" ▾",12);hdmiStatus.setGravity(Gravity.RIGHT);hdmiStatus.setOnClickListener(v->selectMultiviewQuality());hdmiStatus.setContentDescription("Origine vidéo et qualité du PTZ");connectionInfo.addView(hdmiStatus);header.addView(connectionInfo);fullscreen=getPreferences(MODE_PRIVATE).getBoolean("fullscreen",false);fullscreenButton=button("Plein écran",BLUE,()->{fullscreen=!fullscreen;getPreferences(MODE_PRIVATE).edit().putBoolean("fullscreen",fullscreen).apply();applyFullscreen();});fullscreenButton.setTextSize(12);LinearLayout.LayoutParams fullLp=new LinearLayout.LayoutParams(-2,dp(42));fullLp.leftMargin=dp(10);header.addView(fullscreenButton,fullLp);add(root,header);
   LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(6);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(118),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}

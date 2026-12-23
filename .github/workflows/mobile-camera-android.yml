@@ -52,6 +52,10 @@ jobs:
           /tmp/sl-sender-async
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-sender-sync
           /tmp/sl-sender-sync
+      - name: Test PTZ relay identity matching
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Imobile-camera/ptz-controller/app/src/main/cpp mobile-camera/tests/RelayMatchTest.cpp -o /tmp/sl-relay-match
+          /tmp/sl-relay-match
       - name: Compile camera and PTZ Java without proprietary SDK
         run: |
           gradle --no-daemon -p mobile-camera/android :app:compileDebugJavaWithJavac
