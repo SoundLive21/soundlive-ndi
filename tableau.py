@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.318"
+SOFTWARE_VERSION = "1.4.319"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -4804,7 +4804,8 @@ class Request(BaseHTTPRequestHandler):
                         elif action in ("overlays","collection"):
                             with OVERLAY_LOCK:
                                 rows=overlay_read()
-                                if len(rows)+len(plan["scenes"])>50:
+                                overlay_count=sum(not scene.get("clean") for scene in plan["scenes"])
+                                if len(rows)+overlay_count>50:
                                     raise ValueError("Limite de 50 overlays : supprime les anciens overlays inutilisés avant de créer ce pack.")
                                 tokens=[]
                                 group_id=secrets.token_hex(16)
@@ -4813,10 +4814,13 @@ class Request(BaseHTTPRequestHandler):
                                 if group_name!=label:
                                     group_name+=" · "+label
                                 for scene in plan["scenes"]:
+                                    if scene.get("clean"):
+                                        tokens.append(None)
+                                        continue
                                     token=secrets.token_hex(24)
                                     tokens.append(token)
                                     rows[token]={**scene["overlay"],"group_id":group_id,"group_name":group_name}
-                                result={"count":len(tokens)}
+                                result={"count":overlay_count}
                                 if action=="collection":
                                     sport_token=None
                                     if plan["pack"]=="sport":

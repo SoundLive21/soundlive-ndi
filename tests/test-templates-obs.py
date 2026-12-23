@@ -71,13 +71,17 @@ class TestTemplates(unittest.TestCase):
             config=dict(pack="sport",event="Championnat",camera_count=2,cam1="CAM LARGE",cam_name1="Plan large",
                         wide_camera=2,partners="Partenaire A\nPartenaire B",event_date="2026-12-22",
                         show_event_date=True,show_penalties=True,origin="http://10.10.2.161:8766",
-                        logo="",start="2026-12-22T20:00:00+01:00",private_token="never")
+                        logo="",start="2026-12-22T20:00:00+01:00",private_token="never",
+                        standings=[{"team":"CSHB","played":"12","points":"24"}],
+                        upcoming_matches=[{"date":"2027-01-03","time":"16:00","home":"CSHB","away":"Troyes"}])
             a=change("save_profile",name="Handball",config=config)["active_profile"]
             key=a["id"]
             self.assertNotIn("private_token",a["config"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"],a)
             self.assertEqual(a["config"]["wide_camera"],2)
             self.assertEqual(a["config"]["partners"],config["partners"])
+            self.assertEqual(a["config"]["standings"],config["standings"])
+            self.assertEqual(a["config"]["upcoming_matches"],config["upcoming_matches"])
             self.assertEqual(path.stat().st_mode&0o777,0o600)
             with self.assertRaises(ValueError): change("save_profile",name="HANDBALL",config=config)
             with self.assertRaises(ValueError): change("save_profile",name="Invalid",config={**config,"camera_count":0})
@@ -89,7 +93,7 @@ class TestTemplates(unittest.TestCase):
             self.assertIsNone(change("delete_profile",id=key)["active_profile"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["profiles"],[])
     def test_packs(self):
-        for pack,count in (("seminaire",8),("interview",7),("sport",14)):
+        for pack,count in (("seminaire",8),("interview",7),("sport",18)):
             with self.subTest(pack=pack):
                 p=self.make(pack)
                 self.assertEqual(len(p["scenes"]),count)
@@ -106,7 +110,11 @@ class TestTemplates(unittest.TestCase):
                     if s["id"]=="scene":
                         for i in s["settings"]["items"]:
                             self.assertEqual(i["source_uuid"],by_name[i["name"]]["uuid"])
-                        self.assertEqual(by_name[s["settings"]["items"][-1]["name"]]["id"],"browser_source")
+                        if s["name"]=="Plan large sans habillage":
+                            self.assertEqual(len(s["settings"]["items"]),1)
+                            self.assertEqual(by_name[s["settings"]["items"][0]["name"]]["id"],"ndi_source")
+                        else:
+                            self.assertEqual(by_name[s["settings"]["items"][-1]["name"]]["id"],"browser_source")
                 if pack=="sport":
                     self.assertIn("SoundLive Replay",by_name)
                     self.assertEqual(by_name["SoundLive Replay"]["settings"]["items"][0]["name"],"Vidéo replay SoundLive")
@@ -173,8 +181,12 @@ class TestTemplates(unittest.TestCase):
         self.assertTrue(shared["settings"]["url"].endswith("/sport-live/"+"b"*48))
         duel=next(s for s in col["sources"] if s["name"]=="SoundLive · Duel 7 mètres")
         self.assertTrue(duel["settings"]["url"].endswith("/sport-seven/"+"b"*48))
+        special={s["name"] for s in p["scenes"] if s.get("clean") or s.get("standalone")}
         for scene in [s for s in col["sources"] if s["id"]=="scene"]:
-            self.assertEqual(scene["settings"]["items"][-1]["source_uuid"],duel["uuid"] if scene["name"]=="SoundLive 7 mètres" else shared["uuid"])
+            if scene["name"] in special:
+                self.assertNotIn(shared["uuid"],[i["source_uuid"] for i in scene["settings"]["items"]])
+            else:
+                self.assertEqual(scene["settings"]["items"][-1]["source_uuid"],duel["uuid"] if scene["name"]=="SoundLive 7 mètres" else shared["uuid"])
         seven=next(s for s in col["sources"] if s["name"]=="SoundLive 7 mètres")
         by_id={s["uuid"]:s for s in col["sources"]}
         videos=[i for i in seven["settings"]["items"] if by_id[i["source_uuid"]]["id"]=="ndi_source"]
@@ -186,6 +198,72 @@ class TestTemplates(unittest.TestCase):
         plan=t.prepare_overlays(t.build_pack({"pack":"sport","event":"A"*120},env["OVERLAY_DEFAULT"],env["overlay_default_layout"]))
         for scene in plan["scenes"]: env["overlay_validate"](scene["overlay"])
         self.assertEqual(len({s["overlay"]["name"] for s in plan["scenes"]}),len(plan["scenes"]))
+    def test_sport_tables(self):
+        standings=[dict(team=f"Équipe {i:02}",played=12,won="6",drawn=2,lost=4,
+                        difference=-12,points=14) for i in range(1,14)]
+        upcoming=[dict(date="2027-01-03",time="15:30",home="CSHB",away=f"Équipe {i:02}") for i in range(1,14)]
+        p=self.make("sport",standings=standings,upcoming_matches=upcoming)
+        by_name={s["name"]:s for s in p["scenes"]}
+        for prefix,kind in (("Classement","Ligne"),("Prochains matchs","Match")):
+            for page,count in ((1,12),(2,1)):
+                scene=by_name[f"{prefix} {page}/2"]
+                self.assertTrue(scene["standalone"])
+                self.assertFalse(scene["videos"])
+                rows=[l for l in scene["overlay"]["layout"] if l["name"].startswith(kind+" ")]
+                self.assertEqual(len(rows),count)
+                self.assertEqual(rows[0]["name"],f"{kind} {1 if page==1 else 13}")
+                for l in rows:
+                    self.assertLessEqual(l["y"]+l["h"],1080)
+                    self.assertLessEqual(len(l["text"])*l["size"]*.61,l["w"]-16)
+                    self.assertEqual(l["font"],"monospace")
+        first=by_name["Classement 1/2"]["overlay"]["layout"]
+        self.assertIn("Équipe 01",first[5]["text"])
+        self.assertIn("-12",first[5]["text"])
+        match=next(l for l in by_name["Prochains matchs 1/2"]["overlay"]["layout"] if l["name"]=="Match 1")
+        self.assertIn("03/01/2027",match["text"])
+        self.assertIn("15:30",match["text"])
+        max_p=self.make("sport",camera_count=8,
+                        standings=[dict(team="W"*36,played=999,won=999,drawn=999,lost=999,difference=-999,points=-999)]*36,
+                        upcoming_matches=[dict(home="W"*30,away="W"*30,date="2027-12-31",time="23:59")]*36)
+        self.assertEqual(len([s for s in max_p["scenes"] if s["name"].startswith("Classement")]),3)
+        self.assertEqual(len([s for s in max_p["scenes"] if s["name"].startswith("Prochains matchs")]),3)
+        for kw in (dict(standings=[{}]*37),dict(standings="x"),dict(standings=[dict(team="",points=5)]),
+                   dict(standings=[dict(team="X",won=-1)]),dict(standings=[dict(team="X",points=True)]),
+                   dict(upcoming_matches=[dict(home="X",away="Y",date="2027-02-30")]),
+                   dict(upcoming_matches=[dict(home="X",away="Y",time="26:99")]),
+                   dict(upcoming_matches=[dict(home="X")])):
+            with self.assertRaises(ValueError): self.make("sport",**kw)
+    def test_wide_scenes_reuse_sources_and_no_overlay(self):
+        p=self.make("sport",wide_camera=2,interview_camera=1)
+        plan={s["name"]:s for s in p["scenes"]}
+        clean=plan["Plan large sans habillage"]
+        self.assertTrue(clean["clean"])
+        self.assertFalse(clean["overlay"]["logo_visible"])
+        self.assertEqual(clean["videos"][0]["ndi"],"CAM 2 (iPad)")
+        pip=plan["Plan large + interview"]
+        self.assertEqual([v["ndi"] for v in pip["videos"]],["CAM 2 (iPad)","CAM 1 (S21)"])
+        self.assertEqual(pip["videos"][0]["box"],(0,0,1920,1080))
+        self.assertEqual(pip["videos"][1]["box"],(1248,622,608,342))
+        x,y,w,h=pip["videos"][1]["box"]
+        for l in pip["overlay"]["layout"]:
+            if l["id"] in ("logo","ticker"): continue
+            self.assertTrue(l["x"]+l["w"]<=x or l["x"]>=x+w or l["y"]+l["h"]<=y or l["y"]>=y+h)
+        tokens=[None if s.get("clean") else "a"*46+f"{i:02}" for i,s in enumerate(p["scenes"])]
+        c=t.collection(p,tokens,"https://regie:8766","b"*48)
+        sources={s["name"]:s for s in c["sources"]}
+        ci=sources["Plan large sans habillage"]["settings"]["items"]
+        self.assertEqual(len(ci),1)
+        self.assertEqual(sources[ci[0]["name"]]["settings"]["ndi_source_name"],"CAM 2 (iPad)")
+        pi=sources["Plan large + interview"]["settings"]["items"]
+        self.assertEqual([sources[i["name"]]["settings"]["ndi_source_name"] for i in pi if sources[i["name"]]["id"]=="ndi_source"],["CAM 2 (iPad)","CAM 1 (S21)"])
+        self.assertEqual(len([s for s in c["sources"] if s["id"]=="ndi_source"]),2)
+        self.assertNotIn("Habillage • Plan large sans habillage",sources)
+        for name in ("Classement","Prochains matchs"):
+            items=sources[name]["settings"]["items"]
+            self.assertEqual(len(items),1)
+            self.assertEqual(sources[items[0]["name"]]["id"],"browser_source")
+        one=self.make("sport",camera_count=1)
+        self.assertEqual(len(next(s for s in one["scenes"] if s["name"]=="Plan large + interview")["videos"]),1)
     def test_sport_options(self):
         plan=self.make("sport",show_period=False,show_penalties=True,stinger_path=r"C:\SoundLive\GO-Replay-1080p60.webm")
         for scene in plan["scenes"]:

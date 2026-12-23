@@ -7,6 +7,53 @@ from urllib.parse import urlsplit, urlencode
 from datetime import datetime
 
 PACKS = {"seminaire": "Séminaire", "interview": "Interview", "sport": "Sport"}
+SPORT_TABLE_LIMIT = 36
+SPORT_TABLE_PAGE = 12
+
+def sport_table_rows(data, key):
+    """Validate editable rows; never turn missing results into invented zeroes."""
+    raw=data.get(key,[])
+    if not isinstance(raw,list) or len(raw)>SPORT_TABLE_LIMIT:
+        raise ValueError("Maximum 36 lignes par tableau Sport.")
+    fields={"standings":("team","played","won","drawn","lost","difference","points"),
+            "upcoming_matches":("date","time","home","away")}[key]
+    result=[]
+    for n,row in enumerate(raw,1):
+        if not isinstance(row,dict):
+            raise ValueError("Ligne Sport invalide.")
+        cleaned={}
+        for field in fields:
+            value=row.get(field,"")
+            if key=="standings" and field!="team" and type(value) is int:
+                value=str(value)
+            limit=36 if field=="team" else 30 if field in ("home","away") else 10
+            if not isinstance(value,str) or len(value)>limit or (value and not value.isprintable()):
+                raise ValueError(f"Ligne {n} : champ {field} invalide.")
+            cleaned[field]=value.strip()
+        if not any(cleaned.values()): continue
+        if key=="standings":
+            if not cleaned["team"]: raise ValueError(f"Classement, ligne {n} : renseigne l’équipe.")
+            for field in fields[1:]:
+                v=cleaned[field]
+                if not v: continue
+                signed=field in ("difference","points")
+                if not re.fullmatch(r"[+-]?[0-9]{1,3}" if signed else r"[0-9]{1,3}",v):
+                    raise ValueError(f"Classement, ligne {n} : nombre invalide.")
+                cleaned[field]=str(int(v))
+        else:
+            if not cleaned["home"] or not cleaned["away"]:
+                raise ValueError(f"Prochains matchs, ligne {n} : renseigne les deux équipes.")
+            for field,fmt,pattern in (("date","%Y-%m-%d",r"[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+                                      ("time","%H:%M",r"[0-9]{2}:[0-9]{2}")):
+                v=cleaned[field]
+                if v:
+                    try:
+                        if not re.fullmatch(pattern,v): raise ValueError()
+                        datetime.strptime(v,fmt)
+                    except ValueError: raise ValueError(f"Prochains matchs, ligne {n} : date ou heure invalide.")
+        result.append(cleaned)
+    return result
+
 def build_pack(data, defaults, default_layout):
     if not isinstance(data, dict) or data.get("pack") not in PACKS:
         raise ValueError("Choisis un pack.")
@@ -99,13 +146,13 @@ def build_pack(data, defaults, default_layout):
         i=min(i,count-1)
         role="CAM "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else "")
         return {"role":role,"ndi":cameras[i],"box":box}
-    def add(name, layers, videos=(), replay=False):
+    def add(name, layers, videos=(), replay=False, clean=False, standalone=False):
         suffix=" · "+name
         row={**defaults,"name":event[:max(1,80-len(suffix))]+suffix,"title":PACKS[pack],"text":"","background":primary,
-             "accent":accent,"visible":False,"clock":False,"date":False,"logo":logo,"logo_visible":bool(logo)}
+             "accent":accent,"visible":False,"clock":False,"date":False,"logo":logo,"logo_visible":bool(logo) and not clean}
         built=default_layout(row)
         row["layout"]=[built[0],*layers,built[1]]
-        scenes.append({"name":name,"overlay":row,"videos":list(videos),"replay":replay})
+        scenes.append({"name":name,"overlay":row,"videos":list(videos),"replay":replay,"clean":clean,"standalone":standalone})
     def slate(name,title,timekey=None):
         layers=[rect("Fond",0,0,1920,1080),rect("Accent",110,300,20,390,accent),
                 txt("Événement",155,300,1550,105,event.upper(),58),
@@ -159,6 +206,48 @@ def build_pack(data, defaults, default_layout):
         partner_ticker["visible"]=bool(partner_text)
         layers.extend([partner_label,partner_ticker])
         add(name,layers,[camera(wide_camera-1,(1200,680,640,360))])
+    def table_scenes(key,title):
+        rows=sport_table_rows(data,key)
+        pages=max(1,(len(rows)+SPORT_TABLE_PAGE-1)//SPORT_TABLE_PAGE)
+        standings=key=="standings"
+        def line(*values):
+            if standings:
+                rank,team,j,g,n,p,diff,points=values
+                return f"{rank:>3}  {team:<36}  {j:>3}  {g:>3}  {n:>3}  {p:>3}  {diff:>5}  {points:>4}"
+            date,time,local,visitor=values
+            return f"{date:<10}  {time:<5}  {local:<30}  {visitor:<30}"
+        def row_layer(name,y,content,bg,foreground="#ffffff"):
+            item=layer("text",name,85,y,1750,54,content,34,bg,True)
+            item.update(font="monospace",foreground=foreground,transition="none")
+            return item
+        def tint(amount):
+            c=[int(primary[i:i+2],16) for i in (1,3,5)]
+            return "#"+"".join(f"{round(v+(255-v)*amount):02x}" for v in c)
+        # One independently editable layer per row; 12 rows fit the existing 18-layer ceiling.
+        header_fg="#101820" if sum(int(accent[i:i+2],16)*w for i,w in ((1,.299),(3,.587),(5,.114)))>168 else "#ffffff"
+        for page in range(pages):
+            start=page*SPORT_TABLE_PAGE
+            name=title+(f" {page+1}/{pages}" if pages>1 else "")
+            layers=[rect("Fond",0,0,1920,1080),
+                    txt("Titre",85,40,1550,90,title.upper()+(f"  {page+1}/{pages}" if pages>1 else ""),64),
+                    txt("Événement",85,135,1550,65,event,34),
+                    row_layer("Colonnes",218,line("R","ÉQUIPE","J","G","N","P","DIFF","PTS") if standings else
+                              line("DATE","HEURE","DOMICILE","EXTÉRIEUR"),accent,header_fg)]
+            for index,row in enumerate(rows[start:start+SPORT_TABLE_PAGE]):
+                if standings:
+                    rank=start+index+1
+                    content=line(str(rank),row["team"],*(row[k] or "—" for k in ("played","won","drawn","lost","difference","points")))
+                    label=f"Ligne {rank}"
+                else:
+                    date=datetime.strptime(row["date"],"%Y-%m-%d").strftime("%d/%m/%Y") if row["date"] else "—"
+                    content=line(date,row["time"] or "—",row["home"],row["away"])
+                    label=f"Match {start+index+1}"
+                layers.append(row_layer(label,284+index*60,content,tint(.11 if index%2 else .06)))
+            if not rows:
+                layers.append(txt("Tableau vide",85,320,1750,90,"Aucune donnée renseignée",38,"center"))
+            add(name,layers,standalone=True)
+            logo_layer=scenes[-1]["overlay"]["layout"][-1]
+            logo_layer.update(x=1670,y=28,w=165,h=165)
     if pack=="sport": sport_slate("Attente","BIENTÔT EN DIRECT","start")
     else: slate("Attente","BIENTÔT EN DIRECT","start")
     if pack=="seminaire":
@@ -182,6 +271,7 @@ def build_pack(data, defaults, default_layout):
         for i in range(count):
             name="Direct – caméra "+str(i+1)+(" · "+camera_names[i] if camera_names[i] else "")
             add(name,score(),[camera(i)])
+        add("Plan large sans habillage",[],[camera(wide_camera-1)],clean=True)
         add("SoundLive Replay",score()+[txt("Replay",1460,55,390,85,"GO REPLAY",49,"center",accent,True)],
             [{"role":"Replay","ndi":"","box":(0,0,1920,1080)}],True)
         add("SoundLive 7 mètres",score(),[camera(i) for i in range(count)])
@@ -189,12 +279,27 @@ def build_pack(data, defaults, default_layout):
         scenes[-1]["seven_camera"]=seven_camera
         add("Temps mort",score()+lower("TEMPS MORT",event),[camera()])
         add("Interview",lower(guest,role),[camera(interview_camera-1)])
+        # A duplicate camera cannot supply an independent interview angle.
+        pip=[camera(wide_camera-1)]
+        pip_layers=[]
+        distinct=wide_camera!=interview_camera and (not cameras[wide_camera-1] or cameras[wide_camera-1]!=cameras[interview_camera-1])
+        if distinct:
+            pip.append(camera(interview_camera-1,(1248,622,608,342)))
+            pip_layers=[txt("Titre interview",1228,576,648,46,"INTERVIEW",28,"center",accent,True),
+                        rect("Bordure gauche",1228,622,20,342,accent),
+                        rect("Bordure droite",1856,622,20,342,accent),
+                        rect("Bordure basse",1228,964,648,20,accent),
+                        txt("Invité",1228,984,648,54,guest,30,"center",primary,True)]
+        add("Plan large + interview",pip_layers,pip,standalone=True)
         for key,team in (("home",home),("away",away)):
             side="domicile" if key=="home" else "extérieur"
             for title,person_key in (("Coach","coach"),("Capitaine","captain")):
                 person=field(person_key+"_"+key,title+" "+team,60)
                 add("Interview – "+title.lower()+" "+side,lower(person,title+" · "+team),[camera(interview_camera-1)])
-    if pack=="sport": sport_slate("Pause","C'EST LA MI-TEMPS","pause")
+    if pack=="sport":
+        table_scenes("standings","Classement")
+        table_scenes("upcoming_matches","Prochains matchs")
+        sport_slate("Pause","C'EST LA MI-TEMPS","pause")
     else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
@@ -252,13 +357,16 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
                 if key not in shared: shared[key]=source("À configurer • "+role,"ndi_source",{"ndi_source_name":"","ndi_bw_mode":0,"ndi_audio":False})
             append(shared[key],video["box"])
             if scene.get("seven"): items[-1]["visible"]=(len(items)==scene["seven_camera"])
+        if scene.get("clean"):
+            source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
+            continue
         url=origin+"/overlay/"+tokens[n]
         browser={"url":url,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False}
         if any(l["kind"]=="scene-countdown" for l in scene["overlay"]["layout"]):
             browser["url"]+="?"+urlencode({"scene":scene["name"]})
             browser["webpage_control_level"]=2  # Read scene state only; no OBS control.
         append(source("Habillage • "+scene["name"],"browser_source",browser))
-        if plan["pack"]=="sport" and sport_graphics_token:
+        if plan["pack"]=="sport" and sport_graphics_token and not scene.get("standalone"):
             if not re.fullmatch(r"[a-f0-9]{48}",sport_graphics_token): raise ValueError("Lien graphique Sport invalide.")
             key=("seven-graphics",) if scene.get("seven") else ("sport-graphics",)
             if key not in shared: shared[key]=source("SoundLive · Duel 7 mètres" if scene.get("seven") else "SoundLive · Équipes et statistiques","browser_source",{"url":origin+("/sport-seven/" if scene.get("seven") else "/sport-live/")+sport_graphics_token,"width":1920,"height":1080,"fps":30,"shutdown":False,"restart_when_active":False})
@@ -291,7 +399,7 @@ PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent",
     "speaker","guest","role","home","away","score_host","coach_home","coach_away",
     "captain_home","captain_away","partners","event_date","origin","stinger_path",
     "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
-    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start")
+    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
 PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile"}
 
