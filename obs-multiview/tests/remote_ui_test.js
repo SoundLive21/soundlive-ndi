@@ -4,6 +4,11 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
 const hpp=fs.readFileSync(path.join(__dirname,'..','src','remote_ui.hpp'),'utf8');
 const html=[...hpp.matchAll(/R"SLHTML\(([\s\S]*?)\)SLHTML"/g)].map(x=>x[1]).join('');
 const script=html.split('<script>')[1].split('</script>')[0];
+// The tactile seek target stays large in desktop AND compact layouts.
+assert.match(html,/::-webkit-slider-thumb\{[^}]*width:68px;height:68px/);
+assert.match(html,/::-moz-range-thumb\{[^}]*width:68px;height:68px/);
+for(const match of html.matchAll(/input\[type=range\]\{[^}]*height:(\d+)px/g))
+ assert.ok(Number(match[1])>=80,'seek touch area must remain at least 80px tall');
 class Element{
  constructor(tag='button'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.disabled=false;this.style={};this._text='';this._classes=new Set();this.classList={toggle:(k,on)=>{if(on)this._classes.add(k);else this._classes.delete(k);},add:k=>this._classes.add(k)};}
  set className(value){this._classes=new Set(value.split(/\s+/).filter(Boolean));}

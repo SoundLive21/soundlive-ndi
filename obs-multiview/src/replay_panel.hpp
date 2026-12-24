@@ -109,9 +109,9 @@ public:
         seek_->setTracking(true);
         seek_->setToolTip("↑ : image suivante · ↓ : image précédente");
         for (auto *b : {airButton_,restartButton_,liveButton_}) b->setMinimumHeight(60);
-        seek_->setMinimumHeight(52);
-        seek_->setStyleSheet("QSlider::groove:horizontal{height:12px;background:#344155;border-radius:6px;}"
-                             "QSlider::handle:horizontal{width:34px;margin:-12px 0;background:#ffca68;border-radius:16px;}");
+        seek_->setMinimumHeight(76);
+        seek_->setStyleSheet("QSlider::groove:horizontal{height:22px;background:#344155;border-radius:11px;}"
+                             "QSlider::handle:horizontal{width:62px;margin:-20px 0;background:#ffca68;border-radius:30px;}");
         right->addWidget(seek_);
         state_ = new QLabel("Replay désactivé",this);
         info_ = new QLabel(this);
