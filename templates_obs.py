@@ -477,10 +477,15 @@ def build_pack(data, defaults, default_layout):
     pause_minutes=data.get("pause_minutes",15)
     if type(pause_minutes) is not int or not 0<=pause_minutes<=180:
         raise ValueError("Durée de pause invalide (0 à 180 minutes).")
+    pause_ocr=data.get("pause_ocr",False)
+    if type(pause_ocr) is not bool:
+        raise ValueError("Option OCR de pause invalide.")
     slides=field("slides","",220)
     home=field("home","DOMICILE",25)
     away=field("away","EXTÉRIEUR",25)
     host=field("score_host","",128)
+    if pack=="sport" and pause_ocr and not host.strip():
+        raise ValueError("Sélectionne un agent caméra OCR pour le chronomètre de pause.")
     guest=field("guest","Nom de l’invité",60)
     speaker=field("speaker","Nom de l’intervenant",60)
     presenter_name=field("presenter_name","",60)
@@ -545,7 +550,9 @@ def build_pack(data, defaults, default_layout):
                 txt("Titre",155,285,1550,135,title,96)]
         if subtitle: layers.append(txt("Sous-titre",155,425,1500,55,subtitle,38))
         if show_event_date: layers.append(txt("Date",155,485,950,50,event_stamp,38))
-        if timekey=="pause" and pause_minutes:
+        if timekey=="pause" and pause_ocr:
+            layers.append(layer("scoreboard","Chrono pause OCR",155,550,800,130,size=96,score_host=host,score_field="clock"))
+        elif timekey=="pause" and pause_minutes:
             layers.append(layer("scene-countdown","Durée de pause (minutes)",155,550,800,130,str(pause_minutes),96))
         elif timekey=="start" and data.get("start"):
             layers.append(layer("countdown","Compte à rebours",155,550,800,130,data["start"],96))
@@ -798,7 +805,7 @@ PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent",
     "speaker","guest","role","presenter_name","home","away","score_host","coach_home","coach_away",
     "captain_home","captain_away","partners","event_date","event_time","origin","stinger_path",
     "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
-    "camera_count","interview_camera","presenter_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
+    "camera_count","interview_camera","presenter_camera","wide_camera","seven_camera","pause_minutes","pause_ocr","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
 PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile","save_ffhb_preference"}
 FFHB_PREF_FIELDS={"ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto"}

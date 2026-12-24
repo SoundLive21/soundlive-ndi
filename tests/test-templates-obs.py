@@ -71,7 +71,7 @@ class TestTemplates(unittest.TestCase):
                 return result
             config=dict(pack="sport",event="Championnat",camera_count=2,cam1="CAM LARGE",cam_name1="Plan large",
                         wide_camera=2,presenter_camera=1,presenter_name="Camille Martin",partners="Partenaire A\nPartenaire B",event_date="2026-12-22",event_time="18:45",
-                        show_event_date=True,show_penalties=True,origin="http://10.10.2.161:8766",
+                        show_event_date=True,show_penalties=True,pause_ocr=True,score_host="ScoreCam",origin="http://10.10.2.161:8766",
                         logo="",start="2026-12-22T20:00:00+01:00",private_token="never",
                         standings=[{"team":"CSHB","played":"12","points":"24","goals_for":"320","goals_against":"290"}],
                         ffhb_url="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/classements/",ffhb_auto=True,
@@ -81,6 +81,7 @@ class TestTemplates(unittest.TestCase):
             self.assertNotIn("private_token",a["config"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"],a)
             self.assertEqual(a["config"]["wide_camera"],2)
+            self.assertTrue(a["config"]["pause_ocr"])
             self.assertEqual(a["config"]["presenter_camera"],1)
             self.assertEqual(a["config"]["presenter_name"],"Camille Martin")
             self.assertEqual(a["config"]["event_time"],"18:45")
@@ -148,6 +149,33 @@ class TestTemplates(unittest.TestCase):
         self.assertFalse(any(l["kind"]=="scene-countdown" for s in p["scenes"] for l in s["overlay"]["layout"]))
         for kw in (dict(camera_count=9),dict(camera_count=0),dict(pause_minutes=181),dict(pause_minutes=-1),dict(camera_count=2,interview_camera=3)):
             with self.assertRaises(ValueError): self.make("sport",**kw)
+    def test_optional_ocr_pause(self):
+        plan=self.make("sport",pause_ocr=True,pause_minutes=0)
+        pause=next(s for s in plan["scenes"] if s["name"]=="Pause")
+        layers=pause["overlay"]["layout"]
+        self.assertFalse(any(l["kind"]=="scene-countdown" for l in layers))
+        clock=next(l for l in layers if l["name"]=="Chrono pause OCR")
+        self.assertEqual((clock["kind"],clock["score_host"],clock["score_field"]),("scoreboard","scorecam","clock"))
+        self.assertEqual(tuple(clock[k] for k in ("x","y","w","h","size")),(155,550,800,130,96))
+        stored={}
+        for now,raw,expected in [(1,1000,"10:00"),(2,959,"09:59"),(3,None,"09:59"),(4,0,"00:00")]:
+            report=env["scoreboard_report"]({"enabled":True,"clock":raw})
+            sports_live.update_scoreboard(stored,report,now)
+            env["EMITTER_SCOREBOARDS"]["scorecam"]=stored
+            try:
+                self.assertEqual(env["overlay_score_values"](layers,env["scoreboard_live"](now=now+120))[clock["id"]],expected)
+            finally:
+                env["EMITTER_SCOREBOARDS"].clear()
+        self.assertEqual(env["overlay_score_values"](layers,{})[clock["id"]],"—")
+        col=t.collection(plan,["a"*46+f"{i:02}" for i in range(len(plan["scenes"]))],"http://10.10.2.161:8766")
+        browser=next(s["settings"] for s in col["sources"] if s["name"]=="Habillage • Pause")
+        self.assertNotIn("?scene=",browser["url"])
+        self.assertNotIn("webpage_control_level",browser)
+        self.assertFalse(any(l["name"]=="Chrono pause OCR" for s in plan["scenes"] if s["name"]!="Pause" for l in s["overlay"]["layout"]))
+        with self.assertRaises(ValueError): self.make("sport",pause_ocr=True,score_host="")
+        with self.assertRaises(ValueError): self.make("sport",pause_ocr="true")
+        seminar=self.make("seminaire",pause_ocr=True,pause_minutes=15)
+        self.assertTrue(any(l["kind"]=="scene-countdown" for s in seminar["scenes"] for l in s["overlay"]["layout"]))
     def test_halftime(self):
         p=self.make("sport",wide_camera=2,partners="Partenaire A\n\nPartenaire B",pause_minutes=15)
         pause=next(s for s in p["scenes"] if s["name"]=="Pause")

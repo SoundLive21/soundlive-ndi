@@ -71,6 +71,17 @@ assert.match(html,/id="presenter_camera"/);
 assert.match(html,/id="presenter_name"/);
 assert.match(script,/d\.presenter_camera=Number\(q\('presenter_camera'\)\.value\)/);
 assert.match(script,/d\.presenter_camera\?\?d\.interview_camera\?\?2/);
+assert.match(html,/id="pause_ocr" type="checkbox"/);
+assert.match(script,/pause_ocr:pack==='sport'&&q\('pause_ocr'\)\.checked/);
+assert.match(script,/q\('pause_ocr'\)\.onchange=\(\)=>\{syncPauseMode\(\);preview\('Pause'\)/);
+const pauseStart=script.indexOf('function syncPauseMode()'),pauseEnd=script.indexOf('function switchPack(',pauseStart);
+const pauseFields={pause_ocr:{checked:false},pause_minutes:{value:'15'},pauseOCRRow:{},pauseModeHelp:{}};
+vm.runInNewContext(script.slice(pauseStart,pauseEnd)+`
+ syncPauseMode();assert.equal(q('pauseOCRRow').hidden,false);assert.equal(q('pause_minutes').disabled,false);
+ q('pause_ocr').checked=true;syncPauseMode();assert.equal(q('pause_minutes').disabled,true);assert.match(q('pauseModeHelp').textContent,/Dernière valeur|dernière valeur/);
+ pack='interview';syncPauseMode();assert.equal(q('pauseOCRRow').hidden,true);assert.equal(q('pause_minutes').disabled,false);
+ pack='sport';syncPauseMode();assert.equal(q('pause_minutes').disabled,true);assert.equal(q('pause_minutes').value,'15');
+ `,{assert,q:id=>pauseFields[id],pack:'sport'});
 const camStart=script.indexOf('function syncCameras()'),camEnd=script.indexOf("q('camera_count').onchange",camStart);
 const camFields={camera_count:{value:'4'}};
 for(let i=1;i<=8;i++){camFields['cameraRow'+i]={};camFields['cam_name'+i]={value:i===4?'Présentateur':''};}
