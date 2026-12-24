@@ -409,9 +409,16 @@ def build_pack(data, defaults, default_layout):
     show_event_date=data.get("show_event_date",False)
     if type(show_event_date) is not bool: raise ValueError("Affichage de la date invalide.")
     event_date=field("event_date","",10)
-    if show_event_date:
-        try: event_date=datetime.strptime(event_date,"%Y-%m-%d").strftime("%d/%m/%Y")
+    event_time=field("event_time","",5)
+    if event_time and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",event_time):
+        raise ValueError("Heure de l’événement invalide (HH:MM).")
+    event_stamp=""
+    if event_date or show_event_date:
+        try:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",event_date): raise ValueError()
+            event_stamp=datetime.strptime(event_date,"%Y-%m-%d").strftime("%d/%m/%Y")
         except ValueError: raise ValueError("Renseigne la date de l’événement.")
+    if event_time and event_stamp: event_stamp+=" · "+event_time.replace(":","h")
     subtitle = field("subtitle","",100)
     primary = field("primary","#10243b",7)
     accent = field("accent","#13b9d1",7)
@@ -533,7 +540,7 @@ def build_pack(data, defaults, default_layout):
                 layer("text","Événement",155,125,1500,145,event_lines,event_font),
                 txt("Titre",155,285,1550,135,title,96)]
         if subtitle: layers.append(txt("Sous-titre",155,425,1500,55,subtitle,38))
-        if show_event_date: layers.append(txt("Date",155,485,950,50,event_date,38))
+        if show_event_date: layers.append(txt("Date",155,485,950,50,event_stamp,38))
         if timekey=="pause" and pause_minutes:
             layers.append(layer("scene-countdown","Durée de pause (minutes)",155,550,800,130,str(pause_minutes),96))
         elif timekey=="start" and data.get("start"):
@@ -684,7 +691,7 @@ def build_pack(data, defaults, default_layout):
     else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
-    return {"event":event,"pack":pack,"scenes":scenes,"seven_stinger_path":seven_stinger_path if pack=="sport" and use_stinger else "","stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
+    return {"event":event,"event_date":event_date,"event_time":event_time,"pack":pack,"scenes":scenes,"seven_stinger_path":seven_stinger_path if pack=="sport" and use_stinger else "","stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
 
 def validate_origin(value):
     if not isinstance(value,str) or len(value)>250:
@@ -778,7 +785,7 @@ def prepare_overlays(plan):
 # Configuration profiles are private to the régie and independent of generated overlays.
 PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent","slides",
     "speaker","guest","role","home","away","score_host","coach_home","coach_away",
-    "captain_home","captain_away","partners","event_date","origin","stinger_path",
+    "captain_home","captain_away","partners","event_date","event_time","origin","stinger_path",
     "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
     "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))

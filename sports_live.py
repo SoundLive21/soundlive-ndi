@@ -63,7 +63,7 @@ MATCH_RECAP_STATS={
 }
 
 def default_match_info():
-    return {"event":"Match de handball","event_date":date.today().isoformat(),"score_host":""}
+    return {"event":"Match de handball","event_date":date.today().isoformat(),"event_time":"","score_host":""}
 
 def match_info(data):
     event=clean(data.get("event"),120,True)
@@ -72,23 +72,32 @@ def match_info(data):
         raise ValueError("Renseigne la date de l’événement.")
     try: date.fromisoformat(stamp)
     except ValueError: raise ValueError("Date de l’événement invalide.")
+    event_time=data.get("event_time","")
+    if not isinstance(event_time,str) or (event_time and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",event_time)):
+        raise ValueError("Heure de l’événement invalide (HH:MM).")
     host=clean(data.get("score_host",""),128).casefold()
-    return {"event":event,"event_date":stamp,"score_host":host}
+    return {"event":event,"event_date":stamp,"event_time":event_time,"score_host":host}
 
-def template_match_info(event,stamp,host):
+def template_match_info(event,stamp,host,event_time=""):
     # The waiting slate may have its date hidden; use today's date if absent.
     try:
         stamp=date.fromisoformat(stamp).isoformat()
     except (TypeError,ValueError):
         stamp=date.today().isoformat()
-    return match_info({"event":event,"event_date":stamp,"score_host":host})
+    return match_info({"event":event,"event_date":stamp,"event_time":event_time,"score_host":host})
 
 def _template_date(value):
     if not isinstance(value,str): return ""
+    value=value.split(" · ",1)[0].strip()
     for parser in (date.fromisoformat,lambda v:datetime.strptime(v,"%d/%m/%Y").date()):
         try: return parser(value.strip()).isoformat()
         except ValueError: pass
     return ""
+
+def _template_time(value):
+    if not isinstance(value,str): return ""
+    match=re.search(r" · ((?:[01][0-9]|2[0-3]))[h:]([0-5][0-9])$",value.strip())
+    return match[1]+":"+match[2] if match else ""
 
 def sport_template_groups(rows):
     """Recover match settings from existing grouped or legacy Sport overlays.
@@ -118,7 +127,13 @@ def sport_template_groups(rows):
             short=" ".join(prefix[0].split()).casefold()
             matches=[full for full in anchors if full.startswith(short)]
             group_id="legacy:"+(matches[0] if len(matches)==1 else short)
-        group=groups.setdefault(group_id,{"id":group_id,"event":"","event_layer":"","date":"","start_date":"","hosts":set()})
+        group=groups.setdefault(group_id,{"id":group_id,"event":"","event_layer":"",
+                "date":_template_date(row.get("match_event_date")),"time":"","time_defined":False,"start_date":"","hosts":set()})
+        if "match_event_time" in row and not group["time_defined"]:
+            value=row["match_event_time"]
+            if isinstance(value,str) and (not value or re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",value)):
+                group["time"]=value
+                group["time_defined"]=True
         label=row.get("group_name","")
         if label.endswith(" · Sport"):
             group["event"]=label[:-len(" · Sport")]
@@ -132,6 +147,8 @@ def sport_template_groups(rows):
                 group["event_layer"]=" ".join(value.split())
             elif field=="Date" and layer.get("kind")=="text":
                 group["date"]=_template_date(value) or group["date"]
+                parsed_time=_template_time(value)
+                if parsed_time: group.update(time=parsed_time,time_defined=True)
             elif name.endswith(" · Attente") and layer.get("kind")=="countdown":
                 try: group["start_date"]=datetime.fromisoformat(value.replace("Z","+00:00")).date().isoformat()
                 except (ValueError,TypeError,AttributeError): pass
@@ -147,7 +164,7 @@ def sport_template_groups(rows):
         if not group.get("full_name") and group["event_layer"] and len(group["event_layer"])>len(event):
             event=group["event_layer"]
         out.append({"id":group["id"],"event":event[:120],"date":group["date"],
-                    "start_date":group["start_date"],"hosts":sorted(group["hosts"])})
+                    "start_date":group["start_date"],"time":group["time"],"time_defined":group["time_defined"],"hosts":sorted(group["hosts"])})
     return out
 
 def resolve_match_context(state,overlays,scoreboards,requested_group=None):
@@ -179,7 +196,8 @@ def resolve_match_context(state,overlays,scoreboards,requested_group=None):
             host=saved["score_host"] if same and saved["score_host"] in g["hosts"] else ""
         else:
             host=(saved["score_host"] if same else "") or (known[0] if len(known)==1 else "")
-        info={"event":g["event"],"event_date":stamp,"score_host":host}
+        event_time=g["time"] if g["time_defined"] else (saved.get("event_time","") if stored_group==g["id"] else "")
+        info={"event":g["event"],"event_date":stamp,"event_time":event_time,"score_host":host}
         if g["id"]==stored_group and state.get("match_info_override"):
             info=dict(saved)
         return {"id":g["id"],"info":info,"hosts":g["hosts"]}
@@ -245,6 +263,7 @@ def match_defaults(state):
     state.setdefault("sanction_queue",[])
     state.setdefault("sanction_revision",0)
     if "match_info" not in state: state["match_info"]=default_match_info()
+    state["match_info"].setdefault("event_time","")
     state.setdefault("match_group","")
     state.setdefault("match_info_override",False)
     state.setdefault("suspension_events",[[],[]])
@@ -388,7 +407,7 @@ def collective_recap_snapshot(state,kind):
     return {"kind":kind,"teams":teams}
 
 def score_summary_snapshot(state,data,scoreboards,match_context=None):
-    supplied={k:data[k] for k in ("event","event_date","score_host") if k in data}
+    supplied={k:data[k] for k in ("event","event_date","event_time","score_host") if k in data}
     info=match_info({**(match_context["info"] if match_context else state["match_info"]),**supplied})
     if not info["score_host"]:
         raise ValueError("Sélectionne la caméra OCR du tableau de marque.")
@@ -401,7 +420,7 @@ def score_summary_snapshot(state,data,scoreboards,match_context=None):
         state["match_group"]=match_context["group"]
         state["match_info_override"]=bool(supplied) or (previous_group==state["match_group"] and state.get("match_info_override",False))
     state["match_info"]=info
-    return {"kind":"score_summary","event":info["event"],"event_date":info["event_date"],
+    return {"kind":"score_summary","event":info["event"],"event_date":info["event_date"],"event_time":info["event_time"],
             "teams":[{"name":team["name"],"color":team["color"]} for team in state["teams"]],
             "scores":values}
 

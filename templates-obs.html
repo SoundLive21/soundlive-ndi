@@ -10,7 +10,7 @@
 <details open><summary>Prochains matchs</summary><div class="ffhb-config"><label for="ffhb_fixtures_url">Lien FFHB d’une journée<input id="ffhb_fixtures_url" type="url" maxlength="500" placeholder="https://www.ffhandball.fr/competitions/…/poule-…/journee-10/"></label><div class="table-actions"><div class="ffhb-day"><label for="ffhb_day">Journée</label><button type="button" id="prevDay" aria-label="Journée précédente">−</button><input id="ffhb_day" type="number" min="1" max="99" value="10" inputmode="numeric"><button type="button" id="nextDay" aria-label="Journée suivante">+</button></div><button type="button" id="syncFixtures">Actualiser depuis la FFHB</button><label class="ffhb-auto"><input id="ffhb_fixtures_auto" type="checkbox" checked> Actualisation automatique (30 min)</label></div><p class="note" id="fixturesStatus" role="status">Colle le lien d’une journée, puis sélectionne celle à afficher. Les horaires sont en heure française.</p></div><div class="table-scroll"><table><thead><tr><th>#</th><th>Date</th><th>Heure</th><th>Domicile</th><th>Extérieur</th><th>Actions</th></tr></thead><tbody id="upcomingRows"></tbody></table></div><div class="table-actions"><button type="button" id="addUpcoming">+ Ajouter un match</button><button type="button" id="previewUpcoming">Aperçu prochains matchs</button><span class="table-count" id="upcomingCount"></span></div></details>
 </section>
 <div class="layout"><section class="panel"><h2>Personnalisation</h2><form id="form">
-<label>Nom de l’événement<input id="event" maxlength="120" value="Mon événement"></label><label>Sous-titre<input id="subtitle" maxlength="100" placeholder="Lieu, date ou sponsor"></label><label><input id="show_event_date" type="checkbox"> Afficher la date (Sport)</label><label>Date de l’événement<input id="event_date" type="date"></label>
+<label>Nom de l’événement<input id="event" maxlength="120" value="Mon événement"></label><label>Sous-titre<input id="subtitle" maxlength="100" placeholder="Lieu, date ou sponsor"></label><label><input id="show_event_date" type="checkbox"> Afficher la date et l’heure (Sport)</label><label>Date de l’événement<input id="event_date" type="date"></label><label>Heure de l’événement (facultative)<input id="event_time" type="time" step="60"></label>
 <div class="pair"><label>Couleur principale<input type="color" id="primary" value="#10243b"></label><label>Couleur d’accent<input type="color" id="accent" value="#13b9d1"></label></div>
 <label>Logo (facultatif)<input type="file" id="logo" accept="image/*"></label><button type="button" id="clearLogo">Retirer le logo</button> <span id="logoStatus"></span>
 <div class="section"><h2>Sources OBS</h2><datalist id="ndi"></datalist>
@@ -29,7 +29,7 @@
 </section></div></main>
 <script>
 const q=id=>document.getElementById(id);let pack='seminaire',logo='',plan=null,active=0,saved=null,busy=false;
-const fields=['event','subtitle','primary','accent','slides','speaker','guest','role','home','away','score_host','coach_home','coach_away','captain_home','captain_away','partners','event_date','origin','stinger_path','seven_stinger_path'];
+const fields=['event','subtitle','primary','accent','slides','speaker','guest','role','home','away','score_host','coach_home','coach_away','captain_home','captain_away','partners','event_date','event_time','origin','stinger_path','seven_stinger_path'];
 const sportTableLimit=36;
 const sportTables={
  standings:{body:'standingsRows',add:'addStandings',count:'standingsCount',scene:'Classement',columns:[

@@ -189,6 +189,7 @@ render(stage,score);
 assert.equal(stage.children[0].className,'graphic');
 assert.equal(stage.children[0].children[0].className,'stats-card score-summary');
 assert.ok(stage.textContent.includes('Coupe de handball22/12/2026'));
+score.event_time='20:30';render(stage,score);assert.ok(stage.textContent.includes('22/12/2026 · 20h30'));
 assert.ok(stage.textContent.includes('Domicile2355 % · PART DES BUTS25:402PExtérieur1945 % · PART DES BUTS'));
 score.scores={home:'—',away:'—',clock:'—',period:'—'};
 render(stage,score);assert.ok(stage.textContent.includes('Domicile—— · PART DES BUTS——Extérieur—— · PART DES BUTS'));assert.ok(!stage.textContent.includes('—P'));
@@ -209,10 +210,10 @@ for(const [kind,key,label] of [['turnover_summary','turnovers','PART DES PERTES'
 }
 render(stage,{kind:'keeper_summary',teams:summaryTeams({saves:0,goals_conceded:0},{saves:0,goals_conceded:0})});
 assert.ok(stage.textContent.includes('—TAUX D’ARRÊTS'));assert.ok(!stage.textContent.includes('NaN'));
-syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
-assert.equal(q('matchEvent').value,'Match test');assert.equal(q('matchScoreHost').value,'cam-1');
+syncMatchInfo({event:'Match test',event_date:'2026-12-22',event_time:'20:30',score_host:'cam-1'});
+assert.equal(q('matchEvent').value,'Match test');assert.equal(q('matchScoreHost').value,'cam-1');assert.equal(q('matchTime').value,'20:30');
 q('matchEvent').value='Nom saisi';
-syncMatchInfo({event:'Match test',event_date:'2026-12-22',score_host:'cam-1'});
+syncMatchInfo({event:'Match test',event_date:'2026-12-22',event_time:'20:30',score_host:'cam-1'});
 assert.equal(q('matchEvent').value,'Nom saisi'); // do not overwrite an unsaved edit on a poll
 assert.equal(playerMeta({position:'DC'}),'Demi-centre');
 assert.equal(playerMeta({position:'P',height_cm:190}),'Pivot · 1,90 m');

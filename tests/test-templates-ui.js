@@ -61,6 +61,8 @@ vm.runInNewContext(script.slice(0,end)+`
  assert.equal(tableData('upcoming_matches').length,0);
  `,{document,assert});
 assert.match(script,/d\.standings=tableData\('standings'\)/);
+assert.match(script,/const fields=\[[^\]]*'event_time'/);
+assert.match(html,/id="event_time" type="time"/);
 assert.match(script,/d\.upcoming_matches=tableData\('upcoming_matches'\)/);
 assert.match(script,/function applyProfile\(row\)\{[^}]*restoreTables\(d\)/);
 assert.match(script,/d\.ffhb_url=q\('ffhb_url'\)\.value\.trim\(\)/);

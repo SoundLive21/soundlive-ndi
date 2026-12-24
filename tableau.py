@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.326"
+SOFTWARE_VERSION = "1.4.327"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -289,7 +289,7 @@ def overlay_mutate(data):
         elif not isinstance(key,str) or key not in rows:
             raise ValueError("Overlay introuvable.")
         elif action == "publish":
-            metadata = {k:rows[key][k] for k in ("group_id","group_name","ffhb_url","ffhb_page","ffhb_fixtures_url","ffhb_fixtures_page") if k in rows[key]}
+            metadata = {k:rows[key][k] for k in ("group_id","group_name","ffhb_url","ffhb_page","ffhb_fixtures_url","ffhb_fixtures_page","match_event_date","match_event_time") if k in rows[key]}
             rows[key] = {**overlay_validate(data.get("settings") or {}),**metadata}
         elif action == "duplicate":
             if len(rows)>=50:
@@ -4843,6 +4843,8 @@ class Request(BaseHTTPRequestHandler):
                                     token=secrets.token_hex(24)
                                     tokens.append(token)
                                     rows[token]={**scene["overlay"],"group_id":group_id,"group_name":group_name}
+                                    if plan["pack"]=="sport":
+                                        rows[token].update(match_event_date=plan["event_date"],match_event_time=plan["event_time"])
                                     if scene.get("ffhb_url"):
                                         rows[token].update(ffhb_url=scene["ffhb_url"],ffhb_page=scene["ffhb_page"])
                                     if scene.get("ffhb_fixtures_url"):
@@ -4856,7 +4858,7 @@ class Request(BaseHTTPRequestHandler):
                                     result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""),sport_token)
                                 overlay_save(rows)
                                 if plan["pack"]=="sport":
-                                    info=sports_live.template_match_info(plan["event"],value.get("event_date"),value.get("score_host",""))
+                                    info=sports_live.template_match_info(plan["event"],plan["event_date"],value.get("score_host",""),plan["event_time"])
                                     with SPORT_LIVE_LOCK:
                                         state=sports_live.read(SPORT_LIVE_FILE)
                                         if state["match_info"]!=info or state.get("match_group")!=group_id or state.get("match_info_override"):

@@ -33,21 +33,21 @@ class TestTemplates(unittest.TestCase):
             return {f"{group or 'legacy'}-{i}":{**scene["overlay"],**({"group_id":group,"group_name":plan["event"]+" · Sport"} if group else {})}
                     for i,scene in enumerate(plan["scenes"])}
         old=self.make("sport",event="Ancien match",score_host="OldCam")
-        current=self.make("sport",event="Championnat régional de handball",score_host="ScoreCam",event_date="2026-12-22",show_event_date=True)
+        current=self.make("sport",event="Championnat régional de handball",score_host="ScoreCam",event_date="2026-12-22",event_time="20:30",show_event_date=True)
         other=self.make("seminaire",event="Conférence")
         data={**rows(old,"old"),**rows(current,"current"),**rows(other,"other")}
         boards={"scorecam":{"home":"31","away":"25","clock":"60:00","period":"2"},"oldcam":{"home":"16"}}
         state=sports_live.new_state()
         context=sports_live.resolve_match_context(state,data,boards)
         self.assertEqual(context["group"],"current")
-        self.assertEqual(context["info"],{"event":current["event"],"event_date":"2026-12-22","score_host":"scorecam"})
+        self.assertEqual(context["info"],{"event":current["event"],"event_date":"2026-12-22","event_time":"20:30","score_host":"scorecam"})
         self.assertEqual(len(context["groups"]),2)
         sports_live.mutate(state,{"action":"prepare","kind":"score_summary"},scoreboards=boards,match_context=context)
         self.assertEqual(state["preview"]["graphic"]["scores"],boards["scorecam"])
         self.assertEqual(state["match_group"],"current")
         self.assertEqual(sports_live.resolve_match_context(state,data,{"oldcam":boards["oldcam"]})["info"]["score_host"],"scorecam")
         alternate=sports_live.resolve_match_context(state,data,boards,"old")
-        self.assertEqual(alternate["info"],{"event":"Ancien match","event_date":"2027-01-01","score_host":"oldcam"})
+        self.assertEqual(alternate["info"],{"event":"Ancien match","event_date":"2027-01-01","event_time":"","score_host":"oldcam"})
         sports_live.mutate(state,{"action":"prepare","kind":"score_summary","event":"Correction"},scoreboards=boards,match_context=alternate)
         self.assertEqual(sports_live.resolve_match_context(state,data,boards)["info"]["event"],"Correction")
         with self.assertRaises(ValueError): sports_live.resolve_match_context(state,data,boards,"absent")
@@ -55,6 +55,7 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(legacy["info"]["event"],current["event"])
         self.assertEqual(legacy["info"]["score_host"],"scorecam")
         self.assertEqual(legacy["info"]["event_date"],"2026-12-22")
+        self.assertEqual(legacy["info"]["event_time"],"20:30")
         no_host=self.make("sport",score_host="")
         inferred=sports_live.resolve_match_context(sports_live.new_state(),rows(no_host,"no-host"),{"scorecam":boards["scorecam"]})
         self.assertEqual(inferred["info"]["score_host"],"scorecam")
@@ -69,7 +70,7 @@ class TestTemplates(unittest.TestCase):
                 production_obs.save(path,state)
                 return result
             config=dict(pack="sport",event="Championnat",camera_count=2,cam1="CAM LARGE",cam_name1="Plan large",
-                        wide_camera=2,partners="Partenaire A\nPartenaire B",event_date="2026-12-22",
+                        wide_camera=2,partners="Partenaire A\nPartenaire B",event_date="2026-12-22",event_time="18:45",
                         show_event_date=True,show_penalties=True,origin="http://10.10.2.161:8766",
                         logo="",start="2026-12-22T20:00:00+01:00",private_token="never",
                         standings=[{"team":"CSHB","played":"12","points":"24","goals_for":"320","goals_against":"290"}],
@@ -80,6 +81,7 @@ class TestTemplates(unittest.TestCase):
             self.assertNotIn("private_token",a["config"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"],a)
             self.assertEqual(a["config"]["wide_camera"],2)
+            self.assertEqual(a["config"]["event_time"],"18:45")
             self.assertEqual(a["config"]["partners"],config["partners"])
             self.assertEqual(a["config"]["standings"],config["standings"])
             self.assertEqual(a["config"]["ffhb_url"],config["ffhb_url"])
@@ -172,6 +174,22 @@ class TestTemplates(unittest.TestCase):
         self.assertFalse(next(l for l in pause["overlay"]["layout"] if l["kind"]=="ticker")["visible"])
         with self.assertRaises(ValueError): self.make("sport",wide_camera=4)
         with self.assertRaises(ValueError): self.make("sport",partners="A"*2001)
+    def test_optional_event_time_and_hidden_date(self):
+        plan=self.make("sport",event_date="2026-12-21",event_time="20:30",show_event_date=True)
+        for name in ("Attente","Pause"):
+            row=next(s["overlay"] for s in plan["scenes"] if s["name"]==name)
+            self.assertEqual(next(l["text"] for l in row["layout"] if l["name"]=="Date"),"21/12/2026 · 20h30")
+        no_time=self.make("sport",event_date="2026-12-21",show_event_date=True)
+        self.assertEqual(next(l["text"] for l in no_time["scenes"][0]["overlay"]["layout"] if l["name"]=="Date"),"21/12/2026")
+        hidden=self.make("sport",event_date="2026-12-21",event_time="00:00",show_event_date=False)
+        self.assertFalse(any(l["name"]=="Date" for l in hidden["scenes"][0]["overlay"]["layout"]))
+        rows={str(i):{**s["overlay"],"group_id":"hidden","group_name":hidden["event"]+" · Sport",
+                "match_event_date":hidden["event_date"],"match_event_time":hidden["event_time"]} for i,s in enumerate(hidden["scenes"])}
+        context=sports_live.resolve_match_context(sports_live.new_state(),rows,{"scorecam":{}})
+        self.assertEqual(context["info"]["event_date"],"2026-12-21")
+        self.assertEqual(context["info"]["event_time"],"00:00")
+        for invalid in ("24:01","9:00","20:60","20h30"):
+            with self.assertRaises(ValueError): self.make("sport",event_date="2026-12-21",event_time=invalid)
     def test_waiting_and_sport_live(self):
         p=self.make("sport",wide_camera=2,partners="Partenaire A",show_event_date=True,event_date="2026-12-21")
         waiting=next(s for s in p["scenes"] if s["name"]=="Attente")

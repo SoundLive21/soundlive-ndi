@@ -331,13 +331,14 @@ class Live(unittest.TestCase):
                 self.action("publish",id=preview["id"],duration=3)
                 self.assertEqual(s.view(self.state,"display")["graphic"],preview["graphic"])
         # Validated metadata, server-side OCR source, and immutable preview.
-        info={"event":"Coupe de Côte-d’Or · Handball","event_date":"2026-12-22","score_host":"CAM 1"}
+        info={"event":"Coupe de Côte-d’Or · Handball","event_date":"2026-12-22","event_time":"20:30","score_host":"CAM 1"}
         board={"cam 1":{"home":"23","away":"19","clock":"25:40","period":"2"}}
         s.mutate(self.state,{"action":"prepare","kind":"score_summary",**info,"scores":{"home":"900"}},scoreboards=board)
         preview=copy.deepcopy(self.state["preview"])
         graphic=preview["graphic"]
         self.assertEqual(graphic["event"],info["event"])
         self.assertEqual(graphic["event_date"],info["event_date"])
+        self.assertEqual(graphic["event_time"],info["event_time"])
         self.assertEqual(graphic["scores"],board["cam 1"])
         self.assertEqual(s.view(self.state,"admin")["match_info"],{**info,"score_host":"cam 1"})
         board["cam 1"]["home"]="24"
@@ -348,10 +349,11 @@ class Live(unittest.TestCase):
         self.action("prepare",kind="score_summary")
         self.assertEqual(self.state["preview"]["graphic"]["scores"],dict.fromkeys(s.SCORE_FIELDS,"—"))
         with self.assertRaises(ValueError): self.action("prepare",kind="score_summary",event_date="2026-02-31")
+        with self.assertRaises(ValueError): self.action("prepare",kind="score_summary",event_time="25:00")
         with self.assertRaises(ValueError): self.action("prepare",kind="score_summary",score_host="")
         with self.assertRaises(PermissionError):
             op("prepare",kind="score_summary",**info)
-        self.assertEqual(s.template_match_info("Match","2026-12-22","CAM 1"),{"event":"Match","event_date":"2026-12-22","score_host":"cam 1"})
+        self.assertEqual(s.template_match_info("Match","2026-12-22","CAM 1"),{"event":"Match","event_date":"2026-12-22","event_time":"","score_host":"cam 1"})
         self.action("reset_stats")
         self.action("prepare",kind="shot_summary")
         self.assertEqual([t["stats"] for t in self.state["preview"]["graphic"]["teams"]],[{"goals":0,"shots":0}]*2)

@@ -465,7 +465,7 @@
  <p id="configMatchMetadata" class="match-metadata"></p><p id="configMatchScoreStatus" class="muted" role="status"></p>
  <details id="matchAdjustments" open><summary>Modifier les paramètres / nouveau match</summary>
  <label id="matchGroupLabel" hidden>Groupe Sport<select id="matchGroup"></select></label>
- <div class="row"><label>Nom de l’événement<input id="matchEvent" maxlength="120"></label><label>Date<input id="matchDate" type="date"></label></div>
+ <div class="row"><label>Nom de l’événement<input id="matchEvent" maxlength="120"></label><label>Date<input id="matchDate" type="date"></label><label>Heure (facultative)<input id="matchTime" type="time" step="60"></label></div>
  <div class="row"><label>Caméra OCR<input id="matchScoreHost" list="matchScoreHosts" maxlength="128" autocomplete="off"></label><datalist id="matchScoreHosts"></datalist><button id="resetOCR" class="secondary" type="button">Nouveau match · Réinitialiser OCR</button></div>
  </details>
 <p class="muted">Les paramètres du score sont appliqués à la préparation du récapitulatif. Cette action ne lance aucune diffusion.</p>
@@ -610,9 +610,10 @@ function renderCollectiveSummary(stage,graphic){
  }
  renderTeamSummary(stage,graphic.teams,heading,totalText,metrics,'collective-summary',totalLabel);
 }
+function eventDateLabel(date,time){return (date?date.split('-').reverse().join('/'):'Date non renseignée')+(time?' · '+time.replace(':','h'):'');}
 function renderScoreSummary(stage,graphic){
  const g=node('div','graphic'),card=node('div','stats-card score-summary'),header=node('div','score-summary-header'),row=node('div','score-summary-grid');
- const stamp=graphic.event_date.split('-').reverse().join('/');
+ const stamp=eventDateLabel(graphic.event_date,graphic.event_time);
  const shares=matchShares(['home','away'].map(k=>/^\d+$/.test(graphic.scores[k])?Number(graphic.scores[k]):-1));
  const event=node('div','event-name',graphic.event);event.setAttribute('title',graphic.event);
  header.append(event,node('span','event-date',stamp));card.append(header);
@@ -775,13 +776,13 @@ function syncAdmin(){
 let matchInfoSignature='',scoreSources={},scoreFreshness={},scoreSourcePolling=false,matchContext=null,matchDirty=false,matchManual=false;
 function syncMatchInfo(info){
  if(!info)return;const signature=JSON.stringify(info);if(signature===matchInfoSignature)return;
- matchInfoSignature=signature;q('matchEvent').value=info.event;q('matchDate').value=info.event_date;q('matchScoreHost').value=info.score_host;
+ matchInfoSignature=signature;q('matchEvent').value=info.event;q('matchDate').value=info.event_date;q('matchTime').value=info.event_time||'';q('matchScoreHost').value=info.score_host;
  updateMatchScoreStatus();
 }
 function syncMatchContext(context){
  if(!context||matchDirty)return;
  matchContext=context;const select=q('matchGroup');select.replaceChildren();
- for(const group of context.groups){const option=node('option','',group.info.event+' · '+group.info.event_date.split('-').reverse().join('/'));option.value=group.id;select.append(option);}
+ for(const group of context.groups){const option=node('option','',group.info.event+' · '+eventDateLabel(group.info.event_date,group.info.event_time));option.value=group.id;select.append(option);}
  select.value=context.group;q('matchGroupLabel').hidden=context.groups.length<2;
  syncMatchInfo(context.info);
 }
@@ -791,7 +792,7 @@ function selectMatchGroup(){
 }
 function updateMatchScoreStatus(){
  const host=q('matchScoreHost').value.trim().toLowerCase(),board=scoreSources[host],fresh=scoreFreshness[host]||{};
- const stamp=q('matchDate').value?q('matchDate').value.split('-').reverse().join('/'):'Date non renseignée';
+ const stamp=eventDateLabel(q('matchDate').value,q('matchTime').value);
  const meta=[q('matchEvent').value,stamp,host?'OCR : '+host:'Caméra OCR non identifiée'].filter(Boolean).join(' · ');
  q('matchMetadata').textContent=q('configMatchMetadata').textContent=meta;
  if(!host||!board){q('matchScoreStatus').textContent=q('configMatchScoreStatus').textContent=host?'Aucune valeur OCR mémorisée pour cette caméra.':'La Régie recherchera la source OCR lors de la prévisualisation. Si plusieurs caméras sont possibles, choisis-la dans les paramètres.';return;}
@@ -904,7 +905,7 @@ function adminButton(id){
 }
 function adminSelectionKey(){
  const kind=q('kind').value,ids=['kind'];
- if(kind==='score_summary')ids.push('matchGroup','matchEvent','matchDate','matchScoreHost');
+ if(kind==='score_summary')ids.push('matchGroup','matchEvent','matchDate','matchTime','matchScoreHost');
  if(['roster','formation','staff','stats'].includes(kind))ids.push('teamSelect');
  if(kind==='stats')ids.push('playerSelect');
  if(kind==='comparison')ids.push('homePlayer','awayPlayer');
@@ -1316,8 +1317,8 @@ if(mode==='admin'){
  choiceButtons('kind',HABILLAGES,()=>{if(state)syncAdmin();pollScoreSources();});
  choiceButtons('portraitMode',[['none','Sans portrait'],['photos','Photos disponibles'],['photos_or_avatar','Photos / avatar'],['avatars','Avatars uniquement']].map(([value,label])=>({value,label})));
  choiceButtons('displayDuration',adminDurationOptions);
- q('prepare').onclick=()=>{cancelAdminPick();const data={action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,show_weight:q('showWeight').checked,portrait_mode:q('portraitMode').value};if(data.kind==='score_summary'){if(q('matchGroup').value)data.match_group=q('matchGroup').value;if(matchManual)Object.assign(data,{event:q('matchEvent').value,event_date:q('matchDate').value,score_host:q('matchScoreHost').value});}command(data);};
- q('matchGroup').onchange=selectMatchGroup;for(const id of ['matchEvent','matchDate','matchScoreHost'])q(id).oninput=()=>{matchDirty=matchManual=true;updateMatchScoreStatus();};setInterval(pollScoreSources,1500);
+ q('prepare').onclick=()=>{cancelAdminPick();const data={action:'prepare',team:Number(q('teamSelect').value),kind:q('kind').value,player:q('playerSelect').value,home_player:q('homePlayer').value,away_player:q('awayPlayer').value,show_age:q('showAge').checked,show_height:q('showHeight').checked,show_weight:q('showWeight').checked,portrait_mode:q('portraitMode').value};if(data.kind==='score_summary'){if(q('matchGroup').value)data.match_group=q('matchGroup').value;if(matchManual)Object.assign(data,{event:q('matchEvent').value,event_date:q('matchDate').value,event_time:q('matchTime').value,score_host:q('matchScoreHost').value});}command(data);};
+ q('matchGroup').onchange=selectMatchGroup;for(const id of ['matchEvent','matchDate','matchTime','matchScoreHost'])q(id).oninput=()=>{matchDirty=matchManual=true;updateMatchScoreStatus();};setInterval(pollScoreSources,1500);
  q('resetOCR').onclick=async()=>{const host=q('matchScoreHost').value.trim();if(!host){message('Sélectionne la caméra OCR.',true);return;}if(confirm('Effacer les dernières valeurs OCR de cette caméra pour démarrer un nouveau match ? Vérifie que le tableau est réinitialisé. Les statistiques et la prévisualisation déjà préparée ne sont pas modifiées.')){await command({action:'reset_scoreboard',score_host:host});await pollScoreSources();}};
  q('autoStats').onchange=()=>command({action:'auto_stats',enabled:q('autoStats').checked});q('autoSanctions').onchange=()=>command({action:'auto_sanctions',enabled:q('autoSanctions').checked});q('autoGoals').onchange=()=>command({action:'auto_goals',enabled:q('autoGoals').checked});q('autoTimeouts').onchange=()=>command({action:'auto_timeouts',enabled:q('autoTimeouts').checked});
  setInterval(updateAirStatus,200);q('publish').onclick=()=>{cancelAdminPick();if(previewId)command({action:'publish',id:previewId,duration:Number(q('displayDuration').value)});};q('hide').onclick=()=>{cancelAdminPick();command({action:'hide'});};
