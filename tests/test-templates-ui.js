@@ -81,3 +81,21 @@ const context={assert,q:id=>fields[id],pack:'sport',busy:false,plan:null,active:
  fields.ffhb_auto.checked=false;fields.ffhb_url.onchange();assert.equal(calls,3);
  console.log('Sport template row editor and FFHB synchronization: OK');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+const fixtureStart=script.indexOf('const fixturesHelp='),fixtureEnd=script.indexOf('function switchPack(',fixtureStart);
+assert.ok(fixtureStart>0&&fixtureEnd>fixtureStart);
+const pool='https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246';
+const fixtureFields={ffhb_fixtures_url:{value:pool+'/journee-10/'},ffhb_fixtures_auto:{checked:true},ffhb_day:{value:'10'},fixturesStatus:{style:{}},syncFixtures:{},prevDay:{},nextDay:{}};
+let fixtureRows=[],fixtureError=false;
+const fixtureContext={assert,q:id=>fixtureFields[id],pack:'sport',busy:false,plan:null,active:0,
+ setBusy:()=>{},tableData:()=>fixtureRows,restoreTable:(_,rows)=>{fixtureRows=rows;},preview:async()=>{},setInterval:()=>{},
+ api:async req=>{assert.equal(req.action,'ffhb_fixtures');if(fixtureError)throw Error('FFHB indisponible');return {upcoming_matches:[{home:'J'+req.url.match(/journee-(\d+)/)[1],away:'Visiteur'}],updated:1000,stale:false};}};
+(async()=>{
+ vm.runInNewContext(script.slice(fixtureStart,fixtureEnd),fixtureContext);
+ await fixtureFields.syncFixtures.onclick();assert.equal(fixtureRows[0].home,'J10');
+ await fixtureFields.nextDay.onclick();assert.equal(fixtureRows[0].home,'J11');assert.equal(fixtureFields.ffhb_day.value,'11');
+ fixtureError=true;await fixtureFields.nextDay.onclick();assert.equal(fixtureRows[0].home,'J11');
+ assert.throws(()=>vm.runInNewContext('fixturesSelectionReady()',fixtureContext),/Actualise la journée/);
+ fixtureError=false;await fixtureFields.prevDay.onclick();assert.equal(fixtureRows[0].home,'J11');
+ vm.runInNewContext('fixturesSelectionReady()',fixtureContext);
+ console.log('FFHB calendar selection and failure guard: OK');
+})().catch(err=>{console.error(err);process.exitCode=1;});

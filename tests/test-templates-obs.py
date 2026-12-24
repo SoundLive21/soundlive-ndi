@@ -292,6 +292,60 @@ class TestTemplates(unittest.TestCase):
             reopened=t.FFHBStandingsCache(file,fetch,lambda:1001)
             self.assertEqual(reopened.refresh(url)["standings"],rows)
             self.assertEqual(file.stat().st_mode&0o777,0o600)
+    def test_ffhb_fixtures_import_cache_and_overlay(self):
+        import json
+        from urllib.parse import urlsplit,parse_qs
+        base="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/"
+        url=base+"journee-10/"
+        names=["PALENTE BESANCON HANDBALL","ILLKIRCH GRAFFENSTADEN","E. STRASBOURG SCHILTIGHEIM ALSACE HANDBALL","VILLERS HANDBALL"]
+        options=[dict(ext_equipeId=100+i,libelle=name) for i,name in enumerate(names)]
+        # Internal match IDs intentionally differ from external URL IDs.
+        def match(a,b,day,date):
+            return dict(equipe1Id=a+500,equipe2Id=b+500,equipe1Libelle=names[a],equipe2Libelle=names[b],journeeNumero=day,date=date)
+        fixtures=[match(0,1,10,"2027-01-09T19:30:00Z"),match(2,3,10,"2027-01-10T15:00:00Z")]
+        wrong=match(0,2,11,"2027-01-16T19:30:00Z")
+        calls=[]
+        def get(target):
+            params=parse_qs(urlsplit(target).query)
+            if params["block"]==["competitions---poule-selector"]:
+                self.assertEqual(params["ext_poule_id"],["191246"])
+                return json.dumps(dict(selected_poule=dict(ext_pouleId=191246),equipe_options=options))
+            self.assertNotIn("ext_poule_id",params)
+            team=int(params["ext_equipe_id"][0]); calls.append(team)
+            return json.dumps(dict(rencontres=[fixtures[(team-100)//2],wrong]))
+        rows=t.fetch_ffhb_fixtures(url,get)
+        self.assertEqual(calls,[100,102])
+        self.assertEqual(rows,[dict(home=names[0],away=names[1],date="2027-01-09",time="20:30"),dict(home=names[2],away=names[3],date="2027-01-10",time="16:00")])
+        for bad in (base+"journee-0/",base+"journee-100/",url+"?other=1",url.replace("www.ffhandball.fr","evil.invalid")):
+            with self.assertRaises(ValueError): t.ffhb_calendar_reference(bad)
+        with self.assertRaises(ValueError): t.fetch_ffhb_fixtures(base+"journee-12/",get)
+        with TemporaryDirectory() as directory:
+            file=Path(directory)/"calendar.json"; now=[1000]; fail=[False]
+            def fetch(_):
+                if fail[0]: raise ValueError("FFHB indisponible")
+                return rows
+            cache=t.FFHBFixturesCache(file,fetch,lambda:now[0])
+            self.assertEqual(cache.refresh(url)["upcoming_matches"],rows)
+            fail[0]=True;now[0]+=t.FFHB_REFRESH_SECONDS+1
+            self.assertTrue(cache.refresh(url)["stale"])
+            self.assertEqual(cache.display_rows(url),rows)
+            with self.assertRaises(ValueError): cache.refresh(base+"journee-11/")
+            self.assertEqual(t.FFHBFixturesCache(file,fetch,lambda:1001).refresh(url)["upcoming_matches"],rows)
+        plan=self.make("sport",upcoming_matches=rows,ffhb_fixtures_url=url,ffhb_fixtures_auto=True)
+        scene=next(s for s in plan["scenes"] if s["name"]=="Prochains matchs")
+        self.assertEqual(scene["ffhb_fixtures_url"],url)
+        self.assertIn("J10",next(l["text"] for l in scene["overlay"]["layout"] if l["name"]=="Titre"))
+        cards=[l for l in scene["overlay"]["layout"] if l["name"].startswith("Match ")]
+        self.assertEqual(len(cards),12);self.assertEqual(sum(l["visible"] for l in cards),6)
+        fresh=[{**rows[0],"time":"21:00"}]
+        layout=t.apply_ffhb_fixtures(scene["overlay"],fresh,0)
+        self.assertEqual([l["id"] for l in layout],[l["id"] for l in scene["overlay"]["layout"]])
+        self.assertEqual(sum(l["visible"] for l in layout if l["name"].startswith("Match ")),3)
+        self.assertIn("21:00",next(l["text"] for l in layout if l["name"]=="Match 1 · Date et heure"))
+        self.assertIn("20:30",cards[1]["text"])
+        manual=self.make("sport",upcoming_matches=rows,ffhb_fixtures_url=url,ffhb_fixtures_auto=False)
+        self.assertNotIn("ffhb_fixtures_url",next(s for s in manual["scenes"] if s["name"]=="Prochains matchs"))
+
     def test_ffhb_linked_overlay(self):
         url="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/classements/"
         config=dict(standings=[{"team":"CSHB","points":23,"goals_for":278,"goals_against":256}],ffhb_url=url,ffhb_auto=True)

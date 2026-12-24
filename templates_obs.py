@@ -12,6 +12,7 @@ import uuid
 import textwrap
 from urllib.parse import urlsplit, urlencode
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 PACKS = {"seminaire": "Séminaire", "interview": "Interview", "sport": "Sport"}
 SPORT_TABLE_LIMIT = 36
@@ -38,7 +39,7 @@ def sport_table_rows(data, key):
             value=row.get(field,"")
             if key=="standings" and field!="team" and type(value) is int:
                 value=str(value)
-            limit=60 if field=="team" else 30 if field in ("home","away") else 10
+            limit=60 if field in ("team","home","away") else 10
             if not isinstance(value,str) or len(value)>limit or (value and not value.isprintable()):
                 raise ValueError(f"Ligne {n} : champ {field} invalide.")
             cleaned[field]=value.strip()
@@ -82,6 +83,16 @@ def ffhb_reference(value):
     if not canonical.endswith("/classements"): canonical+="/classements"
     return canonical+"/",dict(ext_saison_id=season,url_competition_type=kind,url_competition=competition,ext_poule_id=pool)
 
+def ffhb_calendar_reference(value):
+    """Validate a public competition round URL; the round is part of the cache key."""
+    if not isinstance(value,str) or len(value)>500:
+        raise ValueError("Lien FFHB invalide.")
+    m=re.fullmatch(r"(.+)/journee-([0-9]{1,3})/?",value.strip())
+    if not m or not 1<=int(m[2])<=99 or not re.search(r"/poule-[0-9]+$",m[1]):
+        raise ValueError("Colle le lien FFHB d’une journée (…/poule-…/journee-10/).")
+    base,params=ffhb_reference(m[1])
+    return base.removesuffix("classements/")+"journee-"+str(int(m[2]))+"/",params,int(m[2])
+
 class _FFHBRedirects(HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         target=urlsplit(newurl)
@@ -97,12 +108,12 @@ class _FFHBPage(HTMLParser):
         if tag=="body": self.key=dict(attrs).get("data-cfk")
 
 def _ffhb_get(url):
-    request=Request(url,headers={"User-Agent":"SoundLive-NDI / FFHB standings (lecture publique)","Accept":"application/json,text/html"})
+    request=Request(url,headers={"User-Agent":"SoundLive-NDI / FFHB (lecture publique)","Accept":"application/json,text/html"})
     try:
         with build_opener(_FFHBRedirects()).open(request,timeout=15) as response:
             raw=response.read(4*1024*1024+1)
     except HTTPError as exc:
-        raise ValueError(f"FFHB a répondu HTTP {exc.code} ; le dernier classement est conservé.") from exc
+        raise ValueError(f"FFHB a répondu HTTP {exc.code} ; les dernières données sont conservées.") from exc
     except (URLError,TimeoutError,OSError) as exc:
         raise ValueError("FFHB inaccessible : vérifie la connexion Internet de la régie.") from exc
     if len(raw)>4*1024*1024: raise ValueError("Réponse FFHB trop volumineuse.")
@@ -132,15 +143,16 @@ def ffhb_standings_from_block(block):
         raise ValueError("Équipes FFHB incomplètes ou en double.")
     return rows
 
-def fetch_ffhb_standings(value,get=_ffhb_get):
-    """Use the website's public competition data, with no login or token."""
-    canonical,params=ffhb_reference(value)
+def _ffhb_block_reader(canonical,params,get):
+    """Read public website blocks; reuse the page key if the response is encoded."""
     # Public competition block format also documented by prohand/gladys-ffhandball.
     # This is the website's data source, not a guaranteed official API contract.
     key_bytes=None
-    def block(name):
+    def block(name,extra=None,omit_pool=False):
         nonlocal key_bytes
-        endpoint="https://"+FFHB_HOST+"/wp-json/competitions/v1/computeBlockAttributes?"+urlencode({"block":name,**params})
+        query={"block":name,**params,**(extra or {})}
+        if omit_pool: query.pop("ext_poule_id",None)
+        endpoint="https://"+FFHB_HOST+"/wp-json/competitions/v1/computeBlockAttributes?"+urlencode(query)
         try:
             payload=json.loads(get(endpoint))
             if isinstance(payload,str):
@@ -155,6 +167,11 @@ def fetch_ffhb_standings(value,get=_ffhb_get):
         if not isinstance(payload,dict) or payload.get("code"):
             raise ValueError("Données FFHB indisponibles pour cette poule.")
         return payload
+    return block
+
+def fetch_ffhb_standings(value,get=_ffhb_get):
+    canonical,params=ffhb_reference(value)
+    block=_ffhb_block_reader(canonical,params,get)
     rows=ffhb_standings_from_block(block("competitions---mini-classement-or-ads"))
     pool=block("competitions---poule-selector")
     selected=pool.get("selected_poule") or {}
@@ -165,8 +182,67 @@ def fetch_ffhb_standings(value,get=_ffhb_get):
         raise ValueError("Classement FFHB incomplet par rapport à la liste des équipes ; classement précédent conservé.")
     return rows
 
+def fetch_ffhb_fixtures(value,get=_ffhb_get):
+    """Import one round, deduplicate team calendars and never mix pools or rounds."""
+    canonical,params,day=ffhb_calendar_reference(value)
+    block=_ffhb_block_reader(canonical,params,get)
+    pool=block("competitions---poule-selector")
+    selected=pool.get("selected_poule") or {}
+    if not isinstance(selected,dict) or str(selected.get("ext_pouleId"))!=params["ext_poule_id"]:
+        raise ValueError("La FFHB a renvoyé une autre poule.")
+    options=pool.get("equipe_options")
+    if not isinstance(options,list):
+        raise ValueError("Liste des équipes FFHB indisponible.")
+    def name_key(value):
+        return " ".join(value.split()).casefold() if isinstance(value,str) else ""
+    teams={name_key(item.get("libelle")):str(item["ext_equipeId"]) for item in options
+           if isinstance(item,dict) and name_key(item.get("libelle")) and item.get("ext_equipeId") and str(item["ext_equipeId"]).isdigit()}
+    if not 2<=len(teams)<=SPORT_TABLE_LIMIT: raise ValueError("Liste des équipes FFHB incomplète.")
+    # The match's equipe1Id/equipe2Id are internal identifiers; equipe_options
+    # supplies external IDs for fetching team calendars. Join on pool labels.
+    matches={}
+    def collect(payload):
+        raw=payload.get("rencontres")
+        if not isinstance(raw,list):
+            raise ValueError("Calendrier FFHB indisponible.")
+        for match in raw:
+            if not isinstance(match,dict) or str(match.get("journeeNumero"))!=str(day): continue
+            home,away=(name_key(match.get(k)) for k in ("equipe1Libelle","equipe2Libelle"))
+            if home not in teams or away not in teams or home==away: continue
+            date=match.get("date")
+            date_text=hour=""
+            if date:
+                try:
+                    if not isinstance(date,str): raise ValueError()
+                    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",date):
+                        date_text=datetime.strptime(date,"%Y-%m-%d").strftime("%Y-%m-%d")
+                    else:
+                        dt=datetime.fromisoformat(date.replace("Z","+00:00"))
+                        if dt.tzinfo is not None: dt=dt.astimezone(ZoneInfo("Europe/Paris"))
+                        date_text,hour=dt.strftime("%Y-%m-%d"),dt.strftime("%H:%M")
+                except (ValueError,TypeError):
+                    raise ValueError("Date FFHB non reconnue.")
+            row={"home":" ".join(match["equipe1Libelle"].split()),
+                 "away":" ".join(match["equipe2Libelle"].split()),
+                 "date":date_text,"time":hour}
+            matches[(home,away)]=row
+    # The public per-team block returns the season calendar, including the round.
+    # Skip clubs already represented to keep requests to a minimum.
+    for team,external_id in teams.items():
+        covered={t for pair in matches for t in pair}
+        if team not in covered:
+            collect(block("competitions---rencontre-list",{"ext_equipe_id":external_id},omit_pool=True))
+    if not matches:
+        raise ValueError(f"Aucune rencontre FFHB disponible pour la journée {day}.")
+    covered=[team for pair in matches for team in pair]
+    if len(matches)<len(teams)//2 or len(set(covered))!=len(covered):
+        raise ValueError(f"Journée {day} FFHB incomplète : les dernières données valides sont conservées.")
+    return sport_table_rows({"upcoming_matches":sorted(matches.values(),key=lambda row:(row["date"] or "9999",row["time"] or "99:99",row["home"]))},"upcoming_matches")
+
 class FFHBStandingsCache:
     """A shared, persisted last-good snapshot; no remote request on the video thread."""
+    row_key="standings"
+    reference=staticmethod(ffhb_reference)
     def __init__(self,path,fetch=fetch_ffhb_standings,clock=time.time):
         self.path=path; self.fetch=fetch; self.clock=clock
         self.lock=threading.RLock(); self.entries={}; self.attempts={}; self.errors={}; self.pending=False
@@ -174,9 +250,9 @@ class FFHBStandingsCache:
             saved=json.loads(path.read_text(encoding="utf-8"))
             for url,entry in saved.items():
                 try:
-                    if ffhb_reference(url)[0]!=url or not isinstance(entry["updated"],(int,float)): continue
-                    rows=sport_table_rows(entry,"standings")
-                    if rows: self.entries[url]={"standings":rows,"updated":entry["updated"]}
+                    if self.reference(url)[0]!=url or not isinstance(entry["updated"],(int,float)): continue
+                    rows=sport_table_rows(entry,self.row_key)
+                    if rows: self.entries[url]={self.row_key:rows,"updated":entry["updated"]}
                 except (ValueError,TypeError,KeyError): continue
         except (OSError,ValueError,TypeError,AttributeError): pass
     def _reserve(self,url,force):
@@ -190,10 +266,10 @@ class FFHBStandingsCache:
         return True
     def _perform(self,url):
         try:
-            rows=sport_table_rows({"standings":self.fetch(url)},"standings")
-            if not rows: raise ValueError("Classement FFHB vide : données précédentes conservées.")
+            rows=sport_table_rows({self.row_key:self.fetch(url)},self.row_key)
+            if not rows: raise ValueError("Données FFHB vides : données précédentes conservées.")
             with self.lock:
-                entry={"standings":rows,"updated":self.clock()}
+                entry={self.row_key:rows,"updated":self.clock()}
                 new_entries={**self.entries,url:entry}
                 if len(new_entries)>50: new_entries.pop(min(new_entries,key=lambda k:new_entries[k]["updated"]))
                 from production_obs import save
@@ -206,7 +282,7 @@ class FFHBStandingsCache:
         finally:
             with self.lock: self.pending=False
     def refresh(self,value,force=False):
-        url,_=ffhb_reference(value)
+        url=self.reference(value)[0]
         with self.lock:
             reserved=self._reserve(url,force)
             entry=self.entries.get(url)
@@ -218,7 +294,7 @@ class FFHBStandingsCache:
         return {**entry,"url":url,"error":error or "","stale":bool(error or self.clock()-entry["updated"]>=FFHB_REFRESH_SECONDS)}
     def display_rows(self,value):
         """Return immediately; refresh at most once per 30 minutes in the background."""
-        url,_=ffhb_reference(value)
+        url=self.reference(value)[0]
         with self.lock:
             entry=self.entries.get(url)
             reserved=self._reserve(url,False)
@@ -226,9 +302,15 @@ class FFHBStandingsCache:
             def run():
                 try: self._perform(url)
                 except ValueError: pass
-            threading.Thread(target=run,name="ffhb-standings",daemon=True).start()
-        return entry["standings"] if entry else None
+            threading.Thread(target=run,name="ffhb-"+self.row_key,daemon=True).start()
+        return entry[self.row_key] if entry else None
 
+
+class FFHBFixturesCache(FFHBStandingsCache):
+    row_key="upcoming_matches"
+    reference=staticmethod(ffhb_calendar_reference)
+    def __init__(self,path,fetch=fetch_ffhb_fixtures,clock=time.time):
+        super().__init__(path,fetch,clock)
 
 def standings_line(rank,team,played,won,drawn,lost,goals_for,goals_against,difference,points):
     if len(team)>46: team=team[:45].rstrip()+"…"
@@ -249,6 +331,32 @@ def apply_ffhb_standings(overlay,rows,page):
             shown=index<len(page_rows)
             layer={**layer,"visible":shown,"text":standings_content(start+index+1,page_rows[index]) if shown else ""}
             if not page_rows and index==0: layer.update(visible=True,text="Aucune équipe sur cette page")
+        result.append(layer)
+    return result
+
+def fixture_team(content):
+    lines=textwrap.wrap(content.upper(),width=19,break_long_words=True,break_on_hyphens=False) or [""]
+    return "\n".join(lines),min(52,int(660/(max(1,max(map(len,lines)))*.96)),int(140/(len(lines)*1.15)))
+
+def fixture_kickoff(row):
+    date=datetime.strptime(row["date"],"%Y-%m-%d").strftime("%d/%m/%Y") if row["date"] else "Date à définir"
+    return "VS\n"+date+"\n"+(row["time"] or "Heure à définir")
+
+def apply_ffhb_fixtures(overlay,rows,page):
+    """Update card contents without replacing OBS sources, layers or geometry."""
+    start=page*SPORT_FIXTURE_PAGE
+    result=[]
+    for layer in overlay["layout"]:
+        match=re.fullmatch(r"Match ([0-9]+) · (Domicile|Date et heure|Extérieur)",layer["name"])
+        if match:
+            index=int(match[1])-1
+            if start<=index<start+SPORT_FIXTURE_PAGE:
+                layer={**layer,"visible":index<len(rows)}
+                if index<len(rows):
+                    row=rows[index]
+                    if match[2]=="Date et heure": layer["text"]=fixture_kickoff(row)
+                    else: layer["text"],layer["size"]=fixture_team(row["home" if match[2]=="Domicile" else "away"])
+                else: layer["text"]=""
         result.append(layer)
     return result
 
@@ -409,10 +517,13 @@ def build_pack(data, defaults, default_layout):
         standings=key=="standings"
         per_page=SPORT_TABLE_PAGE if standings else SPORT_FIXTURE_PAGE
         pages=max(1,(len(rows)+per_page-1)//per_page)
-        ffhb_url=data.get("ffhb_url","") if standings else ""
-        ffhb_auto=data.get("ffhb_auto",True)
+        ffhb_url=data.get("ffhb_url" if standings else "ffhb_fixtures_url","")
+        ffhb_auto=data.get("ffhb_auto" if standings else "ffhb_fixtures_auto",True)
         if type(ffhb_auto) is not bool: raise ValueError("Actualisation FFHB invalide.")
-        if ffhb_url: ffhb_url=ffhb_reference(ffhb_url)[0]
+        day=None
+        if ffhb_url:
+            if standings: ffhb_url=ffhb_reference(ffhb_url)[0]
+            else: ffhb_url,_,day=ffhb_calendar_reference(ffhb_url)
         linked=bool(ffhb_url and ffhb_auto)
         def contrast(color):
             c=[int(color[i:i+2],16)/255 for i in (1,3,5)]
@@ -426,17 +537,14 @@ def build_pack(data, defaults, default_layout):
             item.update(font="monospace",foreground=contrast(bg),transition="none")
             return item
         def card_team(name,x,y,content,bg):
-            # Keep long names on two lines without shrinking short names.
-            lines=textwrap.wrap(content.upper(),width=19,break_long_words=True,break_on_hyphens=False)
-            content="\n".join(lines)
-            size=min(52,int(660/(max(map(len,lines))*.96)),int(140/(len(lines)*1.15)))
+            content,size=fixture_team(content)
             item=layer("text",name,x,y,690,166,content,size,bg,True,"center")
             item.update(foreground=contrast(bg),transition="none")
             return item
         for page in range(pages):
             start=page*per_page
             name=title+(f" {page+1}/{pages}" if pages>1 else "")
-            heading=txt("Titre",85 if standings else 125,40,1515,90,title.upper()+(f"  {page+1}/{pages}" if pages>1 else ""),64)
+            heading=txt("Titre",85 if standings else 125,40,1515,90,title.upper()+(f" · J{day}" if day is not None else "")+(f"  {page+1}/{pages}" if pages>1 else ""),64)
             event_layer=txt("Événement",85 if standings else 125,135,1500,65,event,34)
             heading["foreground"]=event_layer["foreground"]=contrast(primary)
             layers=[rect("Fond",0,0,1920,1080),heading,event_layer]
@@ -453,22 +561,26 @@ def build_pack(data, defaults, default_layout):
             else:
                 # Broadcast-style fixtures: four cards with paired teams and a contrasting kick-off block.
                 layers.append(rect("Accent",85,45,20,145,accent))
-                for index,row in enumerate(page_rows):
+                for index in range(SPORT_FIXTURE_PAGE if linked else len(page_rows)):
+                    shown=index<len(page_rows)
+                    row=page_rows[index] if shown else dict(home="",away="",date="",time="")
                     y=224+index*196
                     label=f"Match {start+index+1}"
-                    date=datetime.strptime(row["date"],"%Y-%m-%d").strftime("%d/%m/%Y") if row["date"] else "Date à définir"
-                    hour=row["time"] if row["time"] else "Heure à définir"
                     left_bg=tint(.12); right_bg=tint(.07)
                     layers.append(card_team(label+" · Domicile",85,y,row["home"],left_bg))
-                    center=layer("text",label+" · Date et heure",785,y,350,166,"VS\n"+date+"\n"+hour,38,accent,True,"center")
+                    center=layer("text",label+" · Date et heure",785,y,350,166,fixture_kickoff(row),38,accent,True,"center")
                     center.update(foreground=contrast(accent),transition="none")
                     layers.append(center)
                     layers.append(card_team(label+" · Extérieur",1145,y,row["away"],right_bg))
+                    if not shown:
+                        for item in layers[-3:]: item.update(visible=False,text="")
             if not rows and not linked:
                 empty=txt("Tableau vide",85,320,1750,90,"Aucune donnée renseignée",38,"center")
                 empty["foreground"]=contrast(primary); layers.append(empty)
             add(name,layers,standalone=True)
-            if linked: scenes[-1].update(ffhb_url=ffhb_url,ffhb_page=page)
+            if linked:
+                if standings: scenes[-1].update(ffhb_url=ffhb_url,ffhb_page=page)
+                else: scenes[-1].update(ffhb_fixtures_url=ffhb_url,ffhb_fixtures_page=page)
             logo_layer=scenes[-1]["overlay"]["layout"][-1]
             logo_layer.update(x=1670,y=28,w=165,h=165)
     if pack=="sport": sport_slate("Attente","BIENTÔT EN DIRECT","start")
@@ -622,7 +734,7 @@ PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent",
     "speaker","guest","role","home","away","score_host","coach_home","coach_away",
     "captain_home","captain_away","partners","event_date","origin","stinger_path",
     "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
-    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto")
+    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
 PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile"}
 
