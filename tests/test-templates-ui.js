@@ -25,10 +25,12 @@ const end=script.indexOf('let countTouched=false;');
 assert.ok(end>0);
 vm.runInNewContext(script.slice(0,end)+`
  const snapshot=key=>JSON.stringify(tableData(key));
- restoreTables({standings:[{team:'CSHB',played:12,points:24},{team:'Troyes',played:11,points:21}],
+ restoreTables({standings:[{team:'CSHB',played:12,points:24,goals_for:304,goals_against:280},{team:'Troyes',played:11,points:21}],
   upcoming_matches:[{date:'2027-01-03',time:'16:00',home:'CSHB',away:'Troyes'}]});
  const body=q('standingsRows');
  assert.equal(body.children.length,2);
+ assert.equal(tableData('standings')[0].goals_for,'304');
+ assert.equal(tableData('standings')[0].goals_against,'280');
  assert.equal(body.children[0].firstElementChild.textContent,'1');
  assert.equal(body.children[0].querySelector('[data-move=up]').disabled,true);
  body.children[1].querySelector('[data-move=up]').onclick();
@@ -61,4 +63,21 @@ vm.runInNewContext(script.slice(0,end)+`
 assert.match(script,/d\.standings=tableData\('standings'\)/);
 assert.match(script,/d\.upcoming_matches=tableData\('upcoming_matches'\)/);
 assert.match(script,/function applyProfile\(row\)\{[^}]*restoreTables\(d\)/);
-console.log('Sport template row editor: OK');
+assert.match(script,/d\.ffhb_url=q\('ffhb_url'\)\.value\.trim\(\)/);
+assert.match(script,/d\.ffhb_auto=q\('ffhb_auto'\)\.checked/);
+const ffhbStart=script.indexOf('const ffhbHelp=');
+const ffhbEnd=script.indexOf('function profileStatus(',ffhbStart);
+assert.ok(ffhbStart>0&&ffhbEnd>ffhbStart);
+const fields={ffhb_url:{value:'https://www.ffhandball.fr/test'},ffhb_auto:{checked:true},ffhbStatus:{style:{}},syncFFHB:{}};
+let data=[{team:'Manuel'}],calls=0,mode='ok';
+const context={assert,q:id=>fields[id],pack:'sport',busy:false,plan:null,active:0,
+ setBusy:()=>{},tableData:()=>data,restoreTable:(_,rows)=>{data=rows;},preview:async()=>{},setInterval:()=>{},
+ api:async req=>{calls++;assert.equal(req.action,'ffhb_standings');assert.equal(req.url,fields.ffhb_url.value);if(mode==='error')throw Error('FFHB indisponible');return {standings:[{team:'FFHB',goals_for:'278',goals_against:'256'}],updated:1000,error:mode==='stale'?'Service indisponible':'',stale:mode==='stale'};}};
+(async()=>{
+ vm.runInNewContext(script.slice(ffhbStart,ffhbEnd),context);
+ await fields.syncFFHB.onclick();assert.equal(data[0].team,'FFHB');assert.equal(data[0].goals_for,'278');assert.equal(calls,1);
+ data=[{team:'Correction'}];mode='error';await fields.syncFFHB.onclick();assert.equal(data[0].team,'Correction');assert.match(fields.ffhbStatus.textContent,/conservées/);
+ mode='stale';await fields.syncFFHB.onclick();assert.equal(data[0].team,'Correction');assert.match(fields.ffhbStatus.textContent,/Dernières données valides/);
+ fields.ffhb_auto.checked=false;fields.ffhb_url.onchange();assert.equal(calls,3);
+ console.log('Sport template row editor and FFHB synchronization: OK');
+})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.323"
+SOFTWARE_VERSION = "1.4.324"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -103,6 +103,7 @@ PRODUCTION_WEBM_ROOT = REMOTE_ACCESS / "production-obs-webm"
 PRODUCTION_OBS_LOCK = threading.RLock()
 TEMPLATE_CONFIG_FILE = REMOTE_ACCESS / "templates-obs-configs.json"
 TEMPLATE_CONFIG_LOCK = threading.RLock()
+FFHB_STANDINGS = templates_obs.FFHBStandingsCache(REMOTE_ACCESS / "ffhb-classements.json")
 SPORT_LIVE_FILE = REMOTE_ACCESS / "sport-live.json"
 SPORT_LIVE_LOCK = threading.RLock()
 SEVEN_CONTROL_LOCK = threading.Lock()
@@ -287,7 +288,7 @@ def overlay_mutate(data):
         elif not isinstance(key,str) or key not in rows:
             raise ValueError("Overlay introuvable.")
         elif action == "publish":
-            metadata = {k:rows[key][k] for k in ("group_id","group_name") if k in rows[key]}
+            metadata = {k:rows[key][k] for k in ("group_id","group_name","ffhb_url","ffhb_page") if k in rows[key]}
             rows[key] = {**overlay_validate(data.get("settings") or {}),**metadata}
         elif action == "duplicate":
             if len(rows)>=50:
@@ -4001,6 +4002,13 @@ class Request(BaseHTTPRequestHandler):
                 else:
                     self.reply(404,{"error":"Image indisponible."})
             elif match[2] == "/state":
+                ffhb_url=row.pop("ffhb_url","")
+                ffhb_page=row.pop("ffhb_page",0)
+                if ffhb_url:
+                    try:
+                        fresh=FFHB_STANDINGS.display_rows(ffhb_url)
+                        if fresh is not None: row["layout"]=templates_obs.apply_ffhb_standings(row,fresh,ffhb_page)
+                    except (ValueError,TypeError): pass
                 logo = row.pop("logo","")
                 row["logo"] = ("/overlay/"+match[1]+"/logo?v="+sha256(logo.encode()).hexdigest()[:20]
                                if logo and row.get("logo_visible") else "")
@@ -4788,6 +4796,11 @@ class Request(BaseHTTPRequestHandler):
                     self.reply(403,{"error":"Administration uniquement."})
                 else:
                     try:
+                        if value.get("action")=="ffhb_standings":
+                            force=value.get("force",False)
+                            if type(force) is not bool: raise ValueError("Actualisation FFHB invalide.")
+                            self.reply(200,FFHB_STANDINGS.refresh(value.get("url",""),force))
+                            return
                         if value.get("action") in templates_obs.PROFILE_ACTIONS:
                             with TEMPLATE_CONFIG_LOCK:
                                 profiles=templates_obs.read_profiles(TEMPLATE_CONFIG_FILE)
@@ -4820,6 +4833,8 @@ class Request(BaseHTTPRequestHandler):
                                     token=secrets.token_hex(24)
                                     tokens.append(token)
                                     rows[token]={**scene["overlay"],"group_id":group_id,"group_name":group_name}
+                                    if scene.get("ffhb_url"):
+                                        rows[token].update(ffhb_url=scene["ffhb_url"],ffhb_page=scene["ffhb_page"])
                                 result={"count":overlay_count}
                                 if action=="collection":
                                     sport_token=None
