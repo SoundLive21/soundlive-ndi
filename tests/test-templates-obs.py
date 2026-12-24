@@ -220,22 +220,22 @@ class TestTemplates(unittest.TestCase):
         first=by_name["Classement 1/2"]["overlay"]["layout"]
         self.assertIn("BUTS+",first[4]["text"]); self.assertIn("BUTS-",first[4]["text"])
         for value in ("Équipe 01","304","316","-12"): self.assertIn(value,first[5]["text"])
-        for page,count in ((1,4),(2,4),(3,4),(4,1)):
-            scene=by_name[f"Prochains matchs {page}/4"]
+        for page,count in ((1,6),(2,6),(3,1)):
+            scene=by_name[f"Prochains matchs {page}/3"]
             self.assertTrue(scene["standalone"]); self.assertFalse(scene["videos"])
             cards=[l for l in scene["overlay"]["layout"] if l["name"].startswith("Match ")]
             self.assertEqual(len(cards),3*count)
-            self.assertEqual(cards[0]["name"],f"Match {(page-1)*4+1} · Domicile")
+            self.assertEqual(cards[0]["name"],f"Match {(page-1)*6+1} · Domicile")
             self.assertEqual(cards[1]["text"],"VS\n03/01/2027\n15:30")
             self.assertEqual(cards[0]["text"],"CSHB")
-            self.assertLessEqual(len(scene["overlay"]["layout"]),18)
+            self.assertLessEqual(len(scene["overlay"]["layout"]),40)
             for l in cards:
                 self.assertLessEqual(l["y"]+l["h"],1080)
         max_p=self.make("sport",camera_count=8,
                         standings=[dict(team="W"*60,played=999,won=999,drawn=999,lost=999,goals_for=9999,goals_against=9999,difference=-9999,points=-999)]*36,
                         upcoming_matches=[dict(home="W"*30,away="W"*30,date="2027-12-31",time="23:59")]*36)
         self.assertEqual(len([s for s in max_p["scenes"] if s["name"].startswith("Classement")]),3)
-        self.assertEqual(len([s for s in max_p["scenes"] if s["name"].startswith("Prochains matchs")]),9)
+        self.assertEqual(len([s for s in max_p["scenes"] if s["name"].startswith("Prochains matchs")]),6)
         for kw in (dict(standings=[{}]*37),dict(standings="x"),dict(standings=[dict(team="",points=5)]),
                    dict(standings=[dict(team="X",won=-1)]),dict(standings=[dict(team="X",points=True)]),
                    dict(standings=[dict(team="X",goals_for=-1)]),dict(standings=[dict(team="X",goals_against=10000)]),
@@ -298,24 +298,26 @@ class TestTemplates(unittest.TestCase):
         base="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/"
         url=base+"journee-10/"
         names=["PALENTE BESANCON HANDBALL","ILLKIRCH GRAFFENSTADEN","E. STRASBOURG SCHILTIGHEIM ALSACE HANDBALL","VILLERS HANDBALL"]
-        options=[dict(ext_equipeId=100+i,libelle=name) for i,name in enumerate(names)]
-        # Internal match IDs intentionally differ from external URL IDs.
+        import base64
+        logo="data:image/webp;base64,"+base64.b64encode(b"RIFF"+b"\x08\x00\x00\x00"+b"WEBP"+b"TEST").decode()
         def match(a,b,day,date):
-            return dict(equipe1Id=a+500,equipe2Id=b+500,equipe1Libelle=names[a],equipe2Libelle=names[b],journeeNumero=day,date=date)
-        fixtures=[match(0,1,10,"2027-01-09T19:30:00Z"),match(2,3,10,"2027-01-10T15:00:00Z")]
-        wrong=match(0,2,11,"2027-01-16T19:30:00Z")
-        calls=[]
+            return dict(equipe1Id=a+500,equipe2Id=b+500,equipe1Libelle=names[a],equipe2Libelle=names[b],journeeNumero=day,date=date,
+                        extPouleId="191246",equipe1ShowLogo="1",structure1Logo="2023-06-13-test.png",
+                        equipe2ShowLogo="0",structure2Logo="2023-06-13-absent.png")
+        fixtures=[match(0,1,10,"2027-01-09T19:30:00Z"),match(2,3,10,"2027-01-10T16:00:00+01:00")]
+        calls=[]; images=[]
         def get(target):
             params=parse_qs(urlsplit(target).query)
-            if params["block"]==["competitions---poule-selector"]:
-                self.assertEqual(params["ext_poule_id"],["191246"])
-                return json.dumps(dict(selected_poule=dict(ext_pouleId=191246),equipe_options=options))
-            self.assertNotIn("ext_poule_id",params)
-            team=int(params["ext_equipe_id"][0]); calls.append(team)
-            return json.dumps(dict(rencontres=[fixtures[(team-100)//2],wrong]))
-        rows=t.fetch_ffhb_fixtures(url,get)
-        self.assertEqual(calls,[100,102])
-        self.assertEqual(rows,[dict(home=names[0],away=names[1],date="2027-01-09",time="20:30"),dict(home=names[2],away=names[3],date="2027-01-10",time="16:00")])
+            self.assertEqual(params["block"],["competitions---rencontre-list"])
+            self.assertEqual(params["ext_poule_id"],["191246"])
+            calls.append(params["numero_journee"][0])
+            return json.dumps(dict(poule=dict(ext_pouleId="191246"),selected_numero_journee="10",rencontres=fixtures))
+        def get_logo(filename):
+            images.append(filename);return logo
+        rows=t.fetch_ffhb_fixtures(url,get,get_logo)
+        self.assertEqual(calls,["10"])
+        self.assertEqual(images,["2023-06-13-test.png"]*2)
+        self.assertEqual(rows,[dict(home=names[0],away=names[1],date="2027-01-09",time="20:30",home_logo=logo),dict(home=names[2],away=names[3],date="2027-01-10",time="16:00",home_logo=logo)])
         for bad in (base+"journee-0/",base+"journee-100/",url+"?other=1",url.replace("www.ffhandball.fr","evil.invalid")):
             with self.assertRaises(ValueError): t.ffhb_calendar_reference(bad)
         with self.assertRaises(ValueError): t.fetch_ffhb_fixtures(base+"journee-12/",get)
@@ -336,7 +338,12 @@ class TestTemplates(unittest.TestCase):
         self.assertEqual(scene["ffhb_fixtures_url"],url)
         self.assertIn("J10",next(l["text"] for l in scene["overlay"]["layout"] if l["name"]=="Titre"))
         cards=[l for l in scene["overlay"]["layout"] if l["name"].startswith("Match ")]
-        self.assertEqual(len(cards),12);self.assertEqual(sum(l["visible"] for l in cards),6)
+        self.assertEqual(len(cards),18);self.assertEqual(sum(l["visible"] for l in cards),6)
+        badges={l["name"]:l for l in scene["overlay"]["layout"] if l["name"].startswith("Logo match ")}
+        self.assertEqual(badges["Logo match 1 · Domicile"]["image"],logo)
+        self.assertEqual(badges["Logo match 1 · Extérieur"]["kind"],"text")
+        self.assertEqual(badges["Logo match 1 · Extérieur"]["text"],"IG")
+        self.assertFalse(badges["Logo match 3 · Domicile"]["visible"])
         fresh=[{**rows[0],"time":"21:00"}]
         layout=t.apply_ffhb_fixtures(scene["overlay"],fresh,0)
         self.assertEqual([l["id"] for l in layout],[l["id"] for l in scene["overlay"]["layout"]])
@@ -345,6 +352,38 @@ class TestTemplates(unittest.TestCase):
         self.assertIn("20:30",cards[1]["text"])
         manual=self.make("sport",upcoming_matches=rows,ffhb_fixtures_url=url,ffhb_fixtures_auto=False)
         self.assertNotIn("ffhb_fixtures_url",next(s for s in manual["scenes"] if s["name"]=="Prochains matchs"))
+
+    def test_six_matches_one_scene_and_preferences(self):
+        import production_obs,base64
+        base="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/"
+        logo="data:image/webp;base64,"+base64.b64encode(b"RIFF"+b"\x08\x00\x00\x00"+b"WEBP"+b"TEST").decode()
+        rows=[dict(home=f"Équipe domicile {i}",away=f"Équipe extérieure {i}",home_logo=logo,date="2027-01-09",time="20:30") for i in range(6)]
+        plan=self.make("sport",upcoming_matches=rows,ffhb_fixtures_url=base+"journee-10/")
+        scenes=[s for s in plan["scenes"] if s["name"].startswith("Prochains matchs")]
+        self.assertEqual(len(scenes),1)
+        layout=scenes[0]["overlay"]["layout"]
+        self.assertEqual(sum(l["visible"] for l in layout if l["name"].startswith("Match ")),18)
+        self.assertEqual(sum(l["kind"]=="image" and l["visible"] for l in layout),6)
+        self.assertLessEqual(len(layout),40)
+        self.assertTrue(all(l["y"]+l["h"]<=1080 for l in layout))
+        with TemporaryDirectory() as d:
+            path=Path(d)/"templates.json";state=t.read_profiles(path)
+            def change(action,**data):
+                result=t.profile_mutation(state,dict(action=action,**data),env["OVERLAY_DEFAULT"],env["overlay_default_layout"],env["overlay_validate"])
+                production_obs.save(path,state);return result
+            change("save_ffhb_preference",field="ffhb_url",value=base+"classements/")
+            change("save_ffhb_preference",field="ffhb_fixtures_url",value=base+"journee-10/")
+            self.assertEqual(t.profile_view(t.read_profiles(path))["ffhb_preferences"]["ffhb_fixtures_url"],base+"journee-10/")
+            profile=change("save_profile",name="Handball",config=dict(pack="sport",event="Championnat",ffhb_url=base+"classements/"))["active_profile"]
+            key=profile["id"]
+            change("save_ffhb_preference",id=key,field="ffhb_fixtures_url",value=base+"journee-11/")
+            change("save_ffhb_preference",id=key,field="ffhb_fixtures_auto",value=False)
+            view=t.profile_view(t.read_profiles(path));self.assertEqual(view["ffhb_preferences"]["ffhb_fixtures_url"],base+"journee-11/")
+            self.assertFalse(view["ffhb_preferences"]["ffhb_fixtures_auto"])
+            self.assertEqual(view["active_profile"]["config"]["event"],"Championnat")
+            with self.assertRaises(ValueError): change("save_ffhb_preference",id=key,field="ffhb_url",value="http://localhost/")
+            change("delete_profile",id=key)
+            self.assertEqual(t.profile_view(t.read_profiles(path))["ffhb_preferences"]["ffhb_fixtures_url"],base+"journee-10/")
 
     def test_ffhb_linked_overlay(self):
         url="https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/nationale-2-feminine-2026-2027-32609/poule-191246/classements/"
@@ -358,7 +397,9 @@ class TestTemplates(unittest.TestCase):
         new_layout=t.apply_ffhb_standings(original,new,0)
         self.assertEqual([l["id"] for l in new_layout],[l["id"] for l in original["layout"]])
         self.assertIn("Villers",new_layout[5]["text"]); self.assertIn("300",new_layout[5]["text"])
-        self.assertTrue(new_layout[6]["visible"]); self.assertFalse(new_layout[7]["visible"])
+        new_slots={l["name"]:l for l in new_layout}
+        self.assertTrue(new_slots["Ligne 2"]["visible"]); self.assertFalse(new_slots["Ligne 3"]["visible"])
+        self.assertEqual(new_slots["Logo ligne 1"]["text"],"VIL")
         self.assertIn("CSHB",original["layout"][5]["text"])
         manual=self.make("sport",**{**config,"ffhb_auto":False})
         self.assertNotIn("ffhb_url",next(s for s in manual["scenes"] if s["name"]=="Classement"))

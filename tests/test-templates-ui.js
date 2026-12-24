@@ -65,13 +65,13 @@ assert.match(script,/d\.upcoming_matches=tableData\('upcoming_matches'\)/);
 assert.match(script,/function applyProfile\(row\)\{[^}]*restoreTables\(d\)/);
 assert.match(script,/d\.ffhb_url=q\('ffhb_url'\)\.value\.trim\(\)/);
 assert.match(script,/d\.ffhb_auto=q\('ffhb_auto'\)\.checked/);
-const ffhbStart=script.indexOf('const ffhbHelp=');
+const ffhbStart=script.indexOf('let standingsRowsUrl=');
 const ffhbEnd=script.indexOf('function profileStatus(',ffhbStart);
 assert.ok(ffhbStart>0&&ffhbEnd>ffhbStart);
 const fields={ffhb_url:{value:'https://www.ffhandball.fr/test'},ffhb_auto:{checked:true},ffhbStatus:{style:{}},syncFFHB:{}};
 let data=[{team:'Manuel'}],calls=0,mode='ok';
 const context={assert,q:id=>fields[id],pack:'sport',busy:false,plan:null,active:0,
- setBusy:()=>{},tableData:()=>data,restoreTable:(_,rows)=>{data=rows;},preview:async()=>{},setInterval:()=>{},
+ saveFFHBPreference:async()=>{},setBusy:()=>{},tableData:()=>data,restoreTable:(_,rows)=>{data=rows;},preview:async()=>{},setInterval:()=>{},
  api:async req=>{calls++;assert.equal(req.action,'ffhb_standings');assert.equal(req.url,fields.ffhb_url.value);if(mode==='error')throw Error('FFHB indisponible');return {standings:[{team:'FFHB',goals_for:'278',goals_against:'256'}],updated:1000,error:mode==='stale'?'Service indisponible':'',stale:mode==='stale'};}};
 (async()=>{
  vm.runInNewContext(script.slice(ffhbStart,ffhbEnd),context);
@@ -87,7 +87,7 @@ const pool='https://www.ffhandball.fr/competitions/saison-2026-2027-22/national/
 const fixtureFields={ffhb_fixtures_url:{value:pool+'/journee-10/'},ffhb_fixtures_auto:{checked:true},ffhb_day:{value:'10'},fixturesStatus:{style:{}},syncFixtures:{},prevDay:{},nextDay:{}};
 let fixtureRows=[],fixtureError=false;
 const fixtureContext={assert,q:id=>fixtureFields[id],pack:'sport',busy:false,plan:null,active:0,
- setBusy:()=>{},tableData:()=>fixtureRows,restoreTable:(_,rows)=>{fixtureRows=rows;},preview:async()=>{},setInterval:()=>{},
+ saveFFHBPreference:async()=>{},setBusy:()=>{},tableData:()=>fixtureRows,restoreTable:(_,rows)=>{fixtureRows=rows;},preview:async()=>{},setInterval:()=>{},
  api:async req=>{assert.equal(req.action,'ffhb_fixtures');if(fixtureError)throw Error('FFHB indisponible');return {upcoming_matches:[{home:'J'+req.url.match(/journee-(\d+)/)[1],away:'Visiteur'}],updated:1000,stale:false};}};
 (async()=>{
  vm.runInNewContext(script.slice(fixtureStart,fixtureEnd),fixtureContext);
@@ -98,4 +98,22 @@ const fixtureContext={assert,q:id=>fixtureFields[id],pack:'sport',busy:false,pla
  fixtureError=false;await fixtureFields.prevDay.onclick();assert.equal(fixtureRows[0].home,'J11');
  vm.runInNewContext('fixturesSelectionReady()',fixtureContext);
  console.log('FFHB calendar selection and failure guard: OK');
+})().catch(err=>{console.error(err);process.exitCode=1;});
+const prefStart=script.indexOf('const ffhbSaved='),prefEnd=script.indexOf('function setBusy(',prefStart);
+const prefFields={ffhb_url:{value:pool+'/classements/'},ffhb_fixtures_url:{value:pool+'/journee-10/'},ffhb_auto:{checked:true},ffhb_fixtures_auto:{checked:true},ffhbPrefStatus:{style:{}}};
+let savedPreferences=[];
+const prefContext={q:id=>prefFields[id],profileId:'template-1',syncDayInput:()=>{},fetch:async(url,options)=>{
+ assert.equal(url,'/api/templates-obs');assert.equal(options.keepalive,true);
+ savedPreferences.push(JSON.parse(options.body));return {ok:true,json:async()=>({ok:true})};
+}};
+(async()=>{
+ vm.runInNewContext(script.slice(prefStart,prefEnd),prefContext);
+ await vm.runInNewContext("saveFFHBPreference('ffhb_url')",prefContext);
+ await vm.runInNewContext("saveFFHBPreference('ffhb_url')",prefContext);
+ assert.equal(savedPreferences.length,1);assert.equal(savedPreferences[0].id,'template-1');
+ assert.equal(savedPreferences[0].value,pool+'/classements/');
+ vm.runInNewContext("restoreFFHBPreferences({ffhb_fixtures_url:'"+pool+"/journee-11/',ffhb_fixtures_auto:false})",prefContext);
+ assert.equal(prefFields.ffhb_fixtures_url.value,pool+'/journee-11/');
+ assert.equal(prefFields.ffhb_fixtures_auto.checked,false);
+ console.log('FFHB preferences auto-save and restore: OK');
 })().catch(err=>{console.error(err);process.exitCode=1;});

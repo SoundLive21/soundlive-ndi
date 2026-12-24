@@ -57,7 +57,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.325"
+SOFTWARE_VERSION = "1.4.326"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -125,8 +125,8 @@ def overlay_default_layout(value):
 def overlay_validate_layout(value, original):
     if value is None:
         return overlay_default_layout(original)
-    if not isinstance(value,list) or not 2<=len(value)<=18:
-        raise ValueError("Nombre de calques invalide (maximum 18).")
+    if not isinstance(value,list) or not 2<=len(value)<=40:
+        raise ValueError("Nombre de calques invalide (maximum 40).")
     result, ids, image_total = [], set(), 0
     for layer in value:
         if not isinstance(layer,dict):
@@ -713,7 +713,7 @@ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(Number(v)||0)));
 function fit(l){l.w=clamp(l.w,l.id==='logo'?60:20,l.id==='logo'?480:1920);l.h=clamp(l.h,20,1080);l.x=clamp(l.x,0,1920-l.w);l.y=clamp(l.y,0,1080-l.h);}
 function outline(){const l=layer();selectionBox.hidden=!l||!selected;if(!l)return;Object.assign(selectionBox.style,{left:l.x/19.2+'%',top:l.y/10.8+'%',width:l.w/19.2+'%',height:l.h/10.8+'%'});selectionBox.classList.toggle('locked',l.locked);}
 function syncLayers(){q('layerList').replaceChildren();for(const l of [...layout].reverse())q('layerList').append(new Option((l.locked?'🔒 ':'')+l.name,l.id));q('layerList').value=activeLayer;q('graphPanel').inert=!selected||working;syncLayerPanel();}
-function syncLayerPanel(){const l=layer();q('logo_size').disabled=!!layout.find(x=>x.id==='logo')?.locked;q('layerFields').disabled=!l;const i=layout.indexOf(l);q('layerFront').disabled=!l||i===layout.length-1;q('layerBack').disabled=!l||i===0;q('layerDelete').disabled=!l||builtin(l);q('layerCopy').disabled=!l||builtin(l)||layout.length>=18;q('addLayer').disabled=layout.length>=18||!selected;syncLayerClipboard();if(!l){outline();return;}
+function syncLayerPanel(){const l=layer();q('logo_size').disabled=!!layout.find(x=>x.id==='logo')?.locked;q('layerFields').disabled=!l;const i=layout.indexOf(l);q('layerFront').disabled=!l||i===layout.length-1;q('layerBack').disabled=!l||i===0;q('layerDelete').disabled=!l||builtin(l);q('layerCopy').disabled=!l||builtin(l)||layout.length>=40;q('addLayer').disabled=layout.length>=40||!selected;syncLayerClipboard();if(!l){outline();return;}
  const vals={layerName:l.name,layerX:l.x,layerY:l.y,layerW:l.w,layerH:l.h,layerOpacity:l.opacity,layerTransition:l.transition,layerFont:l.font,layerAlign:l.align,layerText:l.text||'',layerScoreHost:l.score_host||'',layerScoreField:l.score_field||'home',layerForeground:l.foreground||'#ffffff',layerBackground:l.background||'#111111',layerSize:l.size||48,layerSpeed:l.speed||130};
  for(const [k,v] of Object.entries(vals))if(document.activeElement!==q(k))q(k).value=v;
  q('layerOpacityValue').textContent=l.opacity+' %';for(const [k,v] of Object.entries({layerVisible:visibleLayer(l),layerLocked:l.locked,layerBold:l.bold,layerItalic:l.italic,layerFill:l.fill}))q(k).checked=!!v;
@@ -723,15 +723,15 @@ function syncLayerPanel(){const l=layer();q('logo_size').disabled=!!layout.find(
 function selectLayer(id){clearAlignmentGuides();activeLayer=id;layerImageEpoch++;q('layerImage').value='';syncLayers();}
 function changeLayer(){syncLayerPanel();edit();}
 q('layerList').onchange=()=>selectLayer(q('layerList').value);
-q('addLayer').onclick=async()=>{if(!selected||layout.length>=18||!await overlayAction('Ajouter un calque ?','Un nouveau calque sera ajouté au brouillon.'))return;const kind=q('layerType').value,id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const l={id,kind,name:({text:'Texte',ticker:'Ticker',shape:'Rectangle',clock:'Horloge',date:'Date',image:'Image',scoreboard:'Tableau sportif',countdown:'Compte à rebours','scene-countdown':'Compte à rebours (activation OBS)'})[kind]+' '+(layout.length-1),x:100,y:100,w:kind==='ticker'?900:kind==='image'?300:500,h:kind==='image'?240:90,opacity:100,locked:false,transition:'none',font:'Arial',bold:true,italic:false,align:'left',visible:true,fill:kind==='shape',foreground:'#ffffff',background:'#111111',size:48,speed:130,text:kind==='scene-countdown'?'15':kind==='text'||kind==='ticker'?'Votre texte':'',image:''};if(kind==='scoreboard'){l.score_host='';l.score_field='home';}layout.push(l);selectLayer(id);edit();status('Calque ajouté au brouillon : '+l.name);};
+q('addLayer').onclick=async()=>{if(!selected||layout.length>=40||!await overlayAction('Ajouter un calque ?','Un nouveau calque sera ajouté au brouillon.'))return;const kind=q('layerType').value,id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');const l={id,kind,name:({text:'Texte',ticker:'Ticker',shape:'Rectangle',clock:'Horloge',date:'Date',image:'Image',scoreboard:'Tableau sportif',countdown:'Compte à rebours','scene-countdown':'Compte à rebours (activation OBS)'})[kind]+' '+(layout.length-1),x:100,y:100,w:kind==='ticker'?900:kind==='image'?300:500,h:kind==='image'?240:90,opacity:100,locked:false,transition:'none',font:'Arial',bold:true,italic:false,align:'left',visible:true,fill:kind==='shape',foreground:'#ffffff',background:'#111111',size:48,speed:130,text:kind==='scene-countdown'?'15':kind==='text'||kind==='ticker'?'Votre texte':'',image:''};if(kind==='scoreboard'){l.score_host='';l.score_field='home';}layout.push(l);selectLayer(id);edit();status('Calque ajouté au brouillon : '+l.name);};
 q('layerFront').onclick=async()=>{const i=layout.indexOf(layer());if(i<0||i===layout.length-1||!await overlayAction('Monter le calque ?','Modifier l’ordre des calques du brouillon.'))return;[layout[i],layout[i+1]]=[layout[i+1],layout[i]];syncLayers();edit();status('Calque avancé dans le brouillon.');};
 q('layerBack').onclick=async()=>{const i=layout.indexOf(layer());if(i<=0||!await overlayAction('Descendre le calque ?','Modifier l’ordre des calques du brouillon.'))return;[layout[i],layout[i-1]]=[layout[i-1],layout[i]];syncLayers();edit();status('Calque reculé dans le brouillon.');};
-q('layerCopy').onclick=async()=>{const l=layer();if(!l||builtin(l)||layout.length>=18||!await overlayAction('Dupliquer le calque ?','Une copie du calque sera ajoutée au brouillon.'))return;const id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');if(layout.reduce((sum,x)=>sum+(x.image||'').length,0)+(l.image||'').length>700000){status('Limite totale des images atteinte.','error');return;}const c={...l,id,name:l.name.slice(0,70)+' (copie)',x:l.x+20,y:l.y+20,locked:false};fit(c);layout.push(c);selectLayer(id);edit();status('Calque dupliqué dans le brouillon.');};
+q('layerCopy').onclick=async()=>{const l=layer();if(!l||builtin(l)||layout.length>=40||!await overlayAction('Dupliquer le calque ?','Une copie du calque sera ajoutée au brouillon.'))return;const id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');if(layout.reduce((sum,x)=>sum+(x.image||'').length,0)+(l.image||'').length>700000){status('Limite totale des images atteinte.','error');return;}const c={...l,id,name:l.name.slice(0,70)+' (copie)',x:l.x+20,y:l.y+20,locked:false};fit(c);layout.push(c);selectLayer(id);edit();status('Calque dupliqué dans le brouillon.');};
 const clipboardFields={ticker:['title','text','background','accent','foreground','title_foreground','speed','size','clock','date','visible','scroll'],logo:['logo','logo_visible','logo_size']};
 function syncLayerClipboard(){
  q('layerClipboardCopy').disabled=!selected||!layer();
  const target=layerClipboard&&layout.find(l=>l.id===layerClipboard.layer.id);
- q('layerClipboardPaste').disabled=!selected||!layerClipboard||(builtin(layerClipboard.layer)?!target||target.locked:layout.length>=18);
+ q('layerClipboardPaste').disabled=!selected||!layerClipboard||(builtin(layerClipboard.layer)?!target||target.locked:layout.length>=40);
  q('layerClipboardInfo').textContent=layerClipboard?'Presse-papiers : '+layerClipboard.layer.name+' · '+layerClipboard.overlayName+(builtin(layerClipboard.layer)?' (remplace le calque principal correspondant)':''):'Copie un calque puis change d’overlay pour le coller.';
 }
 q('layerClipboardCopy').onclick=()=>{
@@ -757,7 +757,7 @@ q('layerClipboardPaste').onclick=async()=>{
   }finally{decisionPending=false;}
  }else{
   if(!await overlayAction('Coller le calque ?','Une copie de « '+c.name+' » sera ajoutée au brouillon.')||selected!==targetId)return;
-  if(layout.length>=18){status('Limite de 18 calques atteinte.','error');return;}
+  if(layout.length>=40){status('Limite de 40 calques atteinte.','error');return;}
   if(layout.reduce((sum,l)=>sum+(l.image||'').length,0)+(c.image||'').length>700000){status('Limite totale des images atteinte.','error');return;}
   c.id='e'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');
   layout.push(c);
@@ -3989,20 +3989,7 @@ class Request(BaseHTTPRequestHandler):
                 return
             with OVERLAY_LOCK:
                 row = overlay_read().get(match[1])
-            if row is None:
-                self.reply(404, {"error":"Overlay introuvable."})
-            elif match[2] == "/logo":
-                if not row.get("logo") or not row.get("logo_visible"):
-                    self.reply(404, {"error":"Logo indisponible."})
-                else:
-                    self.reply(200,b64decode(row["logo"].partition(",")[2]),content_type="image/webp")
-            elif match[3]:
-                asset = next((layer.get("image","") for layer in row.get("layout",[]) if layer["id"]==match[3] and layer.get("visible")), "")
-                if asset:
-                    self.reply(200,b64decode(asset.partition(",")[2]),content_type="image/webp")
-                else:
-                    self.reply(404,{"error":"Image indisponible."})
-            elif match[2] == "/state":
+            if row is not None and (match[3] or match[2]=="/state"):
                 ffhb_url=row.pop("ffhb_url","")
                 ffhb_page=row.pop("ffhb_page",0)
                 if ffhb_url:
@@ -4017,6 +4004,20 @@ class Request(BaseHTTPRequestHandler):
                         fresh=FFHB_FIXTURES.display_rows(fixtures_url)
                         if fresh is not None: row["layout"]=templates_obs.apply_ffhb_fixtures(row,fresh,fixtures_page)
                     except (ValueError,TypeError): pass
+            if row is None:
+                self.reply(404, {"error":"Overlay introuvable."})
+            elif match[2] == "/logo":
+                if not row.get("logo") or not row.get("logo_visible"):
+                    self.reply(404, {"error":"Logo indisponible."})
+                else:
+                    self.reply(200,b64decode(row["logo"].partition(",")[2]),content_type="image/webp")
+            elif match[3]:
+                asset = next((layer.get("image","") for layer in row.get("layout",[]) if layer["id"]==match[3] and layer.get("visible")), "")
+                if asset:
+                    self.reply(200,b64decode(asset.partition(",")[2]),content_type="image/webp")
+                else:
+                    self.reply(404,{"error":"Image indisponible."})
+            elif match[2] == "/state":
                 logo = row.pop("logo","")
                 row["logo"] = ("/overlay/"+match[1]+"/logo?v="+sha256(logo.encode()).hexdigest()[:20]
                                if logo and row.get("logo_visible") else "")
