@@ -669,7 +669,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  private void refreshPresets(){
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0&&!motionLocked;
-  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setText(presetName(connectedCamera,i));b.setTextSize(14);b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
+  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setText(presetName(connectedCamera,i));b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
  }
  private String imageTitle(int group){return group==1?"Exposition":group==2?"Balance des blancs":"Traitement image";}
  private String imageName(int id){switch(id){
@@ -809,8 +809,22 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   motorDebugButton=button("DEBUG MOTEURS : OFF",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});add(left,motorDebugButton);
   motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
-   add(right,label("POSITIONS MÉMORISÉES",19));
-  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
+  add(right,label("POSITIONS MÉMORISÉES",19));
+  for(int line=0;line<2;line++){
+   LinearLayout pr=row();
+   for(int i=0;i<4;i++){
+    final int slot=line*4+i;
+    Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));
+    b.setMinWidth(0);b.setMinimumWidth(0);b.setMaxLines(2);b.setPadding(dp(4),dp(3),dp(4),dp(3));
+    b.setAutoSizeTextTypeUniformWithConfiguration(12,22,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+    b.setOnLongClickListener(v->{presetMenu(slot);return true;});
+    presetButtons[slot]=b;
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(76),1);
+    lp.setMargins(dp(4),dp(3),dp(4),dp(3));pr.addView(b,lp);
+   }
+   add(right,pr);
+  }
+  refreshPresets();
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
   add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));

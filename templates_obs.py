@@ -761,6 +761,16 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
             else:
                 key=("empty",role)
                 if key not in shared: shared[key]=source("À configurer • "+role,"ndi_source",{"ndi_source_name":"","ndi_bw_mode":0,"ndi_audio":False})
+            # A camera source can be reused in many scenes (or even as slides).
+            # Configure it once, without creating an additional NDI receiver.
+            if role.startswith("CAM "):
+                camera_source=shared[key]
+                camera_source["settings"]["ndi_recv_hw_accel"]=True
+                if "filters" not in camera_source:
+                    camera_source["filters"]=[{
+                        "name":"Retard vidéo (asynchrone)",
+                        "id":"async_delay_filter","versioned_id":"async_delay_filter",
+                        "uuid":str(uuid.uuid4()),"enabled":True,"settings":{"delay_ms":0}}]
             append(shared[key],video["box"])
             if scene.get("seven"): items[-1]["visible"]=(len(items)==scene["seven_camera"])
         if scene.get("clean"):

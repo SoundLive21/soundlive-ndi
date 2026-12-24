@@ -129,6 +129,34 @@ class TestTemplates(unittest.TestCase):
                     scores=[l for s in p["scenes"] for l in s["overlay"]["layout"] if l["kind"]=="scoreboard"]
                     self.assertTrue(scores)
                     self.assertTrue(all(l["score_host"]=="scorecam" for l in scores))
+    def test_camera_sources_hardware_acceleration_and_zero_delay(self):
+        for pack in ("sport","seminaire","interview"):
+            p=self.make(pack,cam1="CAM 1 (S21)",cam2="CAM 1 (S21)",cam3="")
+            col=t.collection(p,["a"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766")
+            cameras=[s for s in col["sources"] if s["id"]=="ndi_source" and "CAM " in s["name"]]
+            self.assertTrue(cameras)
+            self.assertEqual(len([s for s in cameras if s["settings"]["ndi_source_name"]=="CAM 1 (S21)"]),1)
+            for s in cameras:
+                self.assertIs(s["settings"]["ndi_recv_hw_accel"],True)
+                self.assertFalse(s["settings"]["ndi_audio"])
+                self.assertEqual(len(s["filters"]),1)
+                f=s["filters"][0]
+                self.assertEqual(f["id"],"async_delay_filter")
+                self.assertEqual(f["versioned_id"],"async_delay_filter")
+                self.assertTrue(f["enabled"])
+                self.assertEqual(f["settings"],{"delay_ms":0})
+            for s in col["sources"]:
+                if s not in cameras:
+                    self.assertNotIn("filters",s)
+                    self.assertNotIn("ndi_recv_hw_accel",s["settings"])
+        # If the presentation source is also used as a camera, both scenes
+        # share the same configured receiver, whatever their creation order.
+        p=self.make("seminaire",slides="CAM 2 (iPad)")
+        c=t.collection(p,["b"*46+f"{i:02}" for i in range(len(p["scenes"]))],"http://10.10.2.161:8766")
+        shared=[s for s in c["sources"] if s["id"]=="ndi_source" and s["settings"]["ndi_source_name"]=="CAM 2 (iPad)"]
+        self.assertEqual(len(shared),1)
+        self.assertTrue(shared[0]["settings"]["ndi_recv_hw_accel"])
+        self.assertEqual(len(shared[0]["filters"]),1)
     def test_camera_counts_and_pause(self):
         for count in (1,3,8):
             for pack in ("sport","seminaire","interview"):
