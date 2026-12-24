@@ -67,6 +67,20 @@ assert.match(script,/d\.upcoming_matches=tableData\('upcoming_matches'\)/);
 assert.match(script,/function applyProfile\(row\)\{[^}]*restoreTables\(d\)/);
 assert.match(script,/d\.ffhb_url=q\('ffhb_url'\)\.value\.trim\(\)/);
 assert.match(script,/d\.ffhb_auto=q\('ffhb_auto'\)\.checked/);
+assert.match(html,/id="presenter_camera"/);
+assert.match(html,/id="presenter_name"/);
+assert.match(script,/d\.presenter_camera=Number\(q\('presenter_camera'\)\.value\)/);
+assert.match(script,/d\.presenter_camera\?\?d\.interview_camera\?\?2/);
+const camStart=script.indexOf('function syncCameras()'),camEnd=script.indexOf("q('camera_count').onchange",camStart);
+const camFields={camera_count:{value:'4'}};
+for(let i=1;i<=8;i++){camFields['cameraRow'+i]={};camFields['cam_name'+i]={value:i===4?'Présentateur':''};}
+for(const id of ['interview_camera','presenter_camera','wide_camera','seven_camera'])camFields[id]={value:'',options:[],replaceChildren(){this.options=[];},append(option){this.options.push(option);}};
+vm.runInNewContext(script.slice(camStart,camEnd)+`
+ syncCameras();
+ assert.equal(q('presenter_camera').options.length,4);
+ assert.equal(q('presenter_camera').options[3].label,'Caméra 4 · Présentateur');
+ q('presenter_camera').value='4';q('camera_count').value='2';syncCameras();assert.equal(q('presenter_camera').value,'2');
+ `,{assert,q:id=>camFields[id],Option:function(label,value){this.label=label;this.value=value;}});
 const ffhbStart=script.indexOf('let standingsRowsUrl=');
 const ffhbEnd=script.indexOf('function profileStatus(',ffhbStart);
 assert.ok(ffhbStart>0&&ffhbEnd>ffhbStart);

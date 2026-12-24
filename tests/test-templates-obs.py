@@ -70,7 +70,7 @@ class TestTemplates(unittest.TestCase):
                 production_obs.save(path,state)
                 return result
             config=dict(pack="sport",event="Championnat",camera_count=2,cam1="CAM LARGE",cam_name1="Plan large",
-                        wide_camera=2,partners="Partenaire A\nPartenaire B",event_date="2026-12-22",event_time="18:45",
+                        wide_camera=2,presenter_camera=1,presenter_name="Camille Martin",partners="Partenaire A\nPartenaire B",event_date="2026-12-22",event_time="18:45",
                         show_event_date=True,show_penalties=True,origin="http://10.10.2.161:8766",
                         logo="",start="2026-12-22T20:00:00+01:00",private_token="never",
                         standings=[{"team":"CSHB","played":"12","points":"24","goals_for":"320","goals_against":"290"}],
@@ -81,6 +81,8 @@ class TestTemplates(unittest.TestCase):
             self.assertNotIn("private_token",a["config"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["active_profile"],a)
             self.assertEqual(a["config"]["wide_camera"],2)
+            self.assertEqual(a["config"]["presenter_camera"],1)
+            self.assertEqual(a["config"]["presenter_name"],"Camille Martin")
             self.assertEqual(a["config"]["event_time"],"18:45")
             self.assertEqual(a["config"]["partners"],config["partners"])
             self.assertEqual(a["config"]["standings"],config["standings"])
@@ -98,7 +100,7 @@ class TestTemplates(unittest.TestCase):
             self.assertIsNone(change("delete_profile",id=key)["active_profile"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["profiles"],[])
     def test_packs(self):
-        for pack,count in (("seminaire",8),("interview",7),("sport",18)):
+        for pack,count in (("seminaire",8),("interview",7),("sport",20)):
             with self.subTest(pack=pack):
                 p=self.make(pack)
                 self.assertEqual(len(p["scenes"]),count)
@@ -452,6 +454,42 @@ class TestTemplates(unittest.TestCase):
             self.assertEqual(sources[items[0]["name"]]["id"],"browser_source")
         one=self.make("sport",camera_count=1)
         self.assertEqual(len(next(s for s in one["scenes"] if s["name"]=="Plan large + interview")["videos"]),1)
+    def test_presenter_scenes_and_shared_ndi(self):
+        plan=self.make("sport",camera_count=3,cam3="CAM 3 (Présentateur)",
+                       wide_camera=1,interview_camera=2,presenter_camera=3,presenter_name="Camille Martin")
+        by_name={s["name"]:s for s in plan["scenes"]}
+        full=by_name["Présentateur"];pip=by_name["Plan large + présentateur"]
+        self.assertEqual(full["videos"][0]["ndi"],"CAM 3 (Présentateur)")
+        self.assertEqual(full["videos"][0]["box"],(0,0,1920,1080))
+        self.assertEqual(by_name["Interview"]["videos"][0]["ndi"],"CAM 2 (iPad)")
+        self.assertEqual([v["ndi"] for v in pip["videos"]],["CAM 1 (S21)","CAM 3 (Présentateur)"])
+        self.assertEqual(pip["videos"][0]["box"],(0,0,1920,1080))
+        self.assertEqual(pip["videos"][1]["box"],(1248,622,608,342))
+        self.assertTrue(any(l.get("text")=="Camille Martin" for l in full["overlay"]["layout"]))
+        self.assertTrue(any(l.get("text")=="Camille Martin" for l in pip["overlay"]["layout"]))
+        x,y,w,h=pip["videos"][1]["box"]
+        for layer in pip["overlay"]["layout"]:
+            if layer["id"] in ("logo","ticker"): continue
+            self.assertTrue(layer["x"]+layer["w"]<=x or layer["x"]>=x+w or layer["y"]+layer["h"]<=y or layer["y"]>=y+h)
+        tokens=[None if s.get("clean") else "a"*46+f"{i:02}" for i,s in enumerate(plan["scenes"])]
+        c=t.collection(plan,tokens,"https://regie:8766","b"*48)
+        sources={s["name"]:s for s in c["sources"]}
+        ndi_sources=[s for s in c["sources"] if s["id"]=="ndi_source"]
+        self.assertEqual(len(ndi_sources),3)
+        def cameras(scene):
+            return [x["source_uuid"] for x in sources[scene]["settings"]["items"] if sources[x["name"]]["id"]=="ndi_source"]
+        self.assertEqual(cameras("Présentateur"),cameras("Direct – caméra 3"))
+        self.assertEqual(cameras("Plan large + présentateur"),cameras("Direct – caméra 1")+cameras("Direct – caméra 3"))
+        for kw in (dict(camera_count=1),dict(wide_camera=1,presenter_camera=1),
+                   dict(wide_camera=1,presenter_camera=3,cam3="CAM 1 (S21)")):
+            fallback=self.make("sport",**kw)
+            shot=next(scene for scene in fallback["scenes"] if scene["name"]=="Plan large + présentateur")
+            self.assertEqual(len(shot["videos"]),1)
+            self.assertTrue(any(l.get("text")=="PRÉSENTATEUR" for l in shot["overlay"]["layout"]))
+        legacy=self.make("sport",interview_camera=2)
+        self.assertEqual(next(scene for scene in legacy["scenes"] if scene["name"]=="Présentateur")["videos"][0]["ndi"],"CAM 2 (iPad)")
+        for invalid in (0,4,True,"2"):
+            with self.assertRaises(ValueError): self.make("sport",presenter_camera=invalid)
     def test_sport_options(self):
         plan=self.make("sport",show_period=False,show_penalties=True,stinger_path=r"C:\SoundLive\GO-Replay-1080p60.webm")
         for scene in plan["scenes"]:

@@ -444,6 +444,9 @@ def build_pack(data, defaults, default_layout):
     interview_camera=data.get("interview_camera",min(2,count))
     if type(interview_camera) is not int or not 1<=interview_camera<=count:
         raise ValueError("Caméra interview invalide.")
+    presenter_camera=data.get("presenter_camera",interview_camera)
+    if type(presenter_camera) is not int or not 1<=presenter_camera<=count:
+        raise ValueError("Caméra présentateur invalide.")
     seven_camera=data.get("seven_camera",1)
     if type(seven_camera) is not int or not 1<=seven_camera<=count: raise ValueError("Caméra 7 m invalide.")
     wide_camera=data.get("wide_camera",1)
@@ -480,6 +483,7 @@ def build_pack(data, defaults, default_layout):
     host=field("score_host","",128)
     guest=field("guest","Nom de l’invité",60)
     speaker=field("speaker","Nom de l’intervenant",60)
+    presenter_name=field("presenter_name","",60)
     role=field("role","Fonction / organisation",75)
     scenes=[]
     def layer(kind,name,x,y,w,h,content="",size=42,bg=primary,fill=False,align="left",**extra):
@@ -667,18 +671,25 @@ def build_pack(data, defaults, default_layout):
         scenes[-1]["seven_camera"]=seven_camera
         add("Temps mort",score()+lower("TEMPS MORT",event),[camera()])
         add("Interview",lower(guest,role),[camera(interview_camera-1)])
-        # A duplicate camera cannot supply an independent interview angle.
-        pip=[camera(wide_camera-1)]
-        pip_layers=[]
-        distinct=wide_camera!=interview_camera and (not cameras[wide_camera-1] or cameras[wide_camera-1]!=cameras[interview_camera-1])
-        if distinct:
-            pip.append(camera(interview_camera-1,(1248,622,608,342)))
-            pip_layers=[txt("Titre interview",1228,576,648,46,"INTERVIEW",28,"center",accent,True),
-                        rect("Bordure gauche",1228,622,20,342,accent),
-                        rect("Bordure droite",1856,622,20,342,accent),
-                        rect("Bordure basse",1228,964,648,20,accent),
-                        txt("Invité",1228,984,648,54,guest,30,"center",primary,True)]
-        add("Plan large + interview",pip_layers,pip,standalone=True)
+        # Reuse the main and secondary NDI sources; do not duplicate identical angles.
+        def wide_with_person(scene_name,secondary_camera,title,person,person_label,fallback=()):
+            pip=[camera(wide_camera-1)]
+            pip_layers=list(fallback)
+            distinct=wide_camera!=secondary_camera and (not cameras[wide_camera-1] or cameras[wide_camera-1]!=cameras[secondary_camera-1])
+            if distinct:
+                pip.append(camera(secondary_camera-1,(1248,622,608,342)))
+                pip_layers=[txt("Titre "+("interview" if title=="INTERVIEW" else "présentateur"),1228,576,648,46,title,28,"center",accent,True),
+                            rect("Bordure gauche",1228,622,20,342,accent),
+                            rect("Bordure droite",1856,622,20,342,accent),
+                            rect("Bordure basse",1228,964,648,20,accent)]
+                if person:
+                    pip_layers.append(txt(person_label,1228,984,648,54,person,30,"center",primary,True))
+            add(scene_name,pip_layers,pip,standalone=True)
+        wide_with_person("Plan large + interview",interview_camera,"INTERVIEW",guest,"Invité")
+        presenter_lower=lower(presenter_name or "PRÉSENTATEUR","PRÉSENTATEUR" if presenter_name else event)
+        add("Présentateur",presenter_lower,[camera(presenter_camera-1)])
+        wide_with_person("Plan large + présentateur",presenter_camera,"PRÉSENTATEUR",presenter_name,"Présentateur",
+                         fallback=lower(presenter_name or "PRÉSENTATEUR","PRÉSENTATEUR" if presenter_name else event))
         for key,team in (("home",home),("away",away)):
             side="domicile" if key=="home" else "extérieur"
             for title,person_key in (("Coach","coach"),("Capitaine","captain")):
@@ -784,10 +795,10 @@ def prepare_overlays(plan):
 
 # Configuration profiles are private to the régie and independent of generated overlays.
 PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent","slides",
-    "speaker","guest","role","home","away","score_host","coach_home","coach_away",
+    "speaker","guest","role","presenter_name","home","away","score_host","coach_home","coach_away",
     "captain_home","captain_away","partners","event_date","event_time","origin","stinger_path",
     "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
-    "camera_count","interview_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
+    "camera_count","interview_camera","presenter_camera","wide_camera","seven_camera","pause_minutes","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
 PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile","save_ffhb_preference"}
 FFHB_PREF_FIELDS={"ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto"}
