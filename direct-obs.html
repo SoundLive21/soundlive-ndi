@@ -1,18 +1,28 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pupitre direct · SoundLive NDI</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10161e;color:#eef3f8;font:15px system-ui,sans-serif}main{max-width:1920px;margin:auto;padding:14px;display:grid;gap:12px}header,.row,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:clamp(22px,2.1vw,34px);margin:0}h2{font-size:17px;margin:0 0 8px}button,a,select{font:inherit;color:inherit;background:#263444;border:1px solid #46566b;border-radius:8px;padding:9px 13px;font-weight:700}button,a{cursor:pointer;text-decoration:none}button:disabled{opacity:.42;cursor:not-allowed}button:hover:not(:disabled),a:hover{filter:brightness(1.13)}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #61beff;outline-offset:2px}.panel{background:#1b2633;border:1px solid #344355;border-radius:10px;padding:12px}.muted{color:#a7b5c5}.status{border:1px solid #344355;background:#1a2531;padding:9px 12px;border-radius:7px}.error{color:#ffb1b1;background:#44222b;border-color:#a64752}.ok{color:#82e8b3}.grow{flex:1}.states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.state{min-height:84px;display:grid;gap:5px;align-content:center;border:2px solid #43576b;border-radius:10px;padding:12px;background:#1b2938}.state.program{background:#4b202b;border-color:#ed5e70}.state.preview{background:#173e32;border-color:#36c78a}.state strong{font-size:clamp(19px,2.3vw,32px);overflow-wrap:anywhere}.state small{font-weight:800;font-size:12px;letter-spacing:.07em;color:#dcb4bc}.state.preview small{color:#a3e4c4}.cams{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}.scenes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.tile{display:grid;align-content:center;justify-items:center;gap:5px;min-height:72px;background:#263d56;text-align:center;overflow-wrap:anywhere;line-height:1.15;padding:6px;min-width:0}.cams .tile{min-height:100px}.tile strong{font-size:16px;max-width:100%}.tile small{font-size:11px;color:#c4cbd3;max-width:100%}.tile kbd{font:700 12px system-ui;background:#10192388;border-radius:4px;padding:3px 7px}.tile.live{background:#9e2635;border-color:#ff8792;opacity:1}.tile.next{background:#166a4d;border-color:#72e6aa;opacity:1}.tile:disabled:not(.live):not(.next){background:#232e3b}.actionbar{position:sticky;bottom:0;background:#10161ef5;border:1px solid #344355;border-radius:9px;padding:10px;display:grid;grid-template-columns:1fr 1fr 2fr;gap:10px;z-index:2}.actionbar button{min-height:72px;font-size:clamp(18px,2vw,24px)}.cut{background:#46576c}.fade{background:#244e82}.take{background:#14744f}.mode.active{background:#21659a;border-color:#71b9f4}.pill{font-weight:800;border-radius:99px;background:#193f31;padding:7px 11px}.locked{background:#6d2830;color:#ffe1e1}.config{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.config label{display:grid;gap:5px;font-weight:700}.config select{width:100%;min-width:0;font-weight:500}.configbox[hidden], [hidden]{display:none!important}.other{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:8px}.other button{min-height:48px;overflow-wrap:anywhere}.small{font-size:12px}.noWrap{white-space:nowrap}details summary{cursor:pointer;font-weight:700} @media(max-width:1250px){.cams{grid-template-columns:repeat(4,minmax(0,1fr))}.scenes,.other{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:700px){main{padding:8px}.cams{grid-template-columns:repeat(4,minmax(0,1fr))}.scenes,.other{grid-template-columns:repeat(2,minmax(0,1fr))}.config{grid-template-columns:1fr}.states{gap:6px}.tile strong{font-size:13px}.cams .tile{min-height:76px}.actionbar{grid-template-columns:1fr 1fr 1.4fr}.actionbar button{font-size:15px;padding:5px}}
+
+.scene-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}.tile{height:94px;min-height:94px;max-height:94px;overflow:hidden;grid-template-rows:auto auto auto;align-content:center}.tile strong,.tile small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.tile small{-webkit-line-clamp:1}.tile small[hidden]{display:none}.groups{display:grid;gap:12px}.groupEditor{display:grid;gap:10px;margin-top:12px}.editGroup{border:1px solid #46566b;background:#141e29;border-radius:8px;padding:10px}.editGroup input{background:#263444;border:1px solid #46566b;color:inherit;padding:9px;border-radius:6px;font:inherit;min-width:120px}.editGroup .row button{padding:7px 10px}.editGroup .scene-grid{margin-top:8px;min-height:48px}.editTile{cursor:grab}.editTile.selected{border:2px solid #f6c95d;background:#4b4427}.editGroup.drop{outline:2px dashed #61beff}.editControls{margin:10px 0}.editControls select{max-width:100%}.approval{background:#895313;border-color:#e8ad57;min-height:48px}.approval:not(:disabled){background:#b97214;color:white}.direct-choice{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.direct-choice select{max-width:260px}.actionbar{grid-template-columns:1fr 1fr 2fr}.actionbar button{touch-action:manipulation}dialog{background:#1b2633;color:#eef3f8;border:1px solid #46566b;border-radius:12px;padding:20px;max-width:min(440px,90vw)}dialog::backdrop{background:#0009}
+@media(max-width:1250px){.scene-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:700px){.scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{height:86px;min-height:86px;max-height:86px}}
 </style></head><body><main>
 <header><div><h1>Pupitre direct</h1><div id="collection" class="muted">Connexion OBS…</div></div><div class="row"><span id="connection" class="pill locked">OBS INDISPONIBLE</span><a href="/production-obs">Production OBS</a><a href="/">Retour à la régie</a><button id="fullscreen">Plein écran</button></div></header>
 <div id="setup" class="panel" hidden>Configure la connexion WebSocket du PC OBS dans <a href="/production-obs/calibration">Calibration OBS</a> puis reviens ici.</div>
 <div class="states"><div class="state program"><small>DIRECT</small><strong id="program">—</strong></div><div class="state preview"><small id="previewLabel">PROCHAINE SCÈNE</small><strong id="pending">—</strong></div></div>
-<div class="row"><button id="prep" class="mode active">PRÉPARATION</button><button id="instant" class="mode">COUPURE DIRECTE</button><button id="cancel">Annuler · Échap</button><span class="grow"></span><span id="transition" class="muted">Transition : —</span><button id="configure">Configurer les boutons</button></div>
+<div class="row"><button id="prep" class="mode active">PRÉPARATION</button><button id="instant" class="mode">DIFFUSION DIRECTE</button><label class="direct-choice">Transition en direct <select id="directTransition" aria-label="Transition en diffusion directe"></select></label><button id="cancel">Annuler · Échap</button><span class="grow"></span><span id="transition" class="muted">Transition : —</span><button id="approve" class="approval" disabled>VALIDER REPLAY</button><button id="configure">Configurer les boutons</button></div>
 <div id="message" class="status" role="status" aria-live="polite">Connexion en cours…</div>
-<section class="panel"><h2>Caméras</h2><div class="cams" id="cameras"></div></section>
-<section class="panel"><h2>Scènes de production</h2><div class="scenes" id="scenes"></div></section>
-<details class="panel" id="otherDetails"><summary>Autres scènes OBS</summary><div id="other" class="other"></div><p class="muted small">Replay et 7 mètres : pilotés uniquement par leurs opérateurs.</p></details>
-<section class="panel configbox" id="configbox" hidden><div class="row"><h2 class="grow">Affectation des boutons · collection active</h2><button id="reset">Réaffecter automatiquement</button><button id="closeConfig">Fermer</button></div><p class="muted small">Sélectionne les scènes OBS à associer à chaque bouton. Les scènes réservées sont exclues.</p><div id="configRows" class="config"></div><div class="row" style="margin-top:10px"><button id="save" class="take">Enregistrer</button></div></section>
-<div class="actionbar"><button id="cut" class="cut">COUPURE <span class="small">ESPACE</span></button><button id="fade" class="fade">FONDU <span class="small">F</span></button><button id="take" class="take">TRANSITION <span class="small">ENTRÉE</span></button></div>
+<div class="groups" id="groups"></div>
+<section class="panel configbox" id="configbox" hidden>
+<div class="row"><h2 class="grow">Organisation des boutons · collection active</h2><button id="reset">Réinitialiser la disposition</button><button id="closeConfig">Annuler</button></div>
+<p class="muted small">Glisse les boutons dans un groupe ou touche un bouton puis utilise les commandes de déplacement. Les réglages sont conservés par collection OBS.</p>
+<div class="row"><button id="addGroup" class="take">+ Nouveau groupe</button><button id="save" class="take">Enregistrer</button></div>
+<div class="row editControls"><strong id="editSelected">Aucun bouton sélectionné</strong><select id="moveGroup" aria-label="Groupe de destination"></select><button id="moveButton">Déplacer</button><button id="movePrev">← Avant</button><button id="moveNext">Après →</button></div>
+<div id="groupEditor" class="groupEditor"></div>
+<details style="margin-top:14px"><summary>Affecter les scènes OBS aux boutons fixes</summary><div id="configRows" class="config" style="margin-top:10px"></div></details>
+</section>
+<div class="actionbar"><button id="cut" class="cut">COUPURE <span class="small">CTRL</span></button><button id="fade" class="fade">FONDU <span class="small">ALT</span></button><button id="take" class="take">TRANSITION <span class="small">ESPACE</span></button></div>
 <div class="muted small" id="keys">1–8 / &amp;é&quot;'(-è_ : caméras · A : attente · M : match · P : mi-temps · I : interview · L : plan large sans habillage · Échap : annuler</div>
+<dialog id="resetDialog"><h2>Réinitialiser la disposition ?</h2><p>Les groupes et affectations de cette collection seront remis à leur configuration automatique.</p><div class="row"><button id="resetCancel">Annuler</button><button id="resetConfirm" class="cut">Réinitialiser</button></div></dialog>
 </main><script>
 "use strict";
 const q=id=>document.getElementById(id);
@@ -26,19 +36,45 @@ function shortcut(e){
  if(/^(Digit|Numpad)[1-8]$/.test(e.code||""))return "cam"+e.code.slice(-1);
  const digits="&é\"'(-è_";let pos=digits.indexOf(e.key);if(e.key&&pos>=0&&e.key.length===1)return "cam"+(pos+1);
  if(/^[1-8]$/.test(e.key))return "cam"+e.key;
- const d=defs.find(v=>v.key&&v.key.toLowerCase()===e.key.toLowerCase());return d?.id||({Enter:"take"," ":"cut",Escape:"cancel",f:"fade",F:"fade"}[e.key]||"");
+ const d=defs.find(v=>v.key&&v.key.toLowerCase()===e.key.toLowerCase());return d?.id||({" ":"take",Escape:"cancel"}[e.key]||"");
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={shortcut,defs};
+// CTRL and ALT fire only after release, and only if pressed alone.
+function createModifierTracker(){
+ let candidate="";
+ return {down(e,enabled){
+   if(!enabled){candidate="";return false}
+   if(e.key==="Control"||e.key==="Alt"){
+     const alone=!e.metaKey&&!e.shiftKey&&!(e.key==="Control"?e.altKey:e.ctrlKey);
+     if(!e.repeat)candidate=alone&&!candidate?e.key:"";
+     return alone;
+   }
+   candidate="";return false;
+ },up(e,enabled){
+   if(e.key!=="Control"&&e.key!=="Alt")return "";
+   const result=enabled&&candidate===e.key&&!e.shiftKey&&!e.metaKey&&!(e.key==="Control"?e.altKey:e.ctrlKey)?(e.key==="Control"?"cut":"fade"):"";
+   candidate="";return result;
+ },reset(){candidate=""}};
+}
+function moveKey(groups,key,destination,before=null){
+ const source=groups.find(g=>g.buttons.includes(key)),target=groups.find(g=>g.id===destination);
+ if(!source||!target||key===before)return false;
+ source.buttons.splice(source.buttons.indexOf(key),1);
+ const pos=before===null?-1:target.buttons.indexOf(before);
+ target.buttons.splice(pos<0?target.buttons.length:pos,0,key);return true;
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={shortcut,defs,createModifierTracker,moveKey};
 if(typeof document!=="undefined"){
 let state=null,selected="",mode="prepare",busy=false,connected=false,configCollection="",awaiting=null,lastPreview="",lastProgram="",pollTimer=null,polling=false,generation=0,notice="",noticeError=false;
+let draftGroups=[],draftSlots={},editKey="",dragKey="",approvingUntil=0;
 const liveTile=name=>state?.program===name,allowed=name=>!!name&&state?.scenes.some(s=>s.name===name&&!s.protected);
 function msg(text,error=false){notice=text;noticeError=error;renderMessage()}
 function renderMessage(){const text=!connected?notice||"Connexion OBS indisponible.":state?.locked?state.lockReason:notice||"Prêt";q("message").textContent=text;q("message").className="status "+((!connected||state?.locked||noticeError)?"error":"")}
 async function request(action,data={}){const r=await fetch("/api/production-obs/direct",{...(action==="status"?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...data})}),cache:"no-store"});const result=await r.json();if(!r.ok)throw Error(result.error||"Commande impossible");return result}
 function accept(next,{afterTake=false}={}){
  const change=state?.collection!==next.collection,prevLocked=state?.locked;
- if(change){selected="";awaiting=null;lastPreview="";lastProgram="";q("configbox").hidden=true;}
+ if(change){selected="";awaiting=null;approvingUntil=0;lastPreview="";lastProgram="";q("configbox").hidden=true;q("groups").hidden=false;if(q("resetDialog").open)q("resetDialog").close();}
  state=next;connected=!!next.configured;
+ if(!next.replayReady||next.locked||Date.now()>approvingUntil)approvingUntil=0;
  if(!connected){selected="";awaiting=null;render();return}
  if(next.locked&&next.lockReason!=="TRANSITION EN COURS"){selected="";awaiting=null;}
  else if(awaiting){
@@ -57,54 +93,138 @@ function render(){
  q("previewLabel").textContent=state?.studio?"PROCHAINE SCÈNE · APERÇU OBS : "+(state.preview||"—"):"PROCHAINE SCÈNE · SÉLECTION LOCALE";
  q("transition").textContent="Transition OBS : "+(state?.transition||"—");
  q("prep").classList.toggle("active",mode==="prepare");q("instant").classList.toggle("active",mode==="instant");
- for(const [id,test] of [["take",true],["cut",!!state?.choices?.cut],["fade",!!state?.choices?.fade]])q(id).disabled=!connected||busy||state?.locked||!!awaiting||!allowed(selected)||selected===state?.program||!test;
- q("cancel").disabled=!selected||busy;q("configure").disabled=!connected||busy;q("prep").disabled=busy;q("instant").disabled=busy;
- const assigned=new Set(Object.values(state?.slots||{}));
- // Stable button nodes: polling must not remove the element between touch-down
- // and touch-up, or steal focus from the keyboard operator.
- for(const d of defs){
-   const name=state?.slots?.[d.id]||"",parent=q(d.id.startsWith("cam")?"cameras":"scenes");
-   let b=q("tile-"+d.id);
-   if(!b){b=document.createElement("button");b.id="tile-"+d.id;const title=document.createElement("strong"),small=document.createElement("small");b.append(title,small);if(d.key){const k=document.createElement("kbd");k.textContent=d.key;b.append(k)}parent.append(b)}
-   b.className="tile"+(name&&liveTile(name)?" live":name&&selected===name?" next":"");
-   b.children[0].textContent=d.id.startsWith("cam")&&name&&name.includes("·")?name.split("·").pop().trim():d.label.toUpperCase();
-   b.children[1].textContent=name&&name!==d.label?name:"";b.children[1].hidden=!b.children[1].textContent;
-   b.disabled=!connected||busy||state?.locked||!!awaiting||!allowed(name);b.title=name||"Aucune scène affectée";b.onclick=()=>choose(name)
+ for(const [id,test] of [["take",true],["cut",!!state?.choices?.cut],["fade",!!state?.choices?.fade]])q(id).disabled=!connected||busy||state?.locked||!!awaiting||!q("configbox").hidden||!allowed(selected)||selected===state?.program||!test;
+ q("cancel").disabled=!selected||busy;q("configure").disabled=!connected||busy||!q("configbox").hidden;q("prep").disabled=busy;q("instant").disabled=busy||!state?.direct_transition;
+ const transitionOptions=state?.transitions||[];
+ const t=q("directTransition"),signature=JSON.stringify(transitionOptions);
+ if(t.dataset.signature!==signature){t.dataset.signature=signature;t.replaceChildren(...transitionOptions.map(r=>new Option(r.name,r.name)))}
+ t.value=state?.direct_transition||"";t.disabled=!connected||busy||!transitionOptions.length;
+ q("approve").disabled=!connected||busy||state?.locked||!!awaiting||!!approvingUntil||!state?.replayReady||!state?.replayApprovalSupported||!q("configbox").hidden;
+ q("approve").textContent=approvingUntil?"VALIDATION EN COURS…":state?.replayReady?(state.replayApprovalSupported?"VALIDER REPLAY · PRÊT":"REPLAY PRÊT · MAJ PLUGIN"):"VALIDER REPLAY";
+ q("approve").title=state?.replayReady&&!state.replayApprovalSupported?"Installe la mise à jour du plugin Replay sur le PC OBS.":"Disponible lorsqu’un replay attend la validation réalisateur.";
+ const groups=(state?.groups||[]).filter(g=>g.buttons.length),container=q("groups"),groupSignature=JSON.stringify(groups);
+ // Preserve button elements between polls (touch and keyboard focus).
+ if(container.dataset.signature!==groupSignature){
+   container.dataset.signature=groupSignature;
+   container.replaceChildren(...groups.map(g=>{
+     const panel=document.createElement("section");panel.className="panel";
+     const h=document.createElement("h2");h.textContent=g.label;
+     const grid=document.createElement("div");grid.className="scene-grid";
+     for(const key of g.buttons){
+       const b=document.createElement("button");b.className="tile";b.dataset.key=key;
+       const title=document.createElement("strong"),small=document.createElement("small"),kbd=document.createElement("kbd");
+       b.append(title,small,kbd);grid.append(b);
+     }
+     panel.append(h,grid);return panel
+   }));
  }
- const extra=(state?.scenes||[]).filter(s=>!assigned.has(s.name));
- const signature=JSON.stringify(extra);
- if(q("other").dataset.signature!==signature){q("other").dataset.signature=signature;q("other").replaceChildren(...extra.map(s=>{const b=document.createElement("button");b.textContent=s.name+(s.protected?" · Réservé":"");b.onclick=()=>choose(s.name);return b}))}
- extra.forEach((s,i)=>{const b=q("other").children[i];b.className="tile"+(liveTile(s.name)?" live":selected===s.name?" next":"");b.disabled=s.protected||!connected||busy||state?.locked||!!awaiting});
+ for(const b of container.querySelectorAll("button[data-key]")){
+   const key=b.dataset.key,d=defs.find(v=>v.id===key),name=d?(state.slots[key]||""):key.slice(6);
+   b.className="tile"+(name&&liveTile(name)?" live":name&&selected===name?" next":"");
+   b.children[0].textContent=d?(d.id.startsWith("cam")&&name&&name.includes("·")?name.split("·").pop().trim():d.label.toUpperCase()):name;
+   b.children[1].textContent=d&&name&&name!==d.label?name:"";b.children[1].hidden=!b.children[1].textContent;
+   b.children[2].textContent=d?.key||"";b.children[2].hidden=!d?.key;
+   b.disabled=!connected||busy||state?.locked||!!awaiting||!allowed(name)||!q("configbox").hidden||(mode==="instant"&&!state?.direct_transition);
+   b.title=name||"Aucune scène affectée";b.onclick=()=>choose(name)
+ }
  renderMessage()
 }
 async function task(fn){if(busy)return;busy=true;generation++;render();try{await fn()}catch(e){selected="";awaiting=null;msg(e.message,true);try{accept(await request("status"))}catch{connected=false}}finally{busy=false;render()}}
 function args(){return {collection:state.collection,program:state.program,preview:state.preview,studio:state.studio}}
 async function choose(name){if(!connected||busy||state.locked||awaiting||!allowed(name))return;
  if(name===state.program){selected="";render();return}
- if(mode==="instant"){selected=name;render();await take("cut");return}
+ if(!q("configbox").hidden)return;
+ if(mode==="instant"){selected=name;render();await take("named",state.direct_transition);return}
  selected=name;msg("Scène sélectionnée : "+name);render();
  if(state.studio)await task(async()=>{const r=await request("prepare",{...args(),name});accept(r);if(!r.locked){selected=name;render()}});
 }
-async function take(transition){if(!connected||busy||state.locked||awaiting||!allowed(selected)||selected===state.program)return;
- const name=selected;await task(async()=>{const r=await request("take",{...args(),name,transition});
+async function take(transition,transition_name){if(!connected||busy||state.locked||awaiting||!allowed(selected)||selected===state.program||!q("configbox").hidden)return;
+ const name=selected;await task(async()=>{const r=await request("take",{...args(),name,transition,transition_name});
    awaiting=r.program===name?null:{name,until:Date.now()+5000};selected="";accept(r,{afterTake:true});msg(r.program===name?"Programme confirmé : "+name:"Transition demandée · vérification du programme OBS…");
  });
 }
 q("prep").onclick=()=>{mode="prepare";render()};q("instant").onclick=()=>{mode="instant";selected="";render()};
 q("cancel").onclick=()=>{selected="";msg("Sélection annulée.");render()};
 q("cut").onclick=()=>take("cut");q("fade").onclick=()=>take("fade");q("take").onclick=()=>take("current");
-q("configure").onclick=()=>{if(!connected||busy)return;configCollection=state.collection;const rows=defs.map(d=>{const label=document.createElement("label");label.textContent=d.label;const select=document.createElement("select");select.id="slot-"+d.id;select.add(new Option("— non affecté —",""));for(const s of state.scenes)if(!s.protected)select.add(new Option(s.name,s.name));select.value=state.slots[d.id]||"";label.append(select);return label});q("configRows").replaceChildren(...rows);q("configbox").hidden=false;q("configbox").scrollIntoView({block:"start",behavior:"smooth"})};
-q("closeConfig").onclick=()=>q("configbox").hidden=true;
-q("save").onclick=()=>task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");const slots=Object.fromEntries(defs.map(d=>[d.id,q("slot-"+d.id).value]));accept(await request("layout",{collection:configCollection,slots}));q("configbox").hidden=true;msg("Affectations enregistrées.")});
-q("reset").onclick=()=>task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");accept(await request("reset_layout",{collection:configCollection}));q("configbox").hidden=true;msg("Affectations automatiques restaurées.")});
+q("directTransition").onchange=()=>{const name=q("directTransition").value;task(async()=>{accept(await request("direct_transition",{collection:state.collection,name}));msg("Transition directe : "+name)})};
+q("approve").onclick=()=>task(async()=>{
+ if(!state.replayReady||!state.replayApprovalSupported||state.locked)return;
+ approvingUntil=Date.now()+4000;const r=await request("approve_replay",args());accept(r);
+ msg(r.locked?"Validation confirmée par le Replay.":"Validation demandée · contrôle du Replay…");
+});
+function buttonName(key){const d=defs.find(v=>v.id===key);return d?(draftSlots[key]||d.label):key.slice(6)}
+function reconcileDraft(){
+ const assigned=new Set(Object.values(draftSlots)),keys=[...defs.map(d=>d.id),...state.scenes.filter(s=>!s.protected&&!assigned.has(s.name)).map(s=>"scene:"+s.name)];
+ const seen=new Set();
+ for(const group of draftGroups)group.buttons=group.buttons.filter(k=>keys.includes(k)&&!seen.has(k)&&seen.add(k));
+ for(const k of keys)if(!seen.has(k)){
+   const id=k.startsWith("cam")?"cameras":k.startsWith("scene:")?"others":"production";
+   (draftGroups.find(g=>g.id===id)||draftGroups[draftGroups.length-1]).buttons.push(k);
+ }
+ if(!keys.includes(editKey))editKey="";
+}
+function editControls(){
+ const group=draftGroups.find(g=>g.buttons.includes(editKey)),sel=q("moveGroup"),previous=sel.value;
+ sel.replaceChildren(...draftGroups.map(g=>new Option(g.label,g.id)));sel.value=draftGroups.some(g=>g.id===previous)?previous:group?.id||draftGroups[0]?.id||"";
+ q("editSelected").textContent=editKey?buttonName(editKey):"Aucun bouton sélectionné";
+ q("moveButton").disabled=!group;q("moveGroup").disabled=!group;
+ q("movePrev").disabled=!group||group.buttons.indexOf(editKey)===0;
+ q("moveNext").disabled=!group||group.buttons.indexOf(editKey)===group.buttons.length-1;
+}
+function renderEditor(){
+ reconcileDraft();const parent=q("groupEditor");
+ parent.replaceChildren(...draftGroups.map((g,index)=>{
+   const panel=document.createElement("div");panel.className="editGroup";
+   const row=document.createElement("div");row.className="row";
+   const name=document.createElement("input");name.value=g.label;name.maxLength=60;name.className="grow";name.setAttribute("aria-label","Nom du groupe");name.oninput=()=>{g.label=name.value;editControls()};
+   function control(label,fn,disabled=false){const b=document.createElement("button");b.textContent=label;b.disabled=disabled;b.onclick=fn;return b}
+   row.append(name,control("↑",()=>{draftGroups.splice(index,1);draftGroups.splice(index-1,0,g);renderEditor()},index===0),
+    control("↓",()=>{draftGroups.splice(index,1);draftGroups.splice(index+1,0,g);renderEditor()},index===draftGroups.length-1),
+    control("Supprimer",()=>{const dest=draftGroups[index===0?1:index-1];dest.buttons.push(...g.buttons);draftGroups.splice(index,1);renderEditor()},draftGroups.length===1));
+   const grid=document.createElement("div");grid.className="scene-grid";
+   grid.ondragover=e=>{if(dragKey){e.preventDefault();e.dataTransfer.dropEffect="move";panel.classList.add("drop")}};
+   grid.ondragleave=e=>{if(!grid.contains(e.relatedTarget))panel.classList.remove("drop")};
+   grid.ondrop=e=>{e.preventDefault();panel.classList.remove("drop");if(dragKey){moveKey(draftGroups,dragKey,g.id);dragKey="";renderEditor()}};
+   for(const key of g.buttons){
+     const b=document.createElement("button");b.className="tile editTile"+(editKey===key?" selected":"");b.draggable=true;b.title=buttonName(key);
+     const strong=document.createElement("strong");strong.textContent=buttonName(key);b.append(strong);
+     b.onclick=()=>{editKey=key;renderEditor()};
+     b.ondragstart=e=>{dragKey=key;editKey=key;e.dataTransfer.setData("text/plain",key);e.dataTransfer.effectAllowed="move"};
+     b.ondragend=()=>{dragKey="";for(const el of parent.querySelectorAll(".drop"))el.classList.remove("drop")};
+     b.ondragover=e=>{if(dragKey)e.preventDefault()};
+     b.ondrop=e=>{e.stopPropagation();e.preventDefault();if(dragKey){moveKey(draftGroups,dragKey,g.id,key);dragKey="";renderEditor()}};
+     grid.append(b)
+   }
+   panel.append(row,grid);return panel
+ }));editControls();
+}
+q("configure").onclick=()=>{
+ if(!connected||busy)return;configCollection=state.collection;draftSlots={...state.slots};draftGroups=JSON.parse(JSON.stringify(state.groups));editKey="";
+ const rows=defs.map(d=>{const label=document.createElement("label");label.textContent=d.label;const select=document.createElement("select");select.id="slot-"+d.id;select.add(new Option("— non affecté —",""));for(const s of state.scenes)if(!s.protected)select.add(new Option(s.name,s.name));select.value=draftSlots[d.id]||"";select.onchange=()=>{draftSlots[d.id]=select.value;renderEditor()};label.append(select);return label});
+ q("configRows").replaceChildren(...rows);q("configbox").hidden=false;q("groups").hidden=true;renderEditor();render();q("configbox").scrollIntoView({block:"start",behavior:"smooth"})
+};
+q("closeConfig").onclick=()=>{q("configbox").hidden=true;q("groups").hidden=false;render()};
+q("addGroup").onclick=()=>{if(draftGroups.length>=32)return msg("Maximum 32 groupes.",true);draftGroups.push({id:"g-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),label:"Nouveau groupe",buttons:[]});renderEditor()};
+q("moveButton").onclick=()=>{moveKey(draftGroups,editKey,q("moveGroup").value);renderEditor()};
+function stepEdit(delta){const g=draftGroups.find(g=>g.buttons.includes(editKey));if(!g)return;const i=g.buttons.indexOf(editKey),j=i+delta;if(j<0||j>=g.buttons.length)return;[g.buttons[i],g.buttons[j]]=[g.buttons[j],g.buttons[i]];renderEditor()}
+q("movePrev").onclick=()=>stepEdit(-1);q("moveNext").onclick=()=>stepEdit(1);
+q("save").onclick=()=>task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");if(draftGroups.some(g=>!g.label.trim()))throw Error("Chaque groupe doit avoir un nom.");accept(await request("layout",{collection:configCollection,slots:draftSlots,groups:draftGroups}));q("closeConfig").click();msg("Disposition et affectations enregistrées.")});
+q("reset").onclick=()=>q("resetDialog").showModal();
+q("resetCancel").onclick=()=>q("resetDialog").close();
+q("resetConfirm").onclick=()=>{q("resetDialog").close();task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");accept(await request("reset_layout",{collection:configCollection}));q("closeConfig").click();msg("Disposition automatique restaurée.")})};
 q("fullscreen").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){msg(e.message,true)}};
-document.addEventListener("keydown",e=>{if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable||!q("configbox").hidden)return;const key=shortcut(e);if(!key)return;e.preventDefault();if(key==="cancel"){q("cancel").click();return}if(["take","cut","fade"].includes(key)){if(!q(key).disabled)q(key).click();return}const name=state?.slots?.[key];if(name)choose(name)});
+const modifiers=createModifierTracker();
+const shortcutsEnabled=e=>!/^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName||"")&&!e.target?.isContentEditable&&q("configbox").hidden;
+function dispatchKey(key){if(key==="cancel"){q("cancel").click();return}if(["take","cut","fade"].includes(key)){if(!q(key).disabled)q(key).click();return}const name=state?.slots?.[key];if(name)choose(name)}
+document.addEventListener("keydown",e=>{const enabled=shortcutsEnabled(e);if(modifiers.down(e,enabled)){e.preventDefault();return}if(!enabled)return;const key=shortcut(e);if(!key)return;e.preventDefault();dispatchKey(key)});
+document.addEventListener("keyup",e=>{const key=modifiers.up(e,shortcutsEnabled(e));if(key){e.preventDefault();dispatchKey(key)}});
+window.addEventListener("blur",()=>modifiers.reset());
 async function poll(){
  if(!busy&&!polling&&document.visibilityState==="visible"){
   polling=true;const g=generation;
   try{
    const next=await request("status");
-   if(g===generation&&!busy){const wasAwaiting=awaiting;accept(next);if(wasAwaiting&&!awaiting&&!next.locked)msg(next.program===wasAwaiting.name?"Programme confirmé : "+next.program:"Transition non confirmée. Vérifie OBS.",next.program!==wasAwaiting.name);}
+   if(g===generation&&!busy){const wasAwaiting=awaiting,wasApproving=approvingUntil;accept(next);if(wasApproving&&!approvingUntil)msg(next.locked?"Replay en cours.":next.replayReady?"Validation non confirmée. Réessaie.":"Proposition Replay terminée.",next.replayReady);if(wasAwaiting&&!awaiting&&!next.locked)msg(next.program===wasAwaiting.name?"Programme confirmé : "+next.program:"Transition non confirmée. Vérifie OBS.",next.program!==wasAwaiting.name);}
   }catch(e){if(g===generation&&!busy){connected=false;selected="";awaiting=null;msg(e.message,true);render()}}
   finally{polling=false}
  }

@@ -23,7 +23,9 @@ class FakeOBS:
         if kind=="GetSceneCollectionList":return {"currentSceneCollectionName":self.collection}
         if kind=="GetSceneList":return {"scenes":[{"sceneName":n} for n in self.names],"currentProgramSceneName":self.program,"currentPreviewSceneName":self.preview if self.studio else None}
         if kind=="GetStudioModeEnabled":return {"studioModeEnabled":self.studio}
-        if kind=="GetSceneTransitionList":return {"currentSceneTransitionName":self.transition,"transitions":[{"transitionName":"Coupure","transitionKind":"cut_transition"},{"transitionName":"Fondu","transitionKind":"fade_transition"},{"transitionName":"GO REPLAY","transitionKind":"obs_stinger_transition"}]}
+        if kind=="GetSceneTransitionList":return {"currentSceneTransitionName":self.transition,"transitions":[{"transitionName":"Coupure","transitionKind":"cut_transition"},{"transitionName":"Fondu","transitionKind":"fade_transition"},{"transitionName":"GO REPLAY","transitionKind":"obs_stinger_transition"},{"transitionName":"JET DE 7 MÈTRES","transitionKind":"obs_stinger_transition"},{"transitionName":"Balayage","transitionKind":"swipe_transition"}]}
+        if kind=="GetHotkeyList":return {"hotkeys":[d.APPROVE_HOTKEY]}
+        if kind=="TriggerHotkeyByName":return {}
         if kind=="GetCurrentSceneTransitionCursor":return {"transitionCursor":self.cursor}
         if kind=="GetSceneSceneTransitionOverride":return {"transitionName":self.override}
         if kind=="SetCurrentSceneTransition":self.transition=args["transitionName"];return {}
@@ -40,7 +42,7 @@ class DirectTests(unittest.TestCase):
         p.save(self.prod,{"collections":{},"replay":{"host":"10.10.2.162","token":"a"*32}})
         self.obs=FakeOBS()
         self.obs_patch=patch.object(d.calibration_obs,"OBS",return_value=self.obs);self.obs_patch.start();self.addCleanup(self.obs_patch.stop)
-        self.guard=patch.object(d,"replay_status",return_value=("",True));self.guardmock=self.guard.start();self.addCleanup(self.guard.stop)
+        self.guard=patch.object(d,"replay_status",return_value=("",True,False));self.guardmock=self.guard.start();self.addCleanup(self.guard.stop)
     def run_action(self,action,**kw):
         return d.execute(self.cal,self.prod,self.layout,{"action":action,**kw})
     def command(self,action,**kw):
@@ -69,12 +71,12 @@ class DirectTests(unittest.TestCase):
         for name in ("SoundLive Replay","SoundLive 7 mètres"):
             with self.assertRaisesRegex(ValueError,"réservée"):
                 self.command("take",name=name)
-        self.guardmock.return_value=("REPLAY À L’ANTENNE",True)
+        self.guardmock.return_value= ("REPLAY À L’ANTENNE",True,False)
         with self.assertRaisesRegex(ValueError,"REPLAY"):
             self.command("take",name="Pause")
         with self.assertRaisesRegex(ValueError,"REPLAY"):
             self.command("prepare",name="Pause")
-        self.guardmock.return_value=("",True)
+        self.guardmock.return_value=("",True,False)
         self.obs.program="SoundLive Replay"
         with self.assertRaisesRegex(ValueError,"SCÈNE REPLAY"):
             self.command("take",name="Pause")
@@ -83,7 +85,7 @@ class DirectTests(unittest.TestCase):
             self.run_action("take",name="Pause",collection=self.obs.collection,program="Attente",studio=True,preview=self.obs.preview)
         self.assertFalse(any(c in ("SetCurrentProgramScene","TriggerStudioModeTransition") for c,_ in self.obs.calls))
     def test_guard_rechecked(self):
-        self.guardmock.side_effect=[("",True),("REPLAY",True)]
+        self.guardmock.side_effect=[("",True,False),("REPLAY",True,False)]
         with self.assertRaisesRegex(ValueError,"REPLAY"):
             self.command("take",name="Pause")
         self.assertFalse(any(c.startswith("SetCurrent") for c,_ in self.obs.calls))
@@ -104,8 +106,51 @@ class DirectTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.command("layout",slots=slots)
         self.obs.collection="Handball";self.obs.names.remove("Pause")
         self.assertEqual(self.run_action("status")["slots"]["cam1"],"")
+    def test_groups_and_named_transition(self):
+        self.obs.names.append("Sponsor")
+        state=self.run_action("status")
+        self.assertIn("scene:Sponsor",state["groups"][2]["buttons"])
+        self.assertNotIn("GO REPLAY",[r["name"] for r in state["transitions"]])
+        groups=[{"id":"custom","label":"Mes plans","buttons":["cam2","scene:Sponsor","cam1","cam2"]},
+                {"id":"studio","label":"Studio","buttons":["waiting"]}]
+        saved=self.command("layout",slots=state["slots"],groups=groups)
+        self.assertEqual(saved["groups"][0]["buttons"],["cam2","scene:Sponsor","cam1"])
+        all_buttons=[k for g in saved["groups"] for k in g["buttons"]]
+        self.assertEqual(len(all_buttons),len(set(all_buttons)))
+        self.assertEqual(set(all_buttons),set(d.group_buttons(state["scenes"],state["slots"])))
+        self.command("direct_transition",name="Balayage")
+        self.assertEqual(self.run_action("status")["direct_transition"],"Balayage")
+        self.assertEqual(self.run_action("status")["groups"],saved["groups"])
+        for name in ("GO REPLAY","JET DE 7 MÈTRES","inconnue"):
+            with self.assertRaises(ValueError):self.command("direct_transition",name=name)
+            with self.assertRaises(ValueError):self.command("take",name="Pause",transition="named",transition_name=name)
+        self.command("take",name="Pause",transition="named",transition_name="Balayage")
+        self.assertEqual(self.obs.transition,"Balayage")
+        self.obs.collection="Autre"
+        self.assertEqual(self.run_action("status")["direct_transition"],"Coupure")
+        self.obs.collection="Handball";self.obs.names.append("Nouvelle scène")
+        self.assertIn("scene:Nouvelle scène",[k for g in self.run_action("status")["groups"] for k in g["buttons"]])
+        self.command("reset_layout")
+        self.assertEqual(self.run_action("status")["groups"][0]["id"],"cameras")
+    def test_legacy_config(self):
+        slots=self.run_action("status")["slots"];slots["cam1"]="Pause"
+        p.save(self.layout,{self.obs.collection:slots})
+        s=self.run_action("status")
+        self.assertEqual(s["slots"]["cam1"],"Pause")
+        self.assertEqual(s["groups"][0]["buttons"],d.SLOTS[:8])
+    def test_replay_approval_only_when_ready(self):
+        with self.assertRaises(ValueError):self.command("approve_replay")
+        self.guardmock.return_value=("",True,True)
+        s=self.run_action("status")
+        self.assertTrue(s["replayReady"]);self.assertTrue(s["replayApprovalSupported"])
+        self.command("approve_replay")
+        self.assertIn(("TriggerHotkeyByName",{"hotkeyName":d.APPROVE_HOTKEY}),self.obs.calls)
+        self.obs.calls.clear()
+        self.guardmock.side_effect=[("",True,True),("",True,False)]
+        with self.assertRaises(ValueError):self.command("approve_replay")
+        self.assertFalse(any(c=="TriggerHotkeyByName" for c,_ in self.obs.calls))
     def test_no_link_with_special_scenes_fails_closed(self):
         self.assertTrue(REAL_REPLAY_STATUS({},"10.10.2.162",[{"protected":True}])[0])
-        self.assertEqual(REAL_REPLAY_STATUS({},"10.10.2.162",[{"protected":False}]),("",False))
+        self.assertEqual(REAL_REPLAY_STATUS({},"10.10.2.162",[{"protected":False}]),("",False,False))
 
 if __name__=="__main__":unittest.main()
