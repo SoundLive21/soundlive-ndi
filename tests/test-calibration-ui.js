@@ -59,7 +59,7 @@ function makeGray(rgb){
 }
 async function nativeAutoTests(){
  const descriptors={1:[[1,0,1,0,3],[2,50,800,200,-1],[3,100000,40000000,10000000,-1],[4,0,1,0,3],[5,-12,12,0,-1],[12,0,10000,333,-1]],2:[[6,0,8,1,510],[7,0,1,0,3]]};
- const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false,ignoreAutoEV=false,ignoreSettings=false})=>{
+ const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false,ignoreAutoEV=false,ignoreSettings=false,protect=false})=>{
   const groups=JSON.parse(JSON.stringify(descriptors)),writes=[];let abort=false;
   const samples=[];
   const capture=()=>{
@@ -72,7 +72,7 @@ async function nativeAutoTests(){
    for(const [id,v] of pairs){const row=groups[g].find(r=>r[0]===id);assert(row);assert(v>=row[1]&&v<=row[2]);if(!ignoreSettings)row[3]=v}
    if(stop)abort=true;
    return JSON.parse(JSON.stringify(groups[g]));
-  },measure:async()=>capture(),aborted:()=>abort});
+  },measure:async()=>capture(),aborted:()=>abort,validate:()=>protect?"Scène : contraste écrasé.":""});
   assert(result.attempts<=24);
   if(alreadyValid)assert.equal(writes.length,0);
   return{result,groups,writes,samples};
@@ -104,6 +104,11 @@ async function nativeAutoTests(){
  r=await simulate({base:[255,255,255],stop:true});
  assert(!r.result.ok);assert(r.result.stopped);
  for(const g of [1,2])assert.deepEqual(c.nativeSnapshot(g,r.groups[g]),c.nativeSnapshot(g,descriptors[g]));
+ r=await simulate({base:[255,255,255],protect:true});
+ assert(!r.result.ok);assert(r.result.restored);
+ assert.match(r.result.reason,/contraste écrasé/);
+ for(const g of [1,2])assert.deepEqual(c.nativeSnapshot(g,r.groups[g]),c.nativeSnapshot(g,descriptors[g]));
+ assert.deepEqual(c.nativeExposureTrial(descriptors[1],{...makeGray([255,255,255]),chartPatch:true}).find(([id])=>id===5),[5,-2]);
  r=await simulate({base:[130,145,160],alreadyValid:true});
  assert(r.result.ok);
  const manual=JSON.parse(JSON.stringify(descriptors[1]));manual[0][3]=1;manual[1][3]=800;
@@ -184,6 +189,22 @@ assert(!c.readColorChart(lifted,chartCorners).error);
 const inverted=syntheticChart();for(let y=0;y<40;y++)for(let x=80;x<120;x++)inverted.data.set([5,5,5,255],(y*inverted.width+x)*4);
 assert(c.readColorChart(inverted,chartCorners).error);
 
+// A chart may look more similar while an offset washes out the rest
+// of the image. Verify the scene histogram is measured outside the chart.
+const backgroundWidth=480,backgroundHeight=320;
+function insetChart(background){
+ const img=syntheticChart(),data=new Uint8ClampedArray(backgroundWidth*backgroundHeight*4);
+ for(let i=0;i<data.length;i+=4){const x=(i/4)%backgroundWidth,y=Math.floor(i/(4*backgroundWidth));data.set([...Array(3).fill(y<160?background[0]:background[1]),255],i)}
+ for(let y=0;y<img.height;y++)data.set(img.data.slice(y*img.width*4,(y+1)*img.width*4),((y+80)*backgroundWidth+120)*4);
+ return c.readColorChart({width:backgroundWidth,height:backgroundHeight,data},[{x:.25,y:.25},{x:.75,y:.25},{x:.75,y:.75},{x:.25,y:.75}]);
+}
+const healthyScene=insetChart([5,160]),veiledScene=insetChart([40,90]),dimScene=insetChart([5,65]);
+assert.deepEqual(c.chartTone(healthyScene).scene,{black:5,mid:5,high:160,blackClip:.5,whiteClip:0});
+assert.match(c.chartToneGuard(healthyScene,veiledScene),/noirs relevés/);
+assert.match(c.chartToneGuard(healthyScene,dimScene),/hautes lumières assombries/);
+assert.equal(c.chartToneGuard(healthyScene,healthyScene),"");
+const dimReference=chartSample({},[.48,.48,.48],22);
+assert.equal(dimReference.clipped,0);assert(!c.chartQuality(dimReference).ok);assert.match(c.chartQuality(dimReference).reason,/mire trop sombre/);
 async function testChart(){
  const snapshot={enabled:false,settings:{brightness:0,color_multiply:0xffffff}},cast=[1.12,.8,.93],shift=0;
  let settings=snapshot.settings,restores=0;
@@ -196,6 +217,16 @@ async function testChart(){
  apply:async s=>{settings=s;attempts++;return{enabled:true,settings:s}},restore:async s=>{settings=s.settings;return s},
  measure:async()=>chartSample(settings,cast,shift),aborted:()=>attempts>0});
  assert.equal(stopped.reason,"Arrêt demandé.");assert.deepEqual(settings,snapshot.settings);
+ // A perfect chart match with lifted blacks must never be accepted.
+ let active=false,protectedRestores=0;
+ const source={...chartSample({},[1.2,.8,.9]),scene:healthyScene.scene};
+ const protectedResult=await c.optimizeChart({ref:chartReference,initial:source,snapshot,
+  apply:async settings=>{active=true;assert.equal(settings.brightness,0);assert.equal(settings.color_add,0);return{enabled:true,settings}},
+  restore:async s=>{active=s.enabled;protectedRestores++;return s},
+  measure:async()=>active?{...chartReference,scene:veiledScene.scene}:source});
+ assert(protectedResult.protectedTrials>0);assert.equal(protectedResult.before,protectedResult.after);
+ assert(!active);assert(protectedRestores>0);assert.equal(protectedResult.rollbackError,"");
+ assert.match(protectedResult.reason,/sans altérer la tonalité/);
  console.log("Mire 24 couleurs : lecture, amélioration mesurée et restauration sur arrêt OK");
 }
 

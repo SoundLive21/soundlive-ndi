@@ -189,8 +189,10 @@ function nativeExposureTrial(rows,stats,manualFallback=false){
  const tooBright=direction<0,tooDark=direction>0;
  // Use the brightest channel when clipping; do not drive a strongly blue
  // image brighter merely because red is missing.
- let delta=tooBright?Math.min(-.5,2*Math.log2(175/Math.max(1,hi))):tooDark?Math.max(.5,2*Math.log2(140/Math.max(1,mid))):0;
- delta=clamp(delta,-1.5,1.5);if(!delta)return [];
+ // A luminous chart can be much brighter than the rest of the venue.
+ const chart=stats.chartPatch===true,limit=chart ? .5 : 1.5,brightTarget=chart?215:175;
+ let delta=tooBright?Math.min(-.5,2*Math.log2(brightTarget/Math.max(1,hi))):tooDark?Math.max(.5,2*Math.log2(140/Math.max(1,mid))):0;
+ delta=clamp(delta,-limit,limit);if(!delta)return [];
  const manual=r[1]?.[3]===1,ev=r[5],step=r[12]?.[3]>0?r[12][3]/1000:1/3;
  if(!manual&&!manualFallback&&ev){
   const shift=Math.sign(delta)*Math.max(1,Math.round(Math.abs(delta)/step)),value=clamp(ev[3]+shift,ev[1],ev[2]);
@@ -215,7 +217,7 @@ function nativeExposureTrial(rows,stats,manualFallback=false){
  if(!manual){if(!changes.some(p=>p[0]===2))changes.push([2,iso]);if(!changes.some(p=>p[0]===3))changes.push([3,shutter])}
  return changes;
 }
-async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,progress=()=>{}}){
+async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,progress=()=>{},validate=()=>""}){
  let stats=initial,attempts=0,bestObserved=initial;
  const actual={...groups},original={1:nativeSnapshot(1,groups[1]),2:nativeSnapshot(2,groups[2])},touched=new Set();
  const check=()=>{if(aborted())throw Error("Calibration arrêtée")};
@@ -224,6 +226,7 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
   const s=await measure();
   if(!s)throw Error("Image de la caméra indisponible pendant la mesure.");
   if(!autoGrayUniform(s))throw Error("Zone grise non uniforme : redélimite le gris.");
+  const reason=validate(s);if(reason)throw Error(reason);
   if(autoGrayScore(s)<autoGrayScore(bestObserved))bestObserved=s;
   return s;
  };
@@ -315,6 +318,55 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
  }
 }
 
+const chartLuma=rgb=>rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
+function chartSceneTone(img,points){
+ // Sparse, bounded histogram outside the selected quadrilateral. Camera
+ // framing stays fixed during calibration; compare each camera to itself.
+ const hist=new Uint32Array(256),step=Math.max(1,Math.floor(Math.sqrt(img.width*img.height/20000)));
+ let count=0,total=0;
+ for(let y=0;y<img.height;y+=step)for(let x=0;x<img.width;x+=step){
+  total++;
+  const u=(x+.5)/img.width,v=(y+.5)/img.height;
+  if(points.every((p,i)=>{const q=points[(i+1)%4];return(q.x-p.x)*(v-p.y)-(q.y-p.y)*(u-p.x)>=0}))continue;
+  const i=(y*img.width+x)*4;
+  hist[Math.round(chartLuma([img.data[i],img.data[i+1],img.data[i+2]]))]++;count++;
+ }
+ if(count<200||count<total*.1)return null;
+ const quantile=q=>{let n=0;for(let i=0;i<256;i++){n+=hist[i];if(n>=count*q)return i}return 255};
+ return {black:quantile(.10),mid:quantile(.50),high:quantile(.90),blackClip:hist.slice(0,8).reduce((a,b)=>a+b,0)/count,whiteClip:hist.slice(248).reduce((a,b)=>a+b,0)/count};
+}
+function chartTone(chart){
+ if(!chart?.patches||chart.patches.length!==24)return null;
+ const gray=chart.patches.slice(0,6).map(p=>chartLuma(p.mean));
+ return{black:gray[0],mid:gray[2],high:gray[5],span:gray[5]-gray[0],scene:chart.scene||null};
+}
+function chartReferenceTone(chart){
+ const t=chartTone(chart);
+ if(!t)return "";
+ if(t.black>75)return "premier gris trop clair";
+ if(t.mid<75||t.high<160)return "mire trop sombre";
+ if(t.mid>200)return "gris moyen trop clair";
+ if(t.span<100)return "contraste des gris insuffisant";
+ return "";
+}
+function chartToneGuard(initial,chart,native=false){
+ const a=chartTone(initial),b=chartTone(chart);
+ if(!a||!b)return "Tonalité de la mire non mesurable.";
+ const compare=(x,y,label,ratio,absolute)=>{
+  if(y.black>x.black+8)return label+" : noirs relevés (voile gris).";
+  if(Number.isFinite(x.blackClip)&&y.blackClip>x.blackClip+.10)return label+" : noirs bouchés.";
+  if(Number.isFinite(x.whiteClip)&&y.whiteClip>x.whiteClip+.10)return label+" : blancs écrêtés.";
+  if(x.mid>=25&&y.mid<x.mid-Math.max(12,x.mid*ratio))return label+" : tons moyens assombris.";
+  if(x.high>=35&&y.high<x.high-Math.max(absolute,x.high*ratio))return label+" : hautes lumières assombries.";
+  const span=x.high-x.black;
+  if(span>=35&&y.high-y.black<span-Math.max(absolute,span*ratio))return label+" : contraste écrasé.";
+  return "";
+ };
+ // Smaller native EV steps are allowed a little more room for recovering
+ // actual sensor clipping, but neither stage may collapse scene exposure.
+ if(a.scene&&b.scene){const reason=compare(a.scene,b.scene,"Scène",native ? .30 : .23,native ? 24 : 18);if(reason)return reason}
+ return compare(a,b,"Mire",native ? .32 : .22,native ? 25 : 18);
+}
 // The same chart is rendered on a local screen and a remote reader.
 // Moderate patches leave headroom for camera exposure and gamut differences.
 function readColorChart(img,points){
@@ -349,16 +401,16 @@ function readColorChart(img,points){
  const uniform=patches.filter(p=>p.hist.every(h=>{let a=0,lo=0,hi=255;for(let i=0;i<256;i++){a+=h[i];if(a<=p.n*.1)lo=i;if(a>=p.n*.9){hi=i;break}}return hi-lo<=75})).length;
  const chroma=patches.slice(6).filter(p=>Math.max(...p.mean)-Math.min(...p.mean)>18).length;
  if(uniform<20||chroma<5)return{error:"Cases non uniformes ou couleurs non reconnues : vérifie les reflets et le cadrage."};
- return{patches,clipped:patches.filter(p=>p.clipped>.12).length};
+ return{patches,clipped:patches.filter(p=>p.clipped>.12).length,scene:chartSceneTone(img,points)};
 }
 function chartQuality(chart){
  if(chart?.error||!Array.isArray(chart?.patches)||chart.patches.length!==24)
   return{ok:false,ids:[],gray:0,color:0,reason:chart?.error||"Mire non mesurée."};
  const ids=chart.patches.flatMap((p,i)=>Number.isFinite(p.clipped)&&p.clipped<=.12&&p.mean?.every(Number.isFinite)?[i]:[]);
  const gray=ids.filter(i=>i<6).length,color=ids.length-gray;
- const ok=gray>=4&&color>=10;
+ const toneProblem=chartReferenceTone(chart),enough=gray>=4&&color>=10,ok=enough&&!toneProblem;
  const reason=gray+"/6 gris et "+color+"/18 couleurs exploitables · "+(24-ids.length)+"/24 cases écrêtées";
- return{ok,ids,gray,color,reason:reason+(ok?"":" · référence insuffisante (minimum 4 gris et 10 couleurs)")};
+ return{ok,ids,gray,color,reason:reason+(enough?"":" · référence insuffisante (minimum 4 gris et 10 couleurs)")+(toneProblem?" · référence insuffisante : "+toneProblem:"")};
 }
 function chartIndices(ref){const q=chartQuality(ref);return q.ok?q.ids:[]}
 function chooseChartReference(samples,preferred){
@@ -383,9 +435,13 @@ function chartError(ref,view,ids=chartIndices(ref)){
  let sum=0,count=0;for(const i of ids){const w=i<6?2:1;for(let k=0;k<3;k++){sum+=w*(ref.patches[i].mean[k]-view.patches[i].mean[k])**2;count+=w}}
  return Math.sqrt(sum/count);
 }
-const CHART_PARAMS=[["brightness",-1,1,.08],["contrast",-2,2,.12],["gamma",-3,3,.15],["saturation",-1,5,.18],["hue_shift",-180,180,8],["r",0,255,18],["g",0,255,18],["b",0,255,18]];
-function chartVector(settings){return [...CHART_PARAMS.slice(0,5).map(([k])=>settings[k]??0),...rgb(settings.color_multiply??0xffffff)]}
-function chartSettings(v,base){const s={...COLOR_DEFAULTS,...base};CHART_PARAMS.slice(0,5).forEach(([k],i)=>s[k]=Math.round(v[i]*10000)/10000);s.color_multiply=pack(v.slice(5).map(Math.round));return s}
+// Do not introduce any additive luminance (brightness / color_add).
+// The optimizer may adjust only bounded tonal curves and colour gains.
+// Manual OBS adjustments remain available outside the auto procedure.
+const CHART_PARAMS=[["contrast",-.25,.35,.08],["gamma",-.35,.55,.12],["saturation",-.3,.65,.15],["hue_shift",-25,25,5],["r",175,255,12],["g",175,255,12],["b",175,255,12]];
+const CHART_SCALARS=4;
+function chartVector(settings){return [...CHART_PARAMS.slice(0,CHART_SCALARS).map(([k])=>settings[k]??0),...rgb(settings.color_multiply??0xffffff)]}
+function chartSettings(v,base){const s={...COLOR_DEFAULTS,...base};CHART_PARAMS.slice(0,CHART_SCALARS).forEach(([k],i)=>s[k]=Math.round(v[i]*10000)/10000);s.color_multiply=pack(v.slice(CHART_SCALARS).map(Math.round));return s}
 function solveChart(matrix,target){
  // Ridge-regularized least squares with partial pivoting.
  const n=matrix.length,m=target.length,a=matrix.map((col,i)=>[...matrix.map((other,j)=>col.reduce((s,v,k)=>s+v*other[k],0)+(i===j?m*2:0)),col.reduce((s,v,k)=>s+v*target[k],0)]);
@@ -394,10 +450,10 @@ function solveChart(matrix,target){
 }
 async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted=()=>false,progress=()=>{}}){
  const ids=chartIndices(ref),before=chartError(ref,initial,ids);
- let best={settings:snapshot.enabled?snapshot.settings:COLOR_DEFAULTS,snapshot,chart:initial,error:before},current=snapshot,dirty=false,rollbackError="",attempts=0;
+ let best={settings:snapshot.enabled?snapshot.settings:COLOR_DEFAULTS,snapshot,chart:initial,error:before},current=snapshot,dirty=false,rollbackError="",attempts=0,protectedTrials=0;
  const check=()=>{if(aborted())throw Error("Arrêt demandé.")};
  const vector=chart=>ids.flatMap(i=>chart.patches[i].mean.map(v=>v*(i<6?Math.SQRT2:1)));
- const result=(reason="")=>({before,after:best.error,clipped:best.chart?.clipped,attempts,reason,rollbackError});
+ const result=(reason="")=>({before,after:best.error,clipped:best.chart?.clipped,attempts,reason,rollbackError,protectedTrials,toneBefore:chartTone(initial),toneAfter:chartTone(best.chart)});
  async function trial(settings){
   check();dirty=true;attempts++;progress("Mesure "+attempts+" · écart "+best.error.toFixed(1));
   current=await apply(settings,current);check();
@@ -406,10 +462,12 @@ async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted
    if(/Échelle des gris|Cases non uniformes/.test(chart.error)){await returnBest();return null}
    throw Error(chart.error);
   }
+  const risk=chartToneGuard(initial,chart);
+  if(risk){protectedTrials++;progress("Protection du contraste · "+risk);await returnBest();return null}
   return{settings,snapshot:current,chart,error:chartError(ref,chart,ids)};
  }
  async function returnBest(){
-  if(current!==best.snapshot){current=await restore(best.snapshot,current);const verified=await measure();if(verified.error)throw Error(verified.error);const error=chartError(ref,verified,ids);if(error>best.error+3)throw Error("Mesure de contrôle instable.");best={...best,snapshot:current,chart:verified,error};}
+  if(current!==best.snapshot){current=await restore(best.snapshot,current);const verified=await measure();if(verified.error)throw Error(verified.error);const risk=chartToneGuard(initial,verified);if(risk)throw Error("Contrôle après restauration : "+risk);const error=chartError(ref,verified,ids);if(error>best.error+3)throw Error("Mesure de contrôle instable.");best={...best,snapshot:current,chart:verified,error};}
   dirty=false;
  }
  if(!Number.isFinite(before))return result("Mire de référence ou caméra invalide.");
@@ -423,12 +481,12 @@ async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted
     if(t&&t.error+.5<best.error&&t.chart.clipped<=base.chart.clipped)best=t;
    }
    const solution=solveChart(matrix,target);
-   const v=values.map((x,i)=>{const [,lo,hi,step]=CHART_PARAMS[i];return clamp(x+clamp(solution[i],-3,3)*step,lo,hi)});
+   const v=values.map((x,i)=>{const [,lo,hi,step]=CHART_PARAMS[i];return clamp(x+clamp(solution[i],-2,2)*step,lo,hi)});
    const t=await trial(chartSettings(v,base.settings));if(t&&t.error+.5<best.error&&t.chart.clipped<=base.chart.clipped)best=t;
    await returnBest();
    if(base.error-best.error<.5)break;
   }
-  return result(best.error<=8&&best.chart.clipped<=ref.clipped?"Harmonisation vérifiée":best.error<before-.5?"Amélioration mesurée · écart résiduel":"Pas d’amélioration mesurable");
+  return result(best.error<=8&&best.chart.clipped<=ref.clipped?"Harmonisation vérifiée":best.error<before-.5?"Amélioration mesurée · écart résiduel":protectedTrials?"Aucune amélioration sans altérer la tonalité ; réglages précédents conservés":"Pas d’amélioration mesurable");
  }catch(e){
   if(e.noMutation){if(dirty)rollbackError="État OBS modifié ailleurs ; vérifie le filtre.";dirty=false}
   if(dirty){try{await returnBest()}catch(err){rollbackError=err.message}}
@@ -436,7 +494,7 @@ async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted
  }
 }
 
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming,CHART_COLORS,readColorChart,chartQuality,chartNativePatch,chooseChartReference,chartError,optimizeChart};}
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming,CHART_COLORS,readColorChart,chartTone,chartToneGuard,chartQuality,chartNativePatch,chooseChartReference,chartError,optimizeChart};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
@@ -887,7 +945,7 @@ q("autoChart").onclick=()=>task(async()=>{
  if(names.length<2||!names.includes(reference))throw Error("Coche la référence et au moins une autre caméra.");
  if(names.some(n=>state.regions[n]?.chart?.length!==4))throw Error("Délimite les quatre coins de la mire couleurs sur toutes les caméras cochées.");
  if(state.liveQueue.size)throw Error("Attends la fin des réglages manuels.");
- if(!await confirmAction("Harmonisation automatique des couleurs","Garde la mire couleurs et les caméras immobiles. SoundLive peut modifier les réglages VISCA si le gris est invalide, puis tester et vérifier les filtres OBS. Si la référence est inexploitable, une autre caméra sera proposée avec confirmation. La correction OBS de la référence retenue reste inchangée. Ne lance ni direct ni enregistrement. L’opération peut prendre quelques minutes.","HARMONISER"))return;
+ if(!await confirmAction("Harmonisation automatique des couleurs","Garde la mire couleurs et les caméras immobiles. SoundLive peut modifier les réglages VISCA si le gris est invalide, par petits pas, puis tester les filtres OBS. Les noirs, les tons moyens et le contraste de la scène sont protégés. Si la référence est inexploitable, une autre caméra sera proposée avec confirmation. La correction OBS de la référence retenue reste inchangée. Ne lance ni direct ni enregistrement. L’opération peut prendre quelques minutes.","HARMONISER"))return;
  chartRunning=true;chartAbort=false;state.measuring=true;state.mark=null;mireLocked=true;mireControls();invalidate();
  q("autoChart").disabled=true;q("stopAutoChart").disabled=false;renderCams();
  const notes=[],samples=Object.create(null),wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -906,12 +964,14 @@ q("autoChart").onclick=()=>task(async()=>{
     if(ip&&names.filter(n=>bindings[n]===ip).length===1){
      try{
       const initial=await request("camera_auto_read",{name,ip});
+      const baseline=chart;
       const result=await adjustNativeGray({initial:chart.patches[patch],groups:initial.groups||{},set:async(group,pairs)=>{
        await request("camera_auto_set",{name,ip,group,pairs});await wait(1200+(cam(name)?.delay_enabled?cam(name).delay:0));
        const r=await request("camera_auto_read",{name,ip,group});
        if(!Array.isArray(r.rows))throw Error("Réglages VISCA non relus.");
        return r.rows;
-      },measure:async()=>{const c=await measure(name);return !c.error?c.patches?.[patch]||null:null},aborted:()=>chartAbort,progress:m=>report(name+" · VISCA · "+m)});
+      },measure:async()=>{const c=await measure(name);return !c.error&&c.patches?.[patch]?{...c.patches[patch],chartToneSample:c}:null},
+       validate:stats=>chartToneGuard(baseline,stats.chartToneSample,true),aborted:()=>chartAbort,progress:m=>report(name+" · VISCA · "+m)});
       state.native[name]={...(state.native[name]||{}),...result.groups};
       notes.push(name+" : VISCA · "+(result.ok?"gris validé":result.reason));
       if(!result.ok&&result.reason.includes("RESTAURATION INCOMPLÈTE")){
@@ -940,6 +1000,8 @@ q("autoChart").onclick=()=>task(async()=>{
   // Fresh filter state after native exposure/white-balance adjustments.
   const snapshot=(await request("chart_snapshot",{names})).snapshots;
   const ref=samples[reference];let partial=false;
+  if(snapshot.some(s=>s.enabled&&(Math.abs(s.settings?.brightness||0)>.035||(s.settings?.color_add||0)!==0)))
+   notes.push("Un filtre antérieur comporte un décalage de luminosité / une couleur additive. Ces réglages sont conservés ; utilise COULEURS dans Réinitialisation si le voile était déjà présent avant cette mesure.");
   for(const name of names.filter(n=>n!==reference)){
    if(chartAbort)break;
    if(samples[name]?.error||!samples[name]){partial=true;notes.push(name+" : correction OBS ignorée, mire illisible.");continue;}
@@ -957,7 +1019,8 @@ q("autoChart").onclick=()=>task(async()=>{
     measure:async()=>{await wait(650+(cam(name)?.delay_enabled?Math.max(0,cam(name).delay||0):0));return measure(name)},aborted:()=>chartAbort,progress:m=>report(name+" · "+m)});
    const initialClipped=samples[name].clipped;
    if(result.rollbackError||result.reason!=="Harmonisation vérifiée"||!chartQuality(samples[name]).ok)partial=true;
-   notes.push(name+" : écart RVB "+result.before.toFixed(1)+" → "+result.after.toFixed(1)+" / 255 · cases écrêtées "+initialClipped+" → "+result.clipped+" / 24 · "+result.reason+(initialClipped>0?" · des détails écrêtés à la capture ne peuvent pas être récupérés par OBS.":"")+(result.rollbackError?" · RESTAURATION À VÉRIFIER : "+result.rollbackError:""));
+   const tone=result.toneBefore&&result.toneAfter?" · contraste des gris "+Math.round(result.toneBefore.span)+" → "+Math.round(result.toneAfter.span)+"/255"+(result.toneBefore.scene&&result.toneAfter.scene?" · niveau des noirs "+result.toneBefore.scene.black+" → "+result.toneAfter.scene.black+"/255":""):"";
+   notes.push(name+" : écart RVB "+result.before.toFixed(1)+" → "+result.after.toFixed(1)+" / 255 · cases écrêtées "+initialClipped+" → "+result.clipped+" / 24 · "+result.reason+tone+(result.protectedTrials?" · "+result.protectedTrials+" essai(s) rejeté(s) pour préserver l’image":"")+(initialClipped>0?" · des détails écrêtés à la capture ne peuvent pas être récupérés par OBS.":"")+(result.rollbackError?" · RESTAURATION À VÉRIFIER : "+result.rollbackError:""));
    report("",!!result.rollbackError);
    if(result.rollbackError)break;
   }
