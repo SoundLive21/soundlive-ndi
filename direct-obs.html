@@ -1,0 +1,115 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pupitre direct · SoundLive NDI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10161e;color:#eef3f8;font:15px system-ui,sans-serif}main{max-width:1920px;margin:auto;padding:14px;display:grid;gap:12px}header,.row,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:clamp(22px,2.1vw,34px);margin:0}h2{font-size:17px;margin:0 0 8px}button,a,select{font:inherit;color:inherit;background:#263444;border:1px solid #46566b;border-radius:8px;padding:9px 13px;font-weight:700}button,a{cursor:pointer;text-decoration:none}button:disabled{opacity:.42;cursor:not-allowed}button:hover:not(:disabled),a:hover{filter:brightness(1.13)}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #61beff;outline-offset:2px}.panel{background:#1b2633;border:1px solid #344355;border-radius:10px;padding:12px}.muted{color:#a7b5c5}.status{border:1px solid #344355;background:#1a2531;padding:9px 12px;border-radius:7px}.error{color:#ffb1b1;background:#44222b;border-color:#a64752}.ok{color:#82e8b3}.grow{flex:1}.states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.state{min-height:84px;display:grid;gap:5px;align-content:center;border:2px solid #43576b;border-radius:10px;padding:12px;background:#1b2938}.state.program{background:#4b202b;border-color:#ed5e70}.state.preview{background:#173e32;border-color:#36c78a}.state strong{font-size:clamp(19px,2.3vw,32px);overflow-wrap:anywhere}.state small{font-weight:800;font-size:12px;letter-spacing:.07em;color:#dcb4bc}.state.preview small{color:#a3e4c4}.cams{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}.scenes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.tile{display:grid;align-content:center;justify-items:center;gap:5px;min-height:72px;background:#263d56;text-align:center;overflow-wrap:anywhere;line-height:1.15;padding:6px;min-width:0}.cams .tile{min-height:100px}.tile strong{font-size:16px;max-width:100%}.tile small{font-size:11px;color:#c4cbd3;max-width:100%}.tile kbd{font:700 12px system-ui;background:#10192388;border-radius:4px;padding:3px 7px}.tile.live{background:#9e2635;border-color:#ff8792;opacity:1}.tile.next{background:#166a4d;border-color:#72e6aa;opacity:1}.tile:disabled:not(.live):not(.next){background:#232e3b}.actionbar{position:sticky;bottom:0;background:#10161ef5;border:1px solid #344355;border-radius:9px;padding:10px;display:grid;grid-template-columns:1fr 1fr 2fr;gap:10px;z-index:2}.actionbar button{min-height:72px;font-size:clamp(18px,2vw,24px)}.cut{background:#46576c}.fade{background:#244e82}.take{background:#14744f}.mode.active{background:#21659a;border-color:#71b9f4}.pill{font-weight:800;border-radius:99px;background:#193f31;padding:7px 11px}.locked{background:#6d2830;color:#ffe1e1}.config{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.config label{display:grid;gap:5px;font-weight:700}.config select{width:100%;min-width:0;font-weight:500}.configbox[hidden], [hidden]{display:none!important}.other{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:8px}.other button{min-height:48px;overflow-wrap:anywhere}.small{font-size:12px}.noWrap{white-space:nowrap}details summary{cursor:pointer;font-weight:700} @media(max-width:1250px){.cams{grid-template-columns:repeat(4,minmax(0,1fr))}.scenes,.other{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:700px){main{padding:8px}.cams{grid-template-columns:repeat(4,minmax(0,1fr))}.scenes,.other{grid-template-columns:repeat(2,minmax(0,1fr))}.config{grid-template-columns:1fr}.states{gap:6px}.tile strong{font-size:13px}.cams .tile{min-height:76px}.actionbar{grid-template-columns:1fr 1fr 1.4fr}.actionbar button{font-size:15px;padding:5px}}
+</style></head><body><main>
+<header><div><h1>Pupitre direct</h1><div id="collection" class="muted">Connexion OBS…</div></div><div class="row"><span id="connection" class="pill locked">OBS INDISPONIBLE</span><a href="/production-obs">Production OBS</a><a href="/">Retour à la régie</a><button id="fullscreen">Plein écran</button></div></header>
+<div id="setup" class="panel" hidden>Configure la connexion WebSocket du PC OBS dans <a href="/production-obs/calibration">Calibration OBS</a> puis reviens ici.</div>
+<div class="states"><div class="state program"><small>DIRECT</small><strong id="program">—</strong></div><div class="state preview"><small id="previewLabel">PROCHAINE SCÈNE</small><strong id="pending">—</strong></div></div>
+<div class="row"><button id="prep" class="mode active">PRÉPARATION</button><button id="instant" class="mode">COUPURE DIRECTE</button><button id="cancel">Annuler · Échap</button><span class="grow"></span><span id="transition" class="muted">Transition : —</span><button id="configure">Configurer les boutons</button></div>
+<div id="message" class="status" role="status" aria-live="polite">Connexion en cours…</div>
+<section class="panel"><h2>Caméras</h2><div class="cams" id="cameras"></div></section>
+<section class="panel"><h2>Scènes de production</h2><div class="scenes" id="scenes"></div></section>
+<details class="panel" id="otherDetails"><summary>Autres scènes OBS</summary><div id="other" class="other"></div><p class="muted small">Replay et 7 mètres : pilotés uniquement par leurs opérateurs.</p></details>
+<section class="panel configbox" id="configbox" hidden><div class="row"><h2 class="grow">Affectation des boutons · collection active</h2><button id="reset">Réaffecter automatiquement</button><button id="closeConfig">Fermer</button></div><p class="muted small">Sélectionne les scènes OBS à associer à chaque bouton. Les scènes réservées sont exclues.</p><div id="configRows" class="config"></div><div class="row" style="margin-top:10px"><button id="save" class="take">Enregistrer</button></div></section>
+<div class="actionbar"><button id="cut" class="cut">COUPURE <span class="small">ESPACE</span></button><button id="fade" class="fade">FONDU <span class="small">F</span></button><button id="take" class="take">TRANSITION <span class="small">ENTRÉE</span></button></div>
+<div class="muted small" id="keys">1–8 / &amp;é&quot;'(-è_ : caméras · A : attente · M : match · P : mi-temps · I : interview · L : plan large sans habillage · Échap : annuler</div>
+</main><script>
+"use strict";
+const q=id=>document.getElementById(id);
+const defs=[...Array.from({length:8},(_,i)=>({id:"cam"+(i+1),label:"Caméra "+(i+1),key:String(i+1)})),
+{id:"waiting",label:"Attente",key:"A"},{id:"presenter",label:"Présentateur"},{id:"interview",label:"Interview",key:"I"},
+{id:"match",label:"Match",key:"M"},{id:"pause",label:"Mi-temps",key:"P"},{id:"end",label:"Fin du match"},{id:"wide_interview",label:"Plan large + interview"},
+{id:"standings",label:"Classement"},{id:"upcoming",label:"Prochains matchs"},{id:"clean",label:"Plan large sans habillage",key:"L"},
+{id:"timeout",label:"Temps mort"},{id:"wide_presenter",label:"Plan large + présentateur"}];
+function shortcut(e){
+ if(e.ctrlKey||e.altKey||e.metaKey||e.repeat)return "";
+ if(/^(Digit|Numpad)[1-8]$/.test(e.code||""))return "cam"+e.code.slice(-1);
+ const digits="&é\"'(-è_";let pos=digits.indexOf(e.key);if(e.key&&pos>=0&&e.key.length===1)return "cam"+(pos+1);
+ if(/^[1-8]$/.test(e.key))return "cam"+e.key;
+ const d=defs.find(v=>v.key&&v.key.toLowerCase()===e.key.toLowerCase());return d?.id||({Enter:"take"," ":"cut",Escape:"cancel",f:"fade",F:"fade"}[e.key]||"");
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={shortcut,defs};
+if(typeof document!=="undefined"){
+let state=null,selected="",mode="prepare",busy=false,connected=false,configCollection="",awaiting=null,lastPreview="",lastProgram="",pollTimer=null,polling=false,generation=0,notice="",noticeError=false;
+const liveTile=name=>state?.program===name,allowed=name=>!!name&&state?.scenes.some(s=>s.name===name&&!s.protected);
+function msg(text,error=false){notice=text;noticeError=error;renderMessage()}
+function renderMessage(){const text=!connected?notice||"Connexion OBS indisponible.":state?.locked?state.lockReason:notice||"Prêt";q("message").textContent=text;q("message").className="status "+((!connected||state?.locked||noticeError)?"error":"")}
+async function request(action,data={}){const r=await fetch("/api/production-obs/direct",{...(action==="status"?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...data})}),cache:"no-store"});const result=await r.json();if(!r.ok)throw Error(result.error||"Commande impossible");return result}
+function accept(next,{afterTake=false}={}){
+ const change=state?.collection!==next.collection,prevLocked=state?.locked;
+ if(change){selected="";awaiting=null;lastPreview="";lastProgram="";q("configbox").hidden=true;}
+ state=next;connected=!!next.configured;
+ if(!connected){selected="";awaiting=null;render();return}
+ if(next.locked&&next.lockReason!=="TRANSITION EN COURS"){selected="";awaiting=null;}
+ else if(awaiting){
+   if(next.program===awaiting.name||Date.now()>awaiting.until){selected="";awaiting=null;}
+ }else if(!afterTake&&next.studio&&next.preview!==lastPreview&&!prevLocked&&next.program===lastProgram){
+   selected=allowed(next.preview)&&next.preview!==next.program?next.preview:"";
+ }else if(next.program!==lastProgram&&lastProgram){selected="";}
+ if(selected&&!allowed(selected))selected="";
+ lastPreview=next.preview;lastProgram=next.program;render();
+}
+function render(){
+ q("setup").hidden=!!state?.configured||!state;
+ q("connection").textContent=connected?(state.locked?"OBS · VERROUILLÉ":"OBS CONNECTÉ"):"OBS INDISPONIBLE";q("connection").className="pill "+(!connected||state?.locked?"locked":"ok");
+ q("collection").textContent=state?.collection?(state.collection+" · "+(state.studio?"Mode studio OBS":"Préparation locale")+(state.replayVerified?" · Protection Replay active":"")):"Connexion WebSocket requise";
+ q("program").textContent=connected?state.program:"—";q("pending").textContent=connected?(selected||"—"):"—";
+ q("previewLabel").textContent=state?.studio?"PROCHAINE SCÈNE · APERÇU OBS : "+(state.preview||"—"):"PROCHAINE SCÈNE · SÉLECTION LOCALE";
+ q("transition").textContent="Transition OBS : "+(state?.transition||"—");
+ q("prep").classList.toggle("active",mode==="prepare");q("instant").classList.toggle("active",mode==="instant");
+ for(const [id,test] of [["take",true],["cut",!!state?.choices?.cut],["fade",!!state?.choices?.fade]])q(id).disabled=!connected||busy||state?.locked||!!awaiting||!allowed(selected)||selected===state?.program||!test;
+ q("cancel").disabled=!selected||busy;q("configure").disabled=!connected||busy;q("prep").disabled=busy;q("instant").disabled=busy;
+ const assigned=new Set(Object.values(state?.slots||{}));
+ // Stable button nodes: polling must not remove the element between touch-down
+ // and touch-up, or steal focus from the keyboard operator.
+ for(const d of defs){
+   const name=state?.slots?.[d.id]||"",parent=q(d.id.startsWith("cam")?"cameras":"scenes");
+   let b=q("tile-"+d.id);
+   if(!b){b=document.createElement("button");b.id="tile-"+d.id;const title=document.createElement("strong"),small=document.createElement("small");b.append(title,small);if(d.key){const k=document.createElement("kbd");k.textContent=d.key;b.append(k)}parent.append(b)}
+   b.className="tile"+(name&&liveTile(name)?" live":name&&selected===name?" next":"");
+   b.children[0].textContent=d.id.startsWith("cam")&&name&&name.includes("·")?name.split("·").pop().trim():d.label.toUpperCase();
+   b.children[1].textContent=name&&name!==d.label?name:"";b.children[1].hidden=!b.children[1].textContent;
+   b.disabled=!connected||busy||state?.locked||!!awaiting||!allowed(name);b.title=name||"Aucune scène affectée";b.onclick=()=>choose(name)
+ }
+ const extra=(state?.scenes||[]).filter(s=>!assigned.has(s.name));
+ const signature=JSON.stringify(extra);
+ if(q("other").dataset.signature!==signature){q("other").dataset.signature=signature;q("other").replaceChildren(...extra.map(s=>{const b=document.createElement("button");b.textContent=s.name+(s.protected?" · Réservé":"");b.onclick=()=>choose(s.name);return b}))}
+ extra.forEach((s,i)=>{const b=q("other").children[i];b.className="tile"+(liveTile(s.name)?" live":selected===s.name?" next":"");b.disabled=s.protected||!connected||busy||state?.locked||!!awaiting});
+ renderMessage()
+}
+async function task(fn){if(busy)return;busy=true;generation++;render();try{await fn()}catch(e){selected="";awaiting=null;msg(e.message,true);try{accept(await request("status"))}catch{connected=false}}finally{busy=false;render()}}
+function args(){return {collection:state.collection,program:state.program,preview:state.preview,studio:state.studio}}
+async function choose(name){if(!connected||busy||state.locked||awaiting||!allowed(name))return;
+ if(name===state.program){selected="";render();return}
+ if(mode==="instant"){selected=name;render();await take("cut");return}
+ selected=name;msg("Scène sélectionnée : "+name);render();
+ if(state.studio)await task(async()=>{const r=await request("prepare",{...args(),name});accept(r);if(!r.locked){selected=name;render()}});
+}
+async function take(transition){if(!connected||busy||state.locked||awaiting||!allowed(selected)||selected===state.program)return;
+ const name=selected;await task(async()=>{const r=await request("take",{...args(),name,transition});
+   awaiting=r.program===name?null:{name,until:Date.now()+5000};selected="";accept(r,{afterTake:true});msg(r.program===name?"Programme confirmé : "+name:"Transition demandée · vérification du programme OBS…");
+ });
+}
+q("prep").onclick=()=>{mode="prepare";render()};q("instant").onclick=()=>{mode="instant";selected="";render()};
+q("cancel").onclick=()=>{selected="";msg("Sélection annulée.");render()};
+q("cut").onclick=()=>take("cut");q("fade").onclick=()=>take("fade");q("take").onclick=()=>take("current");
+q("configure").onclick=()=>{if(!connected||busy)return;configCollection=state.collection;const rows=defs.map(d=>{const label=document.createElement("label");label.textContent=d.label;const select=document.createElement("select");select.id="slot-"+d.id;select.add(new Option("— non affecté —",""));for(const s of state.scenes)if(!s.protected)select.add(new Option(s.name,s.name));select.value=state.slots[d.id]||"";label.append(select);return label});q("configRows").replaceChildren(...rows);q("configbox").hidden=false;q("configbox").scrollIntoView({block:"start",behavior:"smooth"})};
+q("closeConfig").onclick=()=>q("configbox").hidden=true;
+q("save").onclick=()=>task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");const slots=Object.fromEntries(defs.map(d=>[d.id,q("slot-"+d.id).value]));accept(await request("layout",{collection:configCollection,slots}));q("configbox").hidden=true;msg("Affectations enregistrées.")});
+q("reset").onclick=()=>task(async()=>{if(configCollection!==state.collection)throw Error("La collection a changé.");accept(await request("reset_layout",{collection:configCollection}));q("configbox").hidden=true;msg("Affectations automatiques restaurées.")});
+q("fullscreen").onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){msg(e.message,true)}};
+document.addEventListener("keydown",e=>{if(/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable||!q("configbox").hidden)return;const key=shortcut(e);if(!key)return;e.preventDefault();if(key==="cancel"){q("cancel").click();return}if(["take","cut","fade"].includes(key)){if(!q(key).disabled)q(key).click();return}const name=state?.slots?.[key];if(name)choose(name)});
+async function poll(){
+ if(!busy&&!polling&&document.visibilityState==="visible"){
+  polling=true;const g=generation;
+  try{
+   const next=await request("status");
+   if(g===generation&&!busy){const wasAwaiting=awaiting;accept(next);if(wasAwaiting&&!awaiting&&!next.locked)msg(next.program===wasAwaiting.name?"Programme confirmé : "+next.program:"Transition non confirmée. Vérifie OBS.",next.program!==wasAwaiting.name);}
+  }catch(e){if(g===generation&&!busy){connected=false;selected="";awaiting=null;msg(e.message,true);render()}}
+  finally{polling=false}
+ }
+ pollTimer=setTimeout(poll,900)
+}
+render();poll();
+}
+</script></body></html>

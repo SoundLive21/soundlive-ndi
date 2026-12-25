@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import templates_obs
 import production_obs
+import direct_obs
 import calibration_obs
 import sports_live
 import re
@@ -58,7 +59,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.351"
+SOFTWARE_VERSION = "1.4.352"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -101,6 +102,7 @@ OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
 OVERLAY_LOCK = threading.RLock()
 PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
 CALIBRATION_OBS_FILE = REMOTE_ACCESS / "calibration-obs.json"
+DIRECT_OBS_FILE = REMOTE_ACCESS / "direct-obs.json"
 PRODUCTION_WEBM_ROOT = REMOTE_ACCESS / "production-obs-webm"
 PRODUCTION_OBS_LOCK = threading.RLock()
 TEMPLATE_CONFIG_FILE = REMOTE_ACCESS / "templates-obs-configs.json"
@@ -3773,7 +3775,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/production-obs/calibration", "/sport-control", "/sport-statistics", "/retour", "/audio")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/production-obs/direct", "/production-obs/calibration", "/sport-control", "/sport-statistics", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3789,7 +3791,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration", "/api/production-obs/calibration/mire")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3817,7 +3819,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -4111,6 +4113,20 @@ class Request(BaseHTTPRequestHandler):
             with LOCK:
                 result = CALIBRATION_MIRE.public(SCREENS, time.time())
             self.reply(200, result)
+            return
+        if path in ("/production-obs/direct","/api/production-obs/direct"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                if path == "/production-obs/direct":
+                    self.reply(200,(ROOT/"direct-obs.html").read_bytes())
+                else:
+                    self.reply(200,direct_obs.execute(CALIBRATION_OBS_FILE,PRODUCTION_OBS_FILE,DIRECT_OBS_FILE,{"action":"status"}))
+            except (ValueError,TypeError,KeyError) as error:
+                self.reply(400,{"error":str(error)})
+            except OSError:
+                self.reply(503,{"error":"OBS injoignable. Vérifie le réseau et WebSocket."})
             return
         if path in ("/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration"):
             if getattr(self,"grants",None) is not None:
@@ -4818,6 +4834,22 @@ class Request(BaseHTTPRequestHandler):
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
                 except OSError: self.reply(500,{"error":"Enregistrement impossible."})
                 return
+            if path == "/api/production-obs/direct":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                try:
+                    if value.get("action") in ("take","prepare"):
+                        with SEVEN_CONTROL_LOCK:
+                            result=direct_obs.execute(CALIBRATION_OBS_FILE,PRODUCTION_OBS_FILE,DIRECT_OBS_FILE,value)
+                    else:
+                        result=direct_obs.execute(CALIBRATION_OBS_FILE,PRODUCTION_OBS_FILE,DIRECT_OBS_FILE,value)
+                    self.reply(200,result)
+                except (ValueError,TypeError,KeyError) as error:
+                    self.reply(400,{"error":str(error)})
+                except OSError:
+                    self.reply(503,{"error":"OBS injoignable. Vérifie le réseau et WebSocket."})
+                return
             if path == "/api/production-obs/calibration/mire":
                 if getattr(self,"grants",None) is not None:
                     self.reply(403,{"error":"Administration uniquement."})
@@ -4900,6 +4932,16 @@ class Request(BaseHTTPRequestHandler):
                         if action=="preview":
                             self.reply(200,{"plan":plan})
                         elif action in ("overlays","collection"):
+                            audio_device_id=None
+                            if action=="collection" and plan.get("audio_ui24"):
+                                audio_cfg=calibration_obs.read(CALIBRATION_OBS_FILE)
+                                if not audio_cfg.get("host"):
+                                    raise ValueError("Configure la connexion OBS dans Calibration caméras pour détecter l’Ui24R.")
+                                try:
+                                    with calibration_obs.OBS(audio_cfg["host"],audio_cfg.get("password","")) as audio_obs:
+                                        audio_device_id=templates_obs.resolve_ui24_device(audio_obs)
+                                except OSError as exc:
+                                    raise ValueError("PC OBS injoignable : impossible de détecter l’Ui24R. Vérifie la connexion Calibration ou décoche l’ajout audio.") from exc
                             with OVERLAY_LOCK:
                                 rows=overlay_read()
                                 overlay_count=sum(not scene.get("clean") for scene in plan["scenes"])
@@ -4930,7 +4972,7 @@ class Request(BaseHTTPRequestHandler):
                                     if plan["pack"]=="sport":
                                         with SPORT_LIVE_LOCK:
                                             sport_token=sports_live.read(SPORT_LIVE_FILE)["display"]
-                                    result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""),sport_token)
+                                    result["collection"]=templates_obs.collection(plan,tokens,value.get("origin",""),sport_token,audio_device_id)
                                 overlay_save(rows)
                                 if plan["pack"]=="sport":
                                     info=sports_live.template_match_info(plan["event"],plan["event_date"],value.get("score_host",""),plan["event_time"])

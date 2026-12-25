@@ -635,4 +635,28 @@ class TestTemplates(unittest.TestCase):
             with self.assertRaises(ValueError): t.validate_origin(v)
         with self.assertRaises(ValueError): self.make("sport",primary="invalid")
         with self.assertRaises(ValueError): self.make("bad")
+    def test_shared_ui24_all_except_three_slates(self):
+        for pack in ("sport","interview","seminaire"):
+            plan=self.make(pack,audio_ui24=True)
+            data=t.collection(plan,["token"]*len(plan["scenes"]),"http://10.10.2.161:8766",audio_device_id="{0.0.1.00000000}.{device}")
+            audio=[s for s in data["sources"] if s["id"]=="wasapi_input_capture"]
+            self.assertEqual(len(audio),1)
+            self.assertEqual(audio[0]["name"],"Capture audio (entrée)")
+            self.assertEqual(audio[0]["settings"]["device_id"],"{0.0.1.00000000}.{device}")
+            self.assertFalse(audio[0]["muted"])
+            for scene in [s for s in data["sources"] if s["id"]=="scene"]:
+                items=[i for i in scene["settings"]["items"] if i["source_uuid"]==audio[0]["uuid"]]
+                self.assertEqual(len(items),0 if scene["name"] in ("Attente","Pause","Fin") else 1,scene["name"])
+            with self.assertRaises(ValueError):
+                t.collection(plan,["token"]*len(plan["scenes"]),"http://10.10.2.161:8766")
+
+    def test_detect_windows_ui24_name_not_default(self):
+        class OBS:
+            def call(self,kind,**args):
+                if kind=="GetInputList":return {"inputs":[{"inputName":"Capture audio (entrée)","inputKind":"wasapi_input_capture"}]}
+                self.assertion=(kind,args)
+                return {"propertyItems":[{"itemName":"Default","itemValue":"default"},{"itemName":t.UI24_DEVICE,"itemValue":"endpoint-guid","itemEnabled":True}]}
+        obs=OBS()
+        self.assertEqual(t.resolve_ui24_device(obs),"endpoint-guid")
+        self.assertEqual(obs.assertion[0],"GetInputPropertiesListPropertyItems")
 if __name__=="__main__": unittest.main()

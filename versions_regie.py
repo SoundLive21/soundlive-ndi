@@ -39,7 +39,7 @@ TV_ABIS = ("armeabi-v7a", "arm64-v8a")
 TV_APK_LIMIT = 150 * 1024 * 1024
 FILES = frozenset((
     "agent-emetteur.py", "agent_update.py", "agent-tray.ps1", "agent-update-windows.ps1", "installer-emetteur-linux.sh", "installer-emetteur-windows.ps1",
-    "desinstaller_soundlive.py", "logo-soundlive.txt", "logo_soundlive.py", "sauvegarde_regie.py", "tableau.py", "tableau.html", "templates_obs.py", "templates-obs.html", "production_obs.py", "production-obs.html", "calibration_obs.py", "calibration-obs.html", "calibration-obs.js", "calibration-mire.html", "sports_live.py", "sports-live.html", "acces_regie.py", "certificats_acme.py", "acme_powerdns.py", "gestion_acme_powerdns.py", "acces-refuse.html", "commun.py", "qrencoder.py", "regie-windows.py",
+    "desinstaller_soundlive.py", "logo-soundlive.txt", "logo_soundlive.py", "sauvegarde_regie.py", "tableau.py", "tableau.html", "templates_obs.py", "templates-obs.html", "production_obs.py", "production-obs.html", "direct_obs.py", "direct-obs.html", "calibration_obs.py", "calibration-obs.html", "calibration-obs.js", "calibration-mire.html", "sports_live.py", "sports-live.html", "acces_regie.py", "certificats_acme.py", "acme_powerdns.py", "gestion_acme_powerdns.py", "acces-refuse.html", "commun.py", "qrencoder.py", "regie-windows.py",
     "demarrer-windows.bat", "demarrer-regie-ubuntu.sh", "SoundLive-NDI.c", "SoundLive-NDI.exe",
     "ecran.py", "diagnostic.py", "mise_a_jour.py", "lancer-client.py",
     "installer-client.sh", "installer-client.cmd", "installer-client-windows.py",
@@ -137,6 +137,8 @@ def required_files(version):
         files.update(("calibration_obs.py", "calibration-obs.html", "calibration-obs.js"))
     if version >= (1, 4, 336):
         files.add("calibration-mire.html")
+    if version >= (1, 4, 352):
+        files.update(("direct_obs.py","direct-obs.html"))
     return files
 
 

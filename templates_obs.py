@@ -723,7 +723,7 @@ def build_pack(data, defaults, default_layout):
     else: slate("Pause","ON SE RETROUVE BIENTÔT","pause")
     slate("Fin","MERCI DE NOUS AVOIR SUIVIS")
     # Full-scene backdrop must sit behind video; separate the background in OBS.
-    return {"event":event,"event_date":event_date,"event_time":event_time,"pack":pack,"scenes":scenes,"seven_stinger_path":seven_stinger_path if pack=="sport" and use_stinger else "","stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
+    return {"event":event,"event_date":event_date,"event_time":event_time,"pack":pack,"audio_ui24":data.get("audio_ui24") is True,"scenes":scenes,"seven_stinger_path":seven_stinger_path if pack=="sport" and use_stinger else "","stinger_path":stinger_path if pack=="sport" and use_stinger else ""}
 
 def validate_origin(value):
     if not isinstance(value,str) or len(value)>250:
@@ -737,7 +737,32 @@ def validate_origin(value):
         raise ValueError("Adresse régie invalide : utilise http(s)://adresse:port.")
     return p.scheme+"://"+p.netloc
 
-def collection(plan, tokens, origin, sport_graphics_token=None):
+UI24_SOURCE = "Capture audio (entrée)"
+UI24_DEVICE = "Mic/Line In 01/02 (Soundcraft MADI-USB Combo card)"
+
+
+def resolve_ui24_device(obs):
+    """Retrieve Windows endpoint ID, not its human-readable label.
+    No source created or changed in the active collection.
+    """
+    sources=obs.call("GetInputList").get("inputs",[])
+    candidates=[r for r in sources if r.get("inputKind")=="wasapi_input_capture" and isinstance(r.get("inputName"),str)]
+    candidates.sort(key=lambda r:r["inputName"]!=UI24_SOURCE)
+    for row in candidates:
+        try:
+            items=obs.call("GetInputPropertiesListPropertyItems",inputName=row["inputName"],propertyName="device_id").get("propertyItems",[])
+        except ValueError:
+            continue
+        for item in items:
+            value=item.get("itemValue")
+            if (str(item.get("itemName","")).strip().casefold()==UI24_DEVICE.casefold()
+                and item.get("itemEnabled",True) is not False and isinstance(value,str)
+                and value.strip() and value.lower()!="default" and len(value)<=512):
+                return value
+    raise ValueError("Ui24R introuvable dans OBS. Vérifie que « Capture audio (entrée) » utilise Mic/Line In 01/02 (Soundcraft MADI-USB Combo card), ou désactive l’ajout audio du template.")
+
+
+def collection(plan, tokens, origin, sport_graphics_token=None, audio_device_id=None):
     origin=validate_origin(origin)
     sources=[]
     shared={}
@@ -751,6 +776,12 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
         return dict(name=s["name"],source_uuid=s["uuid"],id=index,visible=True,locked=False,rot=0.0,
                     pos={"x":x,"y":y},scale={"x":1.0,"y":1.0},align=5,bounds_type=2,bounds_align=0,
                     bounds={"x":w,"y":h},crop_left=0,crop_top=0,crop_right=0,crop_bottom=0)
+    audio=None
+    if plan.get("audio_ui24"):
+        if not isinstance(audio_device_id,str) or not audio_device_id.strip() or audio_device_id.lower()=="default" or len(audio_device_id)>512:
+            raise ValueError("Identifiant Windows de l’Ui24R requis.")
+        audio=source(UI24_SOURCE,"wasapi_input_capture",{"device_id":audio_device_id})
+        audio["mixers"]=255
     for n,scene in enumerate(plan["scenes"]):
         items=[]
         def append(s,box=(0,0,1920,1080)):
@@ -787,6 +818,8 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
                         "uuid":str(uuid.uuid4()),"enabled":True,"settings":{"delay_ms":0}}]
             append(shared[key],video["box"])
             if scene.get("seven"): items[-1]["visible"]=(len(items)==scene["seven_camera"])
+        if audio is not None and scene["name"].casefold() not in ("attente","pause","fin"):
+            append(audio)
         if scene.get("clean"):
             source(scene["name"],"scene",{"items":items,"id_counter":len(items)})
             continue
@@ -828,7 +861,7 @@ def prepare_overlays(plan):
 PROFILE_FIELDS = frozenset(("pack","logo","event","subtitle","primary","accent","slides",
     "speaker","guest","role","presenter_name","home","away","score_host","coach_home","coach_away",
     "captain_home","captain_away","partners","event_date","event_time","origin","stinger_path",
-    "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger",
+    "seven_stinger_path","show_event_date","show_period","show_penalties","use_stinger","audio_ui24",
     "camera_count","interview_camera","presenter_camera","wide_camera","seven_camera","pause_minutes","pause_ocr","start","standings","upcoming_matches","ffhb_url","ffhb_auto","ffhb_fixtures_url","ffhb_fixtures_auto")
     + tuple(key+str(i) for i in range(1,9) for key in ("cam","cam_name")))
 PROFILE_ACTIONS = {"save_profile","load_profile","delete_profile","save_ffhb_preference"}
