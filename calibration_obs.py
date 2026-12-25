@@ -646,3 +646,145 @@ def execute(path, data, replay_host=""):
                         warnings.append("Audio : "+str(exc))
                 return {"cameras":result,"warnings":warnings}
             raise ValueError("Action calibration inconnue.")
+
+
+# Caller holds the régie's reader LOCK. This temporary lease is deliberately
+# never persisted, and does not change the reader's saved configuration.
+class ReaderMires:
+    SOURCE = "SoundLive-Retour"
+    MODES = ("time", "color", "gray")
+    DURATION = 15 * 60
+
+    def __init__(self):
+        self.active = None
+
+    @staticmethod
+    def _signature(row):
+        import copy
+        return copy.deepcopy({k: row.get(k) for k in (
+            "token", "kind", "version", "options", "extra_outputs", "media",
+            "media_folder", "media_folders", "extra_media", "reader_mode", "identify")})
+
+    @staticmethod
+    def _label(row, output):
+        return row.get("name", "Lecteur") + " · " + (
+            row.get("output_names", {}).get(output) or "Écran " + str(int(output) + 1))
+
+    def _reason(self, row, output, now):
+        report = row.get("report", {})
+        if row.get("kind") not in ("pi", "ubuntu", "windows") or row.get("reader_mode") == "audio" or report.get("audio_headless"):
+            return "Lecteur vidéo compatible requis"
+        if now - report.get("seen", 0) >= 12:
+            return "Hors ligne"
+        if report.get("return_supported") is not True:
+            return "Mode Retour écran indisponible"
+        if row.get("identify"):
+            return "Désactive l’identification des écrans"
+        if output not in {o.get("id") for o in report.get("outputs", [])}:
+            return "Écran non connecté"
+        options = row.get("options", {})
+        extra = row.get("extra_outputs", {})
+        # The return_path is shared by all physical outputs on a reader.
+        # Do not interrupt another return screen or mirrored live output.
+        for other in report.get("outputs", []):
+            index = other["id"]
+            if index == output:
+                continue
+            config = options if index == "0" else extra.get(index, {})
+            if not config.get("enabled"):
+                continue
+            same = index != "0" and config.get("mode") == "same"
+            if output == "0" and same:
+                return "Choisis un écran secondaire : autre écran en miroir"
+            if (options.get("source") if same else config.get("source")) == self.SOURCE:
+                return "Un autre écran utilise déjà le Retour écran"
+        return ""
+
+    def _current(self, screens, now):
+        a = self.active
+        if a is not None:
+            row = screens.get(a["reader"])
+            if now >= a["until"] or row is None or self._signature(row) != a["signature"]:
+                self.active = a = None
+        return a
+
+    def public(self, screens, now):
+        active = self._current(screens, now)
+        readers = []
+        for key, row in screens.items():
+            if not row.get("token") or row.get("kind") not in ("pi", "ubuntu", "windows"):
+                continue
+            outputs = sorted({o["id"] for o in row.get("report", {}).get("outputs", [])} or {"0"}, key=int)
+            for output in outputs:
+                reason = self._reason(row, output, now)
+                readers.append(dict(reader=key, output=output, label=self._label(row, output),
+                                    available=not reason, reason=reason))
+        readers.sort(key=lambda r:r["label"].casefold())
+        if active:
+            view = {k: active[k] for k in ("reader", "output", "mode", "label")}
+            view.update(remaining=max(0, math.ceil(active["until"]-now)),
+                        ready=0 <= now-active["heartbeat"] < 5 and active["heartbeat"] > 0)
+        else:
+            view = None
+        return dict(readers=readers, active=view)
+
+    def command(self, screens, data, now):
+        if data.get("action") == "stop":
+            self.active = None
+        elif data.get("action") == "start":
+            reader, output, mode = (data.get(k) for k in ("reader", "output", "mode"))
+            if not isinstance(reader, str) or not isinstance(output, str) or output not in tuple(map(str, range(8))) or mode not in self.MODES:
+                raise ValueError("Lecteur, écran ou mire invalide.")
+            row = screens.get(reader)
+            if not row or not row.get("token"):
+                raise ValueError("Lecteur non associé.")
+            reason = self._reason(row, output, now)
+            if reason:
+                raise ValueError(reason)
+            a = self._current(screens, now)
+            same = a and (a["reader"], a["output"]) == (reader, output)
+            self.active = dict(reader=reader, output=output, mode=mode, label=self._label(row, output),
+                               token=a["token"] if same else secrets.token_hex(24),
+                               signature=self._signature(row), until=now+self.DURATION,
+                               heartbeat=a["heartbeat"] if same and a["mode"] == mode else 0)
+        else:
+            raise ValueError("Commande de mire inconnue.")
+        return self.public(screens, now)
+
+    def view(self, screens, token, now, heartbeat=False):
+        a = self._current(screens, now)
+        if not a or not secrets.compare_digest(a["token"], token):
+            return None
+        if heartbeat:
+            a["heartbeat"] = now
+        return dict(server_time=now, mode=a["mode"])
+
+    def playback(self, screens, key, row, now, media, extra_media):
+        a = self._current(screens, now)
+        options, extra = row["options"], row.get("extra_outputs", {})
+        path = None
+        if a and a["reader"] == key:
+            # A hot-plug/new mirror must not affect an unrelated output.
+            if self._reason(row, a["output"], now):
+                self.active = None
+            else:
+                path = "/retour-ecran/" + a["token"]
+                if a["output"] == "0":
+                    options = dict(options, source=self.SOURCE, enabled=True)
+                    media = dict(media, enabled=False)
+                else:
+                    index = a["output"]
+                    extra = dict(extra)
+                    extra[index] = dict({"bandwidth": options.get("bandwidth", "0"), "volume": 0, "muted": True, "orientation": "landscape", **extra.get(index, {})}, mode="independent", enabled=True, source=self.SOURCE)
+                    extra_media = {i: v for i, v in extra_media.items() if i != index}
+        return options, extra, media, extra_media, path
+
+
+def reader_mire_page(root):
+    """Reuse the precise encoder of the OBS calibration page in the kiosk.
+    The existing reader proxy serves no other assets, so inline it.
+    """
+    js = (root / "calibration-obs.js").read_text(encoding="utf-8")
+    pattern = js.split("// SL_MIRE_PATTERN_BEGIN\n", 1)[1].split("// SL_MIRE_PATTERN_END", 1)[0]
+    html = (root / "calibration-mire.html").read_text(encoding="utf-8")
+    return html.replace("/*__SOUNDLIVE_PATTERN__*/", pattern).encode("utf-8")

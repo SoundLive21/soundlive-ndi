@@ -58,7 +58,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.335"
+SOFTWARE_VERSION = "1.4.336"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -2040,6 +2040,7 @@ RESOLUTION_SUFFIX = re.compile(
 LATENCY_TEST_AGE = 15
 DEVICE_KINDS = ("pi", "ubuntu", "windows", "android-tv")
 SCREENS = {}
+CALIBRATION_MIRE = calibration_obs.ReaderMires()
 EMITTER_REPORTS = {}
 # Last authenticated, valid value per field; independent of the agent heartbeat.
 EMITTER_SCOREBOARDS = {}
@@ -3788,7 +3789,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration", "/api/production-obs/calibration/mire")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3816,7 +3817,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -3970,6 +3971,12 @@ class Request(BaseHTTPRequestHandler):
         if retour_match:
             if not self.return_link_allowed(remote,conductor=retour_match[1]=="conduite"):
                 return
+            if retour_match[1] == "ecran":
+                with LOCK:
+                    mire = CALIBRATION_MIRE.view(SCREENS, retour_match[2], time.time(), bool(retour_match[3]))
+                if mire is not None:
+                    self.reply(200, mire if retour_match[3] else calibration_obs.reader_mire_page(ROOT))
+                    return
             with RETURN_LOCK:
                 state = return_read()
                 conductor = retour_match[1]=="conduite"
@@ -4096,6 +4103,14 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(400,{"error":str(error)})
             except OSError:
                 self.reply(500,{"error":"Bibliothèque WebM indisponible."})
+            return
+        if path == "/api/production-obs/calibration/mire":
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            with LOCK:
+                result = CALIBRATION_MIRE.public(SCREENS, time.time())
+            self.reply(200, result)
             return
         if path in ("/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration"):
             if getattr(self,"grants",None) is not None:
@@ -4784,6 +4799,17 @@ class Request(BaseHTTPRequestHandler):
                             self.reply(200,self.sport_view(state,"admin"))
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
                 except OSError: self.reply(500,{"error":"Enregistrement impossible."})
+                return
+            if path == "/api/production-obs/calibration/mire":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                try:
+                    with LOCK:
+                        result = CALIBRATION_MIRE.command(SCREENS, value, time.time())
+                    self.reply(200, result)
+                except (ValueError,TypeError) as error:
+                    self.reply(400,{"error":str(error)})
                 return
             if path == "/api/production-obs/calibration":
                 if getattr(self,"grants",None) is not None:
@@ -6361,16 +6387,17 @@ class Request(BaseHTTPRequestHandler):
             preview = next((dict(id=item["id"], source=item["source"], screen=item["screen"],
                                  automatic=item["automatic"], output=item.get("output", "0"), high=item.get("high", False)) for item in PREVIEWS.values()
                             if item["reader"] == key and item["state"] == "pending"), None)
-            return_path = None
-            if row["options"].get("source")=="SoundLive-Retour" or any(v.get("source")=="SoundLive-Retour" for v in row.get("extra_outputs",{}).values()):
+            playback_options, playback_extra, playback_media, playback_extra_media, return_path = CALIBRATION_MIRE.playback(
+                SCREENS, key, row, now, screen_media(row), extra_media_configs(row))
+            if return_path is None and (playback_options.get("source")=="SoundLive-Retour" or any(v.get("source")=="SoundLive-Retour" for v in playback_extra.values())):
                 with RETURN_LOCK:
                     return_path = "/retour-ecran/"+return_read()["display"]
-            return 200, dict(options=row["options"], version=row["version"], return_path=return_path,
+            return 200, dict(options=playback_options, version=row["version"], return_path=return_path,
                              tv_mode=row.get("tv_mode", "hybrid") if row.get("kind") == "android-tv" else None,
-                             local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=row.get("extra_outputs", {}), identify=row.get("identify") is True,
+                             local_accepted=local_accepted, audio_routes=row.get("audio_routes", {}), extra_outputs=playback_extra, identify=row.get("identify") is True,
                              audio=audio_for_reader(row) if audio_supported or audio_headless or audio_engine else None,
-                             media=screen_media(row), extra_media=extra_media_configs(row),
-                             media_catalog=catalog_items(row), media_revision=media_revision(screen_media(row)),
+                             media=playback_media, extra_media=playback_extra_media,
+                             media_catalog=catalog_items(row), media_revision=media_revision(playback_media),
                              preview_request=preview,
                              output_groups=row.get("output_groups", {}),
                              waiting=dict(name=row["name"], group=row.get("group"), output_names=row.get("output_names", {}),

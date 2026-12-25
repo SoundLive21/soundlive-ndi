@@ -137,4 +137,84 @@ class CalibrationTests(unittest.TestCase):
         self.assertFalse(t.is_alive())
         self.assertFalse(errors,errors)
 
+class ReaderMireTests(unittest.TestCase):
+    def setUp(self):
+        import copy
+        self.now=1000
+        self.mires=cal.ReaderMires()
+        self.row=dict(name="Régie", kind="ubuntu", token="private", version=1,
+                      options=dict(source="OBS PROGRAM", enabled=True, bandwidth="1", volume=50, muted=False),
+                      extra_outputs={"1":dict(enabled=True, mode="independent", source="OBS MULTIVIEW")},
+                      report=dict(seen=self.now, return_supported=True, outputs=[{"id":"0"},{"id":"1"}]))
+        self.screens={"reader":self.row,"other":copy.deepcopy(self.row)}
+        self.original=copy.deepcopy(self.row)
+        self.media={"enabled":True,"items":[{"id":"image"}]}
+        self.secondary={"1":{"enabled":True,"items":[]}}
+    def start(self, output="0", mode="time", reader="reader", now=None):
+        return self.mires.command(self.screens,dict(action="start",reader=reader,output=output,mode=mode),self.now if now is None else now)
+    def playback(self,key="reader",now=None):
+        return self.mires.playback(self.screens,key,self.screens[key],self.now if now is None else now,self.media,self.secondary)
+    def test_primary_and_restore(self):
+        view=self.start()
+        self.assertNotIn("token",view["active"])
+        self.assertFalse(view["active"]["ready"])
+        opts,extra,media,secondary,path=self.playback()
+        self.assertEqual(opts["source"],"SoundLive-Retour")
+        self.assertFalse(media["enabled"])
+        self.assertEqual(extra,self.original["extra_outputs"])
+        self.assertEqual(secondary,self.secondary)
+        self.assertEqual(self.row,self.original)
+        self.assertIsNone(self.playback("other")[-1])
+        token=path.split("/")[-1]
+        self.assertEqual(self.mires.view(self.screens,token,self.now,True)["mode"],"time")
+        self.assertTrue(self.mires.public(self.screens,self.now)["active"]["ready"])
+        self.assertIsNone(self.mires.view(self.screens,"0"*48,self.now))
+        self.start(mode="color")
+        self.assertEqual(path,self.playback()[-1])
+        self.assertEqual(self.mires.view(self.screens,token,self.now)["mode"],"color")
+        self.mires.command(self.screens,{"action":"stop"},self.now)
+        self.assertEqual(self.playback(),(self.row["options"],self.row["extra_outputs"],self.media,self.secondary,None))
+        self.assertIsNone(self.mires.view(self.screens,token,self.now))
+    def test_secondary(self):
+        self.row["extra_outputs"]["1"]["mode"]="same"
+        with self.assertRaisesRegex(ValueError,"miroir"): self.start()
+        self.start(output="1",mode="gray")
+        opts,extra,media,secondary,path=self.playback()
+        self.assertEqual(opts,self.row["options"])
+        self.assertEqual(extra["1"]["mode"],"independent")
+        self.assertEqual(extra["1"]["source"],"SoundLive-Retour")
+        self.assertEqual(media,self.media)
+        self.assertNotIn("1",secondary)
+        self.assertEqual(self.row["extra_outputs"]["1"]["mode"],"same")
+        self.assertIsNotNone(path)
+    def test_expiry_and_config_change(self):
+        self.start()
+        token=self.playback()[-1].split("/")[-1]
+        self.assertIsNone(self.mires.view(self.screens,token,self.now+900))
+        self.assertIsNone(self.playback()[-1])
+        self.start()
+        self.row["options"]["source"]="NEW PROGRAM"
+        self.assertIsNone(self.playback()[-1])
+        self.assertEqual(self.playback()[0]["source"],"NEW PROGRAM")
+    def test_bad_targets_and_switch(self):
+        self.row["report"]["return_supported"]=False
+        with self.assertRaisesRegex(ValueError,"indisponible"):self.start()
+        self.row["report"]["return_supported"]=True
+        with self.assertRaisesRegex(ValueError,"Hors ligne"):self.start(now=self.now+12)
+        self.row["extra_outputs"]["1"]["source"]="SoundLive-Retour"
+        with self.assertRaisesRegex(ValueError,"déjà"):self.start()
+        self.row["extra_outputs"]["1"]["source"]="OBS MULTIVIEW"
+        self.start()
+        first=self.playback()[-1]
+        self.start(reader="other")
+        self.assertIsNone(self.playback()[-1])
+        self.assertNotEqual(first,self.playback("other")[-1])
+    def test_standalone_page(self):
+        html=cal.reader_mire_page(Path(__file__).resolve().parents[1]).decode()
+        self.assertIn("function patternBits",html)
+        self.assertIn("STEP_MS=40",html)
+        self.assertIn("location.pathname",html)
+        self.assertNotIn("__SOUNDLIVE_PATTERN__",html)
+        self.assertNotIn('src="/',html)
+
 if __name__=="__main__":unittest.main()

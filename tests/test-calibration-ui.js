@@ -38,7 +38,7 @@ class Element {
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
  const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>true,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
- fetch:async(_,opts)=>{if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,1);assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -47,5 +47,13 @@ class Element {
  assert(calls.some(d=>d.action==="apply"&&d.changes[0].color.brightness===.13));
  await q("readNative").onclick();
  assert(q("nativeControls").children.length===3);
+ q("mireReader").value="reader:0";q("mireReader").onchange();
+ assert.equal(q("mireTime").disabled,false);
+ await q("mireTime").onclick();
+ assert(calls.some(d=>d.action==="start"&&d.mode==="time"&&d.reader==="reader"));
+ assert.equal(q("mireStop").disabled,false);
+ await q("mireStop").onclick();
+ assert(calls.some(d=>d.action==="stop"));
+ assert.equal(q("mireStop").disabled,true);
  console.log("Calibration UI: initialisation, association VISCA et commandes OBS instantanées OK");
 })().catch(err=>{console.error(err);process.exitCode=1});

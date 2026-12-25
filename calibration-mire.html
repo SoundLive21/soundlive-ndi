@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mire de calibration SoundLive</title>
+<style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#000;color:white;font:18px system-ui,sans-serif}
+body[data-mode=time]{background:#808080}body[data-mode=gray]{background:#808080}
+#time,#colors{position:absolute;inset:0;display:none;place-items:center}
+body[data-mode=time] #time{display:grid}
+body[data-mode=color] #colors{display:grid;padding:3vh 3vw;background:#333}
+canvas{width:min(86vw,81vh);height:min(86vw,81vh);image-rendering:pixelated}
+#clock{position:absolute;bottom:2vh;left:0;right:0;text-align:center;color:#fff;font-size:3vh;font-variant-numeric:tabular-nums}
+#patches{width:100%;height:100%;display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(4,1fr);gap:1.5vh}
+</style></head><body data-mode="off"><div id="time"><canvas id="pattern" width="800" height="800"></canvas><div id="clock"></div></div><div id="colors"><div id="patches"></div></div>
+<script>
+"use strict";
+/*__SOUNDLIVE_PATTERN__*/
+const canvas=document.getElementById("pattern"),ctx=canvas.getContext("2d"),clock=document.getElementById("clock");
+const colors=["#ffffff","#d0d0d0","#a0a0a0","#808080","#404040","#000000","#ff0000","#00ff00","#0000ff","#00ffff","#ff00ff","#ffff00","#b67c61","#c99782","#6f8ba8","#647647","#9a679d","#158c89","#ed9d31","#505bb0","#b44055","#e1cf55","#bc5792","#79ac46"];
+for(const color of colors){const patch=document.createElement("div");patch.style.backgroundColor=color;document.getElementById("patches").append(patch)}
+let last=-1,mode="off",lastSeen=0;
+function select(next){if(mode!==next){mode=next;document.body.dataset.mode=next;last=-1}}
+function draw(now){if(now-lastSeen>5000)select("off");if(mode==="time"){const tick=Math.floor(now/STEP_MS)&0xffffff;if(tick!==last){last=tick;patternBits(tick).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});clock.textContent=(tick*STEP_MS/1000).toFixed(2)+" s"}}requestAnimationFrame(draw)}
+// The existing reader kiosk proxies only this page and its /state endpoint.
+async function poll(){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),3000);
+try{const r=await fetch(location.pathname.replace(/\/$/,"")+"/state",{cache:"no-store",signal:controller.signal});if(!r.ok){select("off");return}const data=await r.json();if(!["time","color","gray"].includes(data.mode)||!Number.isFinite(data.server_time)){select("off");return}lastSeen=performance.now();select(data.mode)}catch{if(performance.now()-lastSeen>5000)select("off")}finally{clearTimeout(timeout);setTimeout(poll,750)}}
+requestAnimationFrame(draw);poll();
+</script></body></html>

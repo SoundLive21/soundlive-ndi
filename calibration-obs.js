@@ -1,11 +1,13 @@
 /* SoundLive: analysis of OBS stills, no independent NDI inputs. */
 "use strict";
+// SL_MIRE_PATTERN_BEGIN
 const STEP_MS=40, COLOR_DEFAULTS={gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0};
 const median=values=>{const a=[...values].sort((a,b)=>a-b),i=Math.floor(a.length/2);return a.length?(a.length%2?a[i]:(a[i-1]+a[i])/2):NaN};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function crc8(bytes){let crc=0xa7;for(const byte of bytes){crc^=byte;for(let i=0;i<8;i++)crc=((crc<<1)^((crc&128)?7:0))&255}return crc}
 function borderBit(x,y){return (x+y+(x===7&&y>2?1:0))&1}
 function patternBits(tick){const b=[tick>>>16&255,tick>>>8&255,tick&255],bits=[];for(const v of [...b,crc8(b)])for(let k=7;k>=0;k--)bits.push(v>>>k&1);bits.push(1,0,1,1);return Array.from({length:64},(_,i)=>{let x=i%8,y=i>>3;return x===0||x===7||y===0||y===7?borderBit(x,y):bits[(y-1)*6+x-1]})}
+// SL_MIRE_PATTERN_END
 function unpattern(vals){const white=[],black=[];for(let i=0;i<64;i++){let x=i%8,y=i>>3;if(x===0||x===7||y===0||y===7)(borderBit(x,y)?white:black).push(vals[i])}const lo=median(black),hi=median(white);if(!Number.isFinite(lo)||hi-lo<55)return null;const t=(hi+lo)/2,bits=[];let errors=0;for(let i=0;i<64;i++){const x=i%8,y=i>>3,v=vals[i]>t?1:0;if(x===0||x===7||y===0||y===7){if(v!==borderBit(x,y))errors++}else bits.push(v)}if(errors>2||bits.slice(32).join("")!=="1011")return null;const bytes=Array.from({length:4},(_,i)=>bits.slice(i*8,i*8+8).reduce((a,b)=>a*2+b,0));return crc8(bytes.slice(0,3))===bytes[3]?(bytes[0]<<16|bytes[1]<<8|bytes[2]):null}
 function transform(p){const [a,b,c,d]=p,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;if(Math.abs(det)<.00001)return null;const g=(dx3*dy2-dx2*dy3)/det,h=(dx1*dy3-dx3*dy1)/det;return(u,v)=>{const z=g*u+h*v+1;return{x:(a.x+(b.x-a.x+g*b.x)*u+(d.x-a.x+h*d.x)*v)/z,y:(a.y+(b.y-a.y+g*b.y)*u+(d.y-a.y+h*d.y)*v)/z}}}
 function decodeMire(img,points){if(!points||points.length!==4)return null;const warp=transform(points);if(!warp)return null;const values=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++){let samples=[];for(let dy of [-.15,0,.15])for(let dx of [-.15,0,.15]){const p=warp((x+.5+dx)/8,(y+.5+dy)/8);if(p.x<0||p.x>=1||p.y<0||p.y>=1||!Number.isFinite(p.x+p.y))return null;const i=(Math.floor(p.y*img.height)*img.width+Math.floor(p.x*img.width))*4;samples.push(.2126*img.data[i]+.7152*img.data[i+1]+.0722*img.data[i+2])}values.push(median(samples))}return unpattern(values)}
@@ -23,6 +25,53 @@ if(new URLSearchParams(location.search).has("target")){
  let prev=-1;const ctx=q("pattern").getContext("2d");function draw(now){const tick=Math.floor(now/STEP_MS)&0xffffff;if(tick!==prev){prev=tick;patternBits(tick).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});q("targetTime").textContent=(tick*STEP_MS/1000).toFixed(2)+" s"}requestAnimationFrame(draw)}requestAnimationFrame(draw);return
 }
 q("fullscreen").onclick=fullscreen;
+// Independent of the OBS websocket. Only one physical display is leased at a time.
+let mireData={readers:[],active:null},mireBusy=false,mireLoading=false,mireSelection="",mireOptions="";
+const mireEndpoint="/api/production-obs/calibration/mire";
+const mireNames={time:"Mire temporelle",color:"Mire couleurs",gray:"Gris neutre"};
+function mireKey(r){return r.reader+":"+r.output}
+function mireControls(){
+ const selected=mireData.readers.find(r=>mireKey(r)===q("mireReader").value);
+ for(const id of ["mireTime","mireColor","mireGray"])q(id).disabled=mireBusy||mireLoading||!selected?.available;
+ q("mireStop").disabled=mireBusy||mireLoading||!mireData.active;q("mireReader").disabled=mireBusy;
+ q("mireRefresh").disabled=mireBusy||mireLoading;
+}
+function renderMire(data){
+ mireData=data;const select=q("mireReader"),current=select.value||mireSelection;
+ const signature=JSON.stringify(data.readers);
+ if(signature!==mireOptions){
+  const opts=[new Option("Sélectionner un lecteur / écran","")];
+  for(const r of data.readers){const o=new Option(r.label+(r.available?"":" — "+r.reason),mireKey(r));o.disabled=!r.available;opts.push(o)}
+  select.replaceChildren(...opts);mireOptions=signature;
+  select.value=data.readers.some(r=>mireKey(r)===current&&r.available)?current:(data.active?mireKey(data.active):"");
+ }
+ mireSelection=select.value;
+ const a=data.active;
+ q("mireStatus").textContent=a?mireNames[a.mode]+" · "+a.label+" · "+(a.ready?"AFFICHAGE CONNECTÉ":"En attente du lecteur…")+" · "+Math.floor(a.remaining/60)+":"+String(a.remaining%60).padStart(2,"0"):(data.readers.some(r=>r.available)?"Aucune mire active.":"Aucun écran compatible en ligne.");
+ q("mireStatus").classList.toggle("error",false);mireControls();
+}
+async function mireFetch(action,params={}){
+ const response=await fetch(mireEndpoint,action?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...params}),cache:"no-store"}:{cache:"no-store"});
+ const data=await response.json();if(!response.ok)throw Error(data.error||"Mire indisponible");
+ if(!Array.isArray(data.readers))throw Error("Liste des lecteurs indisponible");return data
+}
+async function refreshMire(){
+ if(mireLoading||mireBusy)return;mireLoading=true;mireControls();
+ try{renderMire(await mireFetch())}catch(e){q("mireStatus").textContent=e.message;q("mireStatus").classList.toggle("error",true)}finally{mireLoading=false;mireControls()}
+}
+async function setMire(mode){
+ if(mireBusy||mireLoading)return;
+ const target=mireData.readers.find(r=>mireKey(r)===q("mireReader").value);
+ if(mode&&(!target?.available))return;
+ if(mode&&mireData.active&&mireKey(mireData.active)!==mireKey(target)&&!confirm("Revenir à la source du premier lecteur et diffuser sur cet écran ?"))return;
+ mireBusy=true;mireControls();
+ try{renderMire(await mireFetch(mode?"start":"stop",mode?{reader:target.reader,output:target.output,mode}:{}));if(!mode)q("mireStatus").textContent="Retour à la source demandé. Le lecteur reprend sa configuration au prochain échange."}
+ catch(e){q("mireStatus").textContent=e.message;q("mireStatus").classList.toggle("error",true)}finally{mireBusy=false;mireControls()}
+}
+q("mireReader").onchange=()=>{mireSelection=q("mireReader").value;mireControls()};
+q("mireRefresh").onclick=refreshMire;q("mireTime").onclick=()=>setMire("time");q("mireColor").onclick=()=>setMire("color");q("mireGray").onclick=()=>setMire("gray");q("mireStop").onclick=()=>setMire(null);
+refreshMire();setInterval(()=>{if(document.visibilityState==="visible")refreshMire()},2500);
+
 const state={collection:"",cameras:[],audio:[],bindings:{},profiles:[],selected:"",reference:"",included:new Set(),frames:new Map(),regions:Object.create(null),native:Object.create(null),connected:false,preview:true,busy:false,polling:false,measuring:false,abort:false,timing:null,colors:null,mark:null,liveQueue:new Map(),liveTimer:null};
 function status(message,error=false){q("status").textContent=message;q("status").classList.toggle("error",error)}
 function showInfo(id,message,err=false){q(id).textContent=message;q(id).classList.toggle("error",err)}
