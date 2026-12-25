@@ -23,6 +23,7 @@ console.log("Calibration UI: mire, latences, signal figé, correction grise OK")
 const fs=require("node:fs"),vm=require("node:vm");
 class Element {
  constructor(tag="div"){this.tagName=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this.dataset={};this.style={};this.classList={toggle(){}}}
+ setAttribute(name,value){this[name]=value}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
  add(node){this.append(node)}
@@ -38,10 +39,10 @@ class Element {
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
  const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>true,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
- assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,1);assert.equal(q("cameraIP").value,"10.10.2.51");
+ assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
  const slider=q("colorControls").querySelector("input");slider.value="0.13";slider.onchange();
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert(calls.some(d=>d.action==="apply"&&d.changes[0].color.brightness===.13));
