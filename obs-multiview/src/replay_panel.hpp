@@ -26,6 +26,8 @@
 #include <QBuffer>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QSettings>
+#include <QInputDialog>
 #include <QStringList>
 #include <functional>
 #include <map>
@@ -37,8 +39,8 @@ namespace sl {
 // UI thread only. Track workers retain compressed frames independently.
 class ReplayPanel final : public QWidget {
 public:
-    explicit ReplayPanel(QWidget *parent, std::function<void()> changed)
-        : QWidget(parent), changed_(std::move(changed)) {
+    explicit ReplayPanel(QWidget *parent, std::function<void()> changed, QSettings &settings)
+        : QWidget(parent), changed_(std::move(changed)), settings_(settings) {
         auto *root = new QHBoxLayout(this);
         root->setContentsMargins(2,0,2,0);
         preview_ = new QLabel("Aperçu replay", this);
@@ -65,8 +67,10 @@ public:
         for (int n : {5,10,15,20,30,45,60}) duration_->addItem(QString("%1 s").arg(n),n);
         duration_->setCurrentIndex(1);
         capture_ = new QPushButton("CAPTURER", this);
+        syncButton_ = new QPushButton("SYNCHRO REPLAY", this);
+        syncButton_->setToolTip("Compensation temporelle par caméra, uniquement pour le Replay");
         setup->addWidget(enabled_); setup->addWidget(buffer_); setup->addWidget(budget_); setup->addWidget(fps_);
-        setup->addWidget(duration_); setup->addWidget(capture_); setup->addStretch();
+        setup->addWidget(duration_); setup->addWidget(capture_); setup->addWidget(syncButton_); setup->addStretch();
         auto *quick = new QHBoxLayout;
         right->addLayout(quick);
         for (int n : {5,10,15,30}) {
@@ -126,6 +130,19 @@ public:
         connect(fps_, &QComboBox::currentIndexChanged, this, [this](int) { configure(); });
         connect(budget_, &QComboBox::currentIndexChanged, this, [this](int) { configure(); });
         connect(capture_, &QPushButton::clicked, this, [this] { capture(); });
+        connect(syncButton_, &QPushButton::clicked, this, [this] {
+            if(!canSync())return;
+            QStringList names;
+            for(const auto &[name,track]:tracks_)names<<name;
+            bool ok=false;
+            const auto name=QInputDialog::getItem(this,"Synchronisation Replay","Caméra à corriger :",names,
+                std::max(0,static_cast<int>(names.indexOf(selectedAngle()))),false,&ok);
+            if(!ok||!tracks_.count(name)||!canSync())return;
+            const int ms=QInputDialog::getInt(this,"Synchronisation Replay",
+                "Décalage (ms) · positif = avancer une caméra en retard.\nNégatif = retarder une caméra en avance.",
+                syncOffset(name),-kReplayMaxSyncMs,kReplayMaxSyncMs,10,&ok);
+            if(ok)setSyncOffset(name,ms);
+        });
         connect(previewButton_, &QPushButton::clicked, this, [this] {
             scrub_.cancel();
             if (playing_) { playing_ = false; if(air_)state_->setText("REPLAY À L’ANTENNE · pause"); updateButtons(); return; }
@@ -179,6 +196,13 @@ public:
     }
     bool onAirOrProposed() const {return air_||ready_||pendingReturn_||sevenScene_!=nullptr;}
     bool armed() const { return enabled_->isChecked(); }
+    void setLocalCapture(bool local){localCapture_=local;}
+    int syncOffset(const QString &name) const {
+        return replaySyncMs(settings_.value(syncKey(name),0).toInt());
+    }
+    bool canSync() const {
+        return armed()&&!tracks_.empty()&&!onAirOrProposed()&&!playing_&&!scrub_.active();
+    }
     void disarm() {
         if (armed()) enabled_->setChecked(false);
         else reset();
@@ -251,12 +275,14 @@ public:
         return cache.image;
     }
     QJsonObject remoteState(bool automatic) const {
-        QJsonArray angles,available,statuses;
+        QJsonArray angles,available,statuses,syncCameras;
+        for(const auto &[name,track]:tracks_)syncCameras.append(QJsonObject{{"name",name},{"ms",syncOffset(name)}});
         for (int i=0;i<angle_->count();++i) {
             const auto name=angle_->itemText(i);
             angles.append(name);available.append(angleAvailable(name));statuses.append(angleStatus(name));
         }
         return {{"armed",armed()},{"air",air_},{"playing",playing_},{"ready",ready_},
+                {"syncCameras",syncCameras},{"canSync",canSync()},{"syncLimit",kReplayMaxSyncMs},
                 {"auto",automatic},{"hasClip",!clips_.empty()},{"canCapture",capture_->isEnabled()},
                 {"angles",angles},{"angleAvailable",available},{"angleStatus",statuses},{"angle",angle_->currentIndex()},{"canSelectAngle",angle_->isEnabled()},
                 {"canSeek",seek_->isEnabled()},{"canRestart",restartButton_->isEnabled()},
@@ -269,6 +295,16 @@ public:
                 {"sevenAir",sevenScene_!=nullptr},{"sevenCameras",sevenCameras()},{"sevenMessage",sevenMessage_},{"sevenBusy",transitionActive()||(sevenScene_&&sevenAge_.elapsed()<1250)},{"sevenBlocked",air_||ready_}};
     }
     void remoteAction(const QString &action,int value,bool automatic) {
+        if(action.startsWith("sync_set:")||action.startsWith("sync_step:")){
+            if(!canSync())return;
+            const auto name=action.mid(action.indexOf(':')+1);
+            if(!tracks_.count(name))return;
+            if(action.startsWith("sync_set:")){
+                if(value>=-kReplayMaxSyncMs&&value<=kReplayMaxSyncMs)setSyncOffset(name,value);
+            }else if(value==-100||value==-40||value==-10||value==10||value==40||value==100)
+                setSyncOffset(name,replaySyncMs(syncOffset(name)+value));
+            return;
+        }
         if (action=="seven_start") { startSeven(value); return; }
         if (action=="seven_direct") { returnSeven(); return; }
         if (action=="seven_angle") { changeSeven(value); return; }
@@ -352,6 +388,31 @@ protected:
     }
 private:
     using Clip = ReplayTrack::Clip;
+    QString syncKey(const QString &name) const {
+        return QStringLiteral("replaySync/%1/%2").arg(localCapture_?QStringLiteral("OBS"):QStringLiteral("NDI"),QString::fromLatin1(name.toUtf8().toHex()));
+    }
+    void setSyncOffset(const QString &name,int ms) {
+        if(!canSync()||!tracks_.count(name))return;
+        ms=replaySyncMs(ms);
+        const auto key=syncKey(name);
+        const int old=syncOffset(name);
+        if(ms==old)return;
+        if(ms)settings_.setValue(key,ms);else settings_.remove(key);
+        settings_.sync();
+        // Keep every other angle and the master timeline exactly unchanged.
+        // Shift only the saved copies for the affected angle.
+        const auto it=clips_.find(name);
+        if(it!=clips_.end()){
+            shiftReplayTimes(it->second,ms-old);
+            if(replayClipPartial(it->second,begin_,end_))partialAngles_.insert(name);
+            else partialAngles_.remove(name);
+            thumbnailCache_.erase(name);
+            if(selectedAngle()==name){lastPayload_.reset();render();}
+        }
+        state_->setText(QString("Synchro replay · %1 : %2 ms · correction %3")
+            .arg(name).arg(ms).arg(settings_.status()==QSettings::NoError?"enregistrée":"active mais sauvegarde non confirmée"));
+        updateButtons();
+    }
     void configure() {
         for (auto &[name, track] : tracks_)
             track->configure(buffer_->currentData().toInt(),fps_->currentData().toInt(),replayTrackBudget(buffer_->currentData().toInt(),tracks_.size(),budget_->currentData().toInt()));
@@ -378,15 +439,30 @@ private:
     void capture() {
         if (!armed() || air_ || ready_) return;
         playing_ = false;scrub_.cancel();
-        const auto now = Clock::now();
+        const auto receivedNow = Clock::now();
         const auto requested = std::chrono::seconds(std::min(duration_->currentData().toInt(),buffer_->currentData().toInt()));
         std::vector<std::pair<QString,Clip>> candidates;
         std::vector<ReplayCoverage> coverage;
         std::map<QString,QString> issues;
-        for (auto &[name, track] : tracks_) {
-            auto clip = track->capture(now-requested,now);
+        // Preserve up to four seconds of padding already in the rolling
+        // buffer. This permits fine tuning a frozen action at its playhead.
+        const auto padding=std::chrono::milliseconds(2*kReplayMaxSyncMs);
+        int maxLag=0;
+        std::vector<std::pair<QString,Clip>> raw;
+        for(auto &[name,track]:tracks_){
+            auto clip=track->capture(receivedNow-requested-padding,receivedNow);
             if(clip.size()<2){issues[name]="Moins de 2 images dans le buffer";continue;}
-            coverage.push_back({clip.front().time,clip.back().time});
+            if(receivedNow-clip.back().time<=kReplayFresh)maxLag=std::max(maxLag,syncOffset(name));
+            raw.emplace_back(name,std::move(clip));
+        }
+        const auto now=replaySyncEnd(receivedNow,maxLag);
+        for(auto &[name,clip]:raw){
+            shiftReplayTimes(clip,syncOffset(name));
+            ReplayCoverage range;
+            if(!replayCoverageWithin(clip,now-requested,now,range)){
+                issues[name]="Pas assez d’images après compensation";continue;
+            }
+            coverage.push_back(range);
             candidates.emplace_back(name,std::move(clip));
         }
         const auto selection=selectReplayWindow(coverage,now,requested);
@@ -801,7 +877,8 @@ private:
                 .arg(s.seconds,0,'f',1).arg(s.recordedFps,0,'f',1).arg(static_cast<qulonglong>(s.dropped))
                 .arg(s.lastAgeMs<0?QString("aucune image enregistrée"):
                     s.fresh?QString("buffer actif"):QString("dernière image il y a %1 s").arg(s.lastAgeMs/1000.0,0,'f',1))
-                .arg(static_cast<qulonglong>(s.bytes/MiB)).arg(static_cast<qulonglong>(s.limit/MiB));
+                .arg(static_cast<qulonglong>(s.bytes/MiB)).arg(static_cast<qulonglong>(s.limit/MiB))
+                + (syncOffset(name)?QString(" · synchro %1 ms").arg(syncOffset(name)):QString{});
         }
         std::size_t clipBytes = 0;
         for (const auto &[name, clip] : clips_) for (const auto &e : clip) clipBytes += e.bytes;
@@ -813,6 +890,7 @@ private:
     }
     void updateButtons() {
         capture_->setEnabled(armed() && !tracks_.empty() && !air_ && !ready_);
+        syncButton_->setEnabled(canSync());
         for(auto *b:quickButtons_)b->setEnabled(capture_->isEnabled());
         enabled_->setEnabled(!air_);
         angle_->setEnabled(!clips_.empty() && !ready_ && !pendingReturn_);
@@ -827,9 +905,11 @@ private:
         liveButton_->setEnabled(air_ || ready_ || playing_ || viewingClip_);
     }
     std::function<void()> changed_;
+    QSettings &settings_;
+    bool localCapture_=false;
     QCheckBox *enabled_;
     QComboBox *buffer_, *budget_, *fps_, *duration_, *angle_, *speed_;
-    QPushButton *capture_, *previewButton_, *airButton_, *liveButton_, *restartButton_;
+    QPushButton *capture_, *syncButton_, *previewButton_, *airButton_, *liveButton_, *restartButton_;
     QLabel *preview_, *state_, *info_;
     QSlider *seek_;
     QTimer timer_, statsTimer_, previewRestoreTimer_;

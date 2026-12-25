@@ -72,6 +72,9 @@ const sandbox={document,window:{addEventListener:(k,fn)=>listeners[k]=fn},locati
    if(a.action==='speed')status.speed=a.value;
    if(a.action==='preview')status.playing=!status.playing;
    if(a.action==='capture')status.durationMs=a.value*1000;
+   if(a.action.startsWith('sync_step:')&&status.canSync){const r=status.syncCameras.find(r=>r.name===a.action.slice(10));if(r)r.ms+=a.value;}
+   if(a.action.startsWith('sync_set:')&&status.canSync){const r=status.syncCameras.find(r=>r.name===a.action.slice(9));if(r)r.ms=a.value;}
+
   }
   return {ok:true,json:async()=>({...status})};
  }
@@ -95,6 +98,17 @@ async function key(key,expected,options={}){
  assert.equal(find('angles').children.length,8);
  assert.equal(find('angles').children[0].children[1].textContent,'1 / &');
  assert.equal(find('angles').children[7].children[1].textContent,'8 / _');
+ // Independent per-camera synchronization with stable camera identity.
+ status.syncCameras=[{name:'HONOR',ms:0},{name:'S21 (CAM1)',ms:0}];status.canSync=true;status.syncLimit=2000;
+ sandbox.testControls({...status});find('syncCamera').value='S21 (CAM1)';find('syncCamera').onchange();
+ find('syncPlus40').onclick();await settle();
+ assert.deepEqual(actions.at(-1),{action:'sync_step:S21 (CAM1)',value:40});
+ assert.equal(find('syncValue').textContent,'+40 ms');assert.equal(status.syncCameras[0].ms,0);
+ find('syncMinus10').onclick();await settle();assert.equal(find('syncValue').textContent,'+30 ms');
+ status.canSync=false;sandbox.testControls({...status});const syncCount=actions.length;
+ find('syncPlus40').onclick();await settle();assert.equal(actions.length,syncCount);
+ status.canSync=true;sandbox.testControls({...status});find('syncReset').onclick();await settle();
+ assert.equal(find('syncValue').textContent,'0 ms');assert.deepEqual(actions.at(-1),{action:'sync_set:S21 (CAM1)',value:0});
  await key('ArrowUp',{action:'step',value:1});
  await key('ArrowDown',{action:'step',value:-1});
  await key('ArrowLeft',{action:'offset',value:-1});

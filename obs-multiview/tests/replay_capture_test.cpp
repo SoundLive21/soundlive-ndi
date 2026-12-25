@@ -43,5 +43,37 @@ int main(){
     require(!replayClipPartial(gap,t+milliseconds(1400),t+milliseconds(1600)));
     require(replayClipPartial(gap,t-milliseconds(1),t));
     require(replayClipPartial(gap,t+milliseconds(1400),t+milliseconds(2300)));
+    // A late S21 receives the very same physical event 440 ms after the
+    // other three. A positive correction advances only its replay timestamps.
+    struct Marked {Clock::time_point time;int marker;};
+    std::vector<Marked> normal,late;
+    for(int i=0;i<250;++i){
+        auto physical=now-seconds(10)+milliseconds(40*i);
+        normal.push_back({physical,i});
+        late.push_back({physical+milliseconds(440),i});
+    }
+    const auto fixedPlayhead=now-seconds(5);
+    require(replayFrameAt(normal,fixedPlayhead)->marker!=replayFrameAt(late,fixedPlayhead)->marker);
+    const auto rawLate=late;
+    shiftReplayTimes(late,440);
+    require(replayFrameAt(normal,fixedPlayhead)->marker==replayFrameAt(late,fixedPlayhead)->marker);
+    require(normal[125].time==fixedPlayhead);
+    // Fine tune a paused action, then undo. No changes to the raw ring or
+    // other angles; no need to wait for the buffer to refill.
+    shiftReplayTimes(late,-440);
+    require(late[125].time==rawLate[125].time);
+    shiftReplayTimes(late,-80);
+    require(late[125].time==rawLate[125].time+milliseconds(80));
+    require(replaySyncMs(3000)==2000&&replaySyncMs(-3000)==-2000);
+    require(replaySyncEnd(now,440)==now-milliseconds(440));
+    require(replaySyncEnd(now,-100)==now);
+    // Do not let future shifted/padded frames extend the usable timeline.
+    ReplayCoverage window;
+    require(replayCoverageWithin(normal,now-seconds(9),now-seconds(1),window));
+    require(window.first==now-seconds(9)&&window.last==now-seconds(1));
+    require(!replayCoverageWithin(normal,now,now+seconds(1),window));
+    shiftReplayTimes(late,520);
+    require(replayCoverageWithin(late,now-seconds(9),now-seconds(1),window));
+    require(window.last==now-seconds(1));
     std::cout<<"Four-angle capture selection and gap handling OK\n";
 }

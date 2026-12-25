@@ -92,10 +92,17 @@ body.monitor main{display:none}body.monitor #monitor{display:flex}
  .replayBottom{padding-top:8px}.positionValue{font-size:28px}.positionHeading{gap:5px}
  input[type=range]{height:104px}.timeScale{font-size:12px}
 }
+#syncBox{position:fixed;z-index:20;right:16px;top:76px;width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 94px);overflow:auto;background:#202e40;border:1px solid #718398;border-radius:12px;padding:14px;box-shadow:0 12px 40px #000b}
+#syncBox[hidden]{display:none!important}#syncBox .syncHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#syncBox h2{margin:0;font-size:18px}#syncBox p{font-size:13px;color:#c2d0df;margin:8px 0}
+#syncCamera{width:100%;margin:8px 0;background:#142133;color:white;border:1px solid #758aa2;border-radius:8px;padding:12px;font:inherit}
+#syncValue{display:block;text-align:center;font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;margin:5px 0 10px}
+#syncBox .syncGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}#syncBox button{min-height:44px}
+#syncReset{width:100%;margin-top:8px}
 </style></head>
 <body><main>
 <header><h1>SoundLive Replay</h1><span id="status" class="status" role="status">Connexion…</span>
-<div class="toolbar"><button id="openMonitor">OUVRIR MULTIVIEW</button><button id="full">PLEIN ÉCRAN</button><button id="arm">ACTIVER REPLAY</button></div></header>
+<div class="toolbar"><button id="openMonitor">OUVRIR MULTIVIEW</button><button id="syncOpen" aria-expanded="false">SYNCHRO REPLAY</button><button id="full">PLEIN ÉCRAN</button><button id="arm">ACTIVER REPLAY</button></div></header>
 <section class="panel diagnostics" aria-label="État replay">
 <div><div class="row"><span id="mode"></span><details id="shortcuts"><summary>Raccourcis clavier</summary><p><b>Entrée</b> : replay / retour direct · <b>D</b> : diffuser · <b>L</b> : direct · <b>R</b> : relancer · <b>Espace</b> : lecture/pause · <b>1 à 8</b> ou <b>&amp; é &quot; &#39; ( - è _</b> : angle · <b>↑ ↓</b> : image · <b>← →</b> : 1 s · <b>Maj + ← →</b> : 5 s · <b>X C V</b> : capture · <b>F G H J</b> : vitesse</p></details></div><p id="message" aria-live="polite"></p></div>
 <small id="info"></small></section>
@@ -137,6 +144,14 @@ body.monitor main{display:none}body.monitor #monitor{display:flex}
 <div class="positionHeading"><div><strong>POSITION DU REPLAY</strong><small id="clipDuration">Aucune action capturée</small></div><output class="positionValue" id="position" for="seek">DIRECT</output></div>
 <div class="timeline"><input id="seek" aria-label="Position dans le replay" type="range" min="0" max="1000" value="0" disabled><div class="timeScale"><span id="timeStart">Début</span><span>Fin de l’action · 0 s</span></div></div>
 </section></main>
+<aside id="syncBox" hidden aria-label="Synchronisation Replay">
+<div class="syncHeader"><h2>Synchronisation Replay</h2><button id="syncClose">FERMER</button></div>
+<label for="syncCamera">Caméra à corriger</label><select id="syncCamera"></select>
+<output id="syncValue">0 ms</output>
+<p>Positif = avancer une caméra en retard. Négatif = retarder une caméra en avance. Mets le replay en pause pour comparer les images.</p>
+<div class="syncGrid"><button id="syncMinus100">−100 ms</button><button id="syncMinus40">−40 ms</button><button id="syncMinus10">−10 ms</button><button id="syncPlus10">+10 ms</button><button id="syncPlus40">+40 ms</button><button id="syncPlus100">+100 ms</button></div>
+<button id="syncReset">RÉINITIALISER CETTE CAMÉRA</button>
+<p id="syncNote" role="status"></p></aside>
 <div id="monitor"><img id="mosaic" alt="Mosaïque distante"><div id="monitorTools"><button id="monitorFull">PLEIN ÉCRAN</button><button id="monitorControl">COMMANDES</button></div><span id="monitorStatus">Connexion…</span></div>)SLHTML"
 R"SLHTML(
 <script>
@@ -154,6 +169,23 @@ $('openMonitor').onclick=()=>window.open('/monitor#'+token,'SoundLiveReplayMonit
 $('monitorControl').onclick=()=>window.open('/#'+token,'SoundLiveReplayController');
 function positionLabel(ms){return '−'+(Math.max(0,ms)/1000).toFixed(1)+' s';}
 function showPosition(s,seek){$('position').textContent=s.hasClip?positionLabel(s.durationMs*(1-seek/1000)):'DIRECT';}
+const syncButtons=[['syncMinus100',-100],['syncMinus40',-40],['syncMinus10',-10],['syncPlus10',10],['syncPlus40',40],['syncPlus100',100]];
+function syncControls(s){
+ const rows=Array.isArray(s.syncCameras)?s.syncCameras:[],select=$('syncCamera');
+ const names=rows.map(r=>r.name),sig=JSON.stringify(names);
+ if(select.dataset.signature!==sig){
+  const old=select.value;select.replaceChildren();
+  for(const name of names){const opt=document.createElement('option');opt.value=name;opt.textContent=name;select.append(opt)}
+  select.value=names.includes(old)?old:(names.includes(s.angles?.[s.angle])?s.angles[s.angle]:(names[0]||''));
+  select.dataset.signature=sig;
+ }
+ const current=rows.find(r=>r.name===select.value),can=!!s.canSync&&!!current,ms=current?.ms||0,limit=s.syncLimit||2000;
+ $('syncOpen').disabled=!rows.length;
+ $('syncValue').textContent=(ms>0?'+':'')+ms+' ms';
+ $('syncNote').textContent=can?'Correction enregistrée par caméra · effet immédiat sur le replay en pause. Nouvelle capture recommandée après réglage.':'Pause le replay et quitte la diffusion pour modifier la synchronisation.';
+ for(const [id,delta] of syncButtons)$(id).disabled=!can||(delta<0?ms<=-limit:ms>=limit);
+ $('syncReset').disabled=!can||ms===0;select.disabled=!rows.length;
+}
 function controls(s){
  state=s;online=true;
  $('status').textContent=s.air?(s.returning?'RETOUR DIRECT…':s.scrubbing?'REPLAY · NAVIGATION':s.playing?'REPLAY ANTENNE':'REPLAY · PAUSE'):s.ready?'REPLAY PRÊT':s.armed?'BUFFER ACTIF':'DIRECT';
@@ -193,10 +225,12 @@ function controls(s){
  $('airLabel').textContent=s.auto?'DIFFUSION REPLAY':'PROPOSER REPLAY';$('air').title=s.auto?'Diffuser le replay (Entrée / D)':'Proposer le replay au réalisateur (Entrée / D)';$('air').disabled=!s.canAir||s.ready;
  $('restart').disabled=!s.canRestart;$('restart').title='Relancer la même action depuis le début (R)';
  $('live').disabled=!s.hasClip&&!s.air&&!s.ready;
+ syncControls(s);
 }
 function disconnected(){
  online=false;pending=[];stopSeekInput();$('status').textContent='DÉCONNECTÉ';$('status').className='status on';$('message').textContent='Connexion perdue. Vérifiez le réseau ou le code d’accès.';
  document.querySelectorAll('main button,main input').forEach(e=>{if(!['openMonitor','full'].includes(e.id))e.disabled=true;});
+ $('syncOpen').disabled=true;for(const [id] of syncButtons)$(id).disabled=true;$('syncReset').disabled=true;
 }
 async function request(path,opts={}){
  const res=await fetch(path,{...opts,headers:{...headers,...opts.headers},cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -211,7 +245,7 @@ async function action(action,value=0){
   if(pending.some(x=>x.action==='direct'||x.action==='air'||x.action==='restart'))return;
   if(action==='seek'){
    const last=pending[pending.length-1];if(last?.action==='seek')pending[pending.length-1]={action,value};else pending.push({action,value});
-  }else if(['seek_begin','seek_end','restart','air','capture','step','offset','angle','preview','speed'].includes(action)){
+  }else if(action.startsWith('sync_step:')||action.startsWith('sync_set:')||['seek_begin','seek_end','restart','air','capture','step','offset','angle','preview','speed'].includes(action)){
    if(pending.length<24||['seek_begin','seek_end','restart','air'].includes(action))pending.push({action,value});
   }
   return;
@@ -251,6 +285,11 @@ async function video(){
 $('arm').onclick=()=>action('arm',state&&state.armed?0:1);
 document.querySelectorAll('[data-capture]').forEach(b=>b.onclick=()=>action('capture',Number(b.dataset.capture)));
 document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>action('speed',Number(b.dataset.speed)));
+$('syncOpen').onclick=()=>{const box=$('syncBox');box.hidden=!box.hidden;$('syncOpen').setAttribute('aria-expanded',String(!box.hidden));if(state)syncControls(state);};
+$('syncClose').onclick=()=>{$('syncBox').hidden=true;$('syncOpen').setAttribute('aria-expanded','false');};
+$('syncCamera').onchange=()=>{if(state)syncControls(state)};
+for(const [id,delta] of syncButtons)$(id).onclick=()=>{if(!$(id).disabled&&state?.canSync)void action('sync_step:'+$('syncCamera').value,delta)};
+$('syncReset').onclick=()=>{if(!$('syncReset').disabled&&state?.canSync)void action('sync_set:'+$('syncCamera').value,0)};
 $('preview').onclick=()=>action('preview');$('back').onclick=()=>action('step',-1);$('forward').onclick=()=>action('step',1);
 $('air').onclick=()=>{endSeek();flushSeek();action('air');};$('restart').onclick=()=>action('restart');$('live').onclick=()=>action('direct');
 document.querySelectorAll('[data-offset]').forEach(b=>b.onclick=()=>action('offset',Number(b.dataset.offset)));

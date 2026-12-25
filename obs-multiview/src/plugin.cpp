@@ -294,7 +294,8 @@ public:
             if (!stoppingMonitoring_ && regie() && runtime_.api() && (isVisible() || (remote_ && remote_->running())))
                 refreshSources();
             else applyQuality();
-        });
+        }, config_);
+        replay_->setLocalCapture(localMode_->isChecked());
         root->addWidget(replay_);
         replay_->setVisible(regie());
         auto *remoteRow = new QHBoxLayout;
@@ -653,6 +654,7 @@ private:
     }
     void applyQuality()
     {
+        replay_->setLocalCapture(localCameras());
         const auto global = static_cast<Quality>(quality_->currentIndex());
         const auto &large = regie() ? selectedCamera_ : focused_;
         // The replay engine shares exactly these existing NDI receivers.

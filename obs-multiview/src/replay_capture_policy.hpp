@@ -13,6 +13,31 @@ struct ReplaySelection {
     std::vector<std::size_t> indices;
 };
 
+// A positive lag means the camera delivered its images late. Subtract
+// that lag from its receipt timestamps, on copies of the saved frames only.
+// The OBS live input, NDI relay and rolling buffer are never modified.
+inline constexpr int kReplayMaxSyncMs=2000;
+inline int replaySyncMs(int value){return std::clamp(value,-kReplayMaxSyncMs,kReplayMaxSyncMs);}
+template<class Clip>
+void shiftReplayTimes(Clip &clip,int lagMs){
+    const auto lag=std::chrono::milliseconds(lagMs);
+    for(auto &entry:clip)entry.time-=lag;
+}
+// Only offer real recorded frames up to the common logical capture end.
+// Extra frames retained on either side allow re-timing a paused action
+// without re-encoding or changing its master playhead.
+template<class Clip>
+bool replayCoverageWithin(const Clip &clip,Clock::time_point begin,Clock::time_point end,ReplayCoverage &coverage){
+    const auto first=std::lower_bound(clip.begin(),clip.end(),begin,[](const auto &e,auto t){return e.time<t;});
+    const auto last=std::upper_bound(first,clip.end(),end,[](auto t,const auto &e){return t<e.time;});
+    if(std::distance(first,last)<2)return false;
+    coverage={first->time,std::prev(last)->time};
+    return true;
+}
+inline Clock::time_point replaySyncEnd(Clock::time_point receivedNow,int maxLagMs){
+    return receivedNow-std::chrono::milliseconds(std::max(0,replaySyncMs(maxLagMs)));
+}
+
 template<class Clip>
 const typename Clip::value_type *replayFrameAt(const Clip &clip, Clock::time_point time) {
     const auto it=std::upper_bound(clip.begin(),clip.end(),time,
