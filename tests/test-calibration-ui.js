@@ -17,6 +17,21 @@ const stats=c.pixelStats({width:32,height:32,data:pix},[{x:0,y:0},{x:1,y:1}]);as
 const match=c.matchGray({mean:[128,128,128],clipped:0},stats,{color_multiply:0xffffff,brightness:0});
 assert(match.gain[0]<match.gain[1]&&match.gain[1]<match.gain[2]);assert(match.settings.brightness>0);
 assert.throws(()=>c.matchGray({mean:[128,128,128],clipped:.9},stats,{}));
+assert(c.diagnoseGray(stats).ok);
+assert(c.diagnoseGray({mean:[25,235,128],clipped:.12}).ok); // identical acceptance limits
+assert.match(c.diagnoseGray({mean:[18,21,24],clipped:0}).reason,/Trop sombre/);
+assert.match(c.diagnoseGray({mean:[240,238,240],clipped:0}).reason,/Surexposé/);
+assert.match(c.diagnoseGray(null).reason,/Zone trop petite/);
+const clippedPix=new Uint8ClampedArray(32*32*4);
+for(let i=0;i<clippedPix.length;i+=4){const v=i<clippedPix.length/2?0:255;clippedPix.set([v,v,v,255],i)}
+const clippedStats=c.pixelStats({width:32,height:32,data:clippedPix},[{x:0,y:0},{x:1,y:1}]);
+assert.equal(clippedStats.dark,.5);assert.equal(clippedStats.bright,.5);assert.equal(clippedStats.clipped,1);
+assert.match(c.diagnoseGray(clippedStats).reason,/Noirs et blancs écrêtés/);
+const mixedPixels=new Uint8ClampedArray(32*32*4);
+for(let i=0;i<mixedPixels.length;i+=4)mixedPixels.set([0,128,255,255],i);
+const mixedStats=c.pixelStats({width:32,height:32,data:mixedPixels},[{x:0,y:0},{x:1,y:1}]);
+assert.equal(mixedStats.dark,1);assert.equal(mixedStats.bright,1);assert.equal(mixedStats.clipped,1);
+
 console.log("Calibration UI: mire, latences, signal figé, correction grise OK");
 
 /* Exercise actual admin initialization and live control wiring without a GPU. */
@@ -32,7 +47,8 @@ class Element {
  add(node){this.append(node)}
  querySelectorAll(selector){return this.children.flatMap(n=>[(selector===n.tagName||selector==="[data-signal]"&&n.dataset.signal)?n:null,...n.querySelectorAll(selector)].filter(Boolean))}
  querySelector(selector){return this.querySelectorAll(selector)[0]}
- getContext(){return {clearRect(){}}}
+ getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
+  getImageData(){const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4)data.set([...(self.rgb||[128,128,128]),255],i);return{width,height,data}}}}
 }
 (async()=>{
  const html=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.html"),"utf8"),source=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.js"),"utf8"),elements=new Map;
@@ -40,9 +56,10 @@ class Element {
  const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
+ let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24];
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){this.rgb=v.split(",").map(Number)}async decode(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview")r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -69,7 +86,32 @@ class Element {
  assert.equal(calls.at(-1).action,"apply");
  assert(calls.at(-1).changes.every(c=>c.delay===0));
  await q("matchColor").onclick();
- assert(q("matchInfo").textContent.includes("délimite la carte grise"));
+ assert(q("matchInfo").textContent.includes("CAM 1 · CAM 2"));
+ assert.equal(q("grayDiagnostics").hidden,false);
+ assert.equal(q("grayRows").children.length,2);
+ assert.equal(q("grayRows").children[0].children[6].children[0].textContent,"Zone grise non délimitée");
+ assert.equal(q("applyColor").disabled,true);
+ // Read a configuration with already defined gray regions and fake fresh
+ // screenshots; diagnostics must identify the bad camera without applying.
+ const roi=[{x:0,y:0},{x:1,y:1}];savedRegions=JSON.stringify({"CAM 1":{gray:roi},"CAM 2":{gray:roi}});currentCollection="Handball gris";
+ await q("refresh").onclick();
+ before=calls.filter(d=>d.action==="apply").length;
+ await q("matchColor").onclick();
+ assert.equal(q("grayRows").children[0].children[6].children[0].textContent,"Valide");
+ assert.equal(q("grayRows").children[1].children[1].textContent,"18 / 21 / 24");
+ assert.match(q("grayRows").children[1].children[6].children[0].textContent,/Trop sombre/);
+ assert(q("matchInfo").textContent.includes("CAM 2"));
+ assert.equal(q("applyColor").disabled,true);
+ secondRGB=[145,130,110];await q("matchColor").onclick();
+ assert.equal(q("grayRows").children[1].children[6].children[0].textContent,"Valide");
+ assert.equal(q("applyColor").disabled,false);
+ // A failed new calculation must disable a previously valid proposal.
+ secondRGB=[255,255,255];await q("matchColor").onclick();
+ assert.equal(q("grayRows").children[1].children[4].textContent,"100,0 %");
+ assert.match(q("grayRows").children[1].children[6].children[0].textContent,/Surexposé/);
+ assert.equal(q("applyColor").disabled,true);
+ assert.equal(calls.filter(d=>d.action==="apply").length,before);
+ console.log("Calibration UI: diagnostic gris par caméra, refus et nouvelle proposition OK");
  console.log("Calibration UI: confirmation, annulation, Échap et retour d’erreur local OK");
 
  q("mireReader").value="reader:0";q("mireReader").onchange();

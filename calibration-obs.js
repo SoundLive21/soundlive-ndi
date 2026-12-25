@@ -12,10 +12,23 @@ function unpattern(vals){const white=[],black=[];for(let i=0;i<64;i++){let x=i%8
 function transform(p){const [a,b,c,d]=p,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;if(Math.abs(det)<.00001)return null;const g=(dx3*dy2-dx2*dy3)/det,h=(dx1*dy3-dx3*dy1)/det;return(u,v)=>{const z=g*u+h*v+1;return{x:(a.x+(b.x-a.x+g*b.x)*u+(d.x-a.x+h*d.x)*v)/z,y:(a.y+(b.y-a.y+g*b.y)*u+(d.y-a.y+h*d.y)*v)/z}}}
 function decodeMire(img,points){if(!points||points.length!==4)return null;const warp=transform(points);if(!warp)return null;const values=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++){let samples=[];for(let dy of [-.15,0,.15])for(let dx of [-.15,0,.15]){const p=warp((x+.5+dx)/8,(y+.5+dy)/8);if(p.x<0||p.x>=1||p.y<0||p.y>=1||!Number.isFinite(p.x+p.y))return null;const i=(Math.floor(p.y*img.height)*img.width+Math.floor(p.x*img.width))*4;samples.push(.2126*img.data[i]+.7152*img.data[i+1]+.0722*img.data[i+2])}values.push(median(samples))}return unpattern(values)}
 function estimate(samples,delays){const rows=[];for(const [name,list] of Object.entries(samples)){const unique=new Map();for(const s of list)if(Number.isFinite(s.start+s.end)&&s.end>=s.start&&s.end-s.start<=240&&Number.isInteger(s.tick)&&s.tick>=0){const old=unique.get(s.tick);if(!old||s.end-s.start<old.end-old.start)unique.set(s.tick,s)}const a=[...unique.values()];if(a.length<4){rows.push({name,error:"Mire non lue / signal figé"});continue}const observed=a.map(s=>(s.start+s.end)/2-s.tick*STEP_MS),m=median(observed),mad=median(observed.map(t=>Math.abs(t-m))),uncertainty=Math.ceil(STEP_MS/2+median(a.map(s=>(s.end-s.start)/2))+1.4826*mad);rows.push({name,observed:m,base:m-(delays[name]||0),uncertainty,count:a.length})}const valid=rows.filter(r=>!r.error),slow=Math.max(...valid.map(r=>r.base)),fast=Math.min(...valid.map(r=>r.base)),first=Math.min(...valid.map(r=>r.observed));for(const r of valid){r.relative=Math.round(r.base-fast);r.residual=Math.round(r.observed-first);r.proposed=Math.round(slow-r.base);if(r.proposed>20000||r.uncertainty>100)r.error="Mesure instable : recommence"}return{rows,ok:valid.length>=2&&rows.every(r=>!r.error),uncertainty:Math.max(...valid.map(r=>r.uncertainty)),residual:Math.round(Math.max(...valid.map(r=>r.observed))-first)}}
-function pixelStats(img,roi){const x0=Math.floor(img.width*Math.min(roi[0].x,roi[1].x)),x1=Math.ceil(img.width*Math.max(roi[0].x,roi[1].x)),y0=Math.floor(img.height*Math.min(roi[0].y,roi[1].y)),y1=Math.ceil(img.height*Math.max(roi[0].y,roi[1].y));const h=[Array(256).fill(0),Array(256).fill(0),Array(256).fill(0)];let n=0,clipped=0;const step=Math.max(1,Math.floor(Math.sqrt((x1-x0)*(y1-y0)/18000)));for(let y=Math.max(0,y0);y<Math.min(img.height,y1);y+=step)for(let x=Math.max(0,x0);x<Math.min(img.width,x1);x+=step){const q=(y*img.width+x)*4,v=[img.data[q],img.data[q+1],img.data[q+2]];n++;if(Math.min(...v)<8||Math.max(...v)>247)clipped++;for(let k=0;k<3;k++)h[k][v[k]]++}if(n<64)return null;const mean=h.map(hist=>{let total=0,count=0,seen=0;for(let i=0;i<256;i++){const next=seen+hist[i],take=Math.max(0,Math.min(next,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=next}return total/count});return{mean,hist:h,clipped:clipped/n,n}}
+function pixelStats(img,roi){const x0=Math.floor(img.width*Math.min(roi[0].x,roi[1].x)),x1=Math.ceil(img.width*Math.max(roi[0].x,roi[1].x)),y0=Math.floor(img.height*Math.min(roi[0].y,roi[1].y)),y1=Math.ceil(img.height*Math.max(roi[0].y,roi[1].y));const h=[Array(256).fill(0),Array(256).fill(0),Array(256).fill(0)];let n=0,clipped=0,dark=0,bright=0;const step=Math.max(1,Math.floor(Math.sqrt((x1-x0)*(y1-y0)/18000)));for(let y=Math.max(0,y0);y<Math.min(img.height,y1);y+=step)for(let x=Math.max(0,x0);x<Math.min(img.width,x1);x+=step){const q=(y*img.width+x)*4,v=[img.data[q],img.data[q+1],img.data[q+2]];n++;const isDark=Math.min(...v)<8,isBright=Math.max(...v)>247;if(isDark)dark++;if(isBright)bright++;if(isDark||isBright)clipped++;for(let k=0;k<3;k++)h[k][v[k]]++}if(n<64)return null;const mean=h.map(hist=>{let total=0,count=0,seen=0;for(let i=0;i<256;i++){const next=seen+hist[i],take=Math.max(0,Math.min(next,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=next}return total/count});return{mean,hist:h,clipped:clipped/n,dark:dark/n,bright:bright/n,n}}
 const rgb=n=>[n&255,n>>>8&255,n>>>16&255],pack=a=>a[0]|a[1]<<8|a[2]<<16;
-function matchGray(ref,from,existing){if(!ref||!from||ref.clipped>.12||from.clipped>.12||Math.min(...ref.mean,...from.mean)<25||Math.max(...ref.mean,...from.mean)>235)throw Error("Carte grise trop sombre, surexposée ou mal délimitée.");const ratios=ref.mean.map((v,i)=>v/from.mean[i]),max=Math.max(...ratios),gain=ratios.map(v=>clamp(v/max,.65,1)),old=rgb(existing.color_multiply??0xffffff),next=old.map((v,i)=>Math.round(v*gain[i]));const weighted=v=>v[0]*.2126+v[1]*.7152+v[2]*.0722,delta=clamp((weighted(ref.mean)-weighted(from.mean.map((v,i)=>v*gain[i])))/255,-.2,.2);return{settings:{color_multiply:pack(next),brightness:Math.round(clamp((existing.brightness||0)+delta,-1,1)*10000)/10000},gain,delta}}
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,unpattern,decodeMire,estimate,pixelStats,matchGray,transform};}
+function diagnoseGray(stats){
+ if(!stats)return{ok:false,reason:"Zone trop petite ou mal délimitée",hint:"Redélimite une zone d’au moins 64 pixels dans le gris."};
+ if(!Array.isArray(stats.mean)||stats.mean.length!==3||!stats.mean.every(Number.isFinite)||!Number.isFinite(stats.clipped))return{ok:false,reason:"Mesure invalide",hint:"Vérifie l’image et redélimite la zone grise."};
+ const channels=["R","V","B"],low=channels.filter((_,i)=>stats.mean[i]<25),high=channels.filter((_,i)=>stats.mean[i]>235),reasons=[];
+ if(low.length)reasons.push("Trop sombre ("+low.join(", ")+")");
+ if(high.length)reasons.push("Surexposé ("+high.join(", ")+")");
+ if(stats.clipped>.12){
+  const dark=stats.dark||0,bright=stats.bright||0;
+  reasons.push(dark>0&&bright>0?"Noirs et blancs écrêtés":dark>0?"Noirs écrêtés":bright>0?"Blancs écrêtés":"Pixels écrêtés");
+ }
+ const hint=low.length&&high.length?"Vérifie la zone grise et la balance des blancs.":low.length?"Augmente l’exposition ou recadre dans le gris.":high.length?"Diminue l’exposition ou recadre dans le gris.":stats.clipped>.12?"Évite les bordures, reflets et zones hors écran.":"";
+ return{ok:reasons.length===0,reason:reasons.join(" · ")||"Valide",hint};
+}
+function matchGray(ref,from,existing){if(!diagnoseGray(ref).ok||!diagnoseGray(from).ok)throw Error("Carte grise trop sombre, surexposée ou mal délimitée.");const ratios=ref.mean.map((v,i)=>v/from.mean[i]),max=Math.max(...ratios),gain=ratios.map(v=>clamp(v/max,.65,1)),old=rgb(existing.color_multiply??0xffffff),next=old.map((v,i)=>Math.round(v*gain[i]));const weighted=v=>v[0]*.2126+v[1]*.7152+v[2]*.0722,delta=clamp((weighted(ref.mean)-weighted(from.mean.map((v,i)=>v*gain[i])))/255,-.2,.2);return{settings:{color_multiply:pack(next),brightness:Math.round(clamp((existing.brightness||0)+delta,-1,1)*10000)/10000},gain,delta}}
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,unpattern,decodeMire,estimate,pixelStats,diagnoseGray,matchGray,transform};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
@@ -112,7 +125,7 @@ async function task(fn,onError=null){if(state.busy||state.measuring){if(onError)
 q("connect").onclick=()=>task(async()=>{status("Connexion à OBS…");loadInventory(await request("configure",{host:q("host").value,password:q("password").value,clear_password:q("clearPassword").checked}));status("Sources OBS chargées.")});
 q("refresh").onclick=()=>task(async()=>{status("Lecture des sources…");loadInventory(await request("list"));status("Sources OBS actualisées.")});
 q("previewToggle").onclick=()=>{state.preview=!state.preview;q("previewToggle").textContent=state.preview?"Suspendre les aperçus":"Relancer les aperçus"};
-function invalidate(){state.timing=null;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;renderTiming()}
+function invalidate(){state.timing=null;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;q("grayDiagnostics").hidden=true;q("grayRows").replaceChildren();renderTiming()}
 function pick(name){if(!cam(name)||cam(name).error||state.measuring)return;state.selected=name;state.mark=null;renderCams();renderSelected()}
 function renderCams(){const wrap=q("cameras");wrap.replaceChildren();if(!state.cameras.length){wrap.append(el("p","Aucune source caméra compatible dans cette collection.","muted"));return}
  for(const c of state.cameras){const box=el("div",undefined,"cam"+(c.name===state.selected?" selected":"")+(c.name===state.reference?" reference":""));const image=el("img");image.alt=c.name;const f=state.frames.get(c.name);if(f?.src)image.src=f.src;image.dataset.camera=c.name;image.onclick=()=>pick(c.name);const preview=el("div",undefined,"cam-preview");preview.append(image);box.append(preview);
@@ -141,7 +154,41 @@ const colorParams=[["brightness","Luminosité",-1,1,.01],["contrast","Contraste"
 const toHex=v=>"#"+rgb(v).map(n=>n.toString(16).padStart(2,"0")).join(""),fromHex=v=>pack([1,3,5].map(i=>parseInt(v.slice(i,i+2),16)));
 function range(label,value,min,max,step,onChange,format=v=>String(v)){const box=el("div",undefined,"control"),l=el("label",label),out=el("output",format(value));l.append(out);box.append(l);const input=el("input");input.type="range";input.min=min;input.max=max;input.step=step;input.value=value;input.oninput=()=>{out.textContent=format(Number(input.value));onChange(Number(input.value),false)};input.onchange=()=>onChange(Number(input.value),true);box.append(input);return box}
 function renderColor(){const c=cam(state.selected),wrap=q("colorControls");wrap.replaceChildren();if(!c||c.error)return;const current=c.color_enabled?c.color:COLOR_DEFAULTS;for(const [key,name,a,b,step] of colorParams)wrap.append(range(name,current[key],a,b,step,(v,now)=>queueLive({type:"obs",name:c.name,key,value:v},now),v=>String(Math.round(v*100)/100)));for(const [key,label] of [["color_multiply","Teinte RVB · multiplication"],["color_add","Teinte RVB · addition"]]){const box=el("div",undefined,"control");box.append(el("label",label));const input=el("input");input.type="color";input.value=toHex(current[key]);input.oninput=()=>queueLive({type:"obs",name:c.name,key,value:fromHex(input.value)},false);input.onchange=()=>queueLive({type:"obs",name:c.name,key,value:fromHex(input.value)},true);box.append(input);wrap.append(box)}}
-q("matchColor").onclick=()=>task(async()=>{state.colors=null;q("applyColor").disabled=true;q("simulation").hidden=true;const names=checked();if(names.length<2||!names.includes(state.reference)||names.some(n=>state.regions[n]?.gray?.length!==2))throw Error("Inclue la référence et délimite la carte grise de toutes les caméras cochées.");status("Analyse des zones grises…");showInfo("matchInfo","Analyse des zones grises…");await getFrames(names);const samples={};for(const n of names){const f=state.frames.get(n);if(!f?.data)throw Error("Image indisponible : "+n);samples[n]=pixelStats(f.data,state.regions[n].gray)}const proposals={};for(const n of names){if(n===state.reference)continue;const c=cam(n);proposals[n]=matchGray(samples[state.reference],samples[n],c.color_enabled?c.color:COLOR_DEFAULTS)}state.colors=proposals;q("applyColor").disabled=false;showInfo("matchInfo",Object.entries(proposals).map(([n,p])=>n+" : luminosité "+p.settings.brightness.toFixed(3)+" / teinte "+toHex(p.settings.color_multiply)).join(" · "));paintSimulation();status("Proposition calculée. Aucun filtre modifié.")},message=>showInfo("matchInfo",message,true));
+function grayDiagnosticRow(name,stats,problem=null){
+ const row=el("tr"),diagnosis=problem||diagnoseGray(stats),percent=v=>Number.isFinite(v)?(Math.round(v*1000)/10).toFixed(1).replace(".",",")+" %":"—";
+ row.append(el("td",(name===state.reference?"★ ":"")+name),el("td",stats?stats.mean.map(v=>Math.round(v)).join(" / "):"—"),
+  el("td",stats?percent(stats.dark):"—"),el("td",stats?percent(stats.bright):"—"),
+  el("td",stats?percent(stats.clipped):"—"),el("td",stats?String(stats.n):"—"));
+ const cell=el("td");cell.append(el("strong",diagnosis.reason,diagnosis.ok?"gray-valid":"gray-invalid"));
+ if(diagnosis.hint)cell.append(el("div",diagnosis.hint,"muted small"));
+ row.append(cell);q("grayRows").append(row);return diagnosis;
+}
+q("matchColor").onclick=()=>task(async()=>{
+ state.colors=null;q("applyColor").disabled=true;q("simulation").hidden=true;
+ q("grayRows").replaceChildren();q("grayDiagnostics").hidden=true;
+ const names=checked();
+ if(names.length<2||!names.includes(state.reference))throw Error("Coche la référence et au moins une autre caméra.");
+ const marked=names.filter(n=>state.regions[n]?.gray?.length===2);
+ status("Analyse des zones grises…");showInfo("matchInfo","Analyse des zones grises…");
+ const fresh=marked.length?new Set((await getFrames(marked)).map(f=>f.name)):new Set();
+ const samples=Object.create(null),failed=[];
+ for(const n of names){
+  let stats=null,problem=null;
+  if(!marked.includes(n))problem={ok:false,reason:"Zone grise non délimitée",hint:"Sélectionne la caméra et clique sur « Délimiter le gris »."};
+  else{const f=state.frames.get(n);
+   if(!fresh.has(n)||!f?.data)problem={ok:false,reason:"Image indisponible",hint:fresh.has(n)&&f?.error?f.error:"Vérifie le signal OBS puis relance le calcul."};
+   else stats=pixelStats(f.data,state.regions[n].gray);
+  }
+  samples[n]=stats;if(!grayDiagnosticRow(n,stats,problem).ok)failed.push(n);
+ }
+ q("grayDiagnostics").hidden=false;
+ if(failed.length){const message="Calibration impossible : "+failed.join(" · ")+". Vérifie le diagnostic ci-dessous.";status(message,true);showInfo("matchInfo",message,true);return}
+ const proposals=Object.create(null);
+ for(const n of names){if(n===state.reference)continue;const c=cam(n);proposals[n]=matchGray(samples[state.reference],samples[n],c.color_enabled?c.color:COLOR_DEFAULTS)}
+ state.colors=proposals;q("applyColor").disabled=false;
+ showInfo("matchInfo",Object.entries(proposals).map(([n,p])=>n+" : luminosité "+p.settings.brightness.toFixed(3)+" / teinte "+toHex(p.settings.color_multiply)).join(" · "));
+ paintSimulation();status("Proposition calculée. Aucun filtre modifié.");
+},message=>showInfo("matchInfo",message,true));
 function paintSimulation(){const p=state.colors?.[state.selected],f=state.frames.get(state.selected);q("simulation").hidden=!(p&&f?.data);if(!p||!f?.data)return;const canvas=q("simView");canvas.width=f.data.width;canvas.height=f.data.height;const d=new ImageData(new Uint8ClampedArray(f.data.data),f.data.width,f.data.height);for(let i=0;i<d.data.length;i+=4)for(let k=0;k<3;k++)d.data[i+k]=clamp(d.data[i+k]*p.gain[k]+255*p.delta,0,255);canvas.getContext("2d").putImageData(d,0,0)}
 q("applyColor").onclick=()=>task(async()=>{if(!state.colors||!await confirmAction("Appliquer les corrections","Appliquer les corrections colorimétriques proposées dans OBS ?","APPLIQUER"))return;await apply(Object.entries(state.colors).map(([name,p])=>({name,color:p.settings})));invalidate();renderColor();showInfo("matchInfo","Corrections envoyées. Compare les nouvelles images.")});
 q("resetColor").onclick=()=>task(async()=>{if(!state.selected||!await confirmAction("Réinitialiser les couleurs","Réinitialiser uniquement la correction SoundLive de "+state.selected+" ?","RÉINITIALISER",true))return;await apply([{name:state.selected,color:COLOR_DEFAULTS}]);invalidate();renderColor()});
