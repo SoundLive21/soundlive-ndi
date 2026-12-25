@@ -8,6 +8,7 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QWidget>
+#include <QMetaObject>
 #include <QApplication>
 #include <QKeyEvent>
 #include <QJsonObject>
@@ -178,6 +179,19 @@ public:
             else restorePreviewAfterReplay();
         });
         obs_frontend_add_event_callback(frontendEvent, this);
+        // OBS WebSocket can trigger this director-only command. The replay
+        // HTTP token still cannot approve a pending proposal.
+        approveHotkey_ = obs_hotkey_register_frontend("SoundLiveReplay.Approve",
+            "SoundLive : valider le replay proposé",
+            [](void *data, obs_hotkey_id, obs_hotkey_t *, bool pressed) {
+                if (!pressed) return;
+                auto *panel = static_cast<ReplayPanel *>(data);
+                QMetaObject::invokeMethod(panel, [panel] {
+                    if (panel->ready_ && !panel->air_ && !panel->pendingReturn_ &&
+                        !panel->sevenScene_ && panel->airButton_->isEnabled())
+                        panel->goAir();
+                }, Qt::QueuedConnection);
+            }, this);
         timer_.setInterval(15);
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
         timer_.start();
@@ -189,6 +203,7 @@ public:
     }
     ~ReplayPanel() override {
         if(qApp)qApp->removeEventFilter(this);
+        if (approveHotkey_ != OBS_INVALID_HOTKEY_ID) obs_hotkey_unregister(approveHotkey_);
         obs_frontend_remove_event_callback(frontendEvent, this);
         clearPreviewRestore();
         releaseScenes();
@@ -904,6 +919,7 @@ private:
         seek_->setEnabled(navigable);
         liveButton_->setEnabled(air_ || ready_ || playing_ || viewingClip_);
     }
+    obs_hotkey_id approveHotkey_ = OBS_INVALID_HOTKEY_ID;
     std::function<void()> changed_;
     QSettings &settings_;
     bool localCapture_=false;

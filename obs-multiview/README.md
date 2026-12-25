@@ -245,6 +245,10 @@ l'angle ; le bouton local DIFFUSER · PRÊT autorise la diffusion.
 DIRECT annule la proposition ou termine le replay. Le réalisateur peut
 toujours changer de scène OBS manuellement. Cocher Diffusion distante
 automatique sur le PC OBS autorise le contrôleur à diffuser directement.
+Depuis la régie web, le réalisateur peut aussi cliquer sur VALIDER REPLAY
+(plugin 0.4.23 ou ultérieur). La validation utilise le raccourci interne OBS
+SoundLiveReplay.Approve via WebSocket ; aucun nouveau flux NDI ni token Replay.
+Ce raccourci n’agit que sur un replay en attente de validation.
 La fin du clip entraîne le retour direct même si le navigateur se déconnecte.
 Fermer le multiview OBS arrête le serveur et le buffer ; le minimiser laisse
 le moteur actif tant que le serveur distant est activé.
