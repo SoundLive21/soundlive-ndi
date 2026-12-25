@@ -18,6 +18,13 @@ assert.equal((html.match(/id="preview"/g)||[]).length,1);
 const frameControls=html.match(/<div class="grid" id="frameControls">([\s\S]*?)<\/div>/)[1];
 assert.deepEqual([...frameControls.matchAll(/<button[^>]*\bid="([^"]+)"/g)].map(x=>x[1]),['back','forward']);
 assert.match(html,/\.replayBottom>\.grid\{[^}]*grid-template-columns:repeat\(4,/);
+// Capture uses the entire remaining height of its panel, unlike angle buttons.
+assert.match(html,/#captures\{flex:1 1 auto;align-content:stretch;grid-template-rows:repeat\(4,minmax\(min-content,1fr\)\)\}/);
+assert.match(html,/#captures button:last-child\{grid-column:span 2\}/);
+assert.equal((html.match(/<button[^>]*\bdata-capture="/g)||[]).length,7);
+// The responsive rules only change implicit rows, never the explicit four
+// equal capture rows. Keep this selector unique to prevent an override.
+assert.equal((html.match(/#captures\{/g)||[]).length,1);
 class Element{
  constructor(tag='button'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.disabled=false;this.style={};this._text='';this._classes=new Set();this.classList={toggle:(k,on)=>{if(on)this._classes.add(k);else this._classes.delete(k);},add:k=>this._classes.add(k)};}
  set className(value){this._classes=new Set(value.split(/\s+/).filter(Boolean));}

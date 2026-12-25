@@ -28,6 +28,7 @@ button:disabled{opacity:.42;cursor:default}button.active{background:#126a43;bord
 .key-button>span{display:block;min-width:0;max-width:100%}
 kbd{font:800 clamp(12px,.9vw,16px) system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;min-height:23px;min-width:25px;padding:2px 6px;border:1px solid #ffffff50;border-bottom-width:2px;background:#0b152480;border-radius:5px;line-height:1.15;white-space:nowrap;color:#f7fbff}
 #captures,#angles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(60px,auto);align-content:start}
+#captures{flex:1 1 auto;align-content:stretch;grid-template-rows:repeat(4,minmax(min-content,1fr))}
 #captures button{font-size:clamp(22px,1.8vw,33px);min-height:66px}
 #captures button:last-child{grid-column:span 2}
 #angles button{min-height:64px;font-size:clamp(14px,1.05vw,20px)}
