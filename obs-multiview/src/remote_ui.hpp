@@ -29,6 +29,8 @@ button:disabled{opacity:.42;cursor:default}button.active{background:#126a43;bord
 kbd{font:800 clamp(12px,.9vw,16px) system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;min-height:23px;min-width:25px;padding:2px 6px;border:1px solid #ffffff50;border-bottom-width:2px;background:#0b152480;border-radius:5px;line-height:1.15;white-space:nowrap;color:#f7fbff}
 #captures,#angles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(60px,auto);align-content:start}
 #captures{flex:1 1 auto;align-content:stretch;grid-template-rows:repeat(4,minmax(min-content,1fr))}
+#angles{flex:1 1 auto;align-content:stretch;grid-auto-rows:minmax(min-content,1fr)}
+#angles button:last-child:nth-child(odd){grid-column:span 2}
 #captures button{font-size:clamp(22px,1.8vw,33px);min-height:66px}
 #captures button:last-child{grid-column:span 2}
 #angles button{min-height:64px;font-size:clamp(14px,1.05vw,20px)}
@@ -64,7 +66,7 @@ input[type=range]:disabled{opacity:.45}
 body.monitor main{display:none}body.monitor #monitor{display:flex}
 @media(min-width:1200px) and (max-height:940px){
  main{gap:8px;padding:10px}.panel{padding:10px}.navigation{gap:9px}.control-group{gap:5px}
- h2{margin-bottom:7px}.grid{gap:6px}#captures,#angles{grid-auto-rows:minmax(46px,auto)}
+ h2{margin-bottom:7px}.grid{gap:6px}#captures{grid-auto-rows:minmax(46px,auto)}
  #captures button,#angles button,#frameControls button{min-height:48px}
  #offsets,#speeds{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(46px,auto)}
  #preview,#air,#restart,#live{min-height:62px;font-size:clamp(15px,1.45vw,23px)}
@@ -74,13 +76,13 @@ body.monitor main{display:none}body.monitor #monitor{display:flex}
 @media(max-width:1199px){
  main{grid-template-rows:auto auto 1fr auto;padding:12px}.deck{grid-template-columns:repeat(2,minmax(0,1fr))}
  .navigation{grid-column:1/-1;display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
- #captures,#angles{grid-auto-rows:minmax(58px,auto)}#preview,#air,#restart,#live{min-height:72px}
+ #captures{grid-auto-rows:minmax(58px,auto)}#preview,#air,#restart,#live{min-height:72px}
 }
 @media(max-width:720px){
  main{padding:8px;gap:8px}header{gap:8px}.toolbar{flex-basis:100%;justify-content:stretch}.toolbar button{flex:1 1 30%;min-height:44px}
  .status{min-width:0;font-size:13px;padding:8px}.diagnostics,.deck{grid-template-columns:1fr}
  .navigation{grid-column:auto;display:flex!important}.grid{gap:5px}
- #captures,#angles{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(50px,auto)}
+ #captures{grid-auto-rows:minmax(50px,auto)}
  #captures button:last-child{grid-column:span 2}
  #captures button,#angles button,#frameControls button{min-height:52px}
  #offsets,#speeds{grid-template-columns:repeat(4,minmax(0,1fr))}
