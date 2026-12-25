@@ -658,7 +658,7 @@ function renderCams(){const wrap=q("cameras");wrap.replaceChildren();if(!state.c
 function drawView(id,name,mode=null){const canvas=q(id),ctx=canvas.getContext("2d"),f=state.frames.get(name);if(!f?.img){ctx.clearRect(0,0,canvas.width,canvas.height);return}if(canvas.width!==f.img.width||canvas.height!==f.img.height){canvas.width=f.img.width;canvas.height=f.img.height}ctx.drawImage(f.img,0,0);const regions=state.regions[name]||{};for(const [kind,pts] of Object.entries(regions)){if(!Array.isArray(pts)||pts.length<2)continue;ctx.strokeStyle=kind==="time"?"#4db9ff":kind==="chart"?"#ffd56c":"#37dc93";ctx.lineWidth=2;ctx.beginPath();if(kind==="gray"){const [a,b]=pts;ctx.rect(a.x*canvas.width,a.y*canvas.height,(b.x-a.x)*canvas.width,(b.y-a.y)*canvas.height)}else{pts.forEach((p,i)=>i?ctx.lineTo(p.x*canvas.width,p.y*canvas.height):ctx.moveTo(p.x*canvas.width,p.y*canvas.height));if(pts.length===4)ctx.closePath()}ctx.stroke()}if(state.mark?.name===name){ctx.fillStyle="#ffd56c";for(const p of state.mark.points){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,5,0,2*Math.PI);ctx.fill()}}}
 function hist(id,name,metric){const f=state.frames.get(name),canvas=q(id),ctx=canvas.getContext("2d");ctx.clearRect(0,0,canvas.width,canvas.height);if(!f?.data)return;const stats=pixelStats(f.data,[{x:0,y:0},{x:1,y:1}]);if(!stats)return;const max=Math.max(...stats.hist.flat());["#f87171","#4ade80","#60a5fa"].forEach((col,k)=>{ctx.beginPath();ctx.strokeStyle=col;ctx.lineWidth=1.2;stats.hist[k].forEach((n,x)=>{const px=x*canvas.width/255,py=canvas.height-1-(canvas.height-3)*Math.sqrt(n/max);x?ctx.lineTo(px,py):ctx.moveTo(px,py)});ctx.stroke()});q(metric).textContent="RGB "+stats.mean.map(x=>Math.round(x)).join(" / ")+" · écrêtage "+Math.round(stats.clipped*100)+" %"}
 function repaint(){drawView("referenceView",state.reference);drawView("selectedView",state.selected);hist("refHist",state.reference,"refMetrics");hist("selHist",state.selected,"selMetrics")}
-function renderSelected(){const c=cam(state.selected);q("refName").textContent="★ "+(state.reference||"Référence");q("selectedName").textContent=state.selected||"Caméra sélectionnée";q("manualDelay").value=c?.delay||0;q("cameraIP").value=state.bindings[state.collection]?.[state.selected]||"";renderColor();renderNative();repaint();paintSimulation()}
+function renderSelected(){const c=cam(state.selected);q("refName").textContent="★ "+(state.reference||"Référence");q("clapReference").textContent="Caméra de référence : "+(state.reference||"—");q("selectedName").textContent=state.selected||"Caméra sélectionnée";q("manualDelay").value=c?.delay||0;q("cameraIP").value=state.bindings[state.collection]?.[state.selected]||"";renderColor();renderNative();repaint();paintSimulation()}
 q("markTime").onclick=()=>mark("time");q("markGray").onclick=()=>mark("gray");q("markChart").onclick=()=>mark("chart");
 function mark(kind){if(!state.selected||state.measuring)return;state.mark={kind,name:state.selected,points:[]};showInfo("markHint",kind!=="gray"?"Clique les 4 coins de la grille sur la vue sélectionnée (HG → HD → BD → BG).":"Clique deux coins opposés de la carte grise sur la vue sélectionnée.");}
 q("selectedView").onclick=e=>{const m=state.mark;if(!m||m.name!==state.selected||!state.frames.get(m.name)?.data)return;const r=e.currentTarget.getBoundingClientRect(),c=e.currentTarget;const scale=Math.min(r.width/c.width,r.height/c.height),w=c.width*scale,h=c.height*scale;const x=(e.clientX-r.left-(r.width-w)/2)/w,y=(e.clientY-r.top-(r.height-h)/2)/h;if(x<0||x>1||y<0||y>1)return;m.points.push({x,y});if(m.points.length===(m.kind==="gray"?2:4)){(state.regions[m.name]??={})[m.kind]=m.points;state.mark=null;saveRegions();invalidate();showInfo("markHint","Zone enregistrée · "+m.name)}else showInfo("markHint",m.points.length+" point(s) enregistré(s).");repaint()};
@@ -1095,13 +1095,89 @@ q("bindCamera").onclick=()=>task(async()=>{if(!state.selected)return;updatePubli
 q("readNative").onclick=()=>task(async()=>{if(!state.selected)return;status("Lecture des réglages VISCA…");const n=state.selected,r=await request("camera_read",{name:n});state.native[n]=r.groups;renderNative();const failed=Object.values(r.groups).some(g=>!Array.isArray(g));status(failed?"Lecture VISCA partielle ou indisponible : consulte les groupes.":"Réglages caméra lus.",failed)});
 function queueLive(job,now){if(!job.name||state.measuring)return;const key=[job.type,job.name,job.group||0,job.key].join("|");state.liveQueue.set(key,{...job,collection:state.collection,final:now});if(now){clearTimeout(state.liveTimer);flushLive()}else if(!state.liveTimer)state.liveTimer=setTimeout(()=>{state.liveTimer=null;flushLive()},170)}
 async function flushLive(){if(state.busy||state.polling||state.measuring||!state.liveQueue.size){if(state.liveQueue.size){clearTimeout(state.liveTimer);state.liveTimer=setTimeout(()=>{state.liveTimer=null;flushLive()},180)}return}clearTimeout(state.liveTimer);state.liveTimer=null;const [k,job]=state.liveQueue.entries().next().value;state.liveQueue.delete(k);if(job.collection!==state.collection){status("Collection changée : réglage ignoré.",true);flushLive();return}state.busy=true;try{if(job.type==="obs"){const r=await apply([{name:job.name,color:{[job.key]:job.value}}]);if(r.cameras[0]?.error)throw Error(r.cameras[0].error);state.colors=null;q("applyColor").disabled=true;q("simulation").hidden=true}else{const r=await request("camera_set",{name:job.name,group:job.group,pairs:[[job.key,job.value]]});(state.native[job.name]??={})[job.group]=r.rows;if(job.name===state.selected&&(![2,3,5].includes(job.key)||job.final&&!state.liveQueue.has(k)))renderNative();status("Réglage caméra confirmé par VISCA.")}}catch(e){status(e.message,true)}finally{state.busy=false;if(state.liveQueue.size)flushLive()}}
-function renderAudio(){const s=q("audioInput"),old=s.value;s.replaceChildren(new Option("Entrée audio OBS",""));for(const r of state.audio)s.add(new Option(r.name,r.name));s.value=old}
-q("readAudio").onclick=()=>task(async()=>{if(!q("audioInput").value)return;q("audioOffset").value=(await request("audio_read",{name:q("audioInput").value})).offset;status("Décalage audio lu.")});
-q("setAudio").onclick=()=>task(async()=>{if(!q("audioInput").value)throw Error("Sélectionne l’entrée audio.");const r=await request("audio_set",{name:q("audioInput").value,offset:Number(q("audioOffset").value)});q("audioOffset").value=r.offset;status("Décalage audio confirmé.")});
+let clapSnapshot=null,clapClip=null,clapImage=null,clapCorners=[],clapProposal=null;
+function clapInfo(message,error=false){showInfo("clapInfo",message,error)}
+function clearClapResult(){clapProposal=null;q("clapResult").hidden=true;q("clapApply").disabled=true}
+function resetClap(resetSnapshot=true){if(resetSnapshot)clapSnapshot=null;clapClip=null;clapImage=null;clapCorners=[];q("clapPreview").hidden=true;q("clapMeasure").disabled=true;clearClapResult()}
+function currentClapSnapshot(){return clapSnapshot&&clapSnapshot.name===q("audioInput").value&&clapSnapshot.collection===state.collection&&clapSnapshot.reference===state.reference}
+function renderAudio(){
+ const s=q("audioInput"),old=s.value;s.replaceChildren(new Option("Entrée audio OBS",""));
+ for(const r of state.audio)s.add(new Option(r.name,r.name));
+ s.value=old||state.audio.find(r=>/ui.?24|soundcraft/i.test(r.name))?.name||"";
+ if(!currentClapSnapshot()&&clapSnapshot)resetClap();
+ q("clapReference").textContent="Caméra de référence : "+(state.reference||"—");
+}
+q("audioInput").onchange=()=>{resetClap();clapInfo("Lis le retard de cette entrée avant de réaliser le test.")};
+q("readAudio").onclick=()=>task(async()=>{
+ const name=q("audioInput").value;if(!name||!state.reference)throw Error("Sélectionne l’entrée audio et la caméra de référence.");
+ const offset=(await request("audio_read",{name})).offset;
+ resetClap();q("audioOffset").value=offset;
+ clapSnapshot={name,collection:state.collection,reference:state.reference,offset};
+ q("clapReference").textContent="Caméra de référence : "+state.reference;
+ clapInfo("Retard initial : "+offset+" ms. Tu peux enregistrer le test OBS sans changer les réglages.");
+ status("Décalage audio lu.");
+},e=>clapInfo(e,true));
+q("setAudio").onclick=()=>task(async()=>{
+ if(!q("audioInput").value)throw Error("Sélectionne l’entrée audio.");
+ const r=await request("audio_set",{name:q("audioInput").value,offset:Number(q("audioOffset").value)});
+ q("audioOffset").value=r.offset;resetClap();status("Décalage audio confirmé.");clapInfo("Relis le retard avant un nouveau test.");
+});
+q("clapFile").onchange=()=>{resetClap(false);clapInfo("Fichier sélectionné. Charge le test.")};
+q("clapTrack").onchange=()=>{resetClap(false);clapInfo("Piste sélectionnée. Charge à nouveau le test.")};
+q("clapImport").onclick=()=>task(async()=>{
+ if(!currentClapSnapshot())throw Error("Lis le retard audio avant l’enregistrement, sans changer l’entrée ni la référence.");
+ const file=q("clapFile").files[0];if(!file)throw Error("Sélectionne le fichier OBS.");
+ if(file.size>128*1024*1024)throw Error("Fichier trop volumineux (128 Mio maximum).");
+ resetClap(false);clapInfo("Import et décodage du test OBS…");
+ const track=Number(q("clapTrack").value);
+ const response=await fetch("/api/production-obs/calibration/clap-upload?track="+track,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file,cache:"no-store"});
+ const r=await response.json();if(!response.ok)throw Error(r.error||"Import impossible.");
+ if(!currentClapSnapshot()||q("clapFile").files[0]!==file||Number(q("clapTrack").value)!==track)throw Error("Sélection modifiée. Recharge le test.");
+ const image=new Image();image.src=r.image;await image.decode();
+ clapClip=r;clapImage=image;clapCorners=[];q("clapCanvas").width=r.width;q("clapCanvas").height=r.height;
+ q("clapPreview").hidden=false;drawClap();clapInfo(r.duration+" s · "+r.fps+" FPS · piste "+r.track+" · Délimite le clap.");
+},e=>clapInfo(e,true));
+function drawClap(){
+ if(!clapImage)return;
+ const c=q("clapCanvas"),ctx=c.getContext("2d");ctx.drawImage(clapImage,0,0,c.width,c.height);
+ ctx.strokeStyle="#39dfaa";ctx.lineWidth=2;
+ if(clapCorners.length===1){const p=clapCorners[0];ctx.strokeRect(p.x*c.width-2,p.y*c.height-2,4,4)}
+ if(clapCorners.length===2){const [a,b]=clapCorners;ctx.strokeRect(a.x*c.width,a.y*c.height,(b.x-a.x)*c.width,(b.y-a.y)*c.height)}
+ q("clapMeasure").disabled=clapCorners.length!==2;
+}
+q("clapCanvas").onclick=e=>{
+ if(!clapImage||state.busy)return;const rect=e.currentTarget.getBoundingClientRect();
+ if(clapCorners.length===2)clapCorners=[];
+ clapCorners.push({x:Math.min(1,Math.max(0,(e.clientX-rect.left)/rect.width)),y:Math.min(1,Math.max(0,(e.clientY-rect.top)/rect.height))});
+ clearClapResult();drawClap();
+};
+q("clapClear").onclick=()=>{clapCorners=[];clearClapResult();drawClap()};
+q("clapMeasure").onclick=()=>task(async()=>{
+ if(!currentClapSnapshot()||!clapClip||clapCorners.length!==2)throw Error("Charge et délimite le test.");
+ clearClapResult();const [a,b]=clapCorners;clapInfo("Recherche des claps dans les deux pistes…");
+ const r=await request("clap_analyze",{token:clapClip.token,rect:[a.x,a.y,b.x,b.y]});
+ if(!currentClapSnapshot())throw Error("Réglages modifiés. Recommence le test.");
+ const target=clapSnapshot.offset+r.delta;
+ q("clapDelta").textContent=(r.delta>0?"+":"")+r.delta+" ms";
+ q("clapProposed").textContent=target+" ms";
+ q("clapUncertainty").textContent="±"+r.uncertainty+" ms";
+ q("clapRows").replaceChildren(...r.pairs.map((v,i)=>{const tr=el("tr");for(const value of [i+1,v.audio,v.video,v.delta])tr.append(el("td",String(value)));return tr}));
+ q("clapResult").hidden=false;
+ const valid=target>=0&&target<=20000&&Math.abs(r.delta)>r.uncertainty;
+ clapProposal=valid?{target,snapshot:{...clapSnapshot}}:null;q("clapApply").disabled=!valid;
+ clapInfo(r.count+" claps concordants. "+(target<0?"Le son est déjà trop tardif : réduis le retard audio ou ajoute un retard commun aux caméras, puis mesure à nouveau.":target>20000?"Retard proposé hors limites.":!valid?"Écart dans la marge de mesure : garde le réglage actuel.":"Confirme la proposition puis réalise un nouvel enregistrement pour vérifier."));
+},e=>clapInfo(e,true));
+q("clapApply").onclick=()=>task(async()=>{
+ const p=clapProposal;if(!p||!currentClapSnapshot()||p.snapshot.offset!==clapSnapshot.offset||p.snapshot.name!==clapSnapshot.name||p.snapshot.reference!==clapSnapshot.reference||p.snapshot.collection!==clapSnapshot.collection)throw Error("Proposition expirée.");
+ if(!await confirmAction("Appliquer le retard audio",p.snapshot.name+" : "+p.snapshot.offset+" → "+p.target+" ms. Hors direct et enregistrement uniquement.","APPLIQUER"))return;
+ if(!currentClapSnapshot()||clapProposal!==p)throw Error("Proposition modifiée. Recommence le test.");
+ const r=await request("audio_set",{name:p.snapshot.name,offset:p.target,expected_offset:p.snapshot.offset,allow_live:false});
+ q("audioOffset").value=r.offset;resetClap();clapInfo("Retard audio appliqué et relu : "+r.offset+" ms. Lis le retard et refais un court test pour vérifier.");status("Synchronisation audio appliquée.");
+},e=>clapInfo(e,true));
 function renderProfiles(){const s=q("profiles"),old=s.value;s.replaceChildren(new Option("Profil sauvegardé",""));for(const p of state.profiles){const o=new Option(p.name+" · "+p.collection+" ("+p.count+" cam.)",p.id);o.disabled=!!state.collection&&p.collection!==state.collection;s.add(o)}s.value=old}
 q("saveProfile").onclick=()=>task(async()=>{const name=q("profileName").value.trim();if(!name||!checked().length)throw Error("Indique un nom et coche les caméras.");if(state.profiles.some(p=>p.name===name&&p.collection===state.collection)&&!await confirmAction("Remplacer le profil","Remplacer le profil « "+name+" » par les réglages actuels ?","REMPLACER",true))return;status("Enregistrement du profil et lecture VISCA…");const r=await request("save_profile",{name,names:checked()});updatePublic(r);status(r.warnings?.length?"Profil enregistré, valeurs VISCA indisponibles : "+r.warnings.join(" · "):"Profil enregistré.",!!r.warnings?.length)});
 q("loadProfile").onclick=()=>task(async()=>{const id=q("profiles").value;if(!id||!await confirmAction("Restaurer le profil","Restaurer le profil sur la collection OBS actuelle ?","RESTAURER"))return;status("Restauration du profil…");const r=await request("load_profile",{id,native:q("restoreNative").checked});mergeRows(r.cameras);const errors=[...r.cameras.filter(c=>c.error).map(c=>c.name+" : "+c.error),...(r.warnings||[])];state.native=Object.create(null);invalidate();renderSelected();status(errors.length?"Restauration partielle : "+errors.join(" · "):"Profil restauré.",!!errors.length)});
 q("deleteProfile").onclick=()=>task(async()=>{const id=q("profiles").value;if(id&&await confirmAction("Supprimer le profil","Supprimer définitivement ce profil de calibration ?","SUPPRIMER",true)){updatePublic(await request("delete_profile",{id}));status("Profil supprimé.")}});
-for(const button of document.querySelectorAll("[data-tab]"))button.onclick=()=>{for(const t of document.querySelectorAll(".tab"))t.hidden=t.id!==button.dataset.tab;for(const b of document.querySelectorAll("[data-tab]"))b.classList.toggle("active",b===button)};
+for(const button of document.querySelectorAll("[data-tab]"))button.onclick=()=>{for(const t of document.querySelectorAll(".tab"))t.hidden=t.id!==button.dataset.tab;for(const b of document.querySelectorAll("[data-tab]"))b.classList.toggle("active",b===button);if(button.dataset.tab==="audioCal")renderAudio()};
 (async()=>{try{const response=await fetch("/api/production-obs/calibration",{cache:"no-store"});const data=await response.json();if(!response.ok)throw Error(data.error||"Configuration indisponible");updatePublic(data);q("config").open=!data.configured;if(data.configured)await task(async()=>{loadInventory(await request("list"));status("OBS connecté.")});else status("Configure d’abord le serveur WebSocket OBS.")}catch(e){status(e.message,true);q("config").open=true}poll();setInterval(()=>{if(document.visibilityState==="visible"&&!state.busy&&!state.measuring)fetch("/api/production-obs/calibration",{cache:"no-store"}).catch(()=>{})},45000)})();
 }

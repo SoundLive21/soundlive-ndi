@@ -58,7 +58,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.350"
+SOFTWARE_VERSION = "1.4.351"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -4610,6 +4610,24 @@ class Request(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
+        if path == "/api/production-obs/calibration/clap-upload":
+            self.close_connection=True
+            if not self.dashboard(path,write=True):
+                return
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                if self.headers.get_content_type()!="application/octet-stream":
+                    raise ValueError("Envoie l’enregistrement OBS en binaire.")
+                query=parse_qs(url.query,max_num_fields=1)
+                self.connection.settimeout(35)
+                self.reply(200,calibration_obs.prepare_clap(self.rfile,length,int(query.get("track",["1"])[0])))
+            except (ValueError,TypeError) as error:
+                self.reply(400,{"error":str(error)})
+            except OSError:
+                self.reply(500,{"error":"Transfert du test audio impossible."})
+            return
         if path in ("/api/production-obs/webm","/api/production-obs/webm/delete"):
             # Raw transfer rather than JSON/base64; close after the request so
             # unread bytes from a refused upload cannot become another request.

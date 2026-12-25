@@ -2,6 +2,12 @@
 No NDI receiver, no OBS agent, no third-party Python dependency.
 """
 import base64
+from array import array
+import shutil
+import statistics
+import subprocess
+import tempfile
+import zlib
 import hashlib
 import ipaddress
 import json
@@ -68,6 +74,254 @@ def color_settings(values):
         else:
             out[key] = integer(v, 0, 0xffffff)
     return out
+
+# Analyse d'un court enregistrement réel OBS : les deux pistes utilisent
+# les PTS du même conteneur. Aucun timestamp HTTP ou compteur NDI comparé.
+CLAP_MAX_BYTES = 128 * 1024 * 1024
+CLAP_MAX_SECONDS = 35
+CLAP_RATE = 16000
+CLAP_HOP = 80  # 5 ms
+_CLAP_LOCK = threading.Lock()
+_CLAP_DECODE = threading.Lock()
+_CLAP_CLIPS = {}
+
+
+def _clap_exec(args, timeout=35):
+    try:
+        r = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("Échec du décodage FFmpeg. Vérifie son installation et la durée du fichier.") from exc
+    if r.returncode:
+        raise ValueError("Enregistrement illisible ou piste audio absente. Utilise un fichier MKV/MP4 OBS finalisé.")
+    return r.stdout
+
+
+def _clap_png(frame, w, h):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xffffffff)
+    rows = b"".join(b"\0" + frame[y*w:(y+1)*w] for y in range(h))
+    return "data:image/png;base64," + base64.b64encode(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w,h,8,0,0,0,0))
+        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")).decode("ascii")
+
+
+def _clap_decode(path, fmt, track):
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise ValueError("FFmpeg et FFprobe sont nécessaires sur le PC Régie (Ubuntu : sudo apt install ffmpeg).")
+    src = ["-protocol_whitelist", "file,pipe", "-f", fmt]
+    try:
+        probe = json.loads(_clap_exec([ffprobe,"-v","error",*src,"-show_streams","-show_format","-of","json",str(path)]))
+        duration = float(probe["format"]["duration"])
+        videos = [x for x in probe["streams"] if x.get("codec_type") == "video"]
+        audios = [x for x in probe["streams"] if x.get("codec_type") == "audio"]
+        video = videos[0]
+        num, den = map(int, video["avg_frame_rate"].split("/"))
+        fps = round(num/den)
+        vw, vh = int(video["width"]), int(video["height"])
+        if not math.isfinite(duration) or not 4 <= duration <= CLAP_MAX_SECONDS:
+            raise ValueError("Enregistre un test de 4 à 35 secondes (5 claps espacés).")
+        if not 0 <= track < len(audios):
+            raise ValueError(f"Piste audio absente : {len(audios)} piste(s) disponible(s).")
+        if not (20 <= fps <= 60 and 16 <= vw <= 4096 and 16 <= vh <= 4096):
+            raise ValueError("Utilise un enregistrement OBS de 20 à 60 images/s, au maximum 4K.")
+    except (KeyError, IndexError, TypeError, ZeroDivisionError, json.JSONDecodeError) as exc:
+        raise ValueError("Métadonnées de l’enregistrement OBS invalides.") from exc
+    # Retain aspect ratio and a bounded image size. fps/start_time and
+    # aresample/first_pts share the same -copyts -start_at_zero origin.
+    w, h = max(16, round(320 * vw / max(vw,vh))), max(16, round(320 * vh / max(vw,vh)))
+    common = [ffmpeg,"-v","error","-nostdin","-threads","2","-filter_threads","1",
+              "-copyts","-start_at_zero",*src,"-i",str(path)]
+    limit = str(CLAP_MAX_SECONDS)
+    frames = _clap_exec(common+["-map","0:v:0","-an","-sn","-dn","-vf",
+        f"fps={fps}:start_time=0,scale={w}:{h},format=gray","-t",limit,"-f","rawvideo","pipe:1"])
+    pcm = _clap_exec(common+["-map",f"0:a:{track}","-vn","-sn","-dn","-af",
+        f"aresample={CLAP_RATE}:async=1:first_pts=0","-ac","2","-t",limit,"-f","s16le","pipe:1"])
+    count = len(frames)//(w*h)
+    if count < fps*4 or len(frames) != count*w*h or count > fps*(CLAP_MAX_SECONDS+1):
+        raise ValueError("Images de test insuffisantes.")
+    samples = array("h")
+    samples.frombytes(pcm)
+    if struct.pack("=H",1) != b"\x01\x00":
+        samples.byteswap()
+    # Stereo peak; avoid a downmix cancelling out a transient.
+    hop = CLAP_HOP*2
+    peaks = [max(abs(v) for v in samples[i:i+hop])/32768
+             for i in range(0,len(samples)-hop+1,hop)]
+    if not peaks or len(peaks) > (CLAP_MAX_SECONDS+1)*200:
+        raise ValueError("Piste audio de test invalide.")
+    return {"frames":frames,"w":w,"h":h,"fps":fps,"count":count,"peaks":peaks,
+            "duration":duration,"track":track+1}
+
+
+def _expire_clap(token):
+    with _CLAP_LOCK:
+        _CLAP_CLIPS.pop(token,None)
+
+
+def prepare_clap(stream, length, track):
+    """Bounded temporary upload; never keep the recording on disk."""
+    integer(length, 16, CLAP_MAX_BYTES)
+    track=integer(track,1,8)-1
+    if not _CLAP_DECODE.acquire(blocking=False):
+        raise ValueError("Une analyse de fichier est déjà en cours.")
+    try:
+        with tempfile.TemporaryDirectory(prefix="soundlive-clap-") as directory:
+            path=Path(directory)/"clap"
+            head=stream.read(min(length,16))
+            if len(head)!=min(length,16):
+                raise ValueError("Fichier incomplet.")
+            if head.startswith(b"\x1a\x45\xdf\xa3"):
+                fmt="matroska"
+            elif head[4:8]==b"ftyp":
+                fmt="mov"
+            else:
+                raise ValueError("Utilise un enregistrement OBS MKV ou MP4.")
+            with path.open("wb") as file:
+                file.write(head)
+                left=length-len(head)
+                while left:
+                    block=stream.read(min(left,1024*1024))
+                    if not block:
+                        raise ValueError("Fichier incomplet.")
+                    file.write(block)
+                    left-=len(block)
+            clip=_clap_decode(path,fmt,track)
+        # One clip at a time; a new import replaces the old one.
+        token=secrets.token_urlsafe(24)
+        with _CLAP_LOCK:
+            _CLAP_CLIPS.clear()
+            _CLAP_CLIPS[token]=clip
+        timer=threading.Timer(600,_expire_clap,args=(token,))
+        timer.daemon=True
+        timer.start()
+        size=clip["w"]*clip["h"]
+        idx=min(clip["count"]-1,round(.5*clip["fps"]))
+        preview=_clap_png(clip["frames"][idx*size:(idx+1)*size],clip["w"],clip["h"])
+        return {"token":token,"image":preview,"width":clip["w"],"height":clip["h"],
+                "fps":clip["fps"],"duration":round(clip["duration"],2),"track":clip["track"]}
+    finally:
+        _CLAP_DECODE.release()
+
+
+def clap_audio_events(peaks):
+    if not peaks:
+        return []
+    noise=statistics.median(peaks)
+    high=max(.012, noise*5, max(peaks)*.16)
+    events=[]
+    i=2
+    while i<len(peaks):
+        if peaks[i]>=high and peaks[i]>=max(noise*3, min(peaks[max(0,i-10):i])*3):
+            # Use onset (not the loudest sample, which may be an echo).
+            start=i
+            while start>max(0,i-6) and peaks[start-1]>=max(.006,noise*2,high*.3):
+                start-=1
+            events.append(start*5.)
+            i+=70  # ignore the rest of the same clap/echo for 350 ms
+        else:
+            i+=1
+    return events
+
+
+def clap_video_events(clip, rect):
+    if not isinstance(rect,list) or len(rect)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in rect):
+        raise ValueError("Délimite la zone du clap.")
+    w,h,fps=clip["w"],clip["h"],clip["fps"]
+    x0,y0,x1,y1=rect
+    x0,x1=sorted((int(x0*w),int(x1*w)))
+    y0,y1=sorted((int(y0*h),int(y1*h)))
+    if x1-x0<3 or y1-y0<3:
+        raise ValueError("Zone du clap trop petite : rapproche le clap de la caméra.")
+    # Sample the small area occupied by the tip of the closed clapper.
+    size=w*h; raw=clip["frames"]; values=[]
+    for n in range(clip["count"]):
+        base=n*size
+        total=sum(sum(raw[base+y*w+x0:base+y*w+x1]) for y in range(y0,y1))
+        values.append(total/((x1-x0)*(y1-y0)))
+    if max(values)-min(values)<35:
+        raise ValueError("Contraste du clap insuffisant : choisis une zone noire/blanche qui change à la fermeture.")
+    # The first second must show the CLOSED bar. This determines polarity so
+    # a regularly timed opening cannot be mistaken for the audible closure.
+    ordered=sorted(values)
+    lo,hi=ordered[len(ordered)//10],ordered[len(ordered)*9//10]
+    initial=values[:max(3,round(fps*.6))]
+    baseline=statistics.median(initial)
+    if hi-lo<35 or max(initial)-min(initial)>max(15,(hi-lo)*.25):
+        raise ValueError("Garde le clap fermé et immobile pendant la première seconde et délimite la barre mobile.")
+    if abs(baseline-hi)<=(hi-lo)*.25:
+        sign=1
+    elif abs(baseline-lo)<=(hi-lo)*.25:
+        sign=-1
+    else:
+        raise ValueError("État fermé du clap non reconnu. Recadre la zone contrastée.")
+    jumps=[values[i]-values[i-1] for i in range(1,len(values))]
+    threshold=max(13,statistics.median(abs(v) for v in jumps)*7,(hi-lo)*.22)
+    result={sign:[]}
+    for sign in result:
+        i=0
+        while i<len(jumps):
+            if sign*jumps[i]<threshold:
+                i+=1; continue
+            end=min(len(jumps), i+max(2,round(fps*.15)))
+            best=max(range(i,end), key=lambda j:sign*jumps[j])
+            result[sign].append((best+.5)*1000/fps)
+            i=best+max(1,round(fps*.35))
+    return result
+
+
+def match_clap_events(audio, video_by_sign, fps):
+    # At least 4 repeated, consistently matched impulses; reject ambiguous
+    # periodic matches instead of guessing. Positive = audio precedes video.
+    if not 4<=len(audio)<=15:
+        raise ValueError("Détection audio insuffisante ou bruit excessif. Fais 5 claps nets, espacés irrégulièrement.")
+    tol=max(35,1000/fps*1.25)
+    solutions=[]
+    for sign,video in video_by_sign.items():
+        if not 4<=len(video)<=20:
+            continue
+        for a in audio:
+            for v in video:
+                shift=v-a
+                if abs(shift)>2000:
+                    continue
+                pairs=[]; used=set()
+                for ai in audio:
+                    candidates=[(abs(vi-ai-shift),j,vi) for j,vi in enumerate(video) if j not in used]
+                    if not candidates:
+                        break
+                    error,j,vi=min(candidates)
+                    if error<=tol:
+                        pairs.append((ai,vi)); used.add(j)
+                if len(pairs)<4 or len(pairs)<math.ceil(max(len(audio),min(len(video),len(audio)+1))*.7):
+                    continue
+                diffs=[v-a for a,v in pairs]; med=statistics.median(diffs)
+                spread=max(abs(d-med) for d in diffs)
+                if spread<=tol:
+                    solutions.append((len(pairs),spread,med,pairs,sign))
+    if not solutions:
+        raise ValueError("Claps non concordants entre audio et vidéo. Vérifie la piste, la zone et le cadrage.")
+    best=sorted(solutions,key=lambda s:(-s[0],s[1],abs(s[2])))[0]
+    if any(s[0]>=best[0] and abs(s[2]-best[2])>tol*1.5 and s[1]<=best[1]+1000/fps
+           for s in solutions):
+        raise ValueError("Plusieurs décalages possibles. Recommence avec des intervalles irréguliers entre les claps.")
+    count,spread,med,pairs,_=best
+    error=math.ceil(500/fps+5+spread)
+    return {"delta":round(med),"uncertainty":error,"count":count,
+            "pairs":[{"audio":round(a),"video":round(v),"delta":round(v-a)} for a,v in pairs]}
+
+
+def analyze_clap(token, rect):
+    if not isinstance(token,str) or len(token)>64:
+        raise ValueError("Import invalide.")
+    with _CLAP_LOCK:
+        clip=_CLAP_CLIPS.get(token)
+    if clip is None:
+        raise ValueError("Import expiré. Sélectionne à nouveau l’enregistrement.")
+    audio=clap_audio_events(clip["peaks"])
+    video=clap_video_events(clip,rect)
+    return match_clap_events(audio,video,clip["fps"])
 
 
 class OBS:
@@ -764,6 +1018,8 @@ def execute(path, data, replay_host=""):
     if not isinstance(data, dict):
         raise ValueError("Action invalide.")
     action = data.get("action")
+    if action == "clap_analyze":
+        return analyze_clap(data.get("token"),data.get("rect"))
     with LOCK:
         state = read(path)
         if action == "configure":
@@ -856,11 +1112,14 @@ def execute(path, data, replay_host=""):
                     raise ValueError("Entrée audio inconnue.")
                 return {"offset":obs.call("GetInputAudioSyncOffset",inputName=name)["inputAudioSyncOffset"]}
             if action == "audio_set":
-                guard(obs,data.get("allow_live"))
+                measured = "expected_offset" in data
+                guard(obs,False if measured else data.get("allow_live"))
                 name=text(data.get("name"))
                 if name not in {r["name"] for r in inputs(obs)}:
                     raise ValueError("Entrée audio inconnue.")
-                value=integer(data.get("offset"),-950,20000)
+                value=integer(data.get("offset"),0 if measured else -950,20000)
+                if measured and obs.call("GetInputAudioSyncOffset",inputName=name)["inputAudioSyncOffset"] != integer(data["expected_offset"],-950,20000):
+                    raise ValueError("Retard audio modifié depuis la mesure. Recommence le test.")
                 obs.call("SetInputAudioSyncOffset",inputName=name,inputAudioSyncOffset=value)
                 actual=obs.call("GetInputAudioSyncOffset",inputName=name)["inputAudioSyncOffset"]
                 if actual!=value:

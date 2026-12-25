@@ -371,4 +371,79 @@ class ReaderMireTests(unittest.TestCase):
         self.assertNotIn("__SOUNDLIVE_PATTERN__",html)
         self.assertNotIn('src="/',html)
 
+class ClapTests(unittest.TestCase):
+    def test_clap_pairing_positive_negative_and_ambiguity(self):
+        audio=[1200.,2940.,5330.,7110.,10280.]
+        for delta in (160,-80):
+            video=[v+delta for v in audio]
+            r=cal.match_clap_events(audio,{1:video},25)
+            self.assertEqual(r["delta"],delta)
+            self.assertEqual(r["count"],5)
+        with self.assertRaises(ValueError):
+            cal.match_clap_events(audio[:3],{1:audio},25)
+        with self.assertRaisesRegex(ValueError,"Plusieurs"):
+            cal.match_clap_events(audio,{1:[v+100 for v in audio],-1:[v-400 for v in audio]},25)
+
+    def test_closed_polarity_and_flat_region(self):
+        events=[2,3.8,6.1,7.8,10.6]
+        w,h,fps=32,24,25
+        for invert in (False,True):
+            frames=b"".join(bytes([((20 if any(t-.6<=i/fps<t for t in events) else 220) if not invert else (220 if any(t-.6<=i/fps<t for t in events) else 20))])*(w*h)
+                            for i in range(13*fps))
+            clip={"frames":frames,"w":w,"h":h,"fps":fps,"count":13*fps}
+            peaks=[.0]*(13*200)
+            for t in events:
+                peaks[round((t-.16)*200)]=.8
+            audio=cal.clap_audio_events(peaks)
+            video=cal.clap_video_events(clip,[.2,.2,.6,.6])
+            self.assertEqual(list(video),[-1 if invert else 1])
+            r=cal.match_clap_events(audio,video,25)
+            self.assertEqual(r["count"],5)
+            self.assertLessEqual(abs(r["delta"]-160),40)
+            with self.assertRaises(ValueError):
+                cal.clap_video_events(clip,[0,0,.01,.01])
+
+    def test_measured_offset_requires_unchanged_source_and_off_air(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as directory,patch.object(cal,"OBS",return_value=fake):
+            file=Path(directory)/"state.json"
+            cal.execute(file,{"action":"configure","host":"10.10.2.162"})
+            req={"action":"audio_set","collection":"Handball","name":"UI24","offset":120,"expected_offset":0}
+            self.assertEqual(cal.execute(file,req)["offset"],120)
+            with self.assertRaisesRegex(ValueError,"modifié"):
+                cal.execute(file,{**req,"offset":160})
+            fake.live=True
+            with self.assertRaisesRegex(ValueError,"direct actif"):
+                cal.execute(file,{**req,"expected_offset":120,"allow_live":True})
+            self.assertEqual(fake.audio,120)
+
+    @unittest.skipUnless(cal.shutil.which("ffmpeg") and cal.shutil.which("ffprobe"),"FFmpeg absent")
+    def test_real_muxed_clap(self):
+        # A true MKV with audio transients 160 ms before recorded image changes.
+        import subprocess
+        from array import array
+        w,h,fps=96,54,25
+        times=[2.,3.8,6.1,7.8,10.6]
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)
+            (p/"v.raw").write_bytes(b"".join(bytes([20 if any(t-.6<=i/fps<t for t in times) else 220])*(w*h) for i in range(13*fps)))
+            samples=array("h",[0]*(13*16000))
+            for t in times:
+                start=round((t-.16)*16000);samples[start:start+160]=array("h",[18000]*160)
+            (p/"a.raw").write_bytes(samples.tobytes())
+            file=p/"test.mkv"
+            subprocess.run(["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","gray","-s",f"{w}x{h}","-r",str(fps),"-i",str(p/"v.raw"),"-f","s16le","-ar","16000","-ac","1","-i",str(p/"a.raw"),"-c:v","ffv1","-c:a","pcm_s16le",str(file)],check=True,timeout=20)
+            with file.open("rb") as stream:
+                prepared=cal.prepare_clap(stream,file.stat().st_size,1)
+            try:
+                self.assertEqual(prepared["fps"],25)
+                self.assertTrue(prepared["image"].startswith("data:image/png;base64,"))
+                result=cal.analyze_clap(prepared["token"],[.2,.2,.4,.4])
+                self.assertEqual(result["count"],5)
+                self.assertLessEqual(abs(result["delta"]-160),40)
+            finally:
+                cal._expire_clap(prepared["token"])
+            with self.assertRaises(ValueError):
+                cal.analyze_clap(prepared["token"],[.2,.2,.4,.4])
+
 if __name__=="__main__":unittest.main()
