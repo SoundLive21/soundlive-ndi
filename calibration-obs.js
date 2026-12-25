@@ -132,6 +132,10 @@ async function synchronizeTiming({snapshot,measure,apply,restore,settle,aborted=
 
 function pixelStats(img,roi){const x0=Math.floor(img.width*Math.min(roi[0].x,roi[1].x)),x1=Math.ceil(img.width*Math.max(roi[0].x,roi[1].x)),y0=Math.floor(img.height*Math.min(roi[0].y,roi[1].y)),y1=Math.ceil(img.height*Math.max(roi[0].y,roi[1].y));const h=[Array(256).fill(0),Array(256).fill(0),Array(256).fill(0)];let n=0,clipped=0,dark=0,bright=0;const step=Math.max(1,Math.floor(Math.sqrt((x1-x0)*(y1-y0)/18000)));for(let y=Math.max(0,y0);y<Math.min(img.height,y1);y+=step)for(let x=Math.max(0,x0);x<Math.min(img.width,x1);x+=step){const q=(y*img.width+x)*4,v=[img.data[q],img.data[q+1],img.data[q+2]];n++;const isDark=Math.min(...v)<8,isBright=Math.max(...v)>247;if(isDark)dark++;if(isBright)bright++;if(isDark||isBright)clipped++;for(let k=0;k<3;k++)h[k][v[k]]++}if(n<64)return null;const mean=h.map(hist=>{let total=0,count=0,seen=0;for(let i=0;i<256;i++){const next=seen+hist[i],take=Math.max(0,Math.min(next,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=next}return total/count});return{mean,hist:h,clipped:clipped/n,dark:dark/n,bright:bright/n,n}}
 const rgb=n=>[n&255,n>>>8&255,n>>>16&255],pack=a=>a[0]|a[1]<<8|a[2]<<16;
+function grayHasCast(stats){
+ if(!stats?.mean||stats.mean.length!==3||!stats.mean.every(Number.isFinite))return false;
+ return Math.max(...stats.mean)-Math.min(...stats.mean)>Math.max(25,median(stats.mean)*.22);
+}
 function diagnoseGray(stats){
  if(!stats)return{ok:false,reason:"Zone trop petite ou mal délimitée",hint:"Redélimite une zone d’au moins 64 pixels dans le gris."};
  if(!Array.isArray(stats.mean)||stats.mean.length!==3||!stats.mean.every(Number.isFinite)||!Number.isFinite(stats.clipped))return{ok:false,reason:"Mesure invalide",hint:"Vérifie l’image et redélimite la zone grise."};
@@ -143,7 +147,8 @@ function diagnoseGray(stats){
   reasons.push(dark>0&&bright>0?"Noirs et blancs écrêtés":dark>0?"Noirs écrêtés":bright>0?"Blancs écrêtés":"Pixels écrêtés");
  }
  const hint=low.length&&high.length?"Vérifie la zone grise et la balance des blancs.":low.length?"Augmente l’exposition ou recadre dans le gris.":high.length?"Diminue l’exposition ou recadre dans le gris.":stats.clipped>.12?"Évite les bordures, reflets et zones hors écran.":"";
- return{ok:reasons.length===0,reason:reasons.join(" · ")||"Valide",hint};
+ return{ok:reasons.length===0,reason:reasons.join(" · ")||(grayHasCast(stats)?"Valide · dominante "+channels[stats.mean.indexOf(Math.max(...stats.mean))]:"Valide"),
+  hint:hint||(!reasons.length&&grayHasCast(stats)?"Gris mesurable, mais balance des blancs non neutre.":"")};
 }
 function matchGray(ref,from,existing){if(!diagnoseGray(ref).ok||!diagnoseGray(from).ok)throw Error("Carte grise trop sombre, surexposée ou mal délimitée.");const ratios=ref.mean.map((v,i)=>v/from.mean[i]),max=Math.max(...ratios),gain=ratios.map(v=>clamp(v/max,.65,1)),old=rgb(existing.color_multiply??0xffffff),next=old.map((v,i)=>Math.round(v*gain[i]));const weighted=v=>v[0]*.2126+v[1]*.7152+v[2]*.0722,delta=clamp((weighted(ref.mean)-weighted(from.mean.map((v,i)=>v*gain[i])))/255,-.2,.2);return{settings:{color_multiply:pack(next),brightness:Math.round(clamp((existing.brightness||0)+delta,-1,1)*10000)/10000},gain,delta}}
 // Closed-loop native calibration. Only use the controls advertised by the
@@ -190,7 +195,7 @@ function nativeExposureTrial(rows,stats,manualFallback=false){
  // Use the brightest channel when clipping; do not drive a strongly blue
  // image brighter merely because red is missing.
  // A luminous chart can be much brighter than the rest of the venue.
- const chart=stats.chartPatch===true,limit=chart ? .5 : 1.5,brightTarget=chart?215:175;
+ const chart=stats.chartPatch===true||stats.sceneProtected===true,limit=chart ? .5 : 1.5,brightTarget=chart?215:175;
  let delta=tooBright?Math.min(-.5,2*Math.log2(brightTarget/Math.max(1,hi))):tooDark?Math.max(.5,2*Math.log2(140/Math.max(1,mid))):0;
  delta=clamp(delta,-limit,limit);if(!delta)return [];
  const manual=r[1]?.[3]===1,ev=r[5],step=r[12]?.[3]>0?r[12][3]/1000:1/3;
@@ -217,8 +222,8 @@ function nativeExposureTrial(rows,stats,manualFallback=false){
  if(!manual){if(!changes.some(p=>p[0]===2))changes.push([2,iso]);if(!changes.some(p=>p[0]===3))changes.push([3,shutter])}
  return changes;
 }
-async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,progress=()=>{},validate=()=>""}){
- let stats=initial,attempts=0,bestObserved=initial;
+async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,progress=()=>{},validate=()=>"",allowExposure=true,neutralize=false}){
+ let stats=initial,attempts=0,bestObserved=initial,guardRejections=0;
  const actual={...groups},original={1:nativeSnapshot(1,groups[1]),2:nativeSnapshot(2,groups[2])},touched=new Set();
  const check=()=>{if(aborted())throw Error("Calibration arrêtée")};
  const rgbLabel=s=>s?.mean?.map(Math.round).join("/")||"—";
@@ -226,7 +231,7 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
   const s=await measure();
   if(!s)throw Error("Image de la caméra indisponible pendant la mesure.");
   if(!autoGrayUniform(s))throw Error("Zone grise non uniforme : redélimite le gris.");
-  const reason=validate(s);if(reason)throw Error(reason);
+  const reason=validate(s);if(reason){const e=Error(reason);e.protection=true;throw e;}
   if(autoGrayScore(s)<autoGrayScore(bestObserved))bestObserved=s;
   return s;
  };
@@ -242,7 +247,13 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
   const previous=stats;
   touched.add(group);attempts++;progress(label+" · essai "+attempts+"/"+AUTO_GRAY_MAX_TRIALS);
   actual[group]=await set(group,pairs);check();
-  const next=await read();check();
+  let next;
+  try{next=await read();check()}
+  catch(e){
+   if(!e.protection||!neutralize)throw e;
+   guardRejections++;progress("Protection de l’image · "+e.message);
+   await restore(group,before);stats=await read();check();return false;
+  }
   if(autoGrayScore(next)+.05<autoGrayScore(previous)){stats=next;return true}
   await restore(group,before);stats=await read();check();return false;
  };
@@ -286,34 +297,50 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
   check();
   if(!stats)throw Error("Image de la caméra indisponible.");
   if(!autoGrayUniform(stats))throw Error("Zone grise non uniforme : redélimite le gris.");
-  if(diagnoseGray(stats).ok)return {ok:true,stats,groups:actual,attempts};
+  if(diagnoseGray(stats).ok&&(!neutralize||!grayHasCast(stats)))return {ok:true,stats,groups:actual,attempts,guardRejections};
   if(!original[1].length&&!original[2].length)throw Error("Aucun réglage exposition/balance des blancs disponible via VISCA.");
-  const colorCast=()=>Math.max(...stats.mean)-Math.min(...stats.mean)>40;
-  if(colorCast())await trial(2,nativeWhiteBalanceTrials(actual[2],stats).find(p=>p[0][1]===1)||[],"Balance des blancs automatique");
-  const scoreBeforeExposure=autoGrayScore(stats);
-  await exposure(5);
-  let progressMade=autoGrayScore(stats)+.05<scoreBeforeExposure;
-  if(!diagnoseGray(stats).ok&&colorCast()){
+  const colorCast=()=>neutralize?grayHasCast(stats):Math.max(...stats.mean)-Math.min(...stats.mean)>40;
+  const whiteBalance=async()=>{
    for(const pairs of nativeWhiteBalanceTrials(actual[2],stats)){
-    check();if(diagnoseGray(stats).ok||attempts>=AUTO_GRAY_MAX_TRIALS)break;
-    if(await trial(2,pairs,"Balance des blancs · préréglage "+pairs[0][1]))progressMade=true;
+    check();if(!colorCast()||attempts>=AUTO_GRAY_MAX_TRIALS)break;
+    await trial(2,pairs,"Balance des blancs · préréglage "+pairs[0][1]);
    }
+  };
+  if(neutralize){
+   // A grey can be measurable without being neutral. Try white balance
+   // first, with exposure left completely untouched unless authorised.
+   if(colorCast())await whiteBalance();
+   const beforeExposure=attempts;
+   if(!diagnoseGray(stats).ok&&allowExposure)await exposure(5);
+   if(attempts>beforeExposure&&colorCast())await whiteBalance();
+   if(attempts>beforeExposure&&!diagnoseGray(stats).ok&&allowExposure&&attempts<AUTO_GRAY_MAX_TRIALS)await exposure(3);
+  }else{
+   if(colorCast())await trial(2,nativeWhiteBalanceTrials(actual[2],stats).find(p=>p[0][1]===1)||[],"Balance des blancs automatique");
+   const scoreBeforeExposure=autoGrayScore(stats);
+   if(allowExposure)await exposure(5);
+   let progressMade=autoGrayScore(stats)+.05<scoreBeforeExposure;
+   if(!diagnoseGray(stats).ok&&colorCast()){
+    for(const pairs of nativeWhiteBalanceTrials(actual[2],stats)){
+     check();if(diagnoseGray(stats).ok||attempts>=AUTO_GRAY_MAX_TRIALS)break;
+     if(await trial(2,pairs,"Balance des blancs · préréglage "+pairs[0][1]))progressMade=true;
+    }
+   }
+   if(progressMade&&allowExposure)await exposure(5);
   }
-  // Avoid repeating a complete unsuccessful sweep with identical settings.
-  if(progressMade)await exposure(5);
   check();
-  if(!diagnoseGray(stats).ok)throw Error("Diagnostic encore invalide après "+attempts+" essai(s) · meilleur RVB "+rgbLabel(bestObserved)+" · limites VISCA ou zone grise incorrecte.");
+  if(!diagnoseGray(stats).ok)throw Error(!allowExposure?"Gris encore écrêté · exposition conservée. Réduis la luminosité de la mire ou utilise une carte grise mate.":"Diagnostic encore invalide après "+attempts+" essai(s) · meilleur RVB "+rgbLabel(bestObserved)+" · limites VISCA ou zone grise incorrecte.");
   // A second fresh, settled image must confirm validity before retaining changes.
   stats=await read();check();
   if(!diagnoseGray(stats).ok)throw Error("Diagnostic instable après correction.");
-  return {ok:true,stats,groups:actual,attempts};
+  return {ok:true,stats,groups:actual,attempts,guardRejections,partial:neutralize&&grayHasCast(stats),
+   reason:neutralize&&grayHasCast(stats)?"Gris exploitable · dominante résiduelle malgré les préréglages VISCA.":""};
  }catch(e){
   const errors=[];
   for(const g of [...touched].reverse()){
    try{await restore(g,original[g])}catch(err){errors.push(err.message)}
   }
   if(touched.size)try{stats=await measure()}catch{stats=null}
-  return {ok:false,stats,groups:actual,attempts,stopped:aborted(),restored:touched.size>0&&!errors.length,
+  return {ok:false,stats,groups:actual,attempts,guardRejections,stopped:aborted(),restored:touched.size>0&&!errors.length,
    reason:e.message+(errors.length?" · RESTAURATION INCOMPLÈTE : "+errors.join(" · "):touched.size?" · Réglages VISCA précédents restaurés.":"")};
  }
 }
@@ -349,23 +376,45 @@ function chartReferenceTone(chart){
  if(t.span<100)return "contraste des gris insuffisant";
  return "";
 }
+function compareTone(x,y,label,ratio,absolute){
+ if(y.black>x.black+8)return label+" : noirs relevés (voile gris).";
+ if(Number.isFinite(x.blackClip)&&y.blackClip>x.blackClip+.10)return label+" : noirs bouchés.";
+ if(Number.isFinite(x.whiteClip)&&y.whiteClip>x.whiteClip+.10)return label+" : blancs écrêtés.";
+ if(x.mid>=25&&y.mid<x.mid-Math.max(12,x.mid*ratio))return label+" : tons moyens assombris.";
+ if(x.high>=35&&y.high<x.high-Math.max(absolute,x.high*ratio))return label+" : hautes lumières assombries.";
+ const span=x.high-x.black;
+ if(span>=35&&y.high-y.black<span-Math.max(absolute,span*ratio))return label+" : contraste écrasé.";
+ // In very dark scenes a small absolute change can be large relatively.
+ if(x.high>=15&&y.high<x.high*.55)return label+" : scène trop assombrie.";
+ return "";
+}
+function sceneToneGuard(initial,next){
+ if(initial&&!next)return "Scène non mesurable après correction.";
+ if(!initial||!next)return "";
+ return compareTone(initial,next,"Scène",.23,16);
+}
+function graySceneGuard(initial,next){
+ if(initial?.scene)return sceneToneGuard(initial.scene,next?.scene);
+ // With no visible surroundings only the measured neutral patch can be
+ // checked. In this case the caller already forbids exposure commands.
+ if(!initial?.mean||!next?.mean)return "Zone neutre non mesurable après correction.";
+ const a=chartLuma(initial.mean),b=chartLuma(next.mean);
+ return a>=35&&b<a-Math.max(18,a*.23)?"Zone neutre : luminosité trop réduite.":"";
+}
+function graySceneStats(img,roi){
+ const stats=pixelStats(img,roi);if(!stats)return null;
+ const x0=Math.min(roi[0].x,roi[1].x),x1=Math.max(roi[0].x,roi[1].x),y0=Math.min(roi[0].y,roi[1].y),y1=Math.max(roi[0].y,roi[1].y);
+ // Exclude the neutral patch and some margin around it; do not use that
+ // luminous rectangle as the scene exposure reference.
+ const dx=(x1-x0)*.20,dy=(y1-y0)*.20;
+ const a=clamp(x0-dx,0,1),b=clamp(x1+dx,0,1),c=clamp(y0-dy,0,1),d=clamp(y1+dy,0,1);
+ return{...stats,scene:chartSceneTone(img,[{x:a,y:c},{x:b,y:c},{x:b,y:d},{x:a,y:d}]),sceneProtected:true};
+}
 function chartToneGuard(initial,chart,native=false){
  const a=chartTone(initial),b=chartTone(chart);
  if(!a||!b)return "Tonalité de la mire non mesurable.";
- const compare=(x,y,label,ratio,absolute)=>{
-  if(y.black>x.black+8)return label+" : noirs relevés (voile gris).";
-  if(Number.isFinite(x.blackClip)&&y.blackClip>x.blackClip+.10)return label+" : noirs bouchés.";
-  if(Number.isFinite(x.whiteClip)&&y.whiteClip>x.whiteClip+.10)return label+" : blancs écrêtés.";
-  if(x.mid>=25&&y.mid<x.mid-Math.max(12,x.mid*ratio))return label+" : tons moyens assombris.";
-  if(x.high>=35&&y.high<x.high-Math.max(absolute,x.high*ratio))return label+" : hautes lumières assombries.";
-  const span=x.high-x.black;
-  if(span>=35&&y.high-y.black<span-Math.max(absolute,span*ratio))return label+" : contraste écrasé.";
-  return "";
- };
- // Smaller native EV steps are allowed a little more room for recovering
- // actual sensor clipping, but neither stage may collapse scene exposure.
- if(a.scene&&b.scene){const reason=compare(a.scene,b.scene,"Scène",native ? .30 : .23,native ? 24 : 18);if(reason)return reason}
- return compare(a,b,"Mire",native ? .32 : .22,native ? 25 : 18);
+ const sceneRisk=sceneToneGuard(a.scene,b.scene);if(sceneRisk)return sceneRisk;
+ return compareTone(a,b,"Mire",native ? .32 : .22,native ? 25 : 18);
 }
 // The same chart is rendered on a local screen and a remote reader.
 // Moderate patches leave headroom for camera exposure and gamut differences.
@@ -428,6 +477,7 @@ function chartNativePatch(chart){
  if(!diagnoseGray(chart.patches[2]).ok)return 2;
  const upper=chart.patches[3];
  if(!chartQuality(chart).ok&&!diagnoseGray(upper).ok&&exposureDirection(upper)<0)return 3;
+ if(grayHasCast(chart.patches[2]))return 2;
  return -1;
 }
 function chartError(ref,view,ids=chartIndices(ref)){
@@ -494,7 +544,7 @@ async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted
  }
 }
 
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming,CHART_COLORS,readColorChart,chartTone,chartToneGuard,chartQuality,chartNativePatch,chooseChartReference,chartError,optimizeChart};}
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming,CHART_COLORS,readColorChart,grayHasCast,graySceneStats,graySceneGuard,sceneToneGuard,chartTone,chartToneGuard,chartQuality,chartNativePatch,chooseChartReference,chartError,optimizeChart};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
@@ -869,15 +919,15 @@ let autoColorRunning=false,autoColorAbort=false;
 q("stopAutoColor").onclick=()=>{autoColorAbort=true;q("stopAutoColor").disabled=true;showInfo("autoColorInfo","Arrêt demandé · retour aux réglages précédents pour la caméra en cours…")};
 if(typeof window!=="undefined")window.addEventListener("beforeunload",e=>{if(autoColorRunning){e.preventDefault();e.returnValue=""}});
 q("autoColor").onclick=()=>task(async()=>{
- const names=checked();
+ const names=checked(),exposureRequested=q("autoExposureVISCA").checked;
  if(names.length<2||!names.includes(state.reference))throw Error("Coche la référence et au moins une autre caméra.");
  if(names.some(n=>state.regions[n]?.gray?.length!==2))throw Error("Délimite le gris sur chaque caméra cochée, y compris la référence.");
  if(state.liveQueue.size)throw Error("Attends la fin des réglages manuels en cours.");
- if(!await confirmAction("Calibration automatique VISCA","Les caméras dont le diagnostic est invalide seront corrigées physiquement, référence comprise. Les essais non valides seront restaurés aux valeurs exposées par VISCA si la caméra reste joignable. L’exposition et la balance des blancs peuvent changer. Ne lance ni direct ni enregistrement, ne déplace ni la mire ni les caméras. Les filtres OBS restent inchangés.","LANCER LA CALIBRATION"))return;
- autoColorRunning=true;autoColorAbort=false;state.measuring=true;state.mark=null;
+ if(!await confirmAction("Calibration automatique VISCA","Les caméras dont le gris est écrêté ou présente une dominante seront mesurées, référence comprise. "+(exposureRequested?"La correction d’exposition est autorisée par petits pas, uniquement si le reste de la scène est préservé.":"La balance des blancs est corrigée si nécessaire ; l’automatisme ne commande aucun changement d’exposition.")+" Les essais dégradant l’image sont restaurés si la caméra reste joignable. Ne lance ni direct ni enregistrement, ne déplace ni la mire ni les caméras. Les filtres OBS restent inchangés.","LANCER LA CALIBRATION"))return;
+ autoColorRunning=true;autoColorAbort=false;state.measuring=true;state.mark=null;mireLocked=true;mireControls();
  state.colors=null;q("applyColor").disabled=true;q("simulation").hidden=true;
  q("autoColor").disabled=true;q("stopAutoColor").disabled=false;renderCams();
- let incompleteRestore=false;
+ let incompleteRestore=false,partialNative=false;
  const notes=[],samples=Object.create(null),problems=Object.create(null),bindings=state.bindings[state.collection]||{};
  const ordered=[state.reference,...names.filter(n=>n!==state.reference)];
  const redraw=()=>{q("grayRows").replaceChildren();for(const n of names)grayDiagnosticRow(n,samples[n]||null,problems[n]);q("grayDiagnostics").hidden=false};
@@ -886,13 +936,13 @@ q("autoColor").onclick=()=>task(async()=>{
  const measure=async n=>{
   const fresh=await getFrames([n]),frame=state.frames.get(n);
   if(!fresh.some(f=>f.name===n&&!f.error)||!frame?.data)return null;
-  return pixelStats(frame.data,state.regions[n].gray);
+  return graySceneStats(frame.data,state.regions[n].gray);
  };
  try{
   showInfo("matchInfo","Calibration native en cours…");report("Lecture initiale des zones grises…");
   const fresh=new Set((await getFrames(names)).filter(f=>!f.error).map(f=>f.name));
   for(const n of names){
-   const f=state.frames.get(n);samples[n]=fresh.has(n)&&f?.data?pixelStats(f.data,state.regions[n].gray):null;
+   const f=state.frames.get(n);samples[n]=fresh.has(n)&&f?.data?graySceneStats(f.data,state.regions[n].gray):null;
    if(!samples[n])problems[n]={ok:false,reason:"Image indisponible",hint:"Vérifie le signal OBS."};
   }
   redraw();
@@ -900,11 +950,13 @@ q("autoColor").onclick=()=>task(async()=>{
    const name=ordered[i],stats=samples[name],ip=bindings[name];
    if(!stats){notes.push(name+" : image indisponible, aucun réglage.");continue}
    if(!autoGrayUniform(stats)){notes.push(name+" : zone grise non uniforme, redélimite le gris.");continue}
-   if(diagnoseGray(stats).ok){notes.push(name+" : diagnostic déjà valide, non modifiée.");continue}
+   if(diagnoseGray(stats).ok&&!grayHasCast(stats)){notes.push(name+" : diagnostic déjà valide, non modifiée.");continue}
    if(!ip){notes.push(name+" : associe une IP dans Caméra VISCA.");continue}
    if(names.filter(n=>bindings[n]===ip).length!==1){notes.push(name+" : IP VISCA attribuée à plusieurs sources, correction ignorée.");continue}
    report("Caméra "+(i+1)+"/"+ordered.length+" · "+name+" · lecture VISCA");
    try{
+    const allowExposure=exposureRequested&&!!stats.scene;
+    if(exposureRequested&&!allowExposure)notes.push(name+" : exposition protégée · dézoome afin que le reste de la scène soit visible.");
     const initial=await request("camera_auto_read",{name,ip});
     if(autoColorAbort)break;
     const set=async(group,pairs)=>{
@@ -919,33 +971,37 @@ q("autoColor").onclick=()=>task(async()=>{
     };
     const result=await adjustNativeGray({initial:stats,groups:initial.groups||{},set,measure:async()=>{
      const s=await measure(name);samples[name]=s;delete problems[name];redraw();return s;
-    },aborted:()=>autoColorAbort,progress:message=>report("Caméra "+(i+1)+"/"+ordered.length+" · "+name+" · "+message)});
+    },allowExposure,neutralize:true,validate:s=>graySceneGuard(stats,s),
+     aborted:()=>autoColorAbort,progress:message=>report("Caméra "+(i+1)+"/"+ordered.length+" · "+name+" · "+message)});
     samples[name]=result.stats;
     state.native[name]={...(state.native[name]||{}),...result.groups};
+    if(result.partial||!result.ok)partialNative=true;
     if(!result.ok&&result.reason.includes("RESTAURATION INCOMPLÈTE"))incompleteRestore=true;
     const rgbLabel=s=>s?.mean?.map(Math.round).join("/")||"—";
-    notes.push(name+" : "+(result.ok?"VALIDÉE · RVB "+rgbLabel(stats)+" → "+rgbLabel(result.stats)+" · "+result.attempts+" essai(s)":result.reason));
-    redraw();report("",!result.ok);
-   }catch(e){notes.push(name+" : "+e.message);report("",true)}
+    const tone=stats.scene&&result.stats?.scene?" · hautes lumières scène "+stats.scene.high+" → "+result.stats.scene.high+"/255":"";
+    notes.push(name+" : "+(result.ok?(result.partial?"PARTIELLE":"VALIDÉE")+" · RVB "+rgbLabel(stats)+" → "+rgbLabel(result.stats)+" · "+result.attempts+" essai(s)"+(result.reason?" · "+result.reason:""):result.reason)+tone+(result.guardRejections?" · "+result.guardRejections+" essai(s) rejeté(s) pour préserver l’image":""));
+    redraw();report("",!result.ok||result.partial);
+    if(incompleteRestore)break;
+   }catch(e){partialNative=true;notes.push(name+" : "+e.message);report("",true)}
   }
   // Re-read every camera (including those unchanged) and only unlock the
   // separate OBS proposal if all diagnoses actually pass on fresh samples.
   await calculateHarmonization(names,!autoColorAbort&&!incompleteRestore);
   const proposed=!!state.colors;
-  report(autoColorAbort?"Calibration arrêtée. Les caméras déjà validées sont conservées.":proposed?"Diagnostic global valide · proposition OBS prête à vérifier.":"Diagnostic incomplet · aucune correction OBS proposée.",autoColorAbort||!proposed);
+  report(autoColorAbort?"Calibration arrêtée. Les caméras déjà validées sont conservées.":proposed?(partialNative?"Diagnostic exploitable · balance des blancs partielle. Proposition OBS prête à vérifier.":"Diagnostic global valide · proposition OBS prête à vérifier."):"Diagnostic incomplet · aucune correction OBS proposée.",autoColorAbort||!proposed||partialNative);
  }finally{
-  autoColorRunning=false;state.measuring=false;q("autoColor").disabled=false;q("stopAutoColor").disabled=true;renderCams();renderSelected();
+  autoColorRunning=false;state.measuring=false;mireLocked=false;mireControls();q("autoColor").disabled=false;q("stopAutoColor").disabled=true;renderCams();renderSelected();
  }
 },message=>showInfo("autoColorInfo",message,true));
 let chartRunning=false,chartAbort=false;
 q("stopAutoChart").onclick=()=>{chartAbort=true;q("stopAutoChart").disabled=true;showInfo("chartInfo","Arrêt demandé · retour au dernier réglage mesuré…")};
 if(typeof window!=="undefined")window.addEventListener("beforeunload",e=>{if(chartRunning){e.preventDefault();e.returnValue=""}});
 q("autoChart").onclick=()=>task(async()=>{
- const names=checked();let reference=state.reference;
+ const names=checked(),nativeRequested=q("chartNativeVISCA").checked,exposureRequested=q("autoExposureVISCA").checked;let reference=state.reference;
  if(names.length<2||!names.includes(reference))throw Error("Coche la référence et au moins une autre caméra.");
  if(names.some(n=>state.regions[n]?.chart?.length!==4))throw Error("Délimite les quatre coins de la mire couleurs sur toutes les caméras cochées.");
  if(state.liveQueue.size)throw Error("Attends la fin des réglages manuels.");
- if(!await confirmAction("Harmonisation automatique des couleurs","Garde la mire couleurs et les caméras immobiles. SoundLive peut modifier les réglages VISCA si le gris est invalide, par petits pas, puis tester les filtres OBS. Les noirs, les tons moyens et le contraste de la scène sont protégés. Si la référence est inexploitable, une autre caméra sera proposée avec confirmation. La correction OBS de la référence retenue reste inchangée. Ne lance ni direct ni enregistrement. L’opération peut prendre quelques minutes.","HARMONISER"))return;
+ if(!await confirmAction("Harmonisation automatique des couleurs","Garde la mire couleurs et les caméras immobiles. "+(nativeRequested?"Les réglages VISCA sont autorisés avant les essais OBS, "+(exposureRequested?"avec exposition protégée.":"balance des blancs uniquement."):"Seuls les filtres OBS sont testés ; les réglages physiques VISCA restent inchangés.")+" Les noirs, les tons moyens et le contraste de la scène sont protégés. Si la référence est inexploitable, une autre caméra sera proposée avec confirmation. La correction OBS de la référence retenue reste inchangée. Ne lance ni direct ni enregistrement. L’opération peut prendre quelques minutes.","HARMONISER"))return;
  chartRunning=true;chartAbort=false;state.measuring=true;state.mark=null;mireLocked=true;mireControls();invalidate();
  q("autoChart").disabled=true;q("stopAutoChart").disabled=false;renderCams();
  const notes=[],samples=Object.create(null),wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -959,21 +1015,22 @@ q("autoChart").onclick=()=>task(async()=>{
    if(chartAbort)break;
    let chart=await measure(name);
    const patch=chartNativePatch(chart);
-   if(patch>=0){
+   if(patch>=0&&nativeRequested){
     const ip=bindings[name];
     if(ip&&names.filter(n=>bindings[n]===ip).length===1){
      try{
       const initial=await request("camera_auto_read",{name,ip});
-      const baseline=chart;
+      const baseline=chart,allowExposure=exposureRequested&&!!chart.scene;
+      if(exposureRequested&&!allowExposure)notes.push(name+" : exposition protégée · reste de la scène non visible.");
       const result=await adjustNativeGray({initial:chart.patches[patch],groups:initial.groups||{},set:async(group,pairs)=>{
        await request("camera_auto_set",{name,ip,group,pairs});await wait(1200+(cam(name)?.delay_enabled?cam(name).delay:0));
        const r=await request("camera_auto_read",{name,ip,group});
        if(!Array.isArray(r.rows))throw Error("Réglages VISCA non relus.");
        return r.rows;
       },measure:async()=>{const c=await measure(name);return !c.error&&c.patches?.[patch]?{...c.patches[patch],chartToneSample:c}:null},
-       validate:stats=>chartToneGuard(baseline,stats.chartToneSample,true),aborted:()=>chartAbort,progress:m=>report(name+" · VISCA · "+m)});
+       allowExposure,neutralize:true,validate:stats=>chartToneGuard(baseline,stats.chartToneSample,true),aborted:()=>chartAbort,progress:m=>report(name+" · VISCA · "+m)});
       state.native[name]={...(state.native[name]||{}),...result.groups};
-      notes.push(name+" : VISCA · "+(result.ok?"gris validé":result.reason));
+      notes.push(name+" : VISCA · "+(result.ok?(result.reason||"gris validé"):result.reason));
       if(!result.ok&&result.reason.includes("RESTAURATION INCOMPLÈTE")){
        report("Calibration arrêtée : vérifie les réglages VISCA restaurés.",true);return;
       }

@@ -59,7 +59,7 @@ function makeGray(rgb){
 }
 async function nativeAutoTests(){
  const descriptors={1:[[1,0,1,0,3],[2,50,800,200,-1],[3,100000,40000000,10000000,-1],[4,0,1,0,3],[5,-12,12,0,-1],[12,0,10000,333,-1]],2:[[6,0,8,1,510],[7,0,1,0,3]]};
- const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false,ignoreAutoEV=false,ignoreSettings=false,protect=false})=>{
+ const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false,ignoreAutoEV=false,ignoreSettings=false,protect=false,neutralize=false,allowExposure=true})=>{
   const groups=JSON.parse(JSON.stringify(descriptors)),writes=[];let abort=false;
   const samples=[];
   const capture=()=>{
@@ -72,7 +72,7 @@ async function nativeAutoTests(){
    for(const [id,v] of pairs){const row=groups[g].find(r=>r[0]===id);assert(row);assert(v>=row[1]&&v<=row[2]);if(!ignoreSettings)row[3]=v}
    if(stop)abort=true;
    return JSON.parse(JSON.stringify(groups[g]));
-  },measure:async()=>capture(),aborted:()=>abort,validate:()=>protect?"Scène : contraste écrasé.":""});
+  },measure:async()=>capture(),aborted:()=>abort,validate:()=>protect?"Scène : contraste écrasé.":"",neutralize,allowExposure});
   assert(result.attempts<=24);
   if(alreadyValid)assert.equal(writes.length,0);
   return{result,groups,writes,samples};
@@ -109,6 +109,15 @@ async function nativeAutoTests(){
  assert.match(r.result.reason,/contraste écrasé/);
  for(const g of [1,2])assert.deepEqual(c.nativeSnapshot(g,r.groups[g]),c.nativeSnapshot(g,descriptors[g]));
  assert.deepEqual(c.nativeExposureTrial(descriptors[1],{...makeGray([255,255,255]),chartPatch:true}).find(([id])=>id===5),[5,-2]);
+ // A valid but blue patch still needs a white-balance test, without
+ // touching exposure; a uniformly clipped one stays unchanged by default.
+ r=await simulate({base:[90,130,200],wbFix:true,neutralize:true,allowExposure:false});
+ assert(r.result.ok);assert(!r.result.partial);assert(r.writes.length>0);
+ assert(r.writes.every(([g])=>g===2));assert.equal(r.groups[2][0][3],8);
+ r=await simulate({base:[255,255,255],neutralize:true,allowExposure:false});
+ assert(!r.result.ok);assert.match(r.result.reason,/exposition conservée/);assert.equal(r.writes.length,0);
+ r=await simulate({base:[90,130,200],wbFix:true,neutralize:true,allowExposure:false,protect:true});
+ assert(r.result.ok===false||r.result.partial);assert(r.writes.every(([g])=>g===2));
  r=await simulate({base:[130,145,160],alreadyValid:true});
  assert(r.result.ok);
  const manual=JSON.parse(JSON.stringify(descriptors[1]));manual[0][3]=1;manual[1][3]=800;
@@ -158,8 +167,8 @@ class Element {
  add(node){this.append(node)}
  querySelectorAll(selector){return this.children.flatMap(n=>[(selector===n.tagName||selector==="[data-signal]"&&n.dataset.signal)?n:null,...n.querySelectorAll(selector)].filter(Boolean))}
  querySelector(selector){return this.querySelectorAll(selector)[0]}
- getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb;self.bits=img.bits;self.chart=img.chart},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
-  getImageData(){if(self.chart)return self.chart;const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4){if(self.bits){const x=(i/4)%width,y=Math.floor(i/(4*width)),v=self.bits[Math.floor(y*8/height)*8+Math.floor(x*8/width)]?240:15;data.set([v,v,v,255],i)}else data.set([...(self.rgb||[128,128,128]),255],i)}return{width,height,data}}}}
+ getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb;self.bits=img.bits;self.chart=img.chart;self.grayScene=img.grayScene},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
+  getImageData(){if(self.chart)return self.chart;const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4){if(self.bits){const x=(i/4)%width,y=Math.floor(i/(4*width)),v=self.bits[Math.floor(y*8/height)*8+Math.floor(x*8/width)]?240:15;data.set([v,v,v,255],i)}else if(self.grayScene){const x=(i/4)%width,y=Math.floor(i/(4*width)),inside=x>=width/4&&x<width*3/4&&y>=height/4&&y<height*3/4;const v=y<height/2?35:160;data.set([...inside?self.rgb:[v,v,v],255],i)}else data.set([...(self.rgb||[128,128,128]),255],i)}return{width,height,data}}}}
 }
 function syntheticChart(settings={},cast=[1,1,1],shift=0){
  const width=240,height=160,data=new Uint8ClampedArray(width*height*4),multiply=settings.color_multiply??0xffffff;
@@ -203,6 +212,10 @@ assert.deepEqual(c.chartTone(healthyScene).scene,{black:5,mid:5,high:160,blackCl
 assert.match(c.chartToneGuard(healthyScene,veiledScene),/noirs relevés/);
 assert.match(c.chartToneGuard(healthyScene,dimScene),/hautes lumières assombries/);
 assert.equal(c.chartToneGuard(healthyScene,healthyScene),"");
+assert.match(c.sceneToneGuard({black:40,mid:71,high:162},{black:31,mid:31,high:38}),/assombri/);
+assert.match(c.sceneToneGuard({black:0,mid:1,high:56},{black:0,mid:1,high:17}),/assombri/);
+assert.equal(c.sceneToneGuard({black:1,mid:14,high:131},{black:1,mid:16,high:140}),"");
+assert.match(c.graySceneGuard({mean:[220,253,251]},{mean:[45,68,96]}),/luminosité trop réduite/);
 const dimReference=chartSample({},[.48,.48,.48],22);
 assert.equal(dimReference.clipped,0);assert(!c.chartQuality(dimReference).ok);assert.match(c.chartQuality(dimReference).reason,/mire trop sombre/);
 async function testChart(){
@@ -236,13 +249,13 @@ async function testChart(){
  for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)){assert(!elements.has(match[2]),"duplicate id "+match[2]);elements.set(match[2],new Element(match[1]))}
  const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
- const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"},"Handball gris":{"CAM 1":"10.10.2.51","CAM 2":"10.10.2.42"}},profiles:[]};
+ const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"},"Handball gris":{"CAM 1":"10.10.2.51","CAM 2":"10.10.2.42"},"Handball couleurs":{"CAM 1":"10.10.2.51","CAM 2":"10.10.2.42"}},profiles:[]};
  let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24],timingScenario="",timingRound=0,autoEV=0,chartScenario=false;
  let syncSnapshots=["CAM 1","CAM 2"].map((name,i)=>({name,uuid:String(i),filter:null,delay:0,enabled:false,index:null}));
  const syncRows=()=>syncSnapshots.map(s=>({...row,name:s.name,delay:s.delay,delay_enabled:s.enabled}));
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(k,v){savedRegions=v}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("chart:")){this.width=this.naturalWidth=240;this.height=this.naturalHeight=160;this.chart=syntheticChart({},v.slice(6).split(",").map(Number))}else if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200||ms===650)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(chartScenario)r={frames:d.names.map(name=>({name,image:"chart:"+(name==="CAM 1"?"1.1,1.35,2.1":chartScenario==="bad"?"1.1,1.25,1.8":"1,1,1"),start:0,end:1}))};else if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=(name==="CAM 1"?80:240)+(timingScenario==="sync"?syncSnapshots.find(s=>s.name===name).delay:0),good=timingScenario==="sync"||name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+(timingScenario==="sync"?":40":":120"):"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="chart_snapshot"){r={snapshots:[]}}if(d.action==="timing_auto_snapshot"){assert.equal(d.allow_live,false);r={snapshots:syncSnapshots,cameras:syncRows()}}if(d.action==="timing_auto_apply"){assert.equal(d.allow_live,false);syncSnapshots=syncSnapshots.map(s=>({...s,delay:d.delays[s.name],enabled:d.delays[s.name]>0,filter:d.delays[s.name]>0?"Retard vidéo (asynchrone)":null,index:d.delays[s.name]>0?0:null}));r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="timing_auto_restore"){syncSnapshots=d.snapshots;r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="reset_obs_calibration"){r={results:d.names.flatMap(name=>d.kinds.map(kind=>({name,kind,ok:true,camera:{...row,name,delay:0,delay_enabled:false,color_enabled:false}})))}}if(d.action==="reset_visca"){r={groups:{"1":{ok:true,rows:[[1,0,1,0,3],[5,-12,12,0,-1]]},"2":{ok:true,rows:[[6,0,8,1,510],[7,0,1,0,3]]}}}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(k,v){savedRegions=v}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("chart:")){this.width=this.naturalWidth=240;this.height=this.naturalHeight=160;this.chart=syntheticChart({},v.slice(6).split(",").map(Number))}else if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else if(v.startsWith("gray:")){this.grayScene=true;this.rgb=v.slice(5).split(",").map(Number)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200||ms===650)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(chartScenario)r={frames:d.names.map(name=>({name,image:"chart:"+(name==="CAM 1"?"1.1,1.35,2.1":chartScenario==="bad"?"1.1,1.25,1.8":"1,1,1"),start:0,end:1}))};else if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=(name==="CAM 1"?80:240)+(timingScenario==="sync"?syncSnapshots.find(s=>s.name===name).delay:0),good=timingScenario==="sync"||name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+(timingScenario==="sync"?":40":":120"):"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(currentCollection==="Handball gris"?"gray:":"")+(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="chart_snapshot"){r={snapshots:[]}}if(d.action==="timing_auto_snapshot"){assert.equal(d.allow_live,false);r={snapshots:syncSnapshots,cameras:syncRows()}}if(d.action==="timing_auto_apply"){assert.equal(d.allow_live,false);syncSnapshots=syncSnapshots.map(s=>({...s,delay:d.delays[s.name],enabled:d.delays[s.name]>0,filter:d.delays[s.name]>0?"Retard vidéo (asynchrone)":null,index:d.delays[s.name]>0?0:null}));r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="timing_auto_restore"){syncSnapshots=d.snapshots;r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="reset_obs_calibration"){r={results:d.names.flatMap(name=>d.kinds.map(kind=>({name,kind,ok:true,camera:{...row,name,delay:0,delay_enabled:false,color_enabled:false}})))}}if(d.action==="reset_visca"){r={groups:{"1":{ok:true,rows:[[1,0,1,0,3],[5,-12,12,0,-1]]},"2":{ok:true,rows:[[6,0,8,1,510],[7,0,1,0,3]]}}}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -277,7 +290,7 @@ async function testChart(){
  assert.equal(q("applyColor").disabled,true);
  // Read a configuration with already defined gray regions and fake fresh
  // screenshots; diagnostics must identify the bad camera without applying.
- const roi=[{x:0,y:0},{x:1,y:1}];savedRegions=JSON.stringify({"CAM 1":{gray:roi},"CAM 2":{gray:roi}});currentCollection="Handball gris";
+ const roi=[{x:.25,y:.25},{x:.75,y:.75}];savedRegions=JSON.stringify({"CAM 1":{gray:roi},"CAM 2":{gray:roi}});currentCollection="Handball gris";
  await q("refresh").onclick();
  before=calls.filter(d=>d.action==="apply").length;
  await q("matchColor").onclick();
@@ -287,7 +300,7 @@ async function testChart(){
  assert(q("matchInfo").textContent.includes("CAM 2"));
  assert.equal(q("applyColor").disabled,true);
  secondRGB=[145,130,110];await q("matchColor").onclick();
- assert.equal(q("grayRows").children[1].children[6].children[0].textContent,"Valide");
+ assert.match(q("grayRows").children[1].children[6].children[0].textContent,/Valide · dominante R/);
  assert.equal(q("applyColor").disabled,false);
  // A failed new calculation must disable a previously valid proposal.
  secondRGB=[255,255,255];await q("matchColor").onclick();
@@ -304,6 +317,10 @@ async function testChart(){
  assert.equal(calls.filter(d=>d.action==="camera_auto_set").length,autoBefore);
  pending=q("autoColor").onclick();assert.equal(q("calConfirm").open,true);
  q("calConfirmAccept").onclick();await pending;
+ assert.equal(calls.filter(d=>d.action==="camera_auto_set").length,autoBefore);
+ assert.match(q("autoColorInfo").textContent,/exposition conservée/);
+ q("autoExposureVISCA").checked=true;
+ pending=q("autoColor").onclick();q("calConfirmAccept").onclick();await pending;
  assert(calls.filter(d=>d.action==="camera_auto_set").length>autoBefore);
  assert.equal(q("grayRows").children[1].children[6].children[0].textContent,"Valide");
  assert.equal(q("applyColor").disabled,false);
@@ -311,7 +328,8 @@ async function testChart(){
  assert.match(q("autoColorInfo").textContent,/CAM 1 : diagnostic déjà valide/);
  assert.match(q("autoColorInfo").textContent,/CAM 2 : VALIDÉE/);
  assert.equal(calls.filter(d=>d.action==="apply").length,before);
- console.log("Calibration UI: bouton auto VISCA, confirmation et proposition OBS indépendante OK");
+ q("autoExposureVISCA").checked=false;
+ console.log("Calibration UI: bouton auto VISCA, exposition protégée par défaut, confirmation et proposition OBS indépendante OK");
  // The second camera remains unreadable past the old 14-round limit.
  // Automatic extension must keep measuring and unlock Apply only when both
  // have eight coherent codes. A permanently unreadable camera stays blocked.
@@ -352,6 +370,8 @@ async function testChart(){
  // explicit acceptance, and preserve the useful per-camera diagnostics.
  savedRegions=JSON.stringify({"CAM 1":{chart:timeROI},"CAM 2":{chart:timeROI}});
  currentCollection="Handball couleurs";await q("refresh").onclick();
+ const chartNativeBefore=calls.filter(d=>d.action==="camera_auto_set").length;
+ assert.equal(q("chartNativeVISCA").checked,false);
  chartScenario=true;pending=q("autoChart").onclick();q("calConfirmAccept").onclick();
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("calConfirmTitle").textContent,"Choisir une référence exploitable");
@@ -366,7 +386,7 @@ async function testChart(){
  await new Promise(setImmediate);await new Promise(setImmediate);assert.equal(q("calConfirm").open,true);
  q("calConfirmAccept").onclick();await pending;
  assert.equal(q("refName").textContent,"★ CAM 2");assert.match(q("chartInfo").textContent,/Référence retenue : CAM 2/);
- assert.match(q("chartInfo").textContent,/Calibration partielle/);chartScenario=false;
+ assert.match(q("chartInfo").textContent,/Calibration partielle/);assert.equal(calls.filter(d=>d.action==="camera_auto_set").length,chartNativeBefore);chartScenario=false;
  console.log("Calibration UI : référence écrêtée, diagnostic conservé, proposition, annulation et confirmation OK");
  // Independent resets and group reset, without erasing unselected areas.
  savedRegions=JSON.stringify({"CAM 1":{gray:roi,time:timeROI,chart:timeROI},"CAM 2":{gray:roi,time:timeROI,chart:timeROI}});
