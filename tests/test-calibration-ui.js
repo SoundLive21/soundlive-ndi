@@ -24,6 +24,9 @@ const fs=require("node:fs"),vm=require("node:vm");
 class Element {
  constructor(tag="div"){this.tagName=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this.dataset={};this.style={};this.classList={toggle(){}}}
  setAttribute(name,value){this[name]=value}
+ showModal(){this.open=true}
+ close(value){this.returnValue=value;this.open=false;this.onclose?.()}
+ focus(){this.focused=true}
  append(...nodes){this.children.push(...nodes)}
  replaceChildren(...nodes){this.children=nodes}
  add(node){this.append(node)}
@@ -38,7 +41,7 @@ class Element {
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>true,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
  fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
@@ -48,6 +51,27 @@ class Element {
  assert(calls.some(d=>d.action==="apply"&&d.changes[0].color.brightness===.13));
  await q("readNative").onclick();
  assert(q("nativeControls").children.length===3);
+ // Confirmation is asynchronous, dismisses safely, and never sends an OBS
+ // change until the user expressly accepts.
+ let before=calls.length,pending=q("resetTiming").onclick();
+ assert.equal(q("calConfirm").open,true);
+ assert.equal(q("calConfirmTitle").textContent,"Réinitialiser les retards");
+ assert.equal(q("calConfirmAccept").className,"red");
+ assert.equal(calls.length,before);
+ q("calConfirmCancel").onclick();await pending;
+ assert.equal(calls.length,before);assert.equal(q("calConfirm").open,false);
+ pending=q("resetTiming").onclick();assert.equal(q("calConfirm").open,true);
+ q("calConfirm").oncancel({preventDefault(){}});await pending;
+ assert.equal(calls.length,before);
+ pending=q("resetTiming").onclick();assert.equal(calls.length,before);
+ q("calConfirmAccept").onclick();await pending;
+ assert.equal(calls.length,before+1);
+ assert.equal(calls.at(-1).action,"apply");
+ assert(calls.at(-1).changes.every(c=>c.delay===0));
+ await q("matchColor").onclick();
+ assert(q("matchInfo").textContent.includes("délimite la carte grise"));
+ console.log("Calibration UI: confirmation, annulation, Échap et retour d’erreur local OK");
+
  q("mireReader").value="reader:0";q("mireReader").onchange();
  assert.equal(q("mireTime").disabled,false);
  await q("mireTime").onclick();
