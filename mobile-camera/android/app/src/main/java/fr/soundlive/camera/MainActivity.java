@@ -697,8 +697,8 @@ public class MainActivity extends ComponentActivity {
  private void stopVisca(){if(visca!=null){visca.close();visca=null;}zoomDirection=0;ui.removeCallbacks(viscaZoomTick);refreshViscaButton();}
  private void showPtz(){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(8),dp(20),dp(8));
-  TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Autoriser une seule console par adresse IP. USB : connexion automatique au dock ESP32. ARM automatique uniquement en simulation ; moteurs réels après calibration et alignement physique.");box.addView(info);
-  EditText remote=new EditText(this);remote.setSingleLine(true);remote.setHint("IP de la console / tablette");remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(remote);
+  TextView info=new TextView(this);info.setText("VISCA Sony UDP 52381 • réseau local uniquement. Adresses des consoles autorisées séparées par une virgule (PTZ et régie). USB : connexion automatique au dock ESP32. ARM automatique uniquement en simulation ; moteurs réels après calibration et alignement physique.");box.addView(info);
+  EditText remote=new EditText(this);remote.setSingleLine(true);remote.setHint("IP tablette, IP régie");remote.setText(getPreferences(MODE_PRIVATE).getString("viscaRemote",""));box.addView(remote);
   TextView independent=new TextView(this);independent.setText("VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.");box.addView(independent);
   TextView dockState=new TextView(this);dockState.setText(dockStatusText);dockDialogStatus=dockState;box.addView(dockState);
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
@@ -713,8 +713,8 @@ public class MainActivity extends ComponentActivity {
    dialog.setOnDismissListener(d->{if(dockDialogStatus==dockState)dockDialogStatus=null;});dialog.show();
   }
   private void startVisca(String r){
-   try{if(!r.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IllegalArgumentException("Adresse IPv4 de la console requise");
-    java.net.InetAddress bind=java.net.InetAddress.getByName("0.0.0.0"),allowed=java.net.InetAddress.getByName(r);if(!(allowed instanceof java.net.Inet4Address)||allowed.isAnyLocalAddress()||allowed.isLoopbackAddress()||allowed.isMulticastAddress()||!allowed.isSiteLocalAddress())throw new IllegalArgumentException("Adresse privée IPv4 de la console requise");
+   try{java.util.Set<java.net.InetAddress> allowed=ViscaServer.controllerAddresses(r);
+    java.net.InetAddress bind=java.net.InetAddress.getByName("0.0.0.0");
     if(visca!=null){visca.close();visca=null;}
     final DockSerial dock=ptzDock;
     visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){

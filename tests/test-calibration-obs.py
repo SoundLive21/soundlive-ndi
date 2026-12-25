@@ -1,0 +1,140 @@
+import base64
+import hashlib
+import json
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import calibration_obs as cal
+
+class FakeOBS:
+    def __init__(self):
+        self.collection="Handball"
+        self.live=False
+        self.filters={"CAM 1":[{"filterKind":"soundlive_local_camera_tap","filterName":"SoundLive capture locale","filterEnabled":True,"filterSettings":{}}],"CAM 2":[]}
+        self.audio=0
+        self.active=False
+        self.calls=[]
+    def __enter__(self):return self
+    def __exit__(self,*_):pass
+    def call(self,kind,**data):
+        self.calls.append((kind,data))
+        if kind=="GetVersion":return {}
+        if kind=="GetSceneCollectionList":return {"currentSceneCollectionName":self.collection}
+        if kind=="GetInputList":return {"inputs":[{"inputName":n,"inputUuid":str(i),"inputKind":"ndi_source"} for i,n in enumerate(self.filters)]+[{"inputName":"UI24","inputKind":"wasapi_input_capture"}]}
+        if kind=="GetStreamStatus":return {"outputActive":self.live}
+        if kind=="GetRecordStatus":return {"outputActive":False}
+        if kind=="GetSourceActive":return {"videoActive":self.active}
+        if kind=="GetSourceFilterKindList":return {"sourceFilterKinds":["color_filter_v2","async_delay_filter"]}
+        if kind=="GetInputAudioSyncOffset":return {"inputAudioSyncOffset":self.audio}
+        if kind=="SetInputAudioSyncOffset":self.audio=data["inputAudioSyncOffset"];return {}
+        if kind=="GetSourceScreenshot":return {"imageData":"data:image/jpeg;base64,abc"}
+        fs=self.filters[data["sourceName"]]
+        if kind=="GetSourceFilterList":return {"filters":[{**r,"filterIndex":i} for i,r in enumerate(fs)]}
+        if kind=="CreateSourceFilter":
+            fs.append({k:data[k] for k in ("filterName","filterKind","filterSettings")}|{"filterEnabled":True});return {}
+        f=next(r for r in fs if r["filterName"]==data["filterName"])
+        if kind=="SetSourceFilterEnabled":f["filterEnabled"]=data["filterEnabled"];return {}
+        if kind=="SetSourceFilterSettings":f["filterSettings"].update(data["filterSettings"]);return {}
+        if kind=="SetSourceFilterIndex":fs.remove(f);fs.insert(data["filterIndex"],f);return {}
+        raise AssertionError(kind)
+class CalibrationTests(unittest.TestCase):
+    def test_control_and_profiles(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball",**data})
+            r=action("configure",host="10.10.2.162",password="SECRET")
+            self.assertEqual(len(r["cameras"]),2)
+            self.assertNotIn("SECRET",json.dumps(r))
+            self.assertEqual(file.stat().st_mode&0o777,0o600)
+            r=action("apply",changes=[{"name":"CAM 1","delay":160,"color":{"brightness":.12}},{"name":"CAM 2","delay":0}])
+            self.assertEqual(r["cameras"][0]["delay"],160)
+            self.assertEqual(r["cameras"][0]["replay_order"],"aligné")
+            self.assertEqual(fake.filters["CAM 1"][0]["filterKind"],"async_delay_filter")
+            action("apply",changes=[{"name":"CAM 1","delay":80}])
+            self.assertEqual(len([f for f in fake.filters["CAM 1"] if f["filterKind"]==cal.DELAY_KIND]),1)
+            r=action("preview",names=["CAM 1","CAM 2"])
+            self.assertEqual(len(r["frames"]),2)
+            self.assertLessEqual(r["frames"][0]["start"],r["frames"][0]["end"])
+            action("audio_set",name="UI24",offset=200)
+            result=action("save_profile",name="Gymnase",names=["CAM 1","CAM 2"])
+            profile=result["profiles"][0]["id"]
+            action("apply",changes=[{"name":"CAM 1","delay":0,"color":{"brightness":0}}])
+            action("audio_set",name="UI24",offset=0)
+            r=action("load_profile",id=profile,native=False)
+            self.assertEqual(r["cameras"][0]["delay"],80)
+            self.assertEqual(r["cameras"][0]["color"]["brightness"],.12)
+            self.assertEqual(fake.audio,200)
+            fake.live=True
+            with self.assertRaisesRegex(ValueError,"direct actif"):action("apply",changes=[{"name":"CAM 1","delay":200}])
+            fake.live=False
+            with self.assertRaises(ValueError):action("apply",changes=[{"name":"UI24","delay":200}])
+            with self.assertRaises(ValueError):action("apply",changes=[{"name":"CAM 1","delay":True}])
+            with self.assertRaises(ValueError):action("apply",changes=[{"name":"CAM 1","color":{"unknown":1}}])
+            with self.assertRaises(ValueError):action("apply",collection="Another",changes=[{"name":"CAM 1","delay":42}])
+            action("bind",name="CAM 1",ip="10.10.2.51")
+            fake.active=True
+            with self.assertRaisesRegex(ValueError,"antenne"):action("camera_set",name="CAM 1",group=1,pairs=[[1,1]])
+            with patch.object(cal,"set_image",return_value=[[1,0,1,1,3]]) as mock:
+                action("camera_set",name="CAM 1",group=1,pairs=[[1,1]],allow_live=True)
+                mock.assert_called_once_with("10.10.2.51",1,[[1,1]])
+            with self.assertRaises(ValueError):action("bind",name="CAM 1",ip="8.8.8.8")
+            self.assertEqual(action("delete_profile",id=profile)["profiles"],[])
+    def test_image_modes_and_payload(self):
+        rows=[[1,0,1,0,3],[2,50,800,100,-1],[3,100000,100000000,10000000,-1],[4,0,1,0,3],[5,-3,3,0,-1]]
+        self.assertEqual(cal.validate_image(1,rows,[[1,1]]),[[1,1],[2,100],[3,10000000]])
+        self.assertEqual(cal.validate_image(1,rows,[[5,-2]]),[[5,-2]])
+        with self.assertRaises(ValueError):cal.validate_image(1,rows,[[2,100]])
+        with self.assertRaises(ValueError):cal.validate_image(1,rows,[[1,1],[5,1]])
+        with self.assertRaises(ValueError):cal.validate_image(1,rows,[[1,9]])
+        payload=cal.image_payload(1,[[5,-2]])
+        self.assertEqual(payload[:7],bytes([129,1,126,83,1,1,5]))
+        self.assertEqual(cal.nibble_int(payload[7:15]),-2)
+        for ip in ("127.0.0.1","8.8.8.8","169.254.1.1","example.org"):
+            with self.assertRaises(ValueError):cal.lan_ip(ip)
+    def test_websocket_auth_masking_and_fragment(self):
+        a,b=socket.socketpair();errors=[]
+        def serve():
+            try:
+                f=b.makefile("rb")
+                lines={}
+                while True:
+                    line=f.readline()
+                    if line==b"\r\n":break
+                    if b":" in line:
+                        k,v=line.split(b":",1);lines[k.lower()]=v.strip()
+                accept=base64.b64encode(hashlib.sha1(lines[b"sec-websocket-key"]+b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+                b.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "+accept+b"\r\n\r\n")
+                def send(o,op=1,fin=True):
+                    raw=o if isinstance(o,bytes) else json.dumps(o).encode()
+                    header=bytes([(128 if fin else 0)|op,len(raw)]) if len(raw)<126 else bytes([(128 if fin else 0)|op,126])+struct.pack("!H",len(raw))
+                    b.sendall(header+raw)
+                def receive():
+                    first,size=f.read(2);self.assertEqual(first,129);self.assertTrue(size&128);size&=127
+                    if size==126:size=struct.unpack("!H",f.read(2))[0]
+                    mask=f.read(4);raw=f.read(size);return json.loads(bytes(v^mask[i%4] for i,v in enumerate(raw)))
+                send({"op":0,"d":{"authentication":{"salt":"s","challenge":"c"}}})
+                identify=receive()
+                secret=base64.b64encode(hashlib.sha256(b"passwords").digest())
+                self.assertEqual(identify["d"]["authentication"],base64.b64encode(hashlib.sha256(secret+b"c").digest()).decode())
+                send({"op":2,"d":{"negotiatedRpcVersion":1}})
+                req=receive()["d"]
+                raw=json.dumps({"op":7,"d":{"requestId":req["requestId"],"requestStatus":{"result":True},"responseData":{"ok":123}}}).encode()
+                send(raw[:40],fin=False);send(raw[40:],op=0)
+                f.close()
+            except Exception as exc:errors.append(exc)
+            finally:b.close()
+        t=threading.Thread(target=serve);t.start()
+        with patch.object(cal.socket,"create_connection",return_value=a):
+            with cal.OBS("10.0.0.1","password") as obs:self.assertEqual(obs.call("GetVersion"),{"ok":123})
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertFalse(errors,errors)
+
+if __name__=="__main__":unittest.main()

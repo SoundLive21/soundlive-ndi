@@ -1396,9 +1396,9 @@ struct CameraScreen: View {
         .sheet(isPresented: $showVisca) {
             NavigationStack {
                 Form {
-                    TextField("IPv4 tablette PTZ",text:$viscaController).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(engine.viscaActive)
+                    TextField("IPv4 tablette, IPv4 régie",text:$viscaController).keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(engine.viscaActive)
                     Text(engine.viscaActive ? "VISCA actif · UDP 52381" : "VISCA arrêté")
-                    Text("VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Sépare les IP autorisées par une virgule. VISCA fonctionne sans ESP32 : zoom, mise au point et commandes caméra. Le dock est facultatif pour PAN/TILT.").font(.footnote).foregroundStyle(.secondary)
                     NavigationLink {
                         ESP32ManagementView()
                     } label: {
@@ -1409,7 +1409,7 @@ struct CameraScreen: View {
                         }
                     }
                     if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {engine.stopVisca()} }
-                    else { Button("Activer VISCA") {engine.startVisca(viscaController.trimmingCharacters(in:.whitespacesAndNewlines));showVisca=false}.disabled(IOSViscaServer.privateIP(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
+                    else { Button("Activer VISCA") {engine.startVisca(viscaController.trimmingCharacters(in:.whitespacesAndNewlines));showVisca=false}.disabled(IOSViscaServer.privateIPs(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
                 }.navigationTitle("PTZ / VISCA").toolbar {ToolbarItem(placement:.confirmationAction){Button("Fermer"){showVisca=false}}}
             }
         }

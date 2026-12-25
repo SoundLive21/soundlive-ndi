@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import templates_obs
 import production_obs
+import calibration_obs
 import sports_live
 import re
 import secrets
@@ -57,7 +58,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.334"
+SOFTWARE_VERSION = "1.4.335"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -99,6 +100,7 @@ PERSONAL_ROOT = ROOT / ".soundlive-personal-medias"
 OVERLAY_FILE = REMOTE_ACCESS / "overlays.json"
 OVERLAY_LOCK = threading.RLock()
 PRODUCTION_OBS_FILE = REMOTE_ACCESS / "production-obs.json"
+CALIBRATION_OBS_FILE = REMOTE_ACCESS / "calibration-obs.json"
 PRODUCTION_WEBM_ROOT = REMOTE_ACCESS / "production-obs-webm"
 PRODUCTION_OBS_LOCK = threading.RLock()
 TEMPLATE_CONFIG_FILE = REMOTE_ACCESS / "templates-obs-configs.json"
@@ -3713,7 +3715,7 @@ class Request(BaseHTTPRequestHandler):
         # request bodies, credentials or periodic receiver heartbeats.
         path = urlsplit(self.path).path
         if path.startswith("/api/") and path not in RECEIVER_PATHS:
-            if self.command == "POST" or status >= 400:
+            if (self.command == "POST" and not getattr(self,"calibration_preview",False)) or status >= 400:
                 LOGGER.log(logging.WARNING if status >= 400 else logging.INFO,
                            "Requête %s API — HTTP %s", self.command, status)
         self.send_response(status)
@@ -3770,7 +3772,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/sport-control", "/sport-statistics", "/retour", "/audio")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/production-obs/calibration", "/sport-control", "/sport-statistics", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3786,7 +3788,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3814,7 +3816,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -4094,6 +4096,23 @@ class Request(BaseHTTPRequestHandler):
                 self.reply(400,{"error":str(error)})
             except OSError:
                 self.reply(500,{"error":"Bibliothèque WebM indisponible."})
+            return
+        if path in ("/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                if path == "/production-obs/calibration":
+                    self.reply(200,(ROOT/"calibration-obs.html").read_bytes())
+                elif path == "/production-obs/calibration.js":
+                    self.reply(200,(ROOT/"calibration-obs.js").read_bytes(),content_type="application/javascript; charset=utf-8")
+                else:
+                    with PRODUCTION_OBS_LOCK:
+                        replay=production_obs.read(PRODUCTION_OBS_FILE).get("replay") or {}
+                    with calibration_obs.LOCK:
+                        self.reply(200,calibration_obs.public(calibration_obs.read(CALIBRATION_OBS_FILE),replay.get("host","")))
+            except (ValueError,OSError):
+                self.reply(400,{"error":"Configuration calibration indisponible."})
             return
         if path in ("/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs"):
             if getattr(self,"grants",None) is not None:
@@ -4765,6 +4784,18 @@ class Request(BaseHTTPRequestHandler):
                             self.reply(200,self.sport_view(state,"admin"))
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
                 except OSError: self.reply(500,{"error":"Enregistrement impossible."})
+                return
+            if path == "/api/production-obs/calibration":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                self.calibration_preview=value.get("action")=="preview"
+                try:
+                    self.reply(200,calibration_obs.execute(CALIBRATION_OBS_FILE,value))
+                except (ValueError,TypeError,KeyError) as error:
+                    self.reply(400,{"error":str(error)})
+                except OSError:
+                    self.reply(503,{"error":"OBS ou caméra injoignable. Vérifie le réseau, le port 4455 et les autorisations."})
                 return
             if path == "/api/production-obs":
                 if getattr(self,"grants",None) is not None:

@@ -2,6 +2,7 @@ import json
 import io
 import sys
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch, MagicMock
 from pathlib import Path
@@ -103,5 +104,11 @@ class ProductionTests(unittest.TestCase):
         p.mutation(state,{"action":"delete_collection","id":key})
         self.assertFalse(state["collections"])
         with self.assertRaises(ValueError): p.mutation(state,{"action":"save_collection","collection":{"name":"bad"}})
+class CalibrationRegressionTests(unittest.TestCase):
+    def test_module(self):
+        root=Path(__file__).resolve().parents[1]
+        subprocess.run([sys.executable,str(root/"tests/test-calibration-obs.py")],check=True)
+        subprocess.run(["node",str(root/"tests/test-calibration-ui.js")],check=True)
+
 if __name__=="__main__": unittest.main()
 

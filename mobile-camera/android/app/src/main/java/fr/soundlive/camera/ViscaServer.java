@@ -9,13 +9,28 @@ import java.io.IOException;
 final class ViscaServer implements AutoCloseable {
  interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); default int scoreboardActivity(){return -1;} int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); default int[] telemetry(){return null;} boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
- private final InetAddress allowed;
+ private final java.util.Set<InetAddress> allowed;
  private final DatagramSocket socket;
  private final Thread worker;
  private volatile boolean closed;
- private final LinkedHashMap<Integer,byte[]> cache=new LinkedHashMap<>();
- ViscaServer(InetAddress local,InetAddress allowed,Control control)throws IOException {
-  this.allowed=allowed;this.control=control;
+ private record RequestKey(InetAddress address,int port,int sequence) {}
+ private final LinkedHashMap<RequestKey,byte[]> cache=new LinkedHashMap<>();
+ static java.util.Set<InetAddress> controllerAddresses(String input)throws IOException {
+  java.util.Set<InetAddress> result=new java.util.LinkedHashSet<>();
+  String[] items=input.trim().split("[,;\\s]+");
+  if(items.length<1||items.length>8)throw new IOException("Une à huit adresses IPv4 privées");
+  for(String item:items){
+   if(!item.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IOException("Adresse IPv4 privée requise");
+   InetAddress addr=InetAddress.getByName(item);
+   if(!(addr instanceof Inet4Address)||!addr.isSiteLocalAddress())throw new IOException("Adresse IPv4 privée requise");
+   result.add(addr);
+  }
+  return result;
+ }
+ ViscaServer(InetAddress local,InetAddress allowed,Control control)throws IOException {this(local,java.util.Collections.singleton(allowed),control);}
+ ViscaServer(InetAddress local,java.util.Set<InetAddress> allowed,Control control)throws IOException {
+  if(allowed.isEmpty()||allowed.size()>8)throw new IOException("Liste VISCA invalide");
+  this.allowed=new java.util.LinkedHashSet<>(allowed);this.control=control;
   socket=new DatagramSocket(null);
   try{socket.bind(new InetSocketAddress(local,52381));}catch(IOException e){socket.close();throw e;}
   worker=new Thread(this::loop,"VISCA UDP");worker.start();
@@ -147,14 +162,14 @@ final class ViscaServer implements AutoCloseable {
   byte[] buf=new byte[512];
   while(!closed){try{
    DatagramPacket packet=new DatagramPacket(buf,buf.length);socket.receive(packet);
-   if(!packet.getAddress().equals(allowed)||packet.getLength()<9)continue;
+   if(!allowed.contains(packet.getAddress())||packet.getLength()<9)continue;
    byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
    if(size<1||size!=raw.length-8)continue;
    if(size>115&&!((size==201||size==453)&&type==0x0100&&u(raw[8])==0x81&&u(raw[9])==1&&u(raw[10])==0x7e&&u(raw[11])==0x5d))continue;
    if(size>16&&!(type==0x0110&&size==21&&u(raw[8])==0x81&&u(raw[9])==9&&u(raw[10])==0x7e&&u(raw[11])==0x61)&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
-   if(type==0x0200&&size==1&&u(raw[8])==1){cache.clear();send(packet,raw,0x0201,bytes(1));continue;}
+   if(type==0x0200&&size==1&&u(raw[8])==1){cache.keySet().removeIf(k->k.address().equals(packet.getAddress())&&k.port()==packet.getPort());send(packet,raw,0x0201,bytes(1));continue;}
    if(type!=0x0100&&type!=0x0110)continue;
-   int seq=number(raw,4);byte[] result=cache.get(seq);
+   RequestKey seq=new RequestKey(packet.getAddress(),packet.getPort(),number(raw,4));byte[] result=cache.get(seq);
    if(result==null){result=execute(Arrays.copyOfRange(raw,8,raw.length),type);cache.put(seq,result);if(cache.size()>64)cache.remove(cache.keySet().iterator().next());}
    if(u(result[1])==0x51)send(packet,raw,0x0111,bytes(0x90,0x41,255));
    send(packet,raw,0x0111,result);

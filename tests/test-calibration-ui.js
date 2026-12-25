@@ -1,0 +1,51 @@
+const assert=require("node:assert/strict");
+const c=require("../calibration-obs.js");
+for(let n of [0,1,42,1234567,0xffffff]){
+ let bits=c.patternBits(n).map(v=>v?230:20);assert.equal(c.unpattern(bits),n);
+ bits[9]=250-bits[9];assert.equal(c.unpattern(bits),null);
+}
+const width=160,height=160,data=new Uint8ClampedArray(width*height*4),bits=c.patternBits(456);
+for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=4*(y*width+x),v=bits[Math.floor(y/20)*8+Math.floor(x/20)]?240:15;data.set([v,v,v,255],i)}
+assert.equal(c.decodeMire({width,height,data},[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]),456);
+let samples={A:[],B:[],C:[]};
+for(let i=0;i<8;i++){let tick=200+i*3;for(const [n,lag] of [["A",80],["B",160],["C",240]])samples[n].push({tick,start:100000+tick*40+lag-10,end:100000+tick*40+lag+10})}
+let result=c.estimate(samples,{A:0,B:0,C:0});assert.equal(result.ok,true);assert.deepEqual(result.rows.map(r=>r.proposed),[160,80,0]);assert.equal(result.residual,160);
+result=c.estimate({A:samples.A.map(s=>({...s,start:s.start+160,end:s.end+160})),B:samples.B.map(s=>({...s,start:s.start+80,end:s.end+80})),C:samples.C},{A:160,B:80,C:0});assert.equal(result.residual,0);assert.deepEqual(result.rows.map(r=>r.proposed),[160,80,0]);
+result=c.estimate({A:samples.A,B:Array(8).fill(samples.B[0])},{});assert.equal(result.ok,false);
+const pix=new Uint8ClampedArray(32*32*4);for(let i=0;i<pix.length;i+=4)pix.set([150,120,100,255],i);
+const stats=c.pixelStats({width:32,height:32,data:pix},[{x:0,y:0},{x:1,y:1}]);assert.deepEqual(stats.mean.map(Math.round),[150,120,100]);
+const match=c.matchGray({mean:[128,128,128],clipped:0},stats,{color_multiply:0xffffff,brightness:0});
+assert(match.gain[0]<match.gain[1]&&match.gain[1]<match.gain[2]);assert(match.settings.brightness>0);
+assert.throws(()=>c.matchGray({mean:[128,128,128],clipped:.9},stats,{}));
+console.log("Calibration UI: mire, latences, signal figé, correction grise OK");
+
+/* Exercise actual admin initialization and live control wiring without a GPU. */
+const fs=require("node:fs"),vm=require("node:vm");
+class Element {
+ constructor(tag="div"){this.tagName=tag;this.children=[];this.value="";this.checked=false;this.disabled=false;this.hidden=false;this.dataset={};this.style={};this.classList={toggle(){}}}
+ append(...nodes){this.children.push(...nodes)}
+ replaceChildren(...nodes){this.children=nodes}
+ add(node){this.append(node)}
+ querySelectorAll(selector){return this.children.flatMap(n=>[(selector===n.tagName||selector==="[data-signal]"&&n.dataset.signal)?n:null,...n.querySelectorAll(selector)].filter(Boolean))}
+ querySelector(selector){return this.querySelectorAll(selector)[0]}
+ getContext(){return {clearRect(){}}}
+}
+(async()=>{
+ const html=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.html"),"utf8"),source=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.js"),"utf8"),elements=new Map;
+ for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)){assert(!elements.has(match[2]),"duplicate id "+match[2]);elements.set(match[2],new Element(match[1]))}
+ const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
+ const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
+ const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
+ const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>true,localStorage:{getItem:()=>null,setItem(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
+ fetch:async(_,opts)=>{if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:"Handball",cameras:[row],audio:[{name:"UI24"}],live:false};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ vm.runInNewContext(source,sandbox);
+ await new Promise(setImmediate);await new Promise(setImmediate);
+ assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,1);assert.equal(q("cameraIP").value,"10.10.2.51");
+ const slider=q("colorControls").querySelector("input");slider.value="0.13";slider.onchange();
+ await new Promise(setImmediate);await new Promise(setImmediate);
+ assert(calls.some(d=>d.action==="apply"&&d.changes[0].color.brightness===.13));
+ await q("readNative").onclick();
+ assert(q("nativeControls").children.length===3);
+ console.log("Calibration UI: initialisation, association VISCA et commandes OBS instantanées OK");
+})().catch(err=>{console.error(err);process.exitCode=1});

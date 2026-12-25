@@ -31,12 +31,20 @@ public final class ScoreboardTransportTest {
     default:throw new UnsupportedOperationException(method.getName());
    }
   });
-  Constructor<?> ctor=serverClass.getDeclaredConstructor(InetAddress.class,InetAddress.class,controlClass);ctor.setAccessible(true);
+  Method addresses=serverClass.getDeclaredMethod("controllerAddresses",String.class);addresses.setAccessible(true);
+  if(((java.util.Set<?>)addresses.invoke(null,"10.10.2.39, 10.10.2.161")).size()!=2)throw new AssertionError("two authorized controllers");
+  try{addresses.invoke(null,"10.10.2.39,8.8.8.8");throw new AssertionError("public controller allowed");}catch(InvocationTargetException expected){if(!(expected.getCause() instanceof java.io.IOException))throw expected;}
+  Constructor<?> ctor=serverClass.getDeclaredConstructor(InetAddress.class,java.util.Set.class,controlClass);ctor.setAccessible(true);
   // The public camera address constructor still enforces the private network
   // allowlist. On an isolated runner use the private transport constructor.
   Constructor<ViscaClient> transport=ViscaClient.class.getDeclaredConstructor(InetAddress.class,int.class);transport.setAccessible(true);
-  try(AutoCloseable server=(AutoCloseable)ctor.newInstance(local,local,control);ViscaClient client=loopback?transport.newInstance(local,52381):ViscaClient.scoreboardPeer(local.getHostAddress())){
+  try(AutoCloseable server=(AutoCloseable)ctor.newInstance(local,java.util.Collections.singleton(local),control);ViscaClient client=loopback?transport.newInstance(local,52381):ViscaClient.scoreboardPeer(local.getHostAddress())){
    if(!Arrays.equals(client.telemetry(),new int[]{3,75,1,365,7200}))throw new AssertionError("telemetry");
+   // Two independent consoles can reuse the same sequence number; one must
+   // never receive a response cached for the other socket.
+   try(ViscaClient one=transport.newInstance(local,52381);ViscaClient two=transport.newInstance(local,52381)){
+    if(!Arrays.equals(one.telemetry(),new int[]{3,75,1,365,7200})||two.scoreboardConfig().length!=71)throw new AssertionError("sequence cache shared between controllers");
+   }
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
    if(client.scoreboardEnabled()!=0)throw new AssertionError("initial status");
    for(int a=0;a<=3;a++){activity[0]=a;if(client.scoreboardActivity()!=a)throw new AssertionError("adaptive activity "+a);}
