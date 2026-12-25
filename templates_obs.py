@@ -702,6 +702,20 @@ def build_pack(data, defaults, default_layout):
             for title,person_key in (("Coach","coach"),("Capitaine","captain")):
                 person=field(person_key+"_"+key,title+" "+team,60)
                 add("Interview – "+title.lower()+" "+side,lower(person,title+" · "+team),[camera(interview_camera-1)])
+    # A clean technical scene compares the exact same camera inputs (and their
+    # source-level delay/colour filters), not separate NDI receivers.
+    columns = 1 if count == 1 else 2 if count <= 4 else 3
+    rows = (count + columns - 1) // columns
+    width, height = 1920 // columns, 1080 // columns
+    mosaic = []
+    for i in range(count):
+        row, col = divmod(i, columns)
+        row_count = min(columns, count - row * columns)
+        x = (1920 - row_count * width) // 2 + col * width
+        y = (1080 - rows * height) // 2 + row * height
+        mosaic.append(camera(i, (x, y, width, height)))
+    add("Multiview – contrôle synchro et couleurs", [], mosaic, clean=True)
+    scenes[-1]["overlay"]["background"] = "#000000"
     if pack=="sport":
         table_scenes("standings","Classement")
         table_scenes("upcoming_matches","Prochains matchs")
@@ -744,7 +758,7 @@ def collection(plan, tokens, origin, sport_graphics_token=None):
         # Non-fullscreen camera layouts use an OBS color source behind video.
         # The overlay must not cover the video windows, so the generator removes
         # the full-frame shape from its stored overlay before exporting.
-        if any(tuple(v["box"])!=(0,0,1920,1080) for v in scene["videos"]):
+        if not scene.get("clean") and any(tuple(v["box"])!=(0,0,1920,1080) for v in scene["videos"]):
             color=scene["overlay"]["background"].lstrip("#")
             r,g,b=(int(color[i:i+2],16) for i in (0,2,4))
             key=("background",color)

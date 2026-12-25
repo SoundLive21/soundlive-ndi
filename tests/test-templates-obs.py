@@ -101,7 +101,7 @@ class TestTemplates(unittest.TestCase):
             self.assertIsNone(change("delete_profile",id=key)["active_profile"])
             self.assertEqual(t.profile_view(t.read_profiles(path))["profiles"],[])
     def test_packs(self):
-        for pack,count in (("seminaire",8),("interview",7),("sport",20)):
+        for pack,count in (("seminaire",9),("interview",8),("sport",21)):
             with self.subTest(pack=pack):
                 p=self.make(pack)
                 self.assertEqual(len(p["scenes"]),count)
@@ -121,6 +121,8 @@ class TestTemplates(unittest.TestCase):
                         if s["name"]=="Plan large sans habillage":
                             self.assertEqual(len(s["settings"]["items"]),1)
                             self.assertEqual(by_name[s["settings"]["items"][0]["name"]]["id"],"ndi_source")
+                        elif s["name"]=="Multiview – contrôle synchro et couleurs":
+                            self.assertTrue(all(by_name[i["name"]]["id"]=="ndi_source" for i in s["settings"]["items"]))
                         else:
                             self.assertEqual(by_name[s["settings"]["items"][-1]["name"]]["id"],"browser_source")
                 if pack=="sport":
@@ -129,6 +131,54 @@ class TestTemplates(unittest.TestCase):
                     scores=[l for s in p["scenes"] for l in s["overlay"]["layout"] if l["kind"]=="scoreboard"]
                     self.assertTrue(scores)
                     self.assertTrue(all(l["score_host"]=="scorecam" for l in scores))
+    def test_calibration_multiview(self):
+        name="Multiview – contrôle synchro et couleurs"
+        for pack in t.PACKS:
+            for count in range(1,9):
+                with self.subTest(pack=pack,count=count):
+                    config={"camera_count":count,"logo":"",**{f"cam{i}":f"Source NDI {i}" for i in range(1,count+1)}}
+                    p=self.make(pack,**config)
+                    scene=next(s for s in p["scenes"] if s["name"]==name)
+                    self.assertTrue(scene["clean"])
+                    self.assertEqual(scene["overlay"]["background"],"#000000")
+                    self.assertFalse(scene["overlay"]["logo_visible"])
+                    self.assertEqual([v["ndi"] for v in scene["videos"]],[f"Source NDI {i}" for i in range(1,count+1)])
+                    boxes=[v["box"] for v in scene["videos"]]
+                    self.assertEqual(len(boxes),count)
+                    for i,(x,y,w,h) in enumerate(boxes):
+                        self.assertEqual(w*9,h*16)
+                        self.assertGreaterEqual(min(x,y),0)
+                        self.assertLessEqual(x+w,1920)
+                        self.assertLessEqual(y+h,1080)
+                        for a,b,c,d in boxes[:i]:
+                            self.assertTrue(x+w<=a or a+c<=x or y+h<=b or b+d<=y)
+                    if count==4:
+                        self.assertEqual(boxes,[(0,0,960,540),(960,0,960,540),(0,540,960,540),(960,540,960,540)])
+                    if count==8:
+                        self.assertEqual(boxes[-2:],[(320,720,640,360),(960,720,640,360)])
+                    tokens=[None if s.get("clean") else "a"*48 for s in p["scenes"]]
+                    c=t.collection(p,tokens,"https://regie:8766","b"*48)
+                    by_name={s["name"]:s for s in c["sources"]}
+                    items=by_name[name]["settings"]["items"]
+                    self.assertEqual(len(items),count)
+                    self.assertNotIn("Habillage • "+name,by_name)
+                    for item,video in zip(items,scene["videos"]):
+                        cam=by_name[item["name"]]
+                        self.assertEqual(cam["id"],"ndi_source")
+                        self.assertEqual(cam["settings"]["ndi_source_name"],video["ndi"])
+                        self.assertEqual(cam["uuid"],item["source_uuid"])
+                        self.assertTrue(cam["settings"]["ndi_recv_hw_accel"])
+                        self.assertEqual(cam["filters"][0]["id"],"async_delay_filter")
+                        self.assertTrue(item["visible"])
+                        self.assertEqual(item["bounds_type"],2)
+                        self.assertEqual(tuple(item["pos"].values())+tuple(item["bounds"].values()),video["box"])
+                        # Every mosaic input is already referenced by a normal scene.
+                        self.assertTrue(any(
+                            any(other["source_uuid"]==cam["uuid"] for other in src["settings"]["items"])
+                            for src in c["sources"] if src["id"]=="scene" and src["name"]!=name
+                        ))
+                    self.assertEqual(len([s for s in c["sources"] if s["id"]=="ndi_source"]),count+(pack=="seminaire"))
+                    self.assertEqual(c["current_program_scene"],"Attente")
     def test_camera_sources_hardware_acceleration_and_zero_delay(self):
         for pack in ("sport","seminaire","interview"):
             p=self.make(pack,cam1="CAM 1 (S21)",cam2="CAM 1 (S21)",cam3="")
