@@ -10,6 +10,7 @@ function borderBit(x,y){return (x+y+(x===7&&y>2?1:0))&1}
 // A different magic word AND CRC domain identify the cadence unambiguously.
 function markerTick(now,step=STEP_MS){return (Math.floor(now/step)*(step/STEP_MS))&0xffffff}
 function patternBits(tick,step=STEP_MS){const b=[tick>>>16&255,tick>>>8&255,tick&255],bits=[],slow=step===SLOW_STEP_MS;for(const v of [...b,crc8(slow?[...b,0x53]:b)])for(let k=7;k>=0;k--)bits.push(v>>>k&1);bits.push(...(slow?[0,1,0,0]:[1,0,1,1]));return Array.from({length:64},(_,i)=>{let x=i%8,y=i>>3;return x===0||x===7||y===0||y===7?borderBit(x,y):bits[(y-1)*6+x-1]})}
+const CHART_COLORS=["#202020","#505050","#787878","#999999","#bcbcbc","#e0e0e0","#b85f54","#5d9c67","#596fbb","#57a5a9","#a36ca6","#c0b65f","#b77c60","#c99782","#6f8ba8","#647647","#9a679d","#158c89","#ed9d31","#505bb0","#b44055","#e1cf55","#bc5792","#79ac46"];
 // SL_MIRE_PATTERN_END
 function readPattern(vals){
  const white=[],black=[];for(let i=0;i<64;i++){const x=i%8,y=i>>3;if(x===0||x===7||y===0||y===7)(borderBit(x,y)?white:black).push(vals[i])}
@@ -314,7 +315,96 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
  }
 }
 
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming};}
+// The same chart is rendered on a local screen and a remote reader.
+// Moderate patches leave headroom for camera exposure and gamut differences.
+function readColorChart(img,points){
+ if(!img?.data||!points||points.length!==4)return{error:"Délimite les quatre coins de la mire couleurs."};
+ if(points.some(p=>!Number.isFinite(p.x+p.y)||p.x<0||p.x>1||p.y<0||p.y>1))return{error:"Mire hors image."};
+ const cross=(a,b,c)=>(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+ if(points.some((p,i)=>cross(p,points[(i+1)%4],points[(i+2)%4])<=0))return{error:"Coins dans le mauvais ordre ou mire déformée."};
+ const warp=transform(points);if(!warp)return{error:"Mire trop petite."};
+ const patches=[];
+ for(let y=0;y<4;y++)for(let x=0;x<6;x++){
+  const hist=Array.from({length:3},()=>Array(256).fill(0)),seen=new Set();let n=0,dark=0,bright=0,clipped=0;
+  for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
+   const p=warp((x+.5+dx*.055)/6,(y+.5+dy*.055)/4);
+   if(!Number.isFinite(p.x+p.y)||p.x<0||p.x>=1||p.y<0||p.y>=1)return{error:"Mire hors image."};
+   const i=(Math.floor(p.y*img.height)*img.width+Math.floor(p.x*img.width))*4;
+   if(seen.has(i))continue;seen.add(i);n++;
+   const v=[img.data[i],img.data[i+1],img.data[i+2]],d=Math.min(...v)<8,b=Math.max(...v)>247;
+   dark+=Number(d);bright+=Number(b);clipped+=Number(d||b);v.forEach((v,k)=>hist[k][v]++);
+  }
+  if(n<16)return{error:"Mire trop petite : rapproche ou zoome la caméra."};
+  const mean=hist.map(h=>{let total=0,count=0,seen=0;h.forEach((v,i)=>{const end=seen+v,take=Math.max(0,Math.min(end,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=end});return total/count});
+  patches.push({mean,hist,n,clipped:clipped/n,dark:dark/n,bright:bright/n});
+ }
+ const gray=patches.slice(0,6).map(p=>p.mean.reduce((a,b)=>a+b)/3);
+ if(gray[5]-gray[0]<40||gray.some((v,i)=>i&&v<gray[i-1]-8))return{error:"Échelle des gris non reconnue : vérifie la mire et ses coins."};
+ const uniform=patches.filter(p=>p.hist.every(h=>{let a=0,lo=0,hi=255;for(let i=0;i<256;i++){a+=h[i];if(a<=p.n*.1)lo=i;if(a>=p.n*.9){hi=i;break}}return hi-lo<=75})).length;
+ const chroma=patches.slice(6).filter(p=>Math.max(...p.mean)-Math.min(...p.mean)>18).length;
+ if(uniform<20||chroma<5)return{error:"Cases non uniformes ou couleurs non reconnues : vérifie les reflets et le cadrage."};
+ return{patches,clipped:patches.filter(p=>p.clipped>.12).length};
+}
+function chartIndices(ref){
+ if(!ref?.patches)return[];
+ const ids=ref.patches.flatMap((p,i)=>p.clipped<=.12?[i]:[]);
+ return ids.filter(i=>i<6).length>=4&&ids.filter(i=>i>=6).length>=10?ids:[];
+}
+function chartError(ref,view,ids=chartIndices(ref)){
+ if(!view?.patches||!ids.length)return Infinity;
+ let sum=0,count=0;for(const i of ids){const w=i<6?2:1;for(let k=0;k<3;k++){sum+=w*(ref.patches[i].mean[k]-view.patches[i].mean[k])**2;count+=w}}
+ return Math.sqrt(sum/count);
+}
+const CHART_PARAMS=[["brightness",-1,1,.08],["contrast",-2,2,.12],["gamma",-3,3,.15],["saturation",-1,5,.18],["hue_shift",-180,180,8],["r",0,255,18],["g",0,255,18],["b",0,255,18]];
+function chartVector(settings){return [...CHART_PARAMS.slice(0,5).map(([k])=>settings[k]??0),...rgb(settings.color_multiply??0xffffff)]}
+function chartSettings(v,base){const s={...COLOR_DEFAULTS,...base};CHART_PARAMS.slice(0,5).forEach(([k],i)=>s[k]=Math.round(v[i]*10000)/10000);s.color_multiply=pack(v.slice(5).map(Math.round));return s}
+function solveChart(matrix,target){
+ // Ridge-regularized least squares with partial pivoting.
+ const n=matrix.length,m=target.length,a=matrix.map((col,i)=>[...matrix.map((other,j)=>col.reduce((s,v,k)=>s+v*other[k],0)+(i===j?m*2:0)),col.reduce((s,v,k)=>s+v*target[k],0)]);
+ for(let i=0;i<n;i++){let p=i;for(let j=i+1;j<n;j++)if(Math.abs(a[j][i])>Math.abs(a[p][i]))p=j;[a[i],a[p]]=[a[p],a[i]];const d=a[i][i];if(Math.abs(d)<1e-8)return Array(n).fill(0);for(let k=i;k<=n;k++)a[i][k]/=d;for(let j=0;j<n;j++)if(j!==i){const f=a[j][i];for(let k=i;k<=n;k++)a[j][k]-=f*a[i][k]}}
+ return a.map(r=>r[n]);
+}
+async function optimizeChart({ref,initial,snapshot,apply,restore,measure,aborted=()=>false,progress=()=>{}}){
+ const ids=chartIndices(ref),before=chartError(ref,initial,ids);
+ let best={settings:snapshot.enabled?snapshot.settings:COLOR_DEFAULTS,snapshot,chart:initial,error:before},current=snapshot,dirty=false,rollbackError="",attempts=0;
+ const check=()=>{if(aborted())throw Error("Arrêt demandé.")};
+ const vector=chart=>ids.flatMap(i=>chart.patches[i].mean.map(v=>v*(i<6?Math.SQRT2:1)));
+ const result=(reason="")=>({before,after:best.error,clipped:best.chart?.clipped,attempts,reason,rollbackError});
+ async function trial(settings){
+  check();dirty=true;attempts++;progress("Mesure "+attempts+" · écart "+best.error.toFixed(1));
+  current=await apply(settings,current);check();
+  const chart=await measure();check();if(chart.error)throw Error(chart.error);
+  return{settings,snapshot:current,chart,error:chartError(ref,chart,ids)};
+ }
+ async function returnBest(){
+  if(current!==best.snapshot){current=await restore(best.snapshot,current);const verified=await measure();if(verified.error)throw Error(verified.error);const error=chartError(ref,verified,ids);if(error>best.error+3)throw Error("Mesure de contrôle instable.");best={...best,snapshot:current,chart:verified,error};}
+  dirty=false;
+ }
+ if(!Number.isFinite(before))return result("Mire de référence ou caméra invalide.");
+ try{
+  for(let pass=0;pass<2&&best.error>8;pass++){
+   check();const base=best,values=chartVector(base.settings),raw=vector(base.chart),target=vector(ref).map((v,i)=>v-raw[i]),matrix=[];
+   for(let i=0;i<values.length;i++){
+    const [,lo,hi,step]=CHART_PARAMS[i],probe=values.slice();probe[i]=clamp(values[i]+(values[i]+step>hi?-step:step),lo,hi);const delta=(probe[i]-values[i])/step;
+    if(!delta){matrix.push(raw.map(()=>0));continue}
+    const t=await trial(chartSettings(probe,base.settings));matrix.push(vector(t.chart).map((v,k)=>(v-raw[k])/delta));
+    if(t.error+.5<best.error&&t.chart.clipped<=base.chart.clipped)best=t;
+   }
+   const solution=solveChart(matrix,target);
+   const v=values.map((x,i)=>{const [,lo,hi,step]=CHART_PARAMS[i];return clamp(x+clamp(solution[i],-3,3)*step,lo,hi)});
+   const t=await trial(chartSettings(v,base.settings));if(t.error+.5<best.error&&t.chart.clipped<=base.chart.clipped)best=t;
+   await returnBest();
+   if(base.error-best.error<.5)break;
+  }
+  return result(best.error<=8&&best.chart.clipped<=ref.clipped?"Harmonisation vérifiée":best.error<before-.5?"Amélioration mesurée · écart résiduel":"Pas d’amélioration mesurable");
+ }catch(e){
+  if(e.noMutation){if(dirty)rollbackError="État OBS modifié ailleurs ; vérifie le filtre.";dirty=false}
+  if(dirty){try{await returnBest()}catch(err){rollbackError=err.message}}
+  return result(e.message);
+ }
+}
+
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming,CHART_COLORS,readColorChart,chartError,optimizeChart};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
@@ -322,7 +412,10 @@ function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();el
 if(new URLSearchParams(location.search).has("target")){
  const params=new URLSearchParams(location.search);let step=params.has("slow")?SLOW_STEP_MS:STEP_MS,prev=-1;
  q("app").hidden=true;q("target").hidden=false;q("targetFullscreen").onclick=fullscreen;
- q("grayTarget").onclick=()=>{const gray=q("target").classList.toggle("gray");q("grayTarget").textContent=gray?"Mire temporelle":"Gris"};
+ const setMode=mode=>{q("target").classList.toggle("gray",mode==="gray");q("target").classList.toggle("chart",mode==="color");q("localPatches").hidden=mode!=="color";q("grayTarget").textContent=mode==="gray"?"Mire temporelle":"Gris";q("colorTarget").textContent=mode==="color"?"Mire temporelle":"Couleurs"};
+ for(const color of CHART_COLORS){const patch=document.createElement("div");patch.style.backgroundColor=color;q("localPatches").append(patch)}
+ q("grayTarget").onclick=()=>setMode(q("target").classList.contains("gray")?"time":"gray");
+ q("colorTarget").onclick=()=>setMode(q("target").classList.contains("chart")?"time":"color");setMode(params.has("color")?"color":"time");
  function rateLabel(){q("targetRate").textContent=step===SLOW_STEP_MS?"ROBUSTE · 120 ms":"PRÉCISE · 40 ms"}
  q("targetRate").onclick=()=>{step=step===STEP_MS?SLOW_STEP_MS:STEP_MS;prev=-1;rateLabel()};rateLabel();
  const ctx=q("pattern").getContext("2d");function draw(now){const tick=markerTick(now,step);if(tick!==prev){prev=tick;patternBits(tick,step).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});q("targetTime").textContent=(tick*STEP_MS/1000).toFixed(2)+" s · "+step+" ms"}requestAnimationFrame(draw)}requestAnimationFrame(draw);return
@@ -420,15 +513,15 @@ function pick(name){if(!cam(name)||cam(name).error||state.measuring)return;state
 function renderCams(){const wrap=q("cameras");wrap.replaceChildren();if(!state.cameras.length){wrap.append(el("p","Aucune source caméra compatible dans cette collection.","muted"));return}
  for(const c of state.cameras){const box=el("div",undefined,"cam"+(c.name===state.selected?" selected":"")+(c.name===state.reference?" reference":""));const image=el("img");image.alt=c.name;const f=state.frames.get(c.name);if(f?.src)image.src=f.src;image.dataset.camera=c.name;image.onclick=()=>pick(c.name);const preview=el("div",undefined,"cam-preview");preview.append(image);box.append(preview);
  const head=el("div",undefined,"camhead"),check=el("input");check.type="checkbox";check.checked=state.included.has(c.name);check.disabled=!!c.error||state.measuring;check.title="Inclure dans la calibration";check.onchange=()=>{if(check.checked&&state.included.size>=8){check.checked=false;status("8 sources maximum à la fois.",true);return}check.checked?state.included.add(c.name):state.included.delete(c.name);invalidate()};head.append(check);const name=el("button",c.name,"choose");name.title=c.name;name.onclick=()=>pick(c.name);head.append(name);const isRef=c.name===state.reference,star=el("button",isRef?"★ RÉFÉRENCE":"☆ RÉF.","camref"+(isRef?" active":""));star.title=isRef?"Caméra de référence actuelle":"Définir "+c.name+" comme caméra de référence";star.setAttribute("aria-label",star.title);star.setAttribute("aria-pressed",String(isRef));star.disabled=!!c.error||state.measuring;star.onclick=()=>{state.reference=c.name;state.mark=null;invalidate();renderCams();renderSelected()};preview.append(star);box.append(head);
- const foot=el("div",undefined,"camfoot");foot.append(el("span",c.error||((c.delay_enabled?c.delay:0)+" ms · "+(c.kind||"OBS")+(c.replay_order==="aligné"?" · Replay aligné":c.replay_order==="à aligner"?" · Replay à aligner":""))));const signal=el("span",f?.error?"INDISPONIBLE":f?.src?"IMAGE":"ATTENTE","signal"+(f?.error?" error":""));signal.dataset.signal=c.name;foot.append(signal);box.append(foot);wrap.append(box)}
+ const foot=el("div",undefined,"camfoot");if(c.replay_duplicates?.length){const warn=el("span","NDI dupliqué : "+c.replay_duplicates.join(", "),"warn");foot.append(warn)}foot.append(el("span",c.error||((c.delay_enabled?c.delay:0)+" ms · "+(c.kind||"OBS")+(c.replay_order==="aligné"?" · Capture Replay après retard":c.replay_order==="à aligner"?" · Replay à aligner":c.replay_order==="absent"?" · Capture Replay locale absente":c.replay_order==="désactivé"?" · Capture Replay désactivée":c.replay_order==="sans retard"?" · Capture Replay sans retard":""))));const signal=el("span",f?.error?"INDISPONIBLE":f?.src?"IMAGE":"ATTENTE","signal"+(f?.error?" error":""));signal.dataset.signal=c.name;foot.append(signal);box.append(foot);wrap.append(box)}
 }
-function drawView(id,name,mode=null){const canvas=q(id),ctx=canvas.getContext("2d"),f=state.frames.get(name);if(!f?.img){ctx.clearRect(0,0,canvas.width,canvas.height);return}if(canvas.width!==f.img.width||canvas.height!==f.img.height){canvas.width=f.img.width;canvas.height=f.img.height}ctx.drawImage(f.img,0,0);const regions=state.regions[name]||{};for(const [kind,pts] of Object.entries(regions)){if(!Array.isArray(pts)||pts.length<2)continue;ctx.strokeStyle=kind==="time"?"#4db9ff":"#37dc93";ctx.lineWidth=2;ctx.beginPath();if(kind==="gray"){const [a,b]=pts;ctx.rect(a.x*canvas.width,a.y*canvas.height,(b.x-a.x)*canvas.width,(b.y-a.y)*canvas.height)}else{pts.forEach((p,i)=>i?ctx.lineTo(p.x*canvas.width,p.y*canvas.height):ctx.moveTo(p.x*canvas.width,p.y*canvas.height));if(pts.length===4)ctx.closePath()}ctx.stroke()}if(state.mark?.name===name){ctx.fillStyle="#ffd56c";for(const p of state.mark.points){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,5,0,2*Math.PI);ctx.fill()}}}
+function drawView(id,name,mode=null){const canvas=q(id),ctx=canvas.getContext("2d"),f=state.frames.get(name);if(!f?.img){ctx.clearRect(0,0,canvas.width,canvas.height);return}if(canvas.width!==f.img.width||canvas.height!==f.img.height){canvas.width=f.img.width;canvas.height=f.img.height}ctx.drawImage(f.img,0,0);const regions=state.regions[name]||{};for(const [kind,pts] of Object.entries(regions)){if(!Array.isArray(pts)||pts.length<2)continue;ctx.strokeStyle=kind==="time"?"#4db9ff":kind==="chart"?"#ffd56c":"#37dc93";ctx.lineWidth=2;ctx.beginPath();if(kind==="gray"){const [a,b]=pts;ctx.rect(a.x*canvas.width,a.y*canvas.height,(b.x-a.x)*canvas.width,(b.y-a.y)*canvas.height)}else{pts.forEach((p,i)=>i?ctx.lineTo(p.x*canvas.width,p.y*canvas.height):ctx.moveTo(p.x*canvas.width,p.y*canvas.height));if(pts.length===4)ctx.closePath()}ctx.stroke()}if(state.mark?.name===name){ctx.fillStyle="#ffd56c";for(const p of state.mark.points){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,5,0,2*Math.PI);ctx.fill()}}}
 function hist(id,name,metric){const f=state.frames.get(name),canvas=q(id),ctx=canvas.getContext("2d");ctx.clearRect(0,0,canvas.width,canvas.height);if(!f?.data)return;const stats=pixelStats(f.data,[{x:0,y:0},{x:1,y:1}]);if(!stats)return;const max=Math.max(...stats.hist.flat());["#f87171","#4ade80","#60a5fa"].forEach((col,k)=>{ctx.beginPath();ctx.strokeStyle=col;ctx.lineWidth=1.2;stats.hist[k].forEach((n,x)=>{const px=x*canvas.width/255,py=canvas.height-1-(canvas.height-3)*Math.sqrt(n/max);x?ctx.lineTo(px,py):ctx.moveTo(px,py)});ctx.stroke()});q(metric).textContent="RGB "+stats.mean.map(x=>Math.round(x)).join(" / ")+" · écrêtage "+Math.round(stats.clipped*100)+" %"}
 function repaint(){drawView("referenceView",state.reference);drawView("selectedView",state.selected);hist("refHist",state.reference,"refMetrics");hist("selHist",state.selected,"selMetrics")}
 function renderSelected(){const c=cam(state.selected);q("refName").textContent="★ "+(state.reference||"Référence");q("selectedName").textContent=state.selected||"Caméra sélectionnée";q("manualDelay").value=c?.delay||0;q("cameraIP").value=state.bindings[state.collection]?.[state.selected]||"";renderColor();renderNative();repaint();paintSimulation()}
-q("markTime").onclick=()=>mark("time");q("markGray").onclick=()=>mark("gray");
-function mark(kind){if(!state.selected||state.measuring)return;state.mark={kind,name:state.selected,points:[]};showInfo("markHint",kind==="time"?"Clique les 4 coins de la grille sur la vue sélectionnée (HG → HD → BD → BG).":"Clique deux coins opposés de la carte grise sur la vue sélectionnée.");}
-q("selectedView").onclick=e=>{const m=state.mark;if(!m||m.name!==state.selected||!state.frames.get(m.name)?.data)return;const r=e.currentTarget.getBoundingClientRect(),c=e.currentTarget;const scale=Math.min(r.width/c.width,r.height/c.height),w=c.width*scale,h=c.height*scale;const x=(e.clientX-r.left-(r.width-w)/2)/w,y=(e.clientY-r.top-(r.height-h)/2)/h;if(x<0||x>1||y<0||y>1)return;m.points.push({x,y});if(m.points.length===(m.kind==="time"?4:2)){(state.regions[m.name]??={})[m.kind]=m.points;state.mark=null;saveRegions();invalidate();showInfo("markHint","Zone enregistrée · "+m.name)}else showInfo("markHint",m.points.length+" point(s) enregistré(s).");repaint()};
+q("markTime").onclick=()=>mark("time");q("markGray").onclick=()=>mark("gray");q("markChart").onclick=()=>mark("chart");
+function mark(kind){if(!state.selected||state.measuring)return;state.mark={kind,name:state.selected,points:[]};showInfo("markHint",kind!=="gray"?"Clique les 4 coins de la grille sur la vue sélectionnée (HG → HD → BD → BG).":"Clique deux coins opposés de la carte grise sur la vue sélectionnée.");}
+q("selectedView").onclick=e=>{const m=state.mark;if(!m||m.name!==state.selected||!state.frames.get(m.name)?.data)return;const r=e.currentTarget.getBoundingClientRect(),c=e.currentTarget;const scale=Math.min(r.width/c.width,r.height/c.height),w=c.width*scale,h=c.height*scale;const x=(e.clientX-r.left-(r.width-w)/2)/w,y=(e.clientY-r.top-(r.height-h)/2)/h;if(x<0||x>1||y<0||y>1)return;m.points.push({x,y});if(m.points.length===(m.kind==="gray"?2:4)){(state.regions[m.name]??={})[m.kind]=m.points;state.mark=null;saveRegions();invalidate();showInfo("markHint","Zone enregistrée · "+m.name)}else showInfo("markHint",m.points.length+" point(s) enregistré(s).");repaint()};
 async function imageData(src){const img=new Image();img.src=src;await img.decode();const cn=document.createElement("canvas");cn.width=img.naturalWidth;cn.height=img.naturalHeight;const ctx=cn.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,0,0);return {img,data:ctx.getImageData(0,0,cn.width,cn.height)}}
 async function getFrames(names){const result=await request("preview",{names});await Promise.all(result.frames.map(async f=>{if(f.error){state.frames.set(f.name,{error:f.error});return}try{const d=await imageData(f.image);state.frames.set(f.name,{...d,src:f.image,start:f.start,end:f.end})}catch{state.frames.set(f.name,{error:"Image invalide"})}}));for(const img of q("cameras").querySelectorAll("img")){const f=state.frames.get(img.dataset.camera);if(f?.src)img.src=f.src;else if(f?.error)img.removeAttribute("src")}for(const s of q("cameras").querySelectorAll("[data-signal]")){const f=state.frames.get(s.dataset.signal);s.textContent=f?.error?"INDISPONIBLE":f?.src?"IMAGE":"ATTENTE";s.classList.toggle("error",!!f?.error)}repaint();return result.frames}
 async function poll(){if(document.visibilityState==="visible"&&state.connected&&state.preview&&!state.busy&&!state.measuring&&!state.liveQueue.size){const names=[...new Set([state.selected,state.reference,...checked()].filter(Boolean))].slice(0,8);if(names.length){state.polling=true;try{await getFrames(names)}catch(e){status("Aperçu OBS : "+e.message,true)}finally{state.polling=false}}}setTimeout(poll,1500)}
@@ -667,6 +760,75 @@ q("autoColor").onclick=()=>task(async()=>{
   autoColorRunning=false;state.measuring=false;q("autoColor").disabled=false;q("stopAutoColor").disabled=true;renderCams();renderSelected();
  }
 },message=>showInfo("autoColorInfo",message,true));
+let chartRunning=false,chartAbort=false;
+q("stopAutoChart").onclick=()=>{chartAbort=true;q("stopAutoChart").disabled=true;showInfo("chartInfo","Arrêt demandé · retour au dernier réglage mesuré…")};
+if(typeof window!=="undefined")window.addEventListener("beforeunload",e=>{if(chartRunning){e.preventDefault();e.returnValue=""}});
+q("autoChart").onclick=()=>task(async()=>{
+ const names=checked(),reference=state.reference;
+ if(names.length<2||!names.includes(reference))throw Error("Coche la référence et au moins une autre caméra.");
+ if(names.some(n=>state.regions[n]?.chart?.length!==4))throw Error("Délimite les quatre coins de la mire couleurs sur toutes les caméras cochées.");
+ if(state.liveQueue.size)throw Error("Attends la fin des réglages manuels.");
+ if(!await confirmAction("Harmonisation automatique des couleurs","Garde la mire couleurs et les caméras immobiles. SoundLive peut modifier les réglages VISCA si le gris est invalide, puis tester et vérifier les filtres OBS. La correction OBS de la référence reste inchangée. Ne lance ni direct ni enregistrement. L’opération peut prendre quelques minutes.","HARMONISER"))return;
+ chartRunning=true;chartAbort=false;state.measuring=true;state.mark=null;mireLocked=true;mireControls();invalidate();
+ q("autoChart").disabled=true;q("stopAutoChart").disabled=false;renderCams();
+ const notes=[],samples=Object.create(null),wait=ms=>new Promise(r=>setTimeout(r,ms));
+ const report=(message="",error=false)=>showInfo("chartInfo",[...notes,message].filter(Boolean).join("\n"),error);
+ const measure=async n=>{const f=await getFrames([n]);const frame=state.frames.get(n);return f.some(v=>v.name===n&&!v.error)&&frame?.data?readColorChart(frame.data,state.regions[n].chart):{error:"Image OBS indisponible."}};
+ const bindings=state.bindings[state.collection]||{};
+ try{
+  // Also checks that OBS is off-air, before touching the physical cameras.
+  await request("chart_snapshot",{names});report("Mesure initiale de la mire…");
+  for(const name of [reference,...names.filter(n=>n!==reference)]){
+   if(chartAbort)break;
+   let chart=await measure(name);
+   if(!chart.error&&!diagnoseGray(chart.patches[2]).ok){
+    const ip=bindings[name];
+    if(ip&&names.filter(n=>bindings[n]===ip).length===1){
+     try{
+      const initial=await request("camera_auto_read",{name,ip});
+      const result=await adjustNativeGray({initial:chart.patches[2],groups:initial.groups||{},set:async(group,pairs)=>{
+       await request("camera_auto_set",{name,ip,group,pairs});await wait(1200+(cam(name)?.delay_enabled?cam(name).delay:0));
+       const r=await request("camera_auto_read",{name,ip,group});return r.rows;
+      },measure:async()=>{const c=await measure(name);return c.patches?.[2]||null},aborted:()=>chartAbort,progress:m=>report(name+" · VISCA · "+m)});
+      notes.push(name+" : VISCA · "+(result.ok?"gris validé":result.reason));
+      chart=await measure(name);
+      if(!result.ok)chart={error:"Gris invalide après VISCA."};
+     }catch(e){chart={error:"VISCA : "+e.message}}
+    }else chart={error:"Gris invalide. Associe une IP VISCA unique ou règle l’exposition."};
+   }
+   samples[name]=chart;
+   if(chart.error)notes.push(name+" : "+chart.error);
+   else notes.push(name+" : "+chart.clipped+" / 24 cases écrêtées.");
+   report("");
+  }
+  if(chartAbort)return report("Arrêt demandé.",true);
+  if(!chartIndices(samples[reference]).length)throw Error("Référence invalide : vérifie la mire, l’exposition et la balance des blancs.");
+  // Fresh filter state after native exposure/white-balance adjustments.
+  const snapshot=(await request("chart_snapshot",{names})).snapshots;
+  const ref=samples[reference];
+  for(const name of names.filter(n=>n!==reference)){
+   if(chartAbort)break;
+   if(samples[name]?.error||!samples[name])continue;
+   const original=snapshot.find(s=>s.name===name);
+   if(!original||original.kind&&original.kind!=="color_filter_v2"){notes.push(name+" : filtre OBS ancien ou absent de l’inventaire, ignoré.");continue}
+   const change=async(action,data)=>{
+    const r=await request(action,data);
+    if(r.errors?.length){const e=Error(r.errors.join(" · "));if(r.modified===false)e.noMutation=true;throw e}
+    if(!r.snapshot)throw Error("Réglage non confirmé par OBS.");
+    mergeRows(r.cameras);return r.snapshot;
+   };
+   const result=await optimizeChart({ref,initial:samples[name],snapshot:original,
+    apply:(settings,previous)=>change("chart_apply",{settings,previous}),
+    restore:(snapshot,previous)=>change("chart_restore",{snapshot,previous}),
+    measure:async()=>{await wait(650);return measure(name)},aborted:()=>chartAbort,progress:m=>report(name+" · "+m)});
+   notes.push(name+" : écart RVB "+result.before.toFixed(1)+" → "+result.after.toFixed(1)+" / 255 · "+result.clipped+" cases écrêtées · "+result.reason+(result.rollbackError?" · RESTAURATION À VÉRIFIER : "+result.rollbackError:""));
+   report("",!!result.rollbackError);
+   if(result.rollbackError)break;
+  }
+  report(chartAbort?"Calibration arrêtée. Derniers réglages mesurés conservés.":"Calibration terminée. Vérifie les écarts résiduels et le multiview.",chartAbort);
+ }finally{chartRunning=false;state.measuring=false;mireLocked=false;mireControls();q("autoChart").disabled=false;q("stopAutoChart").disabled=true;renderCams();renderSelected();flushLive()}
+},message=>showInfo("chartInfo",message,true));
+
 function paintSimulation(){const p=state.colors?.[state.selected],f=state.frames.get(state.selected);q("simulation").hidden=!(p&&f?.data);if(!p||!f?.data)return;const canvas=q("simView");canvas.width=f.data.width;canvas.height=f.data.height;const d=new ImageData(new Uint8ClampedArray(f.data.data),f.data.width,f.data.height);for(let i=0;i<d.data.length;i+=4)for(let k=0;k<3;k++)d.data[i+k]=clamp(d.data[i+k]*p.gain[k]+255*p.delta,0,255);canvas.getContext("2d").putImageData(d,0,0)}
 q("applyColor").onclick=()=>task(async()=>{if(!state.colors||!await confirmAction("Appliquer les corrections","Appliquer les corrections colorimétriques proposées dans OBS ?","APPLIQUER"))return;await apply(Object.entries(state.colors).map(([name,p])=>({name,color:p.settings})));invalidate();renderColor();showInfo("matchInfo","Corrections envoyées. Compare les nouvelles images.")});
 q("resetColor").onclick=()=>task(async()=>{if(!state.selected||!await confirmAction("Réinitialiser les couleurs","Réinitialiser uniquement la correction SoundLive de "+state.selected+" ?","RÉINITIALISER",true))return;await apply([{name:state.selected,color:COLOR_DEFAULTS}]);invalidate();renderColor()});

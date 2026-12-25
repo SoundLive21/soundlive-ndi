@@ -273,6 +273,8 @@ def replay_filter_order(obs, name, fix=False):
     delays = [r for r in rows if r.get("filterKind") == DELAY_KIND and r.get("filterEnabled")]
     if not taps:
         return "absent"
+    if not any(t.get("filterEnabled") for t in taps):
+        return "désactivé"
     if not delays:
         return "sans retard"
     tap, delay = taps[0], delays[0]
@@ -309,6 +311,24 @@ def inventory(obs, state):
             result.append(camera_state(obs, row))
         except ValueError as exc:
             result.append({**row, "error": str(exc)})
+    # Multiple OBS inputs can subscribe to the very same NDI sender.
+    # The Replay plugin selects one of them; an aligned filter on another
+    # input does not establish that the Replay track is aligned.
+    by_ndi = {}
+    for item in result:
+        if item.get("kind","").startswith("ndi_source"):
+            try:
+                settings=obs.call("GetInputSettings",inputName=item["name"]).get("inputSettings",{})
+                ndi=settings.get("ndi_source_name")
+                if isinstance(ndi,str) and ndi.strip():
+                    item["ndi_name"]=ndi.strip()
+                    by_ndi.setdefault(ndi.strip(),[]).append(item)
+            except (ValueError,OSError):
+                pass
+    for group in by_ndi.values():
+        if len(group)>1:
+            for item in group:
+                item["replay_duplicates"]=[r["name"] for r in group if r is not item]
     audio = inputs(obs)
     current(obs, name)
     return {"collection": name, "cameras": result, "audio": audio, "live": running(obs),
@@ -342,6 +362,65 @@ def apply_obs(obs, row, delay=None, color=None):
     if color is not None and (not actual["color_enabled"] or any(abs(actual["color"][k]-v) > .0002 for k, v in color.items())):
         raise ValueError("Correction couleur non confirmée par OBS.")
     return actual
+
+
+def color_snapshot(obs, row):
+    _, color = filters(obs, row["name"])
+    values = color.get("filterSettings", {}) if color else {}
+    return {"name":row["name"], "uuid":row["uuid"],
+            "kind":color.get("filterKind") if color else None,
+            "enabled":bool(color and color.get("filterEnabled")),
+            "settings":{k:round(values.get(k,v),4) if k in COLOR_LIMITS else int(values.get(k,v)) & 0xffffff
+                        for k,v in COLOR_DEFAULTS.items()}}
+
+
+def checked_color_snapshot(value, row):
+    if (not isinstance(value,dict) or set(value)!={"name","uuid","kind","enabled","settings"}
+        or value["name"]!=row["name"] or value["uuid"]!=row["uuid"]
+        or value["kind"] not in (None,"color_filter_v2") or type(value["enabled"]) is not bool):
+        raise ValueError("Instantané couleur OBS invalide ou filtre ancien non compatible.")
+    if set(color_settings(value["settings"]))!=set(COLOR_DEFAULTS):
+        raise ValueError("Instantané couleur incomplet.")
+    if value["kind"] is None and (value["enabled"] or value["settings"]!=COLOR_DEFAULTS):
+        raise ValueError("Instantané de filtre absent invalide.")
+
+
+def auto_chart(obs, expected, rows, data):
+    action=data["action"]
+    guard(obs,False)
+    if action=="chart_snapshot":
+        selected=choose(rows,data.get("names"))
+        return {"snapshots":[color_snapshot(obs,r) for r in selected]}
+    previous=data.get("previous")
+    if not isinstance(previous,dict):
+        raise ValueError("Instantané précédent manquant.")
+    row=choose(rows,[previous.get("name")])[0]
+    checked_color_snapshot(previous,row)
+    if color_snapshot(obs,row)!=previous:
+        return {"errors":["Le filtre OBS a été modifié ailleurs. Correction arrêtée."],"modified":False}
+    current(obs,expected)
+    guard(obs,False)
+    if action=="chart_apply":
+        settings=color_settings(data.get("settings"))
+        if set(settings)!=set(COLOR_DEFAULTS):
+            raise ValueError("Correction couleur incomplète.")
+        apply_obs(obs,row,color=settings)
+    else:
+        target=data.get("snapshot")
+        checked_color_snapshot(target,row)
+        _,color=filters(obs,row["name"])
+        if target["kind"] is None:
+            if color:
+                obs.call("RemoveSourceFilter",sourceName=row["name"],filterName=COLOR_NAME)
+        else:
+            if not color or color["filterKind"]!=target["kind"]:
+                raise ValueError("Filtre d’origine supprimé ou remplacé.")
+            obs.call("SetSourceFilterSettings",sourceName=row["name"],filterName=COLOR_NAME,
+                     filterSettings=target["settings"],overlay=True)
+            obs.call("SetSourceFilterEnabled",sourceName=row["name"],filterName=COLOR_NAME,filterEnabled=target["enabled"])
+        if color_snapshot(obs,row)!=target:
+            raise ValueError("Restauration couleur non confirmée par OBS.")
+    return {"snapshot":color_snapshot(obs,row),"cameras":[camera_state(obs,row)],"modified":True}
 
 
 def timing_snapshot(obs, row):
@@ -611,6 +690,8 @@ def execute(path, data, replay_host=""):
                 if len(selected) > 8:
                     raise ValueError("Huit aperçus maximum à la fois.")
                 return {"frames": previews(obs, expected, selected)}
+            if action in ("chart_snapshot","chart_apply","chart_restore"):
+                return auto_chart(obs,expected,rows,data)
             if action in ("timing_auto_snapshot","timing_auto_apply","timing_auto_restore"):
                 return auto_timing(obs,expected,rows,data)
             if action == "bind":

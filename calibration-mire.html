@@ -8,14 +8,13 @@ body[data-mode=time] #time,body[data-mode=time-slow] #time{display:grid}
 body[data-mode=color] #colors{display:grid;padding:3vh 3vw;background:#333}
 canvas{width:min(86vw,81vh);height:min(86vw,81vh);image-rendering:pixelated}
 #clock{position:absolute;bottom:2vh;left:0;right:0;text-align:center;color:#fff;font-size:3vh;font-variant-numeric:tabular-nums}
-#patches{width:100%;height:100%;display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(4,1fr);gap:1.5vh}
+#patches{width:100%;height:100%;display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(4,1fr);gap:0}
 </style></head><body data-mode="off"><div id="time"><canvas id="pattern" width="800" height="800"></canvas><div id="clock"></div></div><div id="colors"><div id="patches"></div></div>
 <script>
 "use strict";
 /*__SOUNDLIVE_PATTERN__*/
 const canvas=document.getElementById("pattern"),ctx=canvas.getContext("2d"),clock=document.getElementById("clock");
-const colors=["#ffffff","#d0d0d0","#a0a0a0","#808080","#404040","#000000","#ff0000","#00ff00","#0000ff","#00ffff","#ff00ff","#ffff00","#b67c61","#c99782","#6f8ba8","#647647","#9a679d","#158c89","#ed9d31","#505bb0","#b44055","#e1cf55","#bc5792","#79ac46"];
-for(const color of colors){const patch=document.createElement("div");patch.style.backgroundColor=color;document.getElementById("patches").append(patch)}
+for(const color of CHART_COLORS){const patch=document.createElement("div");patch.style.backgroundColor=color;document.getElementById("patches").append(patch)}
 let last=-1,mode="off",lastSeen=0;
 function select(next){if(mode!==next){mode=next;document.body.dataset.mode=next;last=-1}}
 function draw(now){if(now-lastSeen>5000)select("off");if(mode==="time"||mode==="time-slow"){const step=mode==="time-slow"?SLOW_STEP_MS:STEP_MS,tick=markerTick(now,step);if(tick!==last){last=tick;patternBits(tick,step).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});clock.textContent=(tick*STEP_MS/1000).toFixed(2)+" s · "+step+" ms"}}requestAnimationFrame(draw)}

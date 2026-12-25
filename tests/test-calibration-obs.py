@@ -27,6 +27,7 @@ class FakeOBS:
         if kind=="GetVersion":return {}
         if kind=="GetSceneCollectionList":return {"currentSceneCollectionName":self.collection}
         if kind=="GetInputList":return {"inputs":[{"inputName":n,"inputUuid":str(i),"inputKind":"ndi_source"} for i,n in enumerate(self.filters)]+[{"inputName":"UI24","inputKind":"wasapi_input_capture"}]}
+        if kind=="GetInputSettings":return {"inputSettings":{"ndi_source_name":"Test NDI "+data["inputName"]}}
         if kind=="GetStreamStatus":return {"outputActive":self.live}
         if kind=="GetRecordStatus":return {"outputActive":False}
         if kind=="GetSourceActive":return {"videoActive":self.active}
@@ -87,6 +88,39 @@ class CalibrationTests(unittest.TestCase):
                 mock.assert_called_once_with("10.10.2.51",1,[[1,1]])
             with self.assertRaises(ValueError):action("bind",name="CAM 1",ip="8.8.8.8")
             self.assertEqual(action("delete_profile",id=profile)["profiles"],[])
+    def test_chart_trials_and_restore(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball",**data})
+            action("configure",host="10.10.2.162",password="")
+            original=action("chart_snapshot",names=["CAM 1"])["snapshots"][0]
+            self.assertIsNone(original["kind"])
+            settings={**cal.COLOR_DEFAULTS,"brightness":.12}
+            r=action("chart_apply",previous=original,settings=settings)
+            self.assertEqual(r["snapshot"]["settings"],settings)
+            self.assertEqual(r["snapshot"]["kind"],"color_filter_v2")
+            self.assertFalse(action("chart_apply",previous=original,settings=settings)["modified"])
+            restored=action("chart_restore",snapshot=original,previous=r["snapshot"])
+            self.assertEqual(restored["snapshot"],original)
+            self.assertEqual(len(fake.filters["CAM 1"]),1)
+            fake.live=True
+            with self.assertRaises(ValueError):action("chart_apply",previous=original,settings=settings,allow_live=True)
+            self.assertEqual(len(fake.filters["CAM 1"]),1)
+
+    def test_replay_duplicate_inputs_and_disabled_tap(self):
+        fake=FakeOBS()
+        call=fake.call
+        def calls(kind,**data):
+            if kind=="GetInputSettings":return {"inputSettings":{"ndi_source_name":"S21"}}
+            return call(kind,**data)
+        fake.call=calls
+        fake.filters["CAM 1"][0]["filterEnabled"]=False
+        result=cal.inventory(fake,{"profiles":{}})
+        self.assertEqual(result["cameras"][0]["replay_duplicates"],["CAM 2"])
+        self.assertEqual(result["cameras"][0]["replay_order"],"désactivé")
+        self.assertEqual(result["cameras"][1]["replay_order"],"absent")
+
     def test_automatic_timing_snapshots_and_safety(self):
         fake=FakeOBS()
         # A disabled custom-named delay after the replay tap must be restored

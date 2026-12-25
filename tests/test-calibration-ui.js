@@ -156,7 +156,34 @@ class Element {
  getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb;self.bits=img.bits},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
   getImageData(){const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4){if(self.bits){const x=(i/4)%width,y=Math.floor(i/(4*width)),v=self.bits[Math.floor(y*8/height)*8+Math.floor(x*8/width)]?240:15;data.set([v,v,v,255],i)}else data.set([...(self.rgb||[128,128,128]),255],i)}return{width,height,data}}}}
 }
+function syntheticChart(settings={},cast=[1,1,1],shift=0){
+ const width=240,height=160,data=new Uint8ClampedArray(width*height*4),multiply=settings.color_multiply??0xffffff;
+ const colors=c.CHART_COLORS.map(s=>[1,3,5].map((p,k)=>{const v=parseInt(s.slice(p,p+2),16)*cast[k]+shift;return Math.max(0,Math.min(255,(v+255*(settings.brightness||0))*((multiply>>>(8*k))&255)/255))}));
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++)data.set([...colors[Math.floor(y/40)*6+Math.floor(x/40)],255],(y*width+x)*4);
+ return {width,height,data};
+}
+const chartCorners=[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}];
+const chartSample=(settings={},cast=[1,1,1],shift=0)=>c.readColorChart(syntheticChart(settings,cast,shift),chartCorners);
+const chartReference=chartSample();assert.equal(chartReference.patches.length,24);assert.equal(chartReference.clipped,0);assert.equal(c.chartError(chartReference,chartReference),0);
+assert(c.readColorChart(syntheticChart(),[...chartCorners].reverse()).error);
+assert(c.readColorChart({width:240,height:160,data:new Uint8ClampedArray(240*160*4)},chartCorners).error);
+async function testChart(){
+ const snapshot={enabled:false,settings:{brightness:0,color_multiply:0xffffff}},cast=[1.12,.8,.93],shift=0;
+ let settings=snapshot.settings,restores=0;
+ const r=await c.optimizeChart({ref:chartReference,initial:chartSample(settings,cast,shift),snapshot,
+ apply:async s=>{settings=s;return{enabled:true,settings:s}},restore:async s=>{restores++;settings=s.settings;return s},
+ measure:async()=>chartSample(settings,cast,shift)});
+ assert(r.after<r.before,JSON.stringify(r));assert.equal(r.rollbackError,"");assert(Math.abs(r.after-c.chartError(chartReference,chartSample(settings,cast,shift)))<.001);
+ let attempts=0;settings=snapshot.settings;
+ const stopped=await c.optimizeChart({ref:chartReference,initial:chartSample(settings,cast,shift),snapshot,
+ apply:async s=>{settings=s;attempts++;return{enabled:true,settings:s}},restore:async s=>{settings=s.settings;return s},
+ measure:async()=>chartSample(settings,cast,shift),aborted:()=>attempts>0});
+ assert.equal(stopped.reason,"Arrêt demandé.");assert.deepEqual(settings,snapshot.settings);
+ console.log("Mire 24 couleurs : lecture, amélioration mesurée et restauration sur arrêt OK");
+}
+
 (async()=>{
+ await testChart();
  const html=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.html"),"utf8"),source=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.js"),"utf8"),elements=new Map;
  for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)){assert(!elements.has(match[2]),"duplicate id "+match[2]);elements.set(match[2],new Element(match[1]))}
  const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
