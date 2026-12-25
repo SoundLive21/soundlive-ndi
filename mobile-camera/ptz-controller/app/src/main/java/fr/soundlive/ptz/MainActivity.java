@@ -249,7 +249,7 @@ public final class MainActivity extends Activity {
    }).setNegativeButton("Annuler",null).show();
  }
  private android.net.wifi.WifiManager.MulticastLock ndiMulticast;
- private boolean foreground=false;
+ private volatile boolean foreground=false;
  private TextView hdmiStatus,focusStatus;
  private Button focusOnce,focusAuto,focusManual;
  private FocusSlider focusSlider;
@@ -704,14 +704,50 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  private void showImageDialog(int group,String name,long g,int[][] rows){
   if(rows.length==0){notifyMessage("Aucun réglage compatible sur cet objectif",0xffb66a16);return;}
   ScrollView scroll=new ScrollView(this);LinearLayout fields=column();fields.setPadding(dp(18),dp(10),dp(18),dp(10));fields.setBackgroundColor(PANEL);scroll.addView(fields);
-  java.util.LinkedHashMap<Integer,Integer> values=new java.util.LinkedHashMap<>();
+  ImageLiveChanges values=new ImageLiveChanges();
   java.util.HashMap<Integer,View> widgets=new java.util.HashMap<>();
+  TextView applyStatus=label("Application automatique des réglages",13);add(fields,applyStatus);
   int step=0;for(int[] d:rows)if(d[0]==12)step=d[3];final int evStep=step;
   Runnable dependencies=()->{
-   boolean manual=values.getOrDefault(1,0)==1;
-   for(int id:new int[]{2,3,4,5,7}){View w=widgets.get(id);if(w!=null){boolean enabled=id==2||id==3?manual:id==7?values.getOrDefault(6,1)==1:!manual;w.setEnabled(enabled);w.setAlpha(enabled?1f:.45f);}}
+   for(int id:new int[]{2,3,4,5,7}){View w=widgets.get(id);if(w!=null){boolean enabled=values.enabled(id);w.setEnabled(enabled);w.setAlpha(enabled?1f:.45f);}}
   };
-  for(int[] d:rows){final int id=d[0];if(id<1||id>11||d[1]>d[2])continue;values.put(id,d[3]);
+  // Envoi immédiat des choix et cadence limitée pendant le glissement.
+  // Une seule requête VISCA à la fois; la dernière position est toujours conservée.
+  class LiveSession {
+   boolean scheduled,sending,closed,failed;
+   final Runnable sendTask=()->{scheduled=false;send();};
+   void status(String message,int color){applyStatus.setText(message);applyStatus.setTextColor(color);}
+   boolean active(){return g==generation&&!isDestroyed()&&foreground;}
+   void changed(int id,int value,boolean immediate){
+    if(closed||!active()||!values.change(id,value))return;
+    dependencies.run();failed=false;schedule(immediate);
+   }
+   void schedule(boolean immediate){
+    if(!active()||sending||failed)return;
+    if(immediate){ui.removeCallbacks(sendTask);scheduled=false;send();}
+    else if(!scheduled){scheduled=true;ui.postDelayed(sendTask,120);}
+   }
+   void send(){
+    if(!active()||sending||failed)return;
+    final int[][] pairs=values.pending();if(pairs.length==0)return;
+    if(motionLocked){failure("Caméra protégée • verrouillage antenne");return;}
+    sending=true;imageMenuBusy=true;status("Application en cours…",0xffe6a14a);
+    network.execute(()->{
+     try{ViscaClient c=client;if(g!=generation||c==null||!foreground)throw new java.io.IOException("Caméra déconnectée");
+      if(motionLocked)throw new java.io.IOException("Caméra protégée • verrouillage antenne");
+      c.imageSet(group,pairs);
+      ui.post(()->{sending=false;imageMenuBusy=false;if(!active())return;values.confirm(pairs);
+       if(values.pending().length>0)schedule(closed);
+       else{status("Réglages appliqués",0xff56ce87);if(closed)notifyMessage(imageTitle(group)+" • réglages appliqués",0xff23794b);}
+      });
+     }catch(Exception e){ui.post(()->{sending=false;imageMenuBusy=false;if(active())failure(e.getMessage());});}
+    });
+   }
+   void failure(String message){failed=true;status("Application non confirmée : "+message,0xfffc8c95);if(closed)notifyMessage(imageTitle(group)+" • "+message,RED);}
+   void close(){closed=true;if(failed){notifyMessage(applyStatus.getText().toString(),RED);return;}schedule(true);}
+  }
+  LiveSession live=new LiveSession();
+  for(int[] d:rows){final int id=d[0];if(id<1||id>11||d[1]>d[2])continue;values.add(id,d[3]);
    if(d[4]!=-1){
     add(fields,label(imageName(id),15));java.util.ArrayList<Integer> options=new java.util.ArrayList<>();java.util.ArrayList<String> labels=new java.util.ArrayList<>();
     int max=id==6?8:id==8||id==9||id==10?3:1;
@@ -719,31 +755,17 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
     if(options.isEmpty()){values.remove(id);continue;}
     Spinner selector=new Spinner(this,Spinner.MODE_DROPDOWN);android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
      @Override public View getView(int p,View old,android.view.ViewGroup parent){View v=super.getView(p,old,parent);if(v instanceof TextView)((TextView)v).setTextColor(WHITE);return v;}
-    };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(adapter);selector.setSelection(Math.max(0,options.indexOf(d[3])));selector.setBackgroundTintList(android.content.res.ColorStateList.valueOf(WHITE));widgets.put(id,selector);add(fields,selector);
-    selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long item){values.put(id,options.get(i));dependencies.run();}});
+    };adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(adapter);final int initialIndex=Math.max(0,options.indexOf(d[3]));selector.setSelection(initialIndex);selector.setBackgroundTintList(android.content.res.ColorStateList.valueOf(WHITE));widgets.put(id,selector);add(fields,selector);
+    selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){boolean initial=true;public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long item){if(initial){initial=false;if(i==initialIndex)return;}if(selector.isEnabled())live.changed(id,options.get(i),true);}});
    }else{
     TextView readout=label(imageName(id)+" : "+imageValue(id,d[3],evStep),15);add(fields,readout);
     SeekBar bar=new SeekBar(this);bar.setMax(id==5?Math.max(1,d[2]-d[1]):1000);bar.setProgress(id==5?d[3]-d[1]:sliderPosition(d));widgets.put(id,bar);add(fields,bar);
-    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){if(!user)return;int n=id==5?d[1]+v:sliderValue(d,v);n=Math.max(d[1],Math.min(d[2],n));values.put(id,n);readout.setText(imageName(id)+" : "+imageValue(id,n,evStep));}});
+    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){live.schedule(true);}public void onProgressChanged(SeekBar b,int v,boolean user){if(!user||!b.isEnabled())return;int n=id==5?d[1]+v:sliderValue(d,v);n=Math.max(d[1],Math.min(d[2],n));readout.setText(imageName(id)+" : "+imageValue(id,n,evStep));live.changed(id,n,false);}});
    }
   }
   dependencies.run();
-  AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(imageTitle(group)+" • "+name).setView(scroll).setNegativeButton("Fermer",null).setPositiveButton("Appliquer",null).create();
-  dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
-   if(g!=generation){dialog.dismiss();notifyMessage("La caméra a changé",RED);return;}
-   if(imageMenuBusy||protectedCamera())return;
-   java.util.ArrayList<int[]> changes=new java.util.ArrayList<>();
-   for(int[] d:rows){int id=d[0];if(!values.containsKey(id))continue;int value=values.get(id);
-    boolean manual=values.getOrDefault(1,0)==1;
-    if((id==2||id==3)&&!manual|| (id==4||id==5)&&manual ||id==7&&values.getOrDefault(6,1)!=1)continue;
-    if(value!=d[3]||manual&&(id==2||id==3))changes.add(new int[]{id,value});
-   }
-   if(changes.isEmpty()){dialog.dismiss();notifyMessage("Aucune modification",0xff2563b8);return;}
-   final int[][] pairs=changes.toArray(new int[0][]);imageMenuBusy=true;dialog.dismiss();notifyMessage(imageTitle(group)+" • application…",0xffb66a16);
-   network.execute(()->{try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");c.imageSet(group,pairs);
-    ui.post(()->{imageMenuBusy=false;if(g==generation)notifyMessage(imageTitle(group)+" • réglages appliqués",0xff23794b);});
-   }catch(Exception e){ui.post(()->{imageMenuBusy=false;if(g==generation)notifyMessage(imageTitle(group)+" • application non confirmée : "+e.getMessage(),RED);});}});
-  }));dialog.show();
+  AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(imageTitle(group)+" • "+name).setView(scroll).setNegativeButton("Fermer",null).create();
+  dialog.setOnDismissListener(d->live.close());dialog.show();
  }
  private void clearActivePreset(){if(lastPreset>=0){lastPreset=-1;refreshPresets();}}
  private void presetMenu(int slot){
