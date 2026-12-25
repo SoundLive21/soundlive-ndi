@@ -7,11 +7,28 @@ for(let n of [0,1,42,1234567,0xffffff]){
 const width=160,height=160,data=new Uint8ClampedArray(width*height*4),bits=c.patternBits(456);
 for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=4*(y*width+x),v=bits[Math.floor(y/20)*8+Math.floor(x/20)]?240:15;data.set([v,v,v,255],i)}
 assert.equal(c.decodeMire({width,height,data},[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}]),456);
+assert.equal(c.markerTick(239,120),3);assert.equal(c.markerTick(240,120),6);
+const slowBits=c.patternBits(456,120).map(v=>v?230:20);
+assert.equal(c.readPattern(slowBits).step,120);assert.equal(c.readPattern(slowBits).tick,456);
+assert.equal(c.readPattern(c.patternBits(456,40).map(v=>v?230:20)).step,40);
+const brokenSlow=[...slowBits];brokenSlow[9]=250-brokenSlow[9];assert(c.readPattern(brokenSlow).error);
+const flat=Array(64).fill(128);assert.match(c.readPattern(flat).error,/Contraste/);
+// Lower-contrast but still verifiable pattern; do not invent a corrupted code.
+assert.equal(c.unpattern(c.patternBits(456).map(v=>v?142:97)),456);
+
 let samples={A:[],B:[],C:[]};
 for(let i=0;i<8;i++){let tick=200+i*3;for(const [n,lag] of [["A",80],["B",160],["C",240]])samples[n].push({tick,start:100000+tick*40+lag-10,end:100000+tick*40+lag+10})}
 let result=c.estimate(samples,{A:0,B:0,C:0});assert.equal(result.ok,true);assert.deepEqual(result.rows.map(r=>r.proposed),[160,80,0]);assert.equal(result.residual,160);
 result=c.estimate({A:samples.A.map(s=>({...s,start:s.start+160,end:s.end+160})),B:samples.B.map(s=>({...s,start:s.start+80,end:s.end+80})),C:samples.C},{A:160,B:80,C:0});assert.equal(result.residual,0);assert.deepEqual(result.rows.map(r=>r.proposed),[160,80,0]);
 result=c.estimate({A:samples.A,B:Array(8).fill(samples.B[0])},{});assert.equal(result.ok,false);
+assert.match(result.rows.find(r=>r.name==="B").error,/distincts/);
+const slowSamples=Object.fromEntries(Object.entries(samples).map(([name,list])=>[name,list.map(v=>({...v,step:120}))]));
+result=c.estimate(slowSamples,{});assert.equal(result.step,120);assert(result.ok);assert(result.uncertainty>=60);
+assert.deepEqual(result.rows.map(r=>r.proposed),[160,80,0]);
+result=c.estimate({A:samples.A,B:slowSamples.B},{});assert.equal(result.ok,false); // don't combine rates
+result=c.estimate({A:samples.A,B:samples.B.map(v=>({...v,end:v.start+300}))},{});assert.equal(result.ok,false);assert.match(result.rows[1].error,/trop lentes/);
+result=c.estimate({A:[...samples.A,{tick:9999,start:100200,end:100220}],B:samples.B},{});assert(result.ok);assert.equal(result.rows[0].count,8);assert.equal(result.rows[0].proposed,80);
+
 const pix=new Uint8ClampedArray(32*32*4);for(let i=0;i<pix.length;i+=4)pix.set([150,120,100,255],i);
 const stats=c.pixelStats({width:32,height:32,data:pix},[{x:0,y:0},{x:1,y:1}]);assert.deepEqual(stats.mean.map(Math.round),[150,120,100]);
 const match=c.matchGray({mean:[128,128,128],clipped:0},stats,{color_multiply:0xffffff,brightness:0});
@@ -47,8 +64,8 @@ class Element {
  add(node){this.append(node)}
  querySelectorAll(selector){return this.children.flatMap(n=>[(selector===n.tagName||selector==="[data-signal]"&&n.dataset.signal)?n:null,...n.querySelectorAll(selector)].filter(Boolean))}
  querySelector(selector){return this.querySelectorAll(selector)[0]}
- getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
-  getImageData(){const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4)data.set([...(self.rgb||[128,128,128]),255],i);return{width,height,data}}}}
+ getContext(){const self=this;return {clearRect(){},drawImage(img){self.rgb=img.rgb;self.bits=img.bits},beginPath(){},rect(){},stroke(){},moveTo(){},lineTo(){},closePath(){},arc(){},fill(){},putImageData(){},
+  getImageData(){const width=self.width,height=self.height,data=new Uint8ClampedArray(width*height*4);for(let i=0;i<data.length;i+=4){if(self.bits){const x=(i/4)%width,y=Math.floor(i/(4*width)),v=self.bits[Math.floor(y*8/height)*8+Math.floor(x*8/width)]?240:15;data.set([v,v,v,255],i)}else data.set([...(self.rgb||[128,128,128]),255],i)}return{width,height,data}}}}
 }
 (async()=>{
  const html=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.html"),"utf8"),source=fs.readFileSync(require("node:path").join(__dirname,"../calibration-obs.js"),"utf8"),elements=new Map;
@@ -56,10 +73,10 @@ class Element {
  const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
- let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24];
+ let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24],timingScenario="",timingRound=0;
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){this.rgb=v.split(",").map(Number)}async decode(){}},setTimeout:()=>0,clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview")r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))};if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=name==="CAM 1"?80:240,good=name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+":120":"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -112,6 +129,28 @@ class Element {
  assert.equal(q("applyColor").disabled,true);
  assert.equal(calls.filter(d=>d.action==="apply").length,before);
  console.log("Calibration UI: diagnostic gris par caméra, refus et nouvelle proposition OK");
+ // The second camera remains unreadable past the old 14-round limit.
+ // Automatic extension must keep measuring and unlock Apply only when both
+ // have eight coherent codes. A permanently unreadable camera stays blocked.
+ const timeROI=[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}];
+ savedRegions=JSON.stringify({"CAM 1":{time:timeROI},"CAM 2":{time:timeROI}});currentCollection="Handball synchro";
+ await q("refresh").onclick();
+ timingScenario="adaptive";timingRound=0;
+ await q("measure").onclick();
+ assert.equal(timingRound,33);assert.equal(q("applyTiming").disabled,false);
+ assert.match(q("timingInfo").textContent,/Mire robuste/);
+ assert.equal(q("timingRows").children[0].children[4].textContent,"160 ms");
+ assert.equal(q("timingRows").children[1].children[4].textContent,"0 ms");
+ assert.match(q("timingRows").children[1].children[1].textContent,/8\/33/);
+ assert.equal(calls.filter(d=>d.action==="apply").length,before);
+ timingScenario="unreadable";timingRound=0;await q("measure").onclick();
+ assert.equal(timingRound,60);assert.equal(q("applyTiming").disabled,true);
+ assert.match(q("timingInfo").textContent,/mesure incomplète/);
+ assert.equal(q("timingRows").children[0].children[4].textContent,"—");
+ assert.match(q("timingRows").children[1].children[2].textContent,/Mire non décodée/);
+ timingScenario="";
+ console.log("Calibration UI: mode robuste, prolongation automatique et refus de mesure incomplète OK");
+
  console.log("Calibration UI: confirmation, annulation, Échap et retour d’erreur local OK");
 
  q("mireReader").value="reader:0";q("mireReader").onchange();
@@ -119,6 +158,8 @@ class Element {
  await q("mireTime").onclick();
  assert(calls.some(d=>d.action==="start"&&d.mode==="time"&&d.reader==="reader"));
  assert.equal(q("mireStop").disabled,false);
+ await q("mireSlow").onclick();
+ assert(calls.some(d=>d.action==="start"&&d.mode==="time-slow"));
  await q("mireStop").onclick();
  assert(calls.some(d=>d.action==="stop"));
  assert.equal(q("mireStop").disabled,true);

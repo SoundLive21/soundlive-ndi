@@ -652,7 +652,7 @@ def execute(path, data, replay_host=""):
 # never persisted, and does not change the reader's saved configuration.
 class ReaderMires:
     SOURCE = "SoundLive-Retour"
-    MODES = ("time", "color", "gray")
+    MODES = ("time", "time-slow", "color", "gray")
     DURATION = 15 * 60
 
     def __init__(self):

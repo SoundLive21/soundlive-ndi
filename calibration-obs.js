@@ -1,17 +1,82 @@
 /* SoundLive: analysis of OBS stills, no independent NDI inputs. */
 "use strict";
 // SL_MIRE_PATTERN_BEGIN
-const STEP_MS=40, COLOR_DEFAULTS={gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0};
+const STEP_MS=40, SLOW_STEP_MS=120, COLOR_DEFAULTS={gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0};
 const median=values=>{const a=[...values].sort((a,b)=>a-b),i=Math.floor(a.length/2);return a.length?(a.length%2?a[i]:(a[i-1]+a[i])/2):NaN};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function crc8(bytes){let crc=0xa7;for(const byte of bytes){crc^=byte;for(let i=0;i<8;i++)crc=((crc<<1)^((crc&128)?7:0))&255}return crc}
 function borderBit(x,y){return (x+y+(x===7&&y>2?1:0))&1}
-function patternBits(tick){const b=[tick>>>16&255,tick>>>8&255,tick&255],bits=[];for(const v of [...b,crc8(b)])for(let k=7;k>=0;k--)bits.push(v>>>k&1);bits.push(1,0,1,1);return Array.from({length:64},(_,i)=>{let x=i%8,y=i>>3;return x===0||x===7||y===0||y===7?borderBit(x,y):bits[(y-1)*6+x-1]})}
+// Slow mode preserves the time unit (40 ms) but holds a code for 120 ms.
+// A different magic word AND CRC domain identify the cadence unambiguously.
+function markerTick(now,step=STEP_MS){return (Math.floor(now/step)*(step/STEP_MS))&0xffffff}
+function patternBits(tick,step=STEP_MS){const b=[tick>>>16&255,tick>>>8&255,tick&255],bits=[],slow=step===SLOW_STEP_MS;for(const v of [...b,crc8(slow?[...b,0x53]:b)])for(let k=7;k>=0;k--)bits.push(v>>>k&1);bits.push(...(slow?[0,1,0,0]:[1,0,1,1]));return Array.from({length:64},(_,i)=>{let x=i%8,y=i>>3;return x===0||x===7||y===0||y===7?borderBit(x,y):bits[(y-1)*6+x-1]})}
 // SL_MIRE_PATTERN_END
-function unpattern(vals){const white=[],black=[];for(let i=0;i<64;i++){let x=i%8,y=i>>3;if(x===0||x===7||y===0||y===7)(borderBit(x,y)?white:black).push(vals[i])}const lo=median(black),hi=median(white);if(!Number.isFinite(lo)||hi-lo<55)return null;const t=(hi+lo)/2,bits=[];let errors=0;for(let i=0;i<64;i++){const x=i%8,y=i>>3,v=vals[i]>t?1:0;if(x===0||x===7||y===0||y===7){if(v!==borderBit(x,y))errors++}else bits.push(v)}if(errors>2||bits.slice(32).join("")!=="1011")return null;const bytes=Array.from({length:4},(_,i)=>bits.slice(i*8,i*8+8).reduce((a,b)=>a*2+b,0));return crc8(bytes.slice(0,3))===bytes[3]?(bytes[0]<<16|bytes[1]<<8|bytes[2]):null}
+function readPattern(vals){
+ const white=[],black=[];for(let i=0;i<64;i++){const x=i%8,y=i>>3;if(x===0||x===7||y===0||y===7)(borderBit(x,y)?white:black).push(vals[i])}
+ const lo=median(black),hi=median(white),contrast=hi-lo;
+ if(!Number.isFinite(contrast)||contrast<40)return{error:"Contraste de la grille insuffisant",contrast};
+ // Try a small number of thresholds, never repair corrupt CRCs. Secondary
+ // thresholds require a cleaner border and any conflicting answer is rejected.
+ const candidates=new Map();
+ for(const ratio of [.5,.42,.58]){
+  const t=lo+contrast*ratio,bits=[];let errors=0;
+  for(let i=0;i<64;i++){const x=i%8,y=i>>3,v=vals[i]>t?1:0;if(x===0||x===7||y===0||y===7){if(v!==borderBit(x,y))errors++}else bits.push(v)}
+  if(errors>(ratio===.5?2:1))continue;
+  const tag=bits.slice(32).join(""),step=tag==="1011"?STEP_MS:tag==="0100"?SLOW_STEP_MS:0;
+  if(!step)continue;
+  const bytes=Array.from({length:4},(_,i)=>bits.slice(i*8,i*8+8).reduce((a,b)=>a*2+b,0));
+  if(crc8(step===SLOW_STEP_MS?[...bytes.slice(0,3),0x53]:bytes.slice(0,3))!==bytes[3])continue;
+  const tick=bytes[0]<<16|bytes[1]<<8|bytes[2];candidates.set(step+":"+tick,{tick,step,contrast});
+ }
+ return candidates.size===1?[...candidates.values()][0]:{error:"Grille illisible ou en transition",contrast};
+}
+function unpattern(vals){return readPattern(vals).tick??null}
 function transform(p){const [a,b,c,d]=p,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;if(Math.abs(det)<.00001)return null;const g=(dx3*dy2-dx2*dy3)/det,h=(dx1*dy3-dx3*dy1)/det;return(u,v)=>{const z=g*u+h*v+1;return{x:(a.x+(b.x-a.x+g*b.x)*u+(d.x-a.x+h*d.x)*v)/z,y:(a.y+(b.y-a.y+g*b.y)*u+(d.y-a.y+h*d.y)*v)/z}}}
-function decodeMire(img,points){if(!points||points.length!==4)return null;const warp=transform(points);if(!warp)return null;const values=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++){let samples=[];for(let dy of [-.15,0,.15])for(let dx of [-.15,0,.15]){const p=warp((x+.5+dx)/8,(y+.5+dy)/8);if(p.x<0||p.x>=1||p.y<0||p.y>=1||!Number.isFinite(p.x+p.y))return null;const i=(Math.floor(p.y*img.height)*img.width+Math.floor(p.x*img.width))*4;samples.push(.2126*img.data[i]+.7152*img.data[i+1]+.0722*img.data[i+2])}values.push(median(samples))}return unpattern(values)}
-function estimate(samples,delays){const rows=[];for(const [name,list] of Object.entries(samples)){const unique=new Map();for(const s of list)if(Number.isFinite(s.start+s.end)&&s.end>=s.start&&s.end-s.start<=240&&Number.isInteger(s.tick)&&s.tick>=0){const old=unique.get(s.tick);if(!old||s.end-s.start<old.end-old.start)unique.set(s.tick,s)}const a=[...unique.values()];if(a.length<4){rows.push({name,error:"Mire non lue / signal figé"});continue}const observed=a.map(s=>(s.start+s.end)/2-s.tick*STEP_MS),m=median(observed),mad=median(observed.map(t=>Math.abs(t-m))),uncertainty=Math.ceil(STEP_MS/2+median(a.map(s=>(s.end-s.start)/2))+1.4826*mad);rows.push({name,observed:m,base:m-(delays[name]||0),uncertainty,count:a.length})}const valid=rows.filter(r=>!r.error),slow=Math.max(...valid.map(r=>r.base)),fast=Math.min(...valid.map(r=>r.base)),first=Math.min(...valid.map(r=>r.observed));for(const r of valid){r.relative=Math.round(r.base-fast);r.residual=Math.round(r.observed-first);r.proposed=Math.round(slow-r.base);if(r.proposed>20000||r.uncertainty>100)r.error="Mesure instable : recommence"}return{rows,ok:valid.length>=2&&rows.every(r=>!r.error),uncertainty:Math.max(...valid.map(r=>r.uncertainty)),residual:Math.round(Math.max(...valid.map(r=>r.observed))-first)}}
+function decodeMireDetailed(img,points){
+ if(!points||points.length!==4)return{error:"Délimite les quatre coins de la grille"};
+ const warp=transform(points);if(!warp)return{error:"Zone de grille trop petite ou déformée"};
+ const values=[];
+ for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+  const samples=[];for(const dy of [-.15,0,.15])for(const dx of [-.15,0,.15]){
+   const p=warp((x+.5+dx)/8,(y+.5+dy)/8);
+   if(p.x<0||p.x>=1||p.y<0||p.y>=1||!Number.isFinite(p.x+p.y))return{error:"Zone de grille hors image"};
+   const i=(Math.floor(p.y*img.height)*img.width+Math.floor(p.x*img.width))*4;
+   samples.push(.2126*img.data[i]+.7152*img.data[i+1]+.0722*img.data[i+2]);
+  }values.push(median(samples));
+ }
+ return readPattern(values);
+}
+function decodeMire(img,points){return decodeMireDetailed(img,points).tick??null}
+const TIMING_MIN_CODES=8,TIMING_MIN_ROUNDS=20,TIMING_MAX_ROUNDS=60,TIMING_MAX_MS=90000;
+function estimateMode(samples,delays,step,minimum){
+ const rows=[];
+ for(const [name,list] of Object.entries(samples)){
+  const decoded=list.filter(s=>(s.step??STEP_MS)===step&&Number.isInteger(s.tick)&&s.tick>=0),unique=new Map();
+  for(const s of decoded)if(Number.isFinite(s.start+s.end)&&s.end>=s.start&&s.end-s.start<=240){const old=unique.get(s.tick);if(!old||s.end-s.start<old.end-old.start)unique.set(s.tick,s)}
+  const a=[...unique.values()],base={name,count:a.length,decoded:decoded.length,distinct:new Set(decoded.map(s=>s.tick)).size,slow:decoded.filter(s=>!Number.isFinite(s.start+s.end)||s.end<s.start||s.end-s.start>240).length};
+  if(a.length<minimum){rows.push({...base,error:decoded.length===0?"Mire non décodée":base.distinct<minimum?"Codes distincts insuffisants":base.slow?"Captures OBS trop lentes":"Mesure insuffisante"});continue}
+  // A CRC-valid but implausible timecode is an outlier, not a usable measurement.
+  const observed=a.map(s=>(s.start+s.end)/2-s.tick*STEP_MS),center=median(observed);
+  const inliers=a.map((s,i)=>({s,time:observed[i]})).filter(v=>Math.abs(v.time-center)<=Math.max(180,step*2));
+  if(inliers.length<minimum||inliers.length<a.length*.65){rows.push({...base,count:inliers.length,error:"Codes temporels incohérents"});continue}
+  const times=inliers.map(v=>v.time),m=median(times),mad=median(times.map(t=>Math.abs(t-m)));
+  const uncertainty=Math.ceil(step/2+median(inliers.map(v=>(v.s.end-v.s.start)/2))+1.4826*mad);
+  const row={...base,count:inliers.length,observed:m,base:m-(delays[name]||0),uncertainty};
+  if(uncertainty>(step===SLOW_STEP_MS?160:100))row.error="Mesure instable (±"+uncertainty+" ms)";
+  rows.push(row);
+ }
+ const valid=rows.filter(r=>!r.error),slow=Math.max(...valid.map(r=>r.base)),fast=Math.min(...valid.map(r=>r.base)),first=Math.min(...valid.map(r=>r.observed));
+ for(const r of valid){r.relative=Math.round(r.base-fast);r.residual=Math.round(r.observed-first);r.proposed=Math.round(slow-r.base);if(r.proposed>20000)r.error="Retard supérieur à 20 s"}
+ const eligible=rows.filter(r=>!r.error);
+ return{step,rows,ok:eligible.length>=2&&eligible.length===rows.length,uncertainty:eligible.length?Math.max(...eligible.map(r=>r.uncertainty)):null,residual:eligible.length?Math.round(Math.max(...eligible.map(r=>r.observed))-Math.min(...eligible.map(r=>r.observed))):null};
+}
+function estimate(samples,delays,minimum=TIMING_MIN_CODES){
+ // Do not mix 40 ms and 120 ms samples in the same relative calculation.
+ const modes=[STEP_MS,SLOW_STEP_MS].map(step=>estimateMode(samples,delays,step,minimum));
+ const score=r=>[Number(r.ok),r.rows.filter(v=>!v.error).length,Math.min(...r.rows.map(v=>v.count)),r.rows.reduce((n,v)=>n+v.count,0),r.rows.reduce((n,v)=>n+v.decoded,0)];
+ modes.sort((a,b)=>{const x=score(a),y=score(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return y[i]-x[i];return a.step-b.step});
+ return modes[0];
+}
 function pixelStats(img,roi){const x0=Math.floor(img.width*Math.min(roi[0].x,roi[1].x)),x1=Math.ceil(img.width*Math.max(roi[0].x,roi[1].x)),y0=Math.floor(img.height*Math.min(roi[0].y,roi[1].y)),y1=Math.ceil(img.height*Math.max(roi[0].y,roi[1].y));const h=[Array(256).fill(0),Array(256).fill(0),Array(256).fill(0)];let n=0,clipped=0,dark=0,bright=0;const step=Math.max(1,Math.floor(Math.sqrt((x1-x0)*(y1-y0)/18000)));for(let y=Math.max(0,y0);y<Math.min(img.height,y1);y+=step)for(let x=Math.max(0,x0);x<Math.min(img.width,x1);x+=step){const q=(y*img.width+x)*4,v=[img.data[q],img.data[q+1],img.data[q+2]];n++;const isDark=Math.min(...v)<8,isBright=Math.max(...v)>247;if(isDark)dark++;if(isBright)bright++;if(isDark||isBright)clipped++;for(let k=0;k<3;k++)h[k][v[k]]++}if(n<64)return null;const mean=h.map(hist=>{let total=0,count=0,seen=0;for(let i=0;i<256;i++){const next=seen+hist[i],take=Math.max(0,Math.min(next,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=next}return total/count});return{mean,hist:h,clipped:clipped/n,dark:dark/n,bright:bright/n,n}}
 const rgb=n=>[n&255,n>>>8&255,n>>>16&255],pack=a=>a[0]|a[1]<<8|a[2]<<16;
 function diagnoseGray(stats){
@@ -28,14 +93,18 @@ function diagnoseGray(stats){
  return{ok:reasons.length===0,reason:reasons.join(" · ")||"Valide",hint};
 }
 function matchGray(ref,from,existing){if(!diagnoseGray(ref).ok||!diagnoseGray(from).ok)throw Error("Carte grise trop sombre, surexposée ou mal délimitée.");const ratios=ref.mean.map((v,i)=>v/from.mean[i]),max=Math.max(...ratios),gain=ratios.map(v=>clamp(v/max,.65,1)),old=rgb(existing.color_multiply??0xffffff),next=old.map((v,i)=>Math.round(v*gain[i]));const weighted=v=>v[0]*.2126+v[1]*.7152+v[2]*.0722,delta=clamp((weighted(ref.mean)-weighted(from.mean.map((v,i)=>v*gain[i])))/255,-.2,.2);return{settings:{color_multiply:pack(next),brightness:Math.round(clamp((existing.brightness||0)+delta,-1,1)*10000)/10000},gain,delta}}
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,unpattern,decodeMire,estimate,pixelStats,diagnoseGray,matchGray,transform};}
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
 function fullscreen(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})}
 if(new URLSearchParams(location.search).has("target")){
- q("app").hidden=true;q("target").hidden=false;q("targetFullscreen").onclick=fullscreen;q("grayTarget").onclick=()=>{const gray=q("target").classList.toggle("gray");q("grayTarget").textContent=gray?"Mire temporelle":"Gris"};
- let prev=-1;const ctx=q("pattern").getContext("2d");function draw(now){const tick=Math.floor(now/STEP_MS)&0xffffff;if(tick!==prev){prev=tick;patternBits(tick).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});q("targetTime").textContent=(tick*STEP_MS/1000).toFixed(2)+" s"}requestAnimationFrame(draw)}requestAnimationFrame(draw);return
+ const params=new URLSearchParams(location.search);let step=params.has("slow")?SLOW_STEP_MS:STEP_MS,prev=-1;
+ q("app").hidden=true;q("target").hidden=false;q("targetFullscreen").onclick=fullscreen;
+ q("grayTarget").onclick=()=>{const gray=q("target").classList.toggle("gray");q("grayTarget").textContent=gray?"Mire temporelle":"Gris"};
+ function rateLabel(){q("targetRate").textContent=step===SLOW_STEP_MS?"ROBUSTE · 120 ms":"PRÉCISE · 40 ms"}
+ q("targetRate").onclick=()=>{step=step===STEP_MS?SLOW_STEP_MS:STEP_MS;prev=-1;rateLabel()};rateLabel();
+ const ctx=q("pattern").getContext("2d");function draw(now){const tick=markerTick(now,step);if(tick!==prev){prev=tick;patternBits(tick,step).forEach((v,i)=>{ctx.fillStyle=v?"#fff":"#000";ctx.fillRect(i%8*100,(i>>3)*100,100,100)});q("targetTime").textContent=(tick*STEP_MS/1000).toFixed(2)+" s · "+step+" ms"}requestAnimationFrame(draw)}requestAnimationFrame(draw);return
 }
 q("fullscreen").onclick=fullscreen;
 // Native <dialog>, styled to match the régie. Only an explicit acceptance
@@ -59,14 +128,14 @@ confirmation.oncancel=e=>{e.preventDefault();confirmation.close("cancel")};
 confirmation.onclose=()=>{const resolve=resolveConfirmation;resolveConfirmation=null;if(resolve)resolve(confirmation.returnValue==="accept")};
 
 // Independent of the OBS websocket. Only one physical display is leased at a time.
-let mireData={readers:[],active:null},mireBusy=false,mireLoading=false,mireSelection="",mireOptions="";
+let mireData={readers:[],active:null},mireBusy=false,mireLoading=false,mireLocked=false,mireSelection="",mireOptions="";
 const mireEndpoint="/api/production-obs/calibration/mire";
-const mireNames={time:"Mire temporelle",color:"Mire couleurs",gray:"Gris neutre"};
+const mireNames={time:"Mire temporelle · 40 ms","time-slow":"Mire temporelle robuste · 120 ms",color:"Mire couleurs",gray:"Gris neutre"};
 function mireKey(r){return r.reader+":"+r.output}
 function mireControls(){
  const selected=mireData.readers.find(r=>mireKey(r)===q("mireReader").value);
- for(const id of ["mireTime","mireColor","mireGray"])q(id).disabled=mireBusy||mireLoading||!selected?.available;
- q("mireStop").disabled=mireBusy||mireLoading||!mireData.active;q("mireReader").disabled=mireBusy;
+ for(const id of ["mireTime","mireSlow","mireColor","mireGray"])q(id).disabled=mireLocked||mireBusy||mireLoading||!selected?.available;
+ q("mireStop").disabled=mireLocked||mireBusy||mireLoading||!mireData.active;q("mireReader").disabled=mireLocked||mireBusy;
  q("mireRefresh").disabled=mireBusy||mireLoading;
 }
 function renderMire(data){
@@ -93,7 +162,7 @@ async function refreshMire(){
  try{renderMire(await mireFetch())}catch(e){q("mireStatus").textContent=e.message;q("mireStatus").classList.toggle("error",true)}finally{mireLoading=false;mireControls()}
 }
 async function setMire(mode){
- if(mireBusy||mireLoading)return;
+ if(mireLocked||mireBusy||mireLoading)return;
  const target=mireData.readers.find(r=>mireKey(r)===q("mireReader").value);
  if(mode&&(!target?.available))return;
  mireBusy=true;mireControls();
@@ -101,10 +170,10 @@ async function setMire(mode){
  catch(e){q("mireStatus").textContent=e.message;q("mireStatus").classList.toggle("error",true)}finally{mireBusy=false;mireControls()}
 }
 q("mireReader").onchange=()=>{mireSelection=q("mireReader").value;mireControls()};
-q("mireRefresh").onclick=refreshMire;q("mireTime").onclick=()=>setMire("time");q("mireColor").onclick=()=>setMire("color");q("mireGray").onclick=()=>setMire("gray");q("mireStop").onclick=()=>setMire(null);
+q("mireRefresh").onclick=refreshMire;q("mireTime").onclick=()=>setMire("time");q("mireSlow").onclick=()=>setMire("time-slow");q("mireColor").onclick=()=>setMire("color");q("mireGray").onclick=()=>setMire("gray");q("mireStop").onclick=()=>setMire(null);
 refreshMire();setInterval(()=>{if(document.visibilityState==="visible")refreshMire()},2500);
 
-const state={collection:"",cameras:[],audio:[],bindings:{},profiles:[],selected:"",reference:"",included:new Set(),frames:new Map(),regions:Object.create(null),native:Object.create(null),connected:false,preview:true,busy:false,polling:false,measuring:false,abort:false,timing:null,colors:null,mark:null,liveQueue:new Map(),liveTimer:null};
+const state={collection:"",cameras:[],audio:[],bindings:{},profiles:[],selected:"",reference:"",included:new Set(),frames:new Map(),regions:Object.create(null),native:Object.create(null),connected:false,preview:true,busy:false,polling:false,measuring:false,abort:false,timing:null,timingProgress:null,colors:null,mark:null,liveQueue:new Map(),liveTimer:null};
 function status(message,error=false){q("status").textContent=message;q("status").classList.toggle("error",error)}
 function showInfo(id,message,err=false){q(id).textContent=message;q(id).classList.toggle("error",err)}
 function el(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
@@ -116,7 +185,7 @@ function regionKey(){return "soundlive-calibration-regions/"+state.collection}
 function saveRegions(){try{localStorage.setItem(regionKey(),JSON.stringify(state.regions))}catch{}}
 function loadRegions(){try{state.regions=Object.assign(Object.create(null),JSON.parse(localStorage.getItem(regionKey())||"{}")||{})}catch{state.regions=Object.create(null)}}
 function loadInventory(data){const changed=state.collection!==data.collection;updatePublic(data);state.collection=data.collection;state.cameras=data.cameras;state.audio=data.audio;state.connected=true;q("connected").textContent="OBS CONNECTÉ";q("connected").className="pill ok";q("collection").textContent=data.collection||"Collection OBS";q("air").textContent=data.live?"DIRECT / ENREGISTREMENT ACTIF":"Hors diffusion";q("air").className=data.live?"warn":"muted";
- if(changed){state.frames.clear();state.timing=null;state.colors=null;state.native=Object.create(null);state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));loadRegions();}
+ if(changed){state.frames.clear();state.timing=null;state.timingProgress=null;state.colors=null;state.native=Object.create(null);state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));loadRegions();}
  state.included=new Set([...state.included].filter(n=>cam(n)));if(!state.included.size)state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));
  if(!cam(state.selected)||changed)state.selected=checked()[0]||"";if(!cam(state.reference)||changed)state.reference=checked()[0]||"";
  renderCams();renderSelected();renderTiming();renderAudio();renderProfiles();q("config").open=false;q("password").value="";
@@ -125,7 +194,7 @@ async function task(fn,onError=null){if(state.busy||state.measuring){if(onError)
 q("connect").onclick=()=>task(async()=>{status("Connexion à OBS…");loadInventory(await request("configure",{host:q("host").value,password:q("password").value,clear_password:q("clearPassword").checked}));status("Sources OBS chargées.")});
 q("refresh").onclick=()=>task(async()=>{status("Lecture des sources…");loadInventory(await request("list"));status("Sources OBS actualisées.")});
 q("previewToggle").onclick=()=>{state.preview=!state.preview;q("previewToggle").textContent=state.preview?"Suspendre les aperçus":"Relancer les aperçus"};
-function invalidate(){state.timing=null;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;q("grayDiagnostics").hidden=true;q("grayRows").replaceChildren();renderTiming()}
+function invalidate(){state.timing=null;state.timingProgress=null;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;q("grayDiagnostics").hidden=true;q("grayRows").replaceChildren();renderTiming()}
 function pick(name){if(!cam(name)||cam(name).error||state.measuring)return;state.selected=name;state.mark=null;renderCams();renderSelected()}
 function renderCams(){const wrap=q("cameras");wrap.replaceChildren();if(!state.cameras.length){wrap.append(el("p","Aucune source caméra compatible dans cette collection.","muted"));return}
  for(const c of state.cameras){const box=el("div",undefined,"cam"+(c.name===state.selected?" selected":"")+(c.name===state.reference?" reference":""));const image=el("img");image.alt=c.name;const f=state.frames.get(c.name);if(f?.src)image.src=f.src;image.dataset.camera=c.name;image.onclick=()=>pick(c.name);const preview=el("div",undefined,"cam-preview");preview.append(image);box.append(preview);
@@ -142,12 +211,74 @@ q("selectedView").onclick=e=>{const m=state.mark;if(!m||m.name!==state.selected|
 async function imageData(src){const img=new Image();img.src=src;await img.decode();const cn=document.createElement("canvas");cn.width=img.naturalWidth;cn.height=img.naturalHeight;const ctx=cn.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,0,0);return {img,data:ctx.getImageData(0,0,cn.width,cn.height)}}
 async function getFrames(names){const result=await request("preview",{names});await Promise.all(result.frames.map(async f=>{if(f.error){state.frames.set(f.name,{error:f.error});return}try{const d=await imageData(f.image);state.frames.set(f.name,{...d,src:f.image,start:f.start,end:f.end})}catch{state.frames.set(f.name,{error:"Image invalide"})}}));for(const img of q("cameras").querySelectorAll("img")){const f=state.frames.get(img.dataset.camera);if(f?.src)img.src=f.src;else if(f?.error)img.removeAttribute("src")}for(const s of q("cameras").querySelectorAll("[data-signal]")){const f=state.frames.get(s.dataset.signal);s.textContent=f?.error?"INDISPONIBLE":f?.src?"IMAGE":"ATTENTE";s.classList.toggle("error",!!f?.error)}repaint();return result.frames}
 async function poll(){if(document.visibilityState==="visible"&&state.connected&&state.preview&&!state.busy&&!state.measuring&&!state.liveQueue.size){const names=[...new Set([state.selected,state.reference,...checked()].filter(Boolean))].slice(0,8);if(names.length){state.polling=true;try{await getFrames(names)}catch(e){status("Aperçu OBS : "+e.message,true)}finally{state.polling=false}}}setTimeout(poll,1500)}
-function renderTiming(){const wrap=q("timingRows");wrap.replaceChildren();for(const name of checked()){const c=cam(name),r=state.timing?.rows.find(x=>x.name===name),tr=el("tr");for(const v of [name,r?.error|| (r?"+ "+r.relative+" ms":"—"),(c.delay_enabled?c.delay:0)+" ms",r&&!r.error?r.proposed+" ms":"—"])tr.append(el("td",v));wrap.append(tr)}q("applyTiming").disabled=!state.timing?.ok}
-q("measure").onclick=async()=>{if(state.busy||state.measuring)return;const names=checked();if(names.length<2||names.some(n=>state.regions[n]?.time?.length!==4)){status("Délimite la mire temporelle des caméras cochées (au moins 2).",true);return}state.measuring=true;state.abort=false;state.timing=null;q("measure").disabled=true;q("stopMeasure").disabled=false;renderCams();renderTiming();const samples=Object.fromEntries(names.map(n=>[n,[]]));const delays=Object.fromEntries(names.map(n=>[n,cam(n).delay_enabled?cam(n).delay:0]));try{while(state.polling)await new Promise(r=>setTimeout(r,40));for(let i=0;i<14&&!state.abort;i++){status("Calibration temporelle "+(i+1)+"/14 · garde les caméras immobiles");await getFrames(names);for(const n of names){const f=state.frames.get(n);if(f?.data){const tick=decodeMire(f.data,state.regions[n].time);if(tick!==null)samples[n].push({tick,start:f.start,end:f.end})}}await new Promise(r=>setTimeout(r,90))}if(!state.abort){state.timing=estimate(samples,delays);renderTiming();showInfo("timingInfo",state.timing.ok?"Écart actuel estimé : "+state.timing.residual+" ms · incertitude ±"+state.timing.uncertainty+" ms. Vérifie après application.":"Mesure incomplète ou instable. Recadre la mire, vérifie les sources et recommence.",!state.timing.ok);status(state.timing.ok?"Proposition calculée. Rien n’a été modifié dans OBS.":"Calibration non validée.",!state.timing.ok)}else status("Calibration arrêtée.")}catch(e){status(e.message,true)}finally{state.measuring=false;q("measure").disabled=false;q("stopMeasure").disabled=true;renderCams();flushLive()}};
+function renderTiming(){
+ const wrap=q("timingRows");wrap.replaceChildren();
+ for(const name of checked()){
+  const c=cam(name),r=state.timing?.rows.find(x=>x.name===name),p=state.timingProgress?.[name],tr=el("tr");
+  const count=p?p.decoded+"/"+p.attempts+" · "+(r?.count||0)+" utiles":"—";
+  const detail=el("td",r?.error||(r?"+ "+r.relative+" ms":"—"),r?.error&&!state.measuring?"error":"");
+  if(r?.uncertainty!=null)detail.append(el("div","± "+r.uncertainty+" ms","muted small"));
+  if(p&&r?.error&&p.lastError&&r.decoded===0)detail.append(el("div",p.lastError,"muted small"));
+  tr.append(el("td",name),el("td",count),detail,el("td",(c.delay_enabled?c.delay:0)+" ms"),
+   el("td",state.timing?.ok&&!state.measuring&&r&&!r.error?r.proposed+" ms":"—"));
+  wrap.append(tr);
+ }
+ q("applyTiming").disabled=state.measuring||!state.timing?.ok;
+}
+q("measure").onclick=async()=>{
+ if(state.busy||state.measuring)return;
+ const names=checked();
+ if(names.length<2||names.some(n=>state.regions[n]?.time?.length!==4)){
+  const message="Délimite la mire temporelle des caméras cochées (au moins 2).";status(message,true);showInfo("timingInfo",message,true);return;
+ }
+ state.measuring=true;state.abort=false;state.mark=null;state.timing=null;mireLocked=true;mireControls();
+ q("measure").disabled=true;q("stopMeasure").disabled=false;
+ const samples=Object.fromEntries(names.map(n=>[n,[]]));
+ state.timingProgress=Object.fromEntries(names.map(n=>[n,{attempts:0,decoded:0,lastError:""}]));
+ const delays=Object.fromEntries(names.map(n=>[n,cam(n).delay_enabled?cam(n).delay:0]));
+ const regions=Object.fromEntries(names.map(n=>[n,state.regions[n].time]));
+ renderCams();renderTiming();
+ const begin=performance.now();let rounds=0,modeChanged=false,failedRequests=0;
+ try{
+  while(state.polling&&!state.abort)await new Promise(r=>setTimeout(r,40));
+  while(rounds<TIMING_MAX_ROUNDS&&!state.abort&&performance.now()-begin<TIMING_MAX_MS){
+   const progress="Calibration temporelle · "+(rounds+1)+"/"+TIMING_MAX_ROUNDS+" · "+Math.round((performance.now()-begin)/1000)+" s";
+   status(progress);showInfo("timingInfo",progress+" · laisse les caméras et la mire immobiles.");
+   let fresh,requestError="";
+   try{fresh=new Set((await getFrames(names)).map(f=>f.name));failedRequests=0}
+   catch(e){fresh=new Set();requestError=e.message||"Capture OBS indisponible";failedRequests++}
+   if(state.abort)break;
+   rounds++;
+   for(const n of names){
+    const p=state.timingProgress[n],f=state.frames.get(n);p.attempts++;
+    if(!fresh.has(n)||!f?.data){p.lastError=requestError||(fresh.has(n)&&f?.error)||"Image OBS indisponible";continue}
+    const decoded=decodeMireDetailed(f.data,regions[n]);
+    if(decoded.error){p.lastError=decoded.error;continue}
+    p.decoded++;p.lastError="";
+    samples[n].push({tick:decoded.tick,step:decoded.step,start:f.start,end:f.end});
+   }
+   state.timing=estimate(samples,delays);
+   modeChanged=new Set(Object.values(samples).flatMap(a=>a.map(s=>s.step))).size>1;
+   renderTiming();
+   if(failedRequests>=3)throw Error("Captures OBS indisponibles après trois tentatives : "+requestError);
+   if(rounds>=TIMING_MIN_ROUNDS&&state.timing.ok)break;
+   await new Promise(r=>setTimeout(r,70+Math.floor(Math.random()*80)));
+  }
+  if(state.abort){state.timing=null;status("Calibration arrêtée.");showInfo("timingInfo","Calibration arrêtée. Aucun retard modifié.");}
+  else{
+   state.timing=estimate(samples,delays);
+   const cadence=state.timing.step===SLOW_STEP_MS?"Mire robuste (120 ms)":"Mire précise (40 ms)";
+   const mixed=modeChanged?" · Cadences mélangées : seule la cadence retenue est utilisée.":"";
+   const message=state.timing.ok?cadence+" · écart actuel estimé : "+state.timing.residual+" ms · incertitude par caméra jusqu’à ±"+state.timing.uncertainty+" ms. Vérifie après application."+mixed:cadence+" · mesure incomplète après "+rounds+" captures. Vérifie les codes utiles et le diagnostic de chaque caméra. Essaie la mire robuste si nécessaire."+mixed;
+   showInfo("timingInfo",message,!state.timing.ok);status(state.timing.ok?"Proposition calculée. Rien n’a été modifié dans OBS.":"Calibration non validée.",!state.timing.ok);
+  }
+ }catch(e){state.timing=null;status(e.message,true);showInfo("timingInfo",e.message,true)}
+ finally{state.measuring=false;mireLocked=false;mireControls();q("measure").disabled=false;q("stopMeasure").disabled=true;renderCams();renderTiming();flushLive()}
+};
 q("stopMeasure").onclick=()=>{state.abort=true};
 function mergeRows(rows){for(const r of rows||[]){const c=cam(r.name);if(c&&!r.error)Object.assign(c,r)}renderCams();renderTiming()}
 async function apply(changes){const r=await request("apply",{changes});mergeRows(r.cameras);const errors=r.cameras.filter(c=>c.error);status(errors.length?errors.map(c=>c.name+" : "+c.error).join(" · "):"Réglages confirmés par OBS.",!!errors.length);return r}
-q("applyTiming").onclick=()=>task(async()=>{if(!state.timing?.ok)return;if(!await confirmAction("Appliquer les retards","Appliquer les retards calculés ? Les images peuvent se figer brièvement lors du changement.","APPLIQUER"))return;await apply(state.timing.rows.map(r=>({name:r.name,delay:r.proposed})));state.timing=null;renderTiming();showInfo("timingInfo","Relance une mesure pour confirmer l’alignement. Pour le Replay local, renouvelle le buffer avant la prestation.")});
+q("applyTiming").onclick=()=>task(async()=>{if(!state.timing?.ok)return;if(!await confirmAction("Appliquer les retards","Appliquer les retards calculés ? Les images peuvent se figer brièvement lors du changement.","APPLIQUER"))return;await apply(state.timing.rows.map(r=>({name:r.name,delay:r.proposed})));state.timing=null;state.timingProgress=null;renderTiming();showInfo("timingInfo","Relance une mesure pour confirmer l’alignement. Pour le Replay local, renouvelle le buffer avant la prestation.")});
 q("resetTiming").onclick=()=>task(async()=>{if(!checked().length||!await confirmAction("Réinitialiser les retards","Remettre à zéro le retard des caméras cochées ?","RÉINITIALISER",true))return;await apply(checked().map(name=>({name,delay:0})));invalidate();renderSelected()});
 q("setDelay").onclick=()=>task(async()=>{if(!state.selected)return;const delay=Number(q("manualDelay").value);if(!Number.isInteger(delay)||delay<0||delay>20000)throw Error("Retard entre 0 et 20000 ms.");await apply([{name:state.selected,delay}]);invalidate();renderSelected()});
 const colorParams=[["brightness","Luminosité",-1,1,.01],["contrast","Contraste",-2,2,.01],["gamma","Gamma",-3,3,.01],["saturation","Saturation",-1,5,.01],["hue_shift","Teinte",-180,180,1]];
