@@ -5,10 +5,19 @@ const hpp=fs.readFileSync(path.join(__dirname,'..','src','remote_ui.hpp'),'utf8'
 const html=[...hpp.matchAll(/R"SLHTML\(([\s\S]*?)\)SLHTML"/g)].map(x=>x[1]).join('');
 const script=html.split('<script>')[1].split('</script>')[0];
 // The tactile seek target stays large in desktop AND compact layouts.
-assert.match(html,/::-webkit-slider-thumb\{[^}]*width:68px;height:68px/);
-assert.match(html,/::-moz-range-thumb\{[^}]*width:68px;height:68px/);
+assert.match(html,/::-webkit-slider-thumb\{[^}]*width:96px;height:96px/);
+assert.match(html,/::-moz-range-thumb\{[^}]*width:96px;height:96px/);
 for(const match of html.matchAll(/input\[type=range\]\{[^}]*height:(\d+)px/g))
- assert.ok(Number(match[1])>=80,'seek touch area must remain at least 80px tall');
+ assert.ok(Number(match[1])>=104,'seek touch area must remain at least 104px tall');
+
+// Preview now shares the transport row with the three live commands.
+const footer=html.match(/<section class="replayBottom"[^>]*>([\s\S]*?)<\/section>/)[1];
+const transport=footer.split('<div class="positionHeading">')[0];
+assert.deepEqual([...transport.matchAll(/<button[^>]*\bid="([^"]+)"/g)].map(x=>x[1]),['preview','air','restart','live']);
+assert.equal((html.match(/id="preview"/g)||[]).length,1);
+const frameControls=html.match(/<div class="grid" id="frameControls">([\s\S]*?)<\/div>/)[1];
+assert.deepEqual([...frameControls.matchAll(/<button[^>]*\bid="([^"]+)"/g)].map(x=>x[1]),['back','forward']);
+assert.match(html,/\.replayBottom>\.grid\{[^}]*grid-template-columns:repeat\(4,/);
 class Element{
  constructor(tag='button'){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.value='';this.disabled=false;this.style={};this._text='';this._classes=new Set();this.classList={toggle:(k,on)=>{if(on)this._classes.add(k);else this._classes.delete(k);},add:k=>this._classes.add(k)};}
  set className(value){this._classes=new Set(value.split(/\s+/).filter(Boolean));}

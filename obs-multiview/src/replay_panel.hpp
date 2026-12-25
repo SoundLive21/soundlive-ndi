@@ -90,6 +90,7 @@ public:
         for (int n : {25,50,75,100}) speed_->addItem(QString("%1 %").arg(n),n);
         speed_->setCurrentIndex(1);
         previewButton_ = new QPushButton("APERÇU",this);
+        previewButton_->setStyleSheet("background:#1b5794;");
         airButton_ = new QPushButton("DIFFUSION REPLAY",this);
         liveButton_ = new QPushButton("REVENIR DIRECT",this);
         restartButton_ = new QPushButton("RELANCER REPLAY",this);
@@ -98,20 +99,19 @@ public:
         liveButton_->setStyleSheet("background:#18633e;");
         airButton_->setToolTip("Entrée : diffuser le replay préparé");
         liveButton_->setToolTip("Entrée : retour au direct");
-        play->addWidget(angle_,1); play->addWidget(speed_); play->addWidget(previewButton_);
+        play->addWidget(angle_,1); play->addWidget(speed_);
         auto *onAir = new QHBoxLayout;
-        onAir->addWidget(airButton_,1); onAir->addWidget(restartButton_,1); onAir->addWidget(liveButton_,1);
+        onAir->addWidget(previewButton_,1); onAir->addWidget(airButton_,1); onAir->addWidget(restartButton_,1); onAir->addWidget(liveButton_,1);
         right->addLayout(onAir);
         airButton_->setStyleSheet("background:#a44d09;");
-        for (auto *b : {previewButton_,airButton_,liveButton_}) b->setMinimumHeight(38);
         seek_ = new QSlider(Qt::Horizontal,this);
         seek_->setRange(0,1000);
         seek_->setTracking(true);
         seek_->setToolTip("↑ : image suivante · ↓ : image précédente");
-        for (auto *b : {airButton_,restartButton_,liveButton_}) b->setMinimumHeight(60);
-        seek_->setMinimumHeight(76);
+        for (auto *b : {previewButton_,airButton_,restartButton_,liveButton_}) b->setMinimumHeight(52);
+        seek_->setMinimumHeight(98);
         seek_->setStyleSheet("QSlider::groove:horizontal{height:22px;background:#344155;border-radius:11px;}"
-                             "QSlider::handle:horizontal{width:62px;margin:-20px 0;background:#ffca68;border-radius:30px;}");
+                             "QSlider::handle:horizontal{width:86px;margin:-32px 0;background:#ffca68;border-radius:43px;}");
         right->addWidget(seek_);
         state_ = new QLabel("Replay désactivé",this);
         info_ = new QLabel(this);
