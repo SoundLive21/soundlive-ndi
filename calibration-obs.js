@@ -95,7 +95,7 @@ function diagnoseGray(stats){
 function matchGray(ref,from,existing){if(!diagnoseGray(ref).ok||!diagnoseGray(from).ok)throw Error("Carte grise trop sombre, surexposée ou mal délimitée.");const ratios=ref.mean.map((v,i)=>v/from.mean[i]),max=Math.max(...ratios),gain=ratios.map(v=>clamp(v/max,.65,1)),old=rgb(existing.color_multiply??0xffffff),next=old.map((v,i)=>Math.round(v*gain[i]));const weighted=v=>v[0]*.2126+v[1]*.7152+v[2]*.0722,delta=clamp((weighted(ref.mean)-weighted(from.mean.map((v,i)=>v*gain[i])))/255,-.2,.2);return{settings:{color_multiply:pack(next),brightness:Math.round(clamp((existing.brightness||0)+delta,-1,1)*10000)/10000},gain,delta}}
 // Closed-loop native calibration. Only use the controls advertised by the
 // SoundLive VISCA extension; never invent Kelvin/tint or camera-specific ranges.
-const AUTO_GRAY_MAX_TRIALS=18;
+const AUTO_GRAY_MAX_TRIALS=24;
 const nativeMap=rows=>Object.fromEntries((Array.isArray(rows)?rows:[]).map(r=>[r[0],r]));
 const nativeValue=(rows,id)=>nativeMap(rows)[id]?.[3];
 function nativeSupports(row,value){return !!row&&Number.isInteger(value)&&value>=row[1]&&value<=row[2]&&(row[4]===-1||value>=0&&value<=30&&(row[4]&(1<<value))!==0)}
@@ -127,9 +127,13 @@ function nativeWhiteBalanceTrials(rows,stats){
  const order=blue?[1,8,6,5,3,7,4,2]:[1,2,4,7,3,5,6,8];
  return order.filter(mode=>nativeSupports(r[6],mode)).map(mode=>[[6,mode],...(mode===1&&nativeSupports(r[7],0)?[[7,0]]:[])]);
 }
+function exposureDirection(stats){
+ const hi=Math.max(...stats.mean),lo=Math.min(...stats.mean);
+ return hi>235||(stats.bright||0)>.12?-1:lo<25||(stats.dark||0)>.12?1:0;
+}
 function nativeExposureTrial(rows,stats,manualFallback=false){
- const r=nativeMap(rows),hi=Math.max(...stats.mean),lo=Math.min(...stats.mean),mid=median(stats.mean);
- const tooBright=hi>235||(stats.bright||0)>.12,tooDark=lo<25||(stats.dark||0)>.12;
+ const r=nativeMap(rows),hi=Math.max(...stats.mean),mid=median(stats.mean),direction=exposureDirection(stats);
+ const tooBright=direction<0,tooDark=direction>0;
  // Use the brightest channel when clipping; do not drive a strongly blue
  // image brighter merely because red is missing.
  let delta=tooBright?Math.min(-.5,2*Math.log2(175/Math.max(1,hi))):tooDark?Math.max(.5,2*Math.log2(140/Math.max(1,mid))):0;
@@ -159,10 +163,17 @@ function nativeExposureTrial(rows,stats,manualFallback=false){
  return changes;
 }
 async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,progress=()=>{}}){
- let stats=initial,attempts=0;
+ let stats=initial,attempts=0,bestObserved=initial;
  const actual={...groups},original={1:nativeSnapshot(1,groups[1]),2:nativeSnapshot(2,groups[2])},touched=new Set();
  const check=()=>{if(aborted())throw Error("Calibration arrêtée")};
- const read=async()=>{const s=await measure();if(!autoGrayUniform(s))throw Error("Zone grise non uniforme ou image indisponible : redélimite le gris.");return s};
+ const rgbLabel=s=>s?.mean?.map(Math.round).join("/")||"—";
+ const read=async()=>{
+  const s=await measure();
+  if(!s)throw Error("Image de la caméra indisponible pendant la mesure.");
+  if(!autoGrayUniform(s))throw Error("Zone grise non uniforme : redélimite le gris.");
+  if(autoGrayScore(s)<autoGrayScore(bestObserved))bestObserved=s;
+  return s;
+ };
  const restore=async(group,pairs)=>{
   if(!pairs.length)throw Error("Valeurs initiales non restaurables via VISCA.");
   actual[group]=await set(group,pairs);
@@ -179,31 +190,63 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
   if(autoGrayScore(next)+.05<autoGrayScore(previous)){stats=next;return true}
   await restore(group,before);stats=await read();check();return false;
  };
- const exposure=async(limit)=>{
+ // Clipped pixels cannot indicate how far beyond the sensor/processing
+ // limit they are. Several real exposure changes may leave the measured RGB
+ // flat (or briefly worsen the score). Sweep in one direction, retaining the
+ // best *measured* position and stopping at valid data, reversal or a bound.
+ // White balance trials remain individually evaluated.
+ const exposureSweep=async(limit,forceManual)=>{
+  const direction=exposureDirection(stats);
+  let best={pairs:nativeSnapshot(1,actual[1]),score:autoGrayScore(stats)};
+  if(!direction||!best.pairs.length)return;
   for(let i=0;i<limit&&!diagnoseGray(stats).ok&&attempts<AUTO_GRAY_MAX_TRIALS;i++){
-   const wasAuto=nativeValue(actual[1],1)!==1;
-   let improved=await trial(1,nativeExposureTrial(actual[1],stats),"Exposition");
-   if(!improved&&wasAuto&&nativeValue(actual[1],1)!==1)improved=await trial(1,nativeExposureTrial(actual[1],stats,true),"Exposition manuelle");
-   if(!improved)break;
+   check();
+   const r=nativeMap(actual[1]),before=nativeSnapshot(1,actual[1]),pairs=nativeExposureTrial(actual[1],stats,forceManual);
+   if(!pairs.length||!before.length||!pairs.every(([id,v])=>nativeSupports(r[id],v))||pairs.every(([id,v])=>r[id][3]===v))break;
+   // First exhaust EV; only enter manual mode in the explicit fallback sweep.
+   if(!forceManual&&nativeValue(actual[1],1)!==1&&pairs.some(([id,v])=>id===1&&v===1))break;
+   touched.add(1);attempts++;
+   const label=forceManual||nativeValue(actual[1],1)===1?"Exposition manuelle":"Compensation EV";
+   progress(label+" · essai "+attempts+"/"+AUTO_GRAY_MAX_TRIALS+" · RVB "+rgbLabel(stats));
+   actual[1]=await set(1,pairs);check();
+   stats=await read();check();
+   const score=autoGrayScore(stats);
+   if(score+.05<best.score)best={pairs:nativeSnapshot(1,actual[1]),score};
+   if(diagnoseGray(stats).ok)return;
+   // No hardware movement or crossing into the opposite clipping direction:
+   // don't keep driving the exposure away from the target.
+   if(nativeRestored(1,actual[1],before)||exposureDirection(stats)!==direction)break;
   }
+  if(!nativeRestored(1,actual[1],best.pairs)){
+   await restore(1,best.pairs);stats=await read();check();
+  }
+ };
+ const exposure=async(limit)=>{
+  await exposureSweep(limit,false);
+  if(!diagnoseGray(stats).ok&&nativeValue(actual[1],1)!==1&&attempts<AUTO_GRAY_MAX_TRIALS)
+   await exposureSweep(limit,true);
  };
  try{
   check();
-  if(!autoGrayUniform(stats))throw Error("Zone grise non uniforme ou image indisponible : redélimite le gris.");
+  if(!stats)throw Error("Image de la caméra indisponible.");
+  if(!autoGrayUniform(stats))throw Error("Zone grise non uniforme : redélimite le gris.");
   if(diagnoseGray(stats).ok)return {ok:true,stats,groups:actual,attempts};
   if(!original[1].length&&!original[2].length)throw Error("Aucun réglage exposition/balance des blancs disponible via VISCA.");
   const colorCast=()=>Math.max(...stats.mean)-Math.min(...stats.mean)>40;
   if(colorCast())await trial(2,nativeWhiteBalanceTrials(actual[2],stats).find(p=>p[0][1]===1)||[],"Balance des blancs automatique");
+  const scoreBeforeExposure=autoGrayScore(stats);
   await exposure(5);
+  let progressMade=autoGrayScore(stats)+.05<scoreBeforeExposure;
   if(!diagnoseGray(stats).ok&&colorCast()){
    for(const pairs of nativeWhiteBalanceTrials(actual[2],stats)){
     check();if(diagnoseGray(stats).ok||attempts>=AUTO_GRAY_MAX_TRIALS)break;
-    await trial(2,pairs,"Balance des blancs · préréglage "+pairs[0][1]);
+    if(await trial(2,pairs,"Balance des blancs · préréglage "+pairs[0][1]))progressMade=true;
    }
   }
-  await exposure(5);
+  // Avoid repeating a complete unsuccessful sweep with identical settings.
+  if(progressMade)await exposure(5);
   check();
-  if(!diagnoseGray(stats).ok)throw Error("Diagnostic encore invalide : limites des réglages VISCA ou zone grise incorrecte.");
+  if(!diagnoseGray(stats).ok)throw Error("Diagnostic encore invalide après "+attempts+" essai(s) · meilleur RVB "+rgbLabel(bestObserved)+" · limites VISCA ou zone grise incorrecte.");
   // A second fresh, settled image must confirm validity before retaining changes.
   stats=await read();check();
   if(!diagnoseGray(stats).ok)throw Error("Diagnostic instable après correction.");
@@ -480,7 +523,8 @@ q("autoColor").onclick=()=>task(async()=>{
   redraw();
   for(let i=0;i<ordered.length&&!autoColorAbort;i++){
    const name=ordered[i],stats=samples[name],ip=bindings[name];
-   if(!autoGrayUniform(stats)){notes.push(name+" : zone non uniforme / image absente, aucun réglage.");continue}
+   if(!stats){notes.push(name+" : image indisponible, aucun réglage.");continue}
+   if(!autoGrayUniform(stats)){notes.push(name+" : zone grise non uniforme, redélimite le gris.");continue}
    if(diagnoseGray(stats).ok){notes.push(name+" : diagnostic déjà valide, non modifiée.");continue}
    if(!ip){notes.push(name+" : associe une IP dans Caméra VISCA.");continue}
    if(names.filter(n=>bindings[n]===ip).length!==1){notes.push(name+" : IP VISCA attribuée à plusieurs sources, correction ignorée.");continue}

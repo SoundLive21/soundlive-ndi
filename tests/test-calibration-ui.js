@@ -59,21 +59,41 @@ function makeGray(rgb){
 }
 async function nativeAutoTests(){
  const descriptors={1:[[1,0,1,0,3],[2,50,800,200,-1],[3,100000,40000000,10000000,-1],[4,0,1,0,3],[5,-12,12,0,-1],[12,0,10000,333,-1]],2:[[6,0,8,1,510],[7,0,1,0,3]]};
- const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false})=>{
+ const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false,ignoreAutoEV=false,ignoreSettings=false})=>{
   const groups=JSON.parse(JSON.stringify(descriptors)),writes=[];let abort=false;
-  const capture=()=>makeGray((wbFix&&groups[2][0][3]===8?[120,140,145]:base).map(v=>frozen?v:v*2**(groups[1][4][3]/3)*(groups[1][0][3]===1?groups[1][1][3]/200*groups[1][2][3]/10000000:1)));
+  const samples=[];
+  const capture=()=>{
+   const factor=groups[1][0][3]===1?groups[1][1][3]/200*groups[1][2][3]/10000000:ignoreAutoEV?1:2**(groups[1][4][3]/3);
+   const sample=makeGray((wbFix&&groups[2][0][3]===8?[120,140,145]:base).map(v=>frozen?v:v*factor));
+   samples.push(sample.mean.map(Math.round));return sample;
+  };
   const result=await c.adjustNativeGray({initial:capture(),groups:JSON.parse(JSON.stringify(groups)),set:async(g,pairs)=>{
    writes.push([g,JSON.parse(JSON.stringify(pairs))]);
-   for(const [id,v] of pairs){const row=groups[g].find(r=>r[0]===id);assert(row);assert(v>=row[1]&&v<=row[2]);row[3]=v}
+   for(const [id,v] of pairs){const row=groups[g].find(r=>r[0]===id);assert(row);assert(v>=row[1]&&v<=row[2]);if(!ignoreSettings)row[3]=v}
    if(stop)abort=true;
    return JSON.parse(JSON.stringify(groups[g]));
   },measure:async()=>capture(),aborted:()=>abort});
-  assert(result.attempts<=18);
+  assert(result.attempts<=24);
   if(alreadyValid)assert.equal(writes.length,0);
-  return{result,groups,writes};
+  return{result,groups,writes,samples};
  };
  let r=await simulate({base:[420,400,390]});
  assert(r.result.ok,r.result.reason);assert(r.groups[1][4][3]<0);assert(c.diagnoseGray(r.result.stats).ok);
+ // Several consecutive EV changes are needed before even one clipped
+ // channel becomes measurable. The old trial-and-restore loop failed here.
+ r=await simulate({base:[2200,2400,2350]});
+ assert(r.result.ok,r.result.reason);assert(r.result.attempts>=3);assert.equal(r.groups[1][0][3],0);
+ assert(r.samples.slice(0,3).every(rgb=>rgb.every(v=>v===255)));
+ assert(c.diagnoseGray(r.result.stats).ok);
+ // An iPad-like camera acknowledges AE bias yet the screen stays clipped.
+ // Continue into custom ISO/shutter rather than cycling the same EV trial.
+ r=await simulate({base:[206,580,540],ignoreAutoEV:true});
+ assert(r.result.ok,r.result.reason);assert.equal(r.groups[1][0][3],1);assert(r.groups[1][1][3]<200);
+ assert(r.writes.filter(([g,p])=>g===1&&p.some(([id])=>id===5)).length>1);
+ assert(c.diagnoseGray(r.result.stats).ok);
+ r=await simulate({base:[255,255,255],ignoreSettings:true,frozen:true});
+ assert(!r.result.ok);assert(r.result.attempts<24);
+ assert.match(r.result.reason,/meilleur RVB 255\/255\/255/);
  r=await simulate({base:[8,9,10]});
  assert(r.result.ok,r.result.reason);assert(r.groups[1][4][3]>0);
  r=await simulate({base:[0,168,310],wbFix:true});
