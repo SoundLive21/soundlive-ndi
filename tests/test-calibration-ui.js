@@ -115,6 +115,31 @@ async function nativeAutoTests(){
 }
 nativeAutoTests().catch(err=>{console.error(err);process.exitCode=1});
 
+async function automaticTimingTests(){
+ const original=[{name:"A",uuid:"a",filter:null,delay:0,enabled:false,index:null},{name:"B",uuid:"b",filter:null,delay:0,enabled:false,index:null}];
+ const sample=(residual,proposed=160,ok=true,step=40)=>({ok,step,residual,rows:[{name:"A",proposed,uncertainty:30,...(!ok?{error:"Mire perdue"}:{})},{name:"B",proposed:0,uncertainty:30}]});
+ const test=async(sequence,{stopAfterApply=false,refuse=false}={})=>{
+  let actual=JSON.parse(JSON.stringify(original)),writes=0,restores=0,stopped=false,read=0;
+  const r=await c.synchronizeTiming({snapshot:async()=>actual,measure:async()=>sequence[read++],
+   apply:async(before,targets)=>{assert.deepEqual(before,actual);writes++;
+    if(refuse){const e=Error("Retards modifiés hors SoundLive");e.noMutation=true;throw e}
+    actual=actual.map(s=>({...s,enabled:targets[s.name]>0,delay:targets[s.name]}));if(stopAfterApply)stopped=true;return actual},
+   restore:async(s)=>{restores++;actual=s},settle:async()=>{},aborted:()=>stopped});
+  return{r,writes,restores,actual,read};
+ };
+ let t=await test([sample(160),sample(0)]);
+ assert(t.r.ok);assert.equal(t.writes,1);assert.equal(t.read,2);assert.equal(t.actual[0].delay,160);
+ t=await test([sample(40)]);assert(t.r.ok);assert.equal(t.writes,0);assert.equal(c.timingTolerance(sample(40)),60);
+ t=await test([sample(160,160,false)]);assert(!t.r.ok);assert.equal(t.writes,0);
+ t=await test([sample(160),sample(160,160,false)]);assert(!t.r.ok);assert(t.r.restored);assert.deepEqual(t.actual,original);
+ t=await test([sample(300,300),sample(120,420),sample(0,420)]);assert(t.r.ok);assert.equal(t.writes,2);
+ t=await test([sample(160),sample(220,380)]);assert(!t.r.ok);assert.equal(t.restores,1);
+ t=await test([sample(160)],{stopAfterApply:true});assert(t.r.stopped);assert.equal(t.restores,1);
+ t=await test([sample(160)],{refuse:true});assert(!t.r.ok);assert.equal(t.restores,0);
+ console.log("Synchronisation auto : mesure, correction, contrôle, arrêt et restauration OK");
+}
+automaticTimingTests().catch(err=>{console.error(err);process.exitCode=1});
+
 /* Exercise actual admin initialization and live control wiring without a GPU. */
 const fs=require("node:fs"),vm=require("node:vm");
 class Element {
@@ -138,9 +163,11 @@ class Element {
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
  const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"},"Handball gris":{"CAM 1":"10.10.2.51","CAM 2":"10.10.2.42"}},profiles:[]};
  let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24],timingScenario="",timingRound=0,autoEV=0;
+ let syncSnapshots=["CAM 1","CAM 2"].map((name,i)=>({name,uuid:String(i),filter:null,delay:0,enabled:false,index:null}));
+ const syncRows=()=>syncSnapshots.map(s=>({...row,name:s.name,delay:s.delay,delay_enabled:s.enabled}));
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
  const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=name==="CAM 1"?80:240,good=name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+":120":"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=(name==="CAM 1"?80:240)+(timingScenario==="sync"?syncSnapshots.find(s=>s.name===name).delay:0),good=timingScenario==="sync"||name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+(timingScenario==="sync"?":40":":120"):"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="timing_auto_snapshot"){assert.equal(d.allow_live,false);r={snapshots:syncSnapshots,cameras:syncRows()}}if(d.action==="timing_auto_apply"){assert.equal(d.allow_live,false);syncSnapshots=syncSnapshots.map(s=>({...s,delay:d.delays[s.name],enabled:d.delays[s.name]>0,filter:d.delays[s.name]>0?"Retard vidéo (asynchrone)":null,index:d.delays[s.name]>0?0:null}));r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="timing_auto_restore"){syncSnapshots=d.snapshots;r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -230,6 +257,20 @@ class Element {
  assert.match(q("timingRows").children[1].children[2].textContent,/Mire non décodée/);
  timingScenario="";
  console.log("Calibration UI: mode robuste, prolongation automatique et refus de mesure incomplète OK");
+ // The new button is an explicit opt-in, with a second full measurement
+ // after applying the real per-camera delay.
+ timingScenario="sync";timingRound=0;
+ pending=q("autoTiming").onclick();assert.equal(q("calConfirm").open,true);q("calConfirmCancel").onclick();await pending;
+ assert.equal(calls.filter(d=>d.action==="timing_auto_apply").length,0);
+ pending=q("autoTiming").onclick();assert.equal(q("calConfirm").open,true);q("calConfirmAccept").onclick();await pending;
+ assert.equal(calls.filter(d=>d.action==="timing_auto_apply").length,1);
+ assert.equal(timingRound,40);
+ assert.equal(syncSnapshots[0].delay,160);
+ assert.match(q("timingInfo").textContent,/Synchronisation vérifiée.*160 → 0 ms/);
+ assert.equal(q("applyTiming").disabled,true);
+ assert.equal(q("stopMeasure").disabled,true);
+ timingScenario="";
+ console.log("Calibration UI: synchronisation automatique, application et contrôle OK");
 
  console.log("Calibration UI: confirmation, annulation, Échap et retour d’erreur local OK");
 

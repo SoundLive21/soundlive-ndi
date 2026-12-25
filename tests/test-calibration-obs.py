@@ -39,6 +39,7 @@ class FakeOBS:
         if kind=="CreateSourceFilter":
             fs.append({k:data[k] for k in ("filterName","filterKind","filterSettings")}|{"filterEnabled":True});return {}
         f=next(r for r in fs if r["filterName"]==data["filterName"])
+        if kind=="RemoveSourceFilter":fs.remove(f);return {}
         if kind=="SetSourceFilterEnabled":f["filterEnabled"]=data["filterEnabled"];return {}
         if kind=="SetSourceFilterSettings":f["filterSettings"].update(data["filterSettings"]);return {}
         if kind=="SetSourceFilterIndex":fs.remove(f);fs.insert(data["filterIndex"],f);return {}
@@ -86,6 +87,38 @@ class CalibrationTests(unittest.TestCase):
                 mock.assert_called_once_with("10.10.2.51",1,[[1,1]])
             with self.assertRaises(ValueError):action("bind",name="CAM 1",ip="8.8.8.8")
             self.assertEqual(action("delete_profile",id=profile)["profiles"],[])
+    def test_automatic_timing_snapshots_and_safety(self):
+        fake=FakeOBS()
+        # A disabled custom-named delay after the replay tap must be restored
+        # exactly, including its enabled state and order.
+        fake.filters["CAM 1"].append({"filterKind":"async_delay_filter","filterName":"Mon retard","filterEnabled":False,"filterSettings":{"delay_ms":80}})
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball",**data})
+            action("configure",host="10.10.2.162")
+            saved=action("timing_auto_snapshot",names=["CAM 1","CAM 2"])["snapshots"]
+            self.assertEqual(saved[0]["delay"],80);self.assertFalse(saved[0]["enabled"]);self.assertIsNone(saved[1]["filter"])
+            r=action("timing_auto_apply",snapshots=saved,delays={"CAM 1":160,"CAM 2":0})
+            self.assertFalse(r["errors"]);self.assertTrue(r["modified"]);self.assertEqual(r["cameras"][0]["delay"],160)
+            self.assertEqual(r["cameras"][0]["replay_order"],"aligné")
+            self.assertIsNone(r["snapshots"][1]["filter"])
+            # Stale measurement must not overwrite manual changes.
+            stale=action("timing_auto_apply",snapshots=saved,delays={"CAM 1":240,"CAM 2":0})
+            self.assertTrue(stale["errors"]);self.assertFalse(stale["modified"])
+            self.assertEqual(fake.filters["CAM 1"][0]["filterSettings"]["delay_ms"],160)
+            updated=action("timing_auto_apply",snapshots=r["snapshots"],delays={"CAM 1":0,"CAM 2":90})
+            self.assertFalse(updated["errors"]);self.assertIsNotNone(updated["snapshots"][1]["filter"])
+            restored=action("timing_auto_restore",snapshots=saved)
+            self.assertFalse(restored["errors"]);self.assertEqual(restored["snapshots"],saved)
+            self.assertEqual(fake.filters["CAM 1"][1]["filterName"],"Mon retard");self.assertFalse(fake.filters["CAM 1"][1]["filterEnabled"])
+            self.assertEqual(fake.filters["CAM 2"],[])
+            wrong=[{**saved[0],"uuid":"other"},saved[1]]
+            with self.assertRaises(ValueError):action("timing_auto_restore",snapshots=wrong)
+            fake.live=True
+            with self.assertRaisesRegex(ValueError,"direct"):action("timing_auto_snapshot",names=["CAM 1","CAM 2"],allow_live=True)
+            denied=action("timing_auto_apply",snapshots=saved,delays={"CAM 1":120,"CAM 2":0},allow_live=True)
+            self.assertFalse(denied["modified"]);self.assertTrue(denied["errors"])
+            with self.assertRaisesRegex(ValueError,"direct"):action("timing_auto_restore",snapshots=saved,allow_live=True)
     def test_automatic_visca_off_air_and_binding_guard(self):
         fake=FakeOBS()
         with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):

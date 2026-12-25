@@ -344,6 +344,104 @@ def apply_obs(obs, row, delay=None, color=None):
     return actual
 
 
+def timing_snapshot(obs, row):
+    delay, _ = filters(obs, row["name"])
+    return {"name":row["name"],"uuid":row["uuid"],"filter":delay["filterName"] if delay else None,
+            "delay":int(delay.get("filterSettings",{}).get("delay_ms",0)) if delay else 0,
+            "enabled":bool(delay and delay.get("filterEnabled")),
+            "index":int(delay["filterIndex"]) if delay else None}
+
+
+def checked_timing_snapshots(rows, values):
+    if not isinstance(values,list) or not 2<=len(values)<=8 or any(not isinstance(v,dict) for v in values):
+        raise ValueError("Instantanés de synchronisation invalides.")
+    selected=choose(rows,[v.get("name") for v in values])
+    for row,value in zip(selected,values):
+        if set(value)!={"name","uuid","filter","delay","enabled","index"} or value["uuid"]!=row["uuid"] or type(value["enabled"]) is not bool:
+            raise ValueError("Identité OBS ou instantané modifié.")
+        integer(value["delay"],0,20000)
+        if value["filter"] is None:
+            if value["index"] is not None or value["enabled"] or value["delay"]!=0:
+                raise ValueError("Instantané de filtre absent invalide.")
+        else:
+            text(value["filter"],256)
+            integer(value["index"],0,1024)
+    return selected
+
+
+def restore_timing_snapshot(obs,row,value):
+    name=row["name"]
+    delay,_=filters(obs,name)
+    if value["filter"] is None:
+        if delay:
+            if delay["filterName"]!="Retard vidéo (asynchrone)":
+                raise ValueError("Filtre externe détecté : restauration automatique refusée.")
+            obs.call("RemoveSourceFilter",sourceName=name,filterName=delay["filterName"])
+    else:
+        if not delay or delay["filterName"]!=value["filter"]:
+            raise ValueError("Filtre de retard d’origine modifié ou supprimé.")
+        filter_name=value["filter"]
+        if int(delay.get("filterSettings",{}).get("delay_ms",0))!=value["delay"]:
+            obs.call("SetSourceFilterSettings",sourceName=name,filterName=filter_name,filterSettings={"delay_ms":value["delay"]},overlay=True)
+        if bool(delay.get("filterEnabled"))!=value["enabled"]:
+            obs.call("SetSourceFilterEnabled",sourceName=name,filterName=filter_name,filterEnabled=value["enabled"])
+        if delay["filterIndex"]!=value["index"]:
+            obs.call("SetSourceFilterIndex",sourceName=name,filterName=filter_name,filterIndex=value["index"])
+    if timing_snapshot(obs,row)!=value:
+        raise ValueError("Restauration du retard non confirmée par OBS.")
+
+
+def auto_timing(obs, expected, rows, data):
+    # Automatic changes are always off-air, even when the manual override
+    # checkbox is checked. Confirm identities and filter state before writes.
+    action=data["action"]
+    if running(obs):
+        if action=="timing_auto_apply":
+            return {"errors":["Arrête le direct ou l’enregistrement avant la synchronisation automatique."],"modified":False}
+        raise ValueError("Arrête le direct ou l’enregistrement avant la synchronisation automatique.")
+    if action=="timing_auto_snapshot":
+        selected=choose(rows,data.get("names"))
+        if not 2<=len(selected)<=8:raise ValueError("Sélectionne 2 à 8 caméras.")
+        return {"snapshots":[timing_snapshot(obs,r) for r in selected],"cameras":[camera_state(obs,r) for r in selected]}
+    values=data.get("snapshots")
+    selected=checked_timing_snapshots(rows,values)
+    if action=="timing_auto_apply":
+        proposals=data.get("delays")
+        if not isinstance(proposals,dict) or set(proposals)!={r["name"] for r in selected}:
+            raise ValueError("Retards automatiques invalides.")
+        targets={n:integer(v,0,20000) for n,v in proposals.items()}
+        if any(timing_snapshot(obs,r)!=v for r,v in zip(selected,values)):
+            return {"errors":["Les retards OBS ont changé pendant la mesure. Relance la synchronisation."],"modified":False}
+    errors=[];modified=False
+    for row,value in zip(selected,values):
+        try:
+            current(obs,expected)
+            if running(obs):raise ValueError("Direct ou enregistrement actif : synchronisation arrêtée.")
+            if action=="timing_auto_restore":
+                modified=True
+                restore_timing_snapshot(obs,row,value)
+            else:
+                target=targets[row["name"]]
+                if (value["delay"] if value["enabled"] else 0)!=target:
+                    modified=True
+                    apply_obs(obs,row,delay=target)
+                elif value["enabled"] and replay_filter_order(obs,row["name"])=="à aligner":
+                    modified=True
+                    replay_filter_order(obs,row["name"],fix=True)
+        except (ValueError,OSError) as exc:
+            errors.append(row["name"]+" : "+str(exc))
+            if action=="timing_auto_apply":break
+    snapshots=[];actual=[]
+    current(obs,expected)
+    for row in selected:
+        try:
+            snapshots.append(timing_snapshot(obs,row))
+            actual.append(camera_state(obs,row))
+        except (ValueError,OSError) as exc:
+            errors.append(row["name"]+" : "+str(exc))
+    return {"snapshots":snapshots,"cameras":actual,"errors":errors,"modified":modified}
+
+
 def previews(obs, expected, rows):
     current(obs, expected)
     result = []
@@ -513,6 +611,8 @@ def execute(path, data, replay_host=""):
                 if len(selected) > 8:
                     raise ValueError("Huit aperçus maximum à la fois.")
                 return {"frames": previews(obs, expected, selected)}
+            if action in ("timing_auto_snapshot","timing_auto_apply","timing_auto_restore"):
+                return auto_timing(obs,expected,rows,data)
             if action == "bind":
                 row = choose(rows,[data.get("name")])[0]
                 ip = data.get("ip","")

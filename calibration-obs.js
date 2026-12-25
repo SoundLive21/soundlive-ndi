@@ -77,6 +77,58 @@ function estimate(samples,delays,minimum=TIMING_MIN_CODES){
  modes.sort((a,b)=>{const x=score(a),y=score(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return y[i]-x[i];return a.step-b.step});
  return modes[0];
 }
+// The uncertainty for the relative difference includes both camera
+// measurements. Do not chase sub-cadence or sub-uncertainty fluctuations.
+const AUTO_TIMING_MAX_PASSES=3;
+function timingTolerance(result){
+ const uncertainties=result.rows.filter(r=>!r.error).map(r=>r.uncertainty).filter(Number.isFinite).sort((a,b)=>b-a);
+ return Math.max(result.step,(uncertainties[0]||0)+(uncertainties[1]||0));
+}
+async function synchronizeTiming({snapshot,measure,apply,restore,settle,aborted=()=>false,progress=()=>{}}){
+ let best=null,last=null,initial=null,passes=0,dirty=false,restored=false,rollbackError="";
+ const check=()=>{if(aborted())throw Error("Synchronisation arrêtée.")};
+ const valid=(r,s)=>r?.ok&&Number.isFinite(r.residual)&&[STEP_MS,SLOW_STEP_MS].includes(r.step)&&
+  r.rows.length===s.length&&s.every(v=>r.rows.some(p=>p.name===v.name&&!p.error&&Number.isInteger(p.proposed)&&p.proposed>=0&&p.proposed<=20000));
+ const result=(ok,error="")=>({ok,error,initial,last,passes,restored,rollbackError,stopped:aborted()});
+ try{
+  check();best=await snapshot();check();
+  if(!Array.isArray(best)||best.length<2||best.length>8)throw Error("Instantané OBS incomplet.");
+  const first=await measure(best,0);check();
+  if(!valid(first,best))throw Error("Mesure initiale incomplète ou instable. Aucun retard modifié.");
+  initial=last=first;
+  for(let i=0;i<AUTO_TIMING_MAX_PASSES;i++){
+   check();
+   if(last.residual<=timingTolerance(last))return result(true);
+   const targets=Object.fromEntries(last.rows.map(r=>[r.name,r.proposed]));
+   if(best.every(v=>(v.enabled?v.delay:0)===targets[v.name]))return result(false,"Aucun autre retard calculable.");
+   // Mark as dirty before requesting changes: even a lost HTTP response
+   // could have reached OBS and partially modified filters.
+   dirty=true;passes++;
+   progress("Correction "+passes+"/"+AUTO_TIMING_MAX_PASSES+" · écart mesuré "+last.residual+" ms");
+   const next=await apply(best,targets);
+   if(!Array.isArray(next)||next.length!==best.length||!next.every(v=>(v.enabled?v.delay:0)===targets[v.name]))throw Error("Retards non confirmés par OBS.");
+   check();await settle(best,next);check();
+   const verified=await measure(next,passes);check();
+   if(!valid(verified,next))throw Error("Mesure de contrôle incomplète ou instable.");
+   if(verified.step!==last.step)throw Error("Cadence de la mire modifiée pendant la synchronisation.");
+   // Only retain a verified improvement, or an alignment already inside
+   // the actual measurement tolerance. Avoid oscillation on noise.
+   if(verified.residual>last.residual||verified.residual>timingTolerance(verified)&&last.residual-verified.residual<Math.max(1,last.step/4))
+    throw Error("La correction n’améliore pas suffisamment l’alignement.");
+   best=next;last=verified;dirty=false;
+   if(last.residual<=timingTolerance(last))return result(true);
+  }
+  return result(false,"Limite de 3 corrections atteinte ; dernier réglage mesuré conservé.");
+ }catch(e){
+  if(e.noMutation===true)dirty=false;
+  if(dirty&&best){
+   progress("Restauration des derniers retards vérifiés…");
+   try{await restore(best);restored=true}catch(err){rollbackError=err.message}
+  }
+  return result(false,e.message);
+ }
+}
+
 function pixelStats(img,roi){const x0=Math.floor(img.width*Math.min(roi[0].x,roi[1].x)),x1=Math.ceil(img.width*Math.max(roi[0].x,roi[1].x)),y0=Math.floor(img.height*Math.min(roi[0].y,roi[1].y)),y1=Math.ceil(img.height*Math.max(roi[0].y,roi[1].y));const h=[Array(256).fill(0),Array(256).fill(0),Array(256).fill(0)];let n=0,clipped=0,dark=0,bright=0;const step=Math.max(1,Math.floor(Math.sqrt((x1-x0)*(y1-y0)/18000)));for(let y=Math.max(0,y0);y<Math.min(img.height,y1);y+=step)for(let x=Math.max(0,x0);x<Math.min(img.width,x1);x+=step){const q=(y*img.width+x)*4,v=[img.data[q],img.data[q+1],img.data[q+2]];n++;const isDark=Math.min(...v)<8,isBright=Math.max(...v)>247;if(isDark)dark++;if(isBright)bright++;if(isDark||isBright)clipped++;for(let k=0;k<3;k++)h[k][v[k]]++}if(n<64)return null;const mean=h.map(hist=>{let total=0,count=0,seen=0;for(let i=0;i<256;i++){const next=seen+hist[i],take=Math.max(0,Math.min(next,n*.9)-Math.max(seen,n*.1));total+=take*i;count+=take;seen=next}return total/count});return{mean,hist:h,clipped:clipped/n,dark:dark/n,bright:bright/n,n}}
 const rgb=n=>[n&255,n>>>8&255,n>>>16&255],pack=a=>a[0]|a[1]<<8|a[2]<<16;
 function diagnoseGray(stats){
@@ -262,7 +314,7 @@ async function adjustNativeGray({initial,groups,set,measure,aborted=()=>false,pr
  }
 }
 
-if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray};}
+if(typeof module!=="undefined"&&module.exports){module.exports={patternBits,markerTick,readPattern,unpattern,decodeMire,decodeMireDetailed,estimate,pixelStats,diagnoseGray,matchGray,transform,autoGrayUniform,autoGrayScore,nativeSnapshot,nativeExposureTrial,nativeWhiteBalanceTrials,adjustNativeGray,timingTolerance,synchronizeTiming};}
 if(typeof document!=="undefined") run();
 function run(){
 const q=id=>document.getElementById(id);
@@ -342,7 +394,7 @@ q("mireReader").onchange=()=>{mireSelection=q("mireReader").value;mireControls()
 q("mireRefresh").onclick=refreshMire;q("mireTime").onclick=()=>setMire("time");q("mireSlow").onclick=()=>setMire("time-slow");q("mireColor").onclick=()=>setMire("color");q("mireGray").onclick=()=>setMire("gray");q("mireStop").onclick=()=>setMire(null);
 refreshMire();setInterval(()=>{if(document.visibilityState==="visible")refreshMire()},2500);
 
-const state={collection:"",cameras:[],audio:[],bindings:{},profiles:[],selected:"",reference:"",included:new Set(),frames:new Map(),regions:Object.create(null),native:Object.create(null),connected:false,preview:true,busy:false,polling:false,measuring:false,abort:false,timing:null,timingProgress:null,colors:null,mark:null,liveQueue:new Map(),liveTimer:null};
+const state={collection:"",cameras:[],audio:[],bindings:{},profiles:[],selected:"",reference:"",included:new Set(),frames:new Map(),regions:Object.create(null),native:Object.create(null),connected:false,preview:true,busy:false,polling:false,measuring:false,abort:false,timing:null,timingProgress:null,timingAutoResult:false,colors:null,mark:null,liveQueue:new Map(),liveTimer:null};
 function status(message,error=false){q("status").textContent=message;q("status").classList.toggle("error",error)}
 function showInfo(id,message,err=false){q(id).textContent=message;q(id).classList.toggle("error",err)}
 function el(tag,txt,cls){const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
@@ -354,7 +406,7 @@ function regionKey(){return "soundlive-calibration-regions/"+state.collection}
 function saveRegions(){try{localStorage.setItem(regionKey(),JSON.stringify(state.regions))}catch{}}
 function loadRegions(){try{state.regions=Object.assign(Object.create(null),JSON.parse(localStorage.getItem(regionKey())||"{}")||{})}catch{state.regions=Object.create(null)}}
 function loadInventory(data){const changed=state.collection!==data.collection;updatePublic(data);state.collection=data.collection;state.cameras=data.cameras;state.audio=data.audio;state.connected=true;q("connected").textContent="OBS CONNECTÉ";q("connected").className="pill ok";q("collection").textContent=data.collection||"Collection OBS";q("air").textContent=data.live?"DIRECT / ENREGISTREMENT ACTIF":"Hors diffusion";q("air").className=data.live?"warn":"muted";
- if(changed){state.frames.clear();state.timing=null;state.timingProgress=null;state.colors=null;state.native=Object.create(null);state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));loadRegions();}
+ if(changed){state.frames.clear();state.timing=null;state.timingProgress=null;state.timingAutoResult=false;state.colors=null;state.native=Object.create(null);state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));loadRegions();}
  state.included=new Set([...state.included].filter(n=>cam(n)));if(!state.included.size)state.included=new Set(data.cameras.filter(c=>!c.error).slice(0,8).map(c=>c.name));
  if(!cam(state.selected)||changed)state.selected=checked()[0]||"";if(!cam(state.reference)||changed)state.reference=checked()[0]||"";
  renderCams();renderSelected();renderTiming();renderAudio();renderProfiles();q("config").open=false;q("password").value="";
@@ -363,7 +415,7 @@ async function task(fn,onError=null){if(state.busy||state.measuring){if(onError)
 q("connect").onclick=()=>task(async()=>{status("Connexion à OBS…");loadInventory(await request("configure",{host:q("host").value,password:q("password").value,clear_password:q("clearPassword").checked}));status("Sources OBS chargées.")});
 q("refresh").onclick=()=>task(async()=>{status("Lecture des sources…");loadInventory(await request("list"));status("Sources OBS actualisées.")});
 q("previewToggle").onclick=()=>{state.preview=!state.preview;q("previewToggle").textContent=state.preview?"Suspendre les aperçus":"Relancer les aperçus"};
-function invalidate(){state.timing=null;state.timingProgress=null;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;q("grayDiagnostics").hidden=true;q("grayRows").replaceChildren();renderTiming()}
+function invalidate(){state.timing=null;state.timingProgress=null;state.timingAutoResult=false;state.colors=null;q("applyTiming").disabled=true;q("applyColor").disabled=true;q("simulation").hidden=true;q("grayDiagnostics").hidden=true;q("grayRows").replaceChildren();renderTiming()}
 function pick(name){if(!cam(name)||cam(name).error||state.measuring)return;state.selected=name;state.mark=null;renderCams();renderSelected()}
 function renderCams(){const wrap=q("cameras");wrap.replaceChildren();if(!state.cameras.length){wrap.append(el("p","Aucune source caméra compatible dans cette collection.","muted"));return}
  for(const c of state.cameras){const box=el("div",undefined,"cam"+(c.name===state.selected?" selected":"")+(c.name===state.reference?" reference":""));const image=el("img");image.alt=c.name;const f=state.frames.get(c.name);if(f?.src)image.src=f.src;image.dataset.camera=c.name;image.onclick=()=>pick(c.name);const preview=el("div",undefined,"cam-preview");preview.append(image);box.append(preview);
@@ -389,29 +441,20 @@ function renderTiming(){
   if(r?.uncertainty!=null)detail.append(el("div","± "+r.uncertainty+" ms","muted small"));
   if(p&&r?.error&&p.lastError&&r.decoded===0)detail.append(el("div",p.lastError,"muted small"));
   tr.append(el("td",name),el("td",count),detail,el("td",(c.delay_enabled?c.delay:0)+" ms"),
-   el("td",state.timing?.ok&&!state.measuring&&r&&!r.error?r.proposed+" ms":"—"));
+   el("td",state.timing?.ok&&!state.measuring&&!state.timingAutoResult&&r&&!r.error?r.proposed+" ms":"—"));
   wrap.append(tr);
  }
- q("applyTiming").disabled=state.measuring||!state.timing?.ok;
+ q("applyTiming").disabled=state.measuring||state.timingAutoResult||!state.timing?.ok;
 }
-q("measure").onclick=async()=>{
- if(state.busy||state.measuring)return;
- const names=checked();
- if(names.length<2||names.some(n=>state.regions[n]?.time?.length!==4)){
-  const message="Délimite la mire temporelle des caméras cochées (au moins 2).";status(message,true);showInfo("timingInfo",message,true);return;
- }
- state.measuring=true;state.abort=false;state.mark=null;state.timing=null;mireLocked=true;mireControls();
- q("measure").disabled=true;q("stopMeasure").disabled=false;
+async function measureTiming(names,delays,prefix="Calibration temporelle"){
+ state.timing=null;
  const samples=Object.fromEntries(names.map(n=>[n,[]]));
  state.timingProgress=Object.fromEntries(names.map(n=>[n,{attempts:0,decoded:0,lastError:""}]));
- const delays=Object.fromEntries(names.map(n=>[n,cam(n).delay_enabled?cam(n).delay:0]));
  const regions=Object.fromEntries(names.map(n=>[n,state.regions[n].time]));
  renderCams();renderTiming();
  const begin=performance.now();let rounds=0,modeChanged=false,failedRequests=0;
- try{
-  while(state.polling&&!state.abort)await new Promise(r=>setTimeout(r,40));
   while(rounds<TIMING_MAX_ROUNDS&&!state.abort&&performance.now()-begin<TIMING_MAX_MS){
-   const progress="Calibration temporelle · "+(rounds+1)+"/"+TIMING_MAX_ROUNDS+" · "+Math.round((performance.now()-begin)/1000)+" s";
+   const progress=prefix+" · "+(rounds+1)+"/"+TIMING_MAX_ROUNDS+" · "+Math.round((performance.now()-begin)/1000)+" s";
    status(progress);showInfo("timingInfo",progress+" · laisse les caméras et la mire immobiles.");
    let fresh,requestError="";
    try{fresh=new Set((await getFrames(names)).map(f=>f.name));failedRequests=0}
@@ -433,17 +476,79 @@ q("measure").onclick=async()=>{
    if(rounds>=TIMING_MIN_ROUNDS&&state.timing.ok)break;
    await new Promise(r=>setTimeout(r,70+Math.floor(Math.random()*80)));
   }
-  if(state.abort){state.timing=null;status("Calibration arrêtée.");showInfo("timingInfo","Calibration arrêtée. Aucun retard modifié.");}
-  else{
-   state.timing=estimate(samples,delays);
-   const cadence=state.timing.step===SLOW_STEP_MS?"Mire robuste (120 ms)":"Mire précise (40 ms)";
-   const mixed=modeChanged?" · Cadences mélangées : seule la cadence retenue est utilisée.":"";
-   const message=state.timing.ok?cadence+" · écart actuel estimé : "+state.timing.residual+" ms · incertitude par caméra jusqu’à ±"+state.timing.uncertainty+" ms. Vérifie après application."+mixed:cadence+" · mesure incomplète après "+rounds+" captures. Vérifie les codes utiles et le diagnostic de chaque caméra. Essaie la mire robuste si nécessaire."+mixed;
-   showInfo("timingInfo",message,!state.timing.ok);status(state.timing.ok?"Proposition calculée. Rien n’a été modifié dans OBS.":"Calibration non validée.",!state.timing.ok);
+ if(state.abort)throw Error("Calibration arrêtée.");
+ state.timing=estimate(samples,delays);
+ const cadence=state.timing.step===SLOW_STEP_MS?"Mire robuste (120 ms)":"Mire précise (40 ms)";
+ const mixed=modeChanged?" · Cadences mélangées : seule la cadence retenue est utilisée.":"";
+ const message=state.timing.ok?cadence+" · écart actuel estimé : "+state.timing.residual+" ms · incertitude par caméra jusqu’à ±"+state.timing.uncertainty+" ms. Vérifie après application."+mixed:cadence+" · mesure incomplète après "+rounds+" captures. Vérifie les codes utiles et le diagnostic de chaque caméra. Essaie la mire robuste si nécessaire."+mixed;
+ showInfo("timingInfo",message,!state.timing.ok);
+ return state.timing;
+}
+let autoTimingRunning=false;
+if(typeof window!=="undefined")window.addEventListener("beforeunload",e=>{if(autoTimingRunning){e.preventDefault();e.returnValue=""}});
+async function runTiming(automatic=false){
+ if(state.busy||state.measuring)return;
+ const names=checked();
+ if(names.length<2||names.some(n=>state.regions[n]?.time?.length!==4)){
+  const message="Délimite la mire temporelle des caméras cochées (au moins 2).";status(message,true);showInfo("timingInfo",message,true);return;
+ }
+ if(automatic&&state.liveQueue.size){showInfo("timingInfo","Attends la fin des réglages manuels en cours.",true);return}
+ state.measuring=true;state.abort=false;state.mark=null;state.timing=null;state.timingAutoResult=false;mireLocked=true;mireControls();
+ q("measure").disabled=true;q("autoTiming").disabled=true;q("stopMeasure").disabled=true;
+ renderCams();renderTiming();
+ try{
+  if(automatic&&!await confirmAction("Synchronisation automatique OBS","Garde la mire temporelle visible et les caméras immobiles. SoundLive va mesurer puis appliquer jusqu’à 3 corrections et vérifier l’écart. Les derniers réglages vérifiés seront conservés ou restaurés si une correction échoue. Ne lance ni direct ni enregistrement.","SYNCHRONISER"))return;
+  autoTimingRunning=automatic;q("stopMeasure").disabled=false;
+  while(state.polling&&!state.abort)await new Promise(r=>setTimeout(r,40));
+  if(!automatic){
+   const delays=Object.fromEntries(names.map(n=>[n,cam(n).delay_enabled?cam(n).delay:0]));
+   const result=await measureTiming(names,delays);
+   status(result.ok?"Proposition calculée. Rien n’a été modifié dans OBS.":"Calibration non validée.",!result.ok);
+   return;
   }
- }catch(e){state.timing=null;status(e.message,true);showInfo("timingInfo",e.message,true)}
- finally{state.measuring=false;mireLocked=false;mireControls();q("measure").disabled=false;q("stopMeasure").disabled=true;renderCams();renderTiming();flushLive()}
-};
+  const autoRequest=async(action,params)=>{
+   const response=await request(action,{...params,allow_live:false});
+   mergeRows(response.cameras);
+   if(response.errors?.length){const error=Error(response.errors.join(" · "));if(action==="timing_auto_apply"&&response.modified===false)error.noMutation=true;throw error}
+   if(!Array.isArray(response.snapshots)||response.snapshots.length!==names.length||
+      names.some(n=>!response.snapshots.some(s=>s.name===n)))throw Error("Instantané OBS incomplet.");
+   return response.snapshots;
+  };
+  const effective=s=>s.enabled?s.delay:0;
+  const result=await synchronizeTiming({
+   snapshot:()=>autoRequest("timing_auto_snapshot",{names}),
+   measure:(snapshots,pass)=>measureTiming(names,Object.fromEntries(snapshots.map(s=>[s.name,effective(s)])),pass?"Vérification après correction "+pass:"Mesure initiale"),
+   apply:(snapshots,delays)=>autoRequest("timing_auto_apply",{snapshots,delays}),
+   restore:snapshots=>autoRequest("timing_auto_restore",{snapshots}),
+   settle:async(before,after)=>{
+    // Wait for the existing async delay queues to fill/drain before sampling.
+    const ms=750+Math.max(...before.map(effective),...after.map(effective));
+    showInfo("timingInfo","Stabilisation des retards OBS · "+(ms/1000).toFixed(1)+" s");
+    for(let left=ms;left>0&&!state.abort;left-=100)await new Promise(r=>setTimeout(r,Math.min(100,left)));
+   },
+   aborted:()=>state.abort,progress:message=>{status(message);showInfo("timingInfo",message)}
+  });
+  state.timingAutoResult=true;
+  state.timing=result.rollbackError||result.restored||result.stopped?null:result.last;
+  if(!state.timing)state.timingProgress=null;
+  const summary=result.initial&&result.last?"Écart mesuré "+result.initial.residual+" → "+result.last.residual+" ms · marge de mesure "+timingTolerance(result.last)+" ms · "+result.passes+" correction(s). ":"";
+  let message=result.ok?"Synchronisation vérifiée. "+summary:result.error+" "+summary;
+  if(result.restored)message+="Derniers retards vérifiés restaurés ; relance une mesure pour confirmer.";
+  else if(result.rollbackError)message+="RESTAURATION NON CONFIRMÉE : "+result.rollbackError;
+  else if(!result.passes)message+="Aucune modification de retard.";
+  else if(!result.ok)message+="Aucune correction supplémentaire validée.";
+  if(result.ok&&result.passes)message+="Renouvelle le buffer Replay avant la prestation.";
+  status(message,!result.ok);showInfo("timingInfo",message,!result.ok);
+ }catch(e){
+  state.timing=null;
+  const message=state.abort?"Calibration arrêtée. Aucun retard modifié.":e.message;
+  status(message,!state.abort);showInfo("timingInfo",message,!state.abort);
+ }finally{
+  autoTimingRunning=false;state.measuring=false;mireLocked=false;mireControls();q("measure").disabled=false;q("autoTiming").disabled=false;q("stopMeasure").disabled=true;renderCams();renderTiming();flushLive();
+ }
+}
+q("measure").onclick=()=>runTiming(false);
+q("autoTiming").onclick=()=>runTiming(true);
 q("stopMeasure").onclick=()=>{state.abort=true};
 function mergeRows(rows){for(const r of rows||[]){const c=cam(r.name);if(c&&!r.error)Object.assign(c,r)}renderCams();renderTiming()}
 async function apply(changes){const r=await request("apply",{changes});mergeRows(r.cameras);const errors=r.cameras.filter(c=>c.error);status(errors.length?errors.map(c=>c.name+" : "+c.error).join(" · "):"Réglages confirmés par OBS.",!!errors.length);return r}
