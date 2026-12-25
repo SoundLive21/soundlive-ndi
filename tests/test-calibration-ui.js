@@ -193,8 +193,8 @@ async function testChart(){
  let syncSnapshots=["CAM 1","CAM 2"].map((name,i)=>({name,uuid:String(i),filter:null,delay:0,enabled:false,index:null}));
  const syncRows=()=>syncSnapshots.map(s=>({...row,name:s.name,delay:s.delay,delay_enabled:s.enabled}));
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=(name==="CAM 1"?80:240)+(timingScenario==="sync"?syncSnapshots.find(s=>s.name===name).delay:0),good=timingScenario==="sync"||name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+(timingScenario==="sync"?":40":":120"):"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="timing_auto_snapshot"){assert.equal(d.allow_live,false);r={snapshots:syncSnapshots,cameras:syncRows()}}if(d.action==="timing_auto_apply"){assert.equal(d.allow_live,false);syncSnapshots=syncSnapshots.map(s=>({...s,delay:d.delays[s.name],enabled:d.delays[s.name]>0,filter:d.delays[s.name]>0?"Retard vidéo (asynchrone)":null,index:d.delays[s.name]>0?0:null}));r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="timing_auto_restore"){syncSnapshots=d.snapshots;r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(k,v){savedRegions=v}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=(name==="CAM 1"?80:240)+(timingScenario==="sync"?syncSnapshots.find(s=>s.name===name).delay:0),good=timingScenario==="sync"||name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+(timingScenario==="sync"?":40":":120"):"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="timing_auto_snapshot"){assert.equal(d.allow_live,false);r={snapshots:syncSnapshots,cameras:syncRows()}}if(d.action==="timing_auto_apply"){assert.equal(d.allow_live,false);syncSnapshots=syncSnapshots.map(s=>({...s,delay:d.delays[s.name],enabled:d.delays[s.name]>0,filter:d.delays[s.name]>0?"Retard vidéo (asynchrone)":null,index:d.delays[s.name]>0?0:null}));r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="timing_auto_restore"){syncSnapshots=d.snapshots;r={snapshots:syncSnapshots,cameras:syncRows(),errors:[]}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="reset_obs_calibration"){r={results:d.names.flatMap(name=>d.kinds.map(kind=>({name,kind,ok:true,camera:{...row,name,delay:0,delay_enabled:false,color_enabled:false}})))}}if(d.action==="reset_visca"){r={groups:{"1":{ok:true,rows:[[1,0,1,0,3],[5,-12,12,0,-1]]},"2":{ok:true,rows:[[6,0,8,1,510],[7,0,1,0,3]]}}}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -207,7 +207,7 @@ async function testChart(){
  // change until the user expressly accepts.
  let before=calls.length,pending=q("resetTiming").onclick();
  assert.equal(q("calConfirm").open,true);
- assert.equal(q("calConfirmTitle").textContent,"Réinitialiser les retards");
+ assert.equal(q("calConfirmTitle").textContent,"Réinitialiser Synchronisation");
  assert.equal(q("calConfirmAccept").className,"red");
  assert.equal(calls.length,before);
  q("calConfirmCancel").onclick();await pending;
@@ -218,8 +218,9 @@ async function testChart(){
  pending=q("resetTiming").onclick();assert.equal(calls.length,before);
  q("calConfirmAccept").onclick();await pending;
  assert.equal(calls.length,before+1);
- assert.equal(calls.at(-1).action,"apply");
- assert(calls.at(-1).changes.every(c=>c.delay===0));
+ assert.equal(calls.at(-1).action,"reset_obs_calibration");
+ assert.deepEqual(calls.at(-1).kinds,["timing"]);
+ assert.deepEqual(calls.at(-1).names,["CAM 1","CAM 2"]);
  await q("matchColor").onclick();
  assert(q("matchInfo").textContent.includes("CAM 1 · CAM 2"));
  assert.equal(q("grayDiagnostics").hidden,false);
@@ -299,6 +300,25 @@ async function testChart(){
  timingScenario="";
  console.log("Calibration UI: synchronisation automatique, application et contrôle OK");
 
+ // Independent resets and group reset, without erasing unselected areas.
+ savedRegions=JSON.stringify({"CAM 1":{gray:roi,time:timeROI,chart:timeROI},"CAM 2":{gray:roi,time:timeROI,chart:timeROI}});
+ currentCollection="Handball gris";await q("refresh").onclick();
+ let resetBefore=calls.length;pending=q("resetGray").onclick();q("calConfirmAccept").onclick();await pending;
+ assert.equal(calls.length,resetBefore);
+ let regions=JSON.parse(savedRegions);assert(!regions["CAM 1"].gray);assert(regions["CAM 1"].time&&regions["CAM 1"].chart);
+ pending=q("resetVisca").onclick();q("calConfirmAccept").onclick();await pending;
+ assert.equal(calls.filter(d=>d.action==="reset_visca").length,2);
+ assert.match(q("resetInfo").textContent,/exposition et balance automatiques vérifiées/);
+ q("resetRegions").checked=true;
+ pending=q("resetColors").onclick();q("calConfirmAccept").onclick();await pending;
+ regions=JSON.parse(savedRegions);assert(!regions["CAM 1"].chart);assert(regions["CAM 1"].time);
+ pending=q("resetAll").onclick();q("calConfirmCancel").onclick();await pending;
+ assert(regions["CAM 1"].time);
+ pending=q("resetAll").onclick();q("calConfirmAccept").onclick();await pending;
+ regions=JSON.parse(savedRegions);assert(!regions["CAM 1"].time);
+ assert.equal(calls.filter(d=>d.action==="reset_visca").length,4);
+ assert.match(q("status").textContent,/Réinitialisation terminée/);
+ console.log("Calibration UI: réinitialisation sélective et globale, confirmation et zones OK");
  console.log("Calibration UI: confirmation, annulation, Échap et retour d’erreur local OK");
 
  q("mireReader").value="reader:0";q("mireReader").onchange();

@@ -649,6 +649,117 @@ def saved_groups(groups):
     return values
 
 
+def reset_obs_correction(obs, row, kind):
+    """Reset only the calibration filters; don't create absent filters."""
+    name = row["name"]
+    delay, color = filters(obs, name)
+    if kind == "timing":
+        if delay:
+            obs.call("SetSourceFilterSettings", sourceName=name, filterName=delay["filterName"],
+                     filterSettings={"delay_ms": 0}, overlay=True)
+    elif kind == "color":
+        if color:
+            if color["filterKind"] == "color_filter_v2":
+                obs.call("SetSourceFilterSettings", sourceName=name, filterName=COLOR_NAME,
+                         filterSettings=COLOR_DEFAULTS, overlay=True)
+                obs.call("SetSourceFilterEnabled", sourceName=name, filterName=COLOR_NAME, filterEnabled=False)
+            else:
+                # The older filter has incompatible color settings. Only
+                # remove the named SoundLive filter, not other OBS effects.
+                obs.call("RemoveSourceFilter", sourceName=name, filterName=COLOR_NAME)
+    else:
+        raise ValueError("Type de réinitialisation inconnu.")
+    actual = camera_state(obs, row)
+    if kind == "timing" and actual["delay"] != 0:
+        raise ValueError("Retard à zéro non confirmé par OBS.")
+    if kind == "color" and (actual["color_enabled"] or
+                           any(abs(actual["color"][k]-v) > .0002 for k,v in COLOR_DEFAULTS.items())):
+        raise ValueError("Correction couleur neutre non confirmée par OBS.")
+    return actual
+
+
+def reset_obs_calibration(obs, expected, rows, data):
+    if running(obs):
+        raise ValueError("Arrête le direct et l’enregistrement avant la réinitialisation.")
+    selected = choose(rows, data.get("names"))
+    kinds = data.get("kinds")
+    if (not isinstance(kinds,list) or not kinds or len(kinds)>2 or
+        any(k not in ("timing","color") for k in kinds) or len(set(kinds))!=len(kinds)):
+        raise ValueError("Réinitialisation OBS invalide.")
+    if len(selected)>8:
+        raise ValueError("Sélectionne au maximum 8 caméras.")
+    results=[]
+    for row in selected:
+        for kind in kinds:
+            try:
+                current(obs,expected)
+                if running(obs):
+                    raise ValueError("Direct ou enregistrement actif : aucune modification supplémentaire.")
+                actual=reset_obs_correction(obs,row,kind)
+                results.append({"name":row["name"],"kind":kind,"ok":True,"camera":actual})
+            except (ValueError,OSError) as exc:
+                results.append({"name":row["name"],"kind":kind,"ok":False,"error":str(exc)})
+    return {"results":results}
+
+
+def reset_native_group(ip, group):
+    """Return AE / AWB to neutral automatic modes using advertised controls.
+
+    ISO, shutter, zoom, focus and image processing aren't written. This is
+    not a hardware factory reset: original pre-calibration values from older
+    versions are not known.
+    """
+    rows=image_rows(ip,group)
+    desc={r[0]:r for r in rows}
+    desired=((1,0),(4,0),(5,0)) if group==1 else ((6,1),(7,0))
+    def supported(ident,value):
+        r=desc.get(ident)
+        return bool(r and r[1]<=value<=r[2] and
+                    (r[4]==-1 or (0<=value<=30 and r[4] & (1<<value))))
+    mode_id,mode_value=desired[0]
+    mode=desc.get(mode_id)
+    if mode and mode[3]!=mode_value and not supported(mode_id,mode_value):
+        raise ValueError("Mode automatique non pris en charge ; groupe non modifié.")
+    available=[(ident,value) for ident,value in desired if supported(ident,value)]
+    if not available:
+        raise ValueError("Aucun réglage automatique compatible.")
+    pairs=[[ident,value] for ident,value in available if desc[ident][3]!=value]
+    if pairs:
+        actual=set_image(ip,group,pairs)
+    else:
+        actual=rows
+    values={r[0]:r[3] for r in actual}
+    if any(values.get(ident)!=value for ident,value in available):
+        raise ValueError("Réglage automatique non confirmé par la caméra.")
+    # An advertised but incompatible control cannot be silently claimed reset.
+    skipped=[str(ident) for ident,value in desired if ident in desc and
+             not supported(ident,value) and desc[ident][3]!=value]
+    return {"rows":actual,"ok":not skipped,
+            "error":"Réglages non pris en charge : "+", ".join(skipped) if skipped else ""}
+
+
+def reset_visca(obs, expected, rows, state, data):
+    if running(obs):
+        raise ValueError("Arrête le direct et l’enregistrement avant la réinitialisation VISCA.")
+    row=choose(rows,[data.get("name")])[0]
+    bindings=state["bindings"].get(expected,{})
+    ip=bindings.get(row["name"])
+    if not ip or ip!=data.get("ip"):
+        raise ValueError("Associe ou vérifie l’adresse VISCA de cette caméra.")
+    if sum(bindings.get(r["name"])==ip for r in rows)!=1:
+        raise ValueError("Cette adresse VISCA est associée à plusieurs sources ; réinitialisation refusée.")
+    groups={}
+    for group in (1,2):
+        try:
+            current(obs,expected)
+            if running(obs):
+                raise ValueError("Direct ou enregistrement actif : aucune modification supplémentaire.")
+            groups[str(group)]=reset_native_group(ip,group)
+        except (ValueError,OSError) as exc:
+            groups[str(group)]={"ok":False,"error":str(exc)}
+    return {"groups":groups}
+
+
 def execute(path, data, replay_host=""):
     if not isinstance(data, dict):
         raise ValueError("Action invalide.")
@@ -690,6 +801,10 @@ def execute(path, data, replay_host=""):
                 if len(selected) > 8:
                     raise ValueError("Huit aperçus maximum à la fois.")
                 return {"frames": previews(obs, expected, selected)}
+            if action == "reset_obs_calibration":
+                return reset_obs_calibration(obs,expected,rows,data)
+            if action == "reset_visca":
+                return reset_visca(obs,expected,rows,state,data)
             if action in ("chart_snapshot","chart_apply","chart_restore"):
                 return auto_chart(obs,expected,rows,data)
             if action in ("timing_auto_snapshot","timing_auto_apply","timing_auto_restore"):

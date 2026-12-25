@@ -646,7 +646,94 @@ q("stopMeasure").onclick=()=>{state.abort=true};
 function mergeRows(rows){for(const r of rows||[]){const c=cam(r.name);if(c&&!r.error)Object.assign(c,r)}renderCams();renderTiming()}
 async function apply(changes){const r=await request("apply",{changes});mergeRows(r.cameras);const errors=r.cameras.filter(c=>c.error);status(errors.length?errors.map(c=>c.name+" : "+c.error).join(" · "):"Réglages confirmés par OBS.",!!errors.length);return r}
 q("applyTiming").onclick=()=>task(async()=>{if(!state.timing?.ok)return;if(!await confirmAction("Appliquer les retards","Appliquer les retards calculés ? Les images peuvent se figer brièvement lors du changement.","APPLIQUER"))return;await apply(state.timing.rows.map(r=>({name:r.name,delay:r.proposed})));state.timing=null;state.timingProgress=null;renderTiming();showInfo("timingInfo","Relance une mesure pour confirmer l’alignement. Pour le Replay local, renouvelle le buffer avant la prestation.")});
-q("resetTiming").onclick=()=>task(async()=>{if(!checked().length||!await confirmAction("Réinitialiser les retards","Remettre à zéro le retard des caméras cochées ?","RÉINITIALISER",true))return;await apply(checked().map(name=>({name,delay:0})));invalidate();renderSelected()});
+const RESET_LABEL={timing:"Synchronisation",gray:"Gris",native:"VISCA",color:"Couleurs"};
+const RESET_DETAILS={timing:"Retards vidéo OBS remis à 0 ms.",gray:"Zone grise enregistrée, diagnostic et proposition supprimés. La correction OBS déjà appliquée est commune avec Couleurs.",native:"Exposition automatique, EV 0 et verrouillages AE/AWB désactivés ; balance des blancs automatique si disponibles. Pas de remise à zéro usine.",color:"Filtre d’harmonisation SoundLive remis à neutre et désactivé (gris et mire multicouleur)."};
+function clearResetMeasurement(kinds,names,eraseRegions){
+ if(kinds.includes("timing")){
+  state.timing=null;state.timingProgress=null;state.timingAutoResult=false;
+  showInfo("timingInfo","Mesure et retards à recalculer. Renouvelle le buffer Replay si les retards ont changé.");
+  if(eraseRegions)for(const n of names)if(state.regions[n])delete state.regions[n].time;
+ }
+ if(kinds.includes("gray")||kinds.includes("native")||kinds.includes("color")){
+  state.colors=null;q("applyColor").disabled=true;q("simulation").hidden=true;
+  q("grayRows").replaceChildren();q("grayDiagnostics").hidden=true;
+  showInfo("matchInfo","");showInfo("autoColorInfo","");showInfo("chartInfo","");
+ }
+ if(kinds.includes("gray")){
+  for(const n of names)if(state.regions[n])delete state.regions[n].gray;
+ }
+ if(kinds.includes("color")&&eraseRegions){
+  for(const n of names)if(state.regions[n])delete state.regions[n].chart;
+ }
+ state.mark=null;saveRegions();showInfo("markHint","Délimite de nouveau les zones effacées avant la prochaine mesure.");
+ renderTiming();renderSelected();
+}
+function resetCalibration(kinds,names=checked()){
+ return task(async()=>{
+  if(!names.length)throw Error("Coche au moins une caméra.");
+  if(state.liveQueue.size)throw Error("Attends la fin des réglages manuels en cours.");
+  const eraseRegions=q("resetRegions").checked;
+  const title=kinds.length===4?"Tout réinitialiser":"Réinitialiser "+RESET_LABEL[kinds[0]];
+  if(!await confirmAction(title,names.join(" · ")+"\n\n"+kinds.map(k=>RESET_DETAILS[k]).join("\n")+
+   (eraseRegions?"\nLes zones temporelles et couleurs concernées seront également effacées.":"")+
+   "\nLes associations, autres filtres et profils restent inchangés.","RÉINITIALISER",true))return;
+  state.measuring=true;state.mark=null;renderCams();
+  const notes=[],errors=[],report=()=>showInfo("resetInfo",[...notes,...errors].join("\n"),!!errors.length);
+  try{
+   const obsKinds=kinds.filter(k=>k==="timing"||k==="color");
+   if(obsKinds.length){
+    status("Réinitialisation des filtres OBS…");
+    const r=await request("reset_obs_calibration",{names,kinds:obsKinds});
+    if(!Array.isArray(r.results))throw Error("Aucun résultat OBS confirmé.");
+    mergeRows(r.results.filter(x=>x.camera).map(x=>x.camera));
+    for(const n of names)for(const k of obsKinds){
+     const result=r.results.find(x=>x.name===n&&x.kind===k);
+     if(result?.ok)notes.push(n+" · "+RESET_LABEL[k]+" : réinitialisé");
+     else errors.push(n+" · "+RESET_LABEL[k]+" : "+(result?.error||"confirmation absente"));
+    }
+    // Clear stale proposals even after a partial reset: never reapply
+    // values measured before a possible change in the current filters.
+    clearResetMeasurement(obsKinds,names,eraseRegions);
+    report();
+   }
+   if(kinds.includes("native")){
+    for(const n of names){
+     const ip=state.bindings[state.collection]?.[n];
+     if(!ip){errors.push(n+" · VISCA : adresse non associée");report();continue}
+     try{
+      status("Réinitialisation VISCA · "+n+"…");
+      const r=await request("reset_visca",{name:n,ip});
+      const groups=r.groups||{},cache=state.native[n]??={};
+      const problems=[];
+      for(const g of [1,2]){
+       const v=groups[g];
+       if(Array.isArray(v?.rows))cache[g]=v.rows;
+       else cache[g]={error:v?.error||"Réponse absente"};
+       if(!v?.ok)problems.push((g===1?"Exposition":"Balance des blancs")+" : "+(v?.error||"non confirmée"));
+      }
+      if(problems.length)errors.push(n+" · VISCA : "+problems.join(" · "));
+      else notes.push(n+" · VISCA : exposition et balance automatiques vérifiées");
+     }catch(e){errors.push(n+" · VISCA : "+e.message);delete state.native[n]}
+     report();
+    }
+    clearResetMeasurement(["native"],names,false);
+   }
+   if(kinds.includes("gray")){
+    clearResetMeasurement(["gray"],names,false);
+    notes.push("Gris : zones et diagnostics des caméras sélectionnées réinitialisés.");
+   }
+   report();
+   status(errors.length?"Réinitialisation partielle · consulte le détail ci-dessus.":"Réinitialisation terminée.",!!errors.length);
+  }finally{state.measuring=false;renderCams();renderSelected();renderTiming()}
+ },message=>showInfo("resetInfo",message,true));
+}
+q("resetSync").onclick=()=>resetCalibration(["timing"]);
+q("resetGray").onclick=()=>resetCalibration(["gray"]);
+q("resetVisca").onclick=()=>resetCalibration(["native"]);
+q("resetColors").onclick=()=>resetCalibration(["color"]);
+q("resetAll").onclick=()=>resetCalibration(["timing","gray","native","color"]);
+
+q("resetTiming").onclick=()=>resetCalibration(["timing"]);
 q("setDelay").onclick=()=>task(async()=>{if(!state.selected)return;const delay=Number(q("manualDelay").value);if(!Number.isInteger(delay)||delay<0||delay>20000)throw Error("Retard entre 0 et 20000 ms.");await apply([{name:state.selected,delay}]);invalidate();renderSelected()});
 const colorParams=[["brightness","Luminosité",-1,1,.01],["contrast","Contraste",-2,2,.01],["gamma","Gamma",-3,3,.01],["saturation","Saturation",-1,5,.01],["hue_shift","Teinte",-180,180,1]];
 const toHex=v=>"#"+rgb(v).map(n=>n.toString(16).padStart(2,"0")).join(""),fromHex=v=>pack([1,3,5].map(i=>parseInt(v.slice(i,i+2),16)));
@@ -831,7 +918,7 @@ q("autoChart").onclick=()=>task(async()=>{
 
 function paintSimulation(){const p=state.colors?.[state.selected],f=state.frames.get(state.selected);q("simulation").hidden=!(p&&f?.data);if(!p||!f?.data)return;const canvas=q("simView");canvas.width=f.data.width;canvas.height=f.data.height;const d=new ImageData(new Uint8ClampedArray(f.data.data),f.data.width,f.data.height);for(let i=0;i<d.data.length;i+=4)for(let k=0;k<3;k++)d.data[i+k]=clamp(d.data[i+k]*p.gain[k]+255*p.delta,0,255);canvas.getContext("2d").putImageData(d,0,0)}
 q("applyColor").onclick=()=>task(async()=>{if(!state.colors||!await confirmAction("Appliquer les corrections","Appliquer les corrections colorimétriques proposées dans OBS ?","APPLIQUER"))return;await apply(Object.entries(state.colors).map(([name,p])=>({name,color:p.settings})));invalidate();renderColor();showInfo("matchInfo","Corrections envoyées. Compare les nouvelles images.")});
-q("resetColor").onclick=()=>task(async()=>{if(!state.selected||!await confirmAction("Réinitialiser les couleurs","Réinitialiser uniquement la correction SoundLive de "+state.selected+" ?","RÉINITIALISER",true))return;await apply([{name:state.selected,color:COLOR_DEFAULTS}]);invalidate();renderColor()});
+q("resetColor").onclick=()=>state.selected&&resetCalibration(["color"],[state.selected]);
 const nativeNames={1:"Mode exposition",2:"ISO",3:"Obturation",4:"Verrouillage AE",5:"Compensation EV",6:"Balance des blancs",7:"Verrouillage AWB",8:"Anti-scintillement",9:"Réduction du bruit",10:"Netteté",11:"Stabilisation vidéo"};
 const choiceName=(id,v)=>({1:["Automatique","Manuelle"],6:["Off","Auto","Incandescent","Fluorescent","Fluorescent chaud","Soleil","Nuageux","Crépuscule","Ombre"],8:["Off","50 Hz","60 Hz","Auto"],9:["Auto","Off","Rapide","Haute qualité"],10:["Auto","Off","Rapide","Haute qualité"]}[id]||["Off","On"])[v]||String(v);
 function renderNative(){const wrap=q("nativeControls"),groups=state.native[state.selected];wrap.replaceChildren();if(!groups){wrap.append(el("p","Lis les réglages de la caméra associée.","muted"));return}for(let g=1;g<=3;g++){const section=el("div",undefined,"native-group");section.append(el("h3",["","Exposition","Balance des blancs","Image"][g]));const rows=groups[g];if(!Array.isArray(rows)){section.append(el("p",rows?.error||"Non disponible","error"));wrap.append(section);continue}const controls=el("div",undefined,"controls"),values=Object.fromEntries(rows.map(r=>[r[0],r[3]]));for(const [id,lo,hi,value,mask] of rows){if(!nativeNames[id])continue;const disabled=(id===2||id===3)&&values[1]!==1||(id===4||id===5)&&values[1]===1||id===7&&values[6]!==1;const name=state.selected;if(mask!==-1){const box=el("div",undefined,"control"),lab=el("label",nativeNames[id]);box.append(lab);const choices=el("div",undefined,"choices");for(let v=0;v<=Math.min(hi,30);v++)if(v>=lo&&(mask&(1<<v))){const b=el("button",choiceName(id,v),v===value?"on":"");b.disabled=disabled;b.onclick=()=>queueLive({type:"native",name,group:g,key:id,value:v},true);choices.append(b)}box.append(choices);controls.append(box)}else{const format=id===3?v=>"1/"+Math.round(1e9/Math.max(1,v))+" s":id===5?v=>((values[12]||0)?(v*values[12]/1000).toFixed(2)+" EV":v+" crans"):v=>String(v);let box;if(id===3&&lo>0&&hi>lo){const pos=v=>Math.round(1000*Math.log(v/lo)/Math.log(hi/lo)),val=p=>Math.round(lo*Math.pow(hi/lo,p/1000));box=range(nativeNames[id],pos(value),0,1000,1,(v,now)=>queueLive({type:"native",name,group:g,key:id,value:val(v)},now),v=>format(val(v)))}else box=range(nativeNames[id],value,lo,hi,1,(v,now)=>queueLive({type:"native",name,group:g,key:id,value:v},now),format);box.querySelector("input").disabled=disabled;controls.append(box)}}section.append(controls);wrap.append(section)}}

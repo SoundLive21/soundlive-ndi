@@ -88,6 +88,67 @@ class CalibrationTests(unittest.TestCase):
                 mock.assert_called_once_with("10.10.2.51",1,[[1,1]])
             with self.assertRaises(ValueError):action("bind",name="CAM 1",ip="8.8.8.8")
             self.assertEqual(action("delete_profile",id=profile)["profiles"],[])
+    def test_reset_checked_cameras_only_and_preserve_other_filters(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball",**data})
+            action("configure",host="10.10.2.162")
+            action("apply",changes=[{"name":"CAM 1","delay":220,"color":{"brightness":.25}},{"name":"CAM 2","delay":88,"color":{"saturation":.5}}])
+            external={"filterKind":"color_filter_v2","filterName":"Filtre tiers","filterEnabled":True,"filterSettings":{"brightness":.3}}
+            fake.filters["CAM 1"].append(external)
+            action("bind",name="CAM 1",ip="10.10.2.51")
+            r=action("reset_obs_calibration",names=["CAM 1"],kinds=["timing","color"])
+            self.assertTrue(all(x["ok"] for x in r["results"]))
+            after=r["results"][-1]["camera"]
+            self.assertEqual(after["delay"],0)
+            self.assertFalse(after["color_enabled"])
+            self.assertEqual(after["color"],cal.COLOR_DEFAULTS)
+            self.assertIn(external,fake.filters["CAM 1"])
+            self.assertEqual(cal.camera_state(fake,cal.cameras(fake)[1])["delay"],88)
+            self.assertEqual(cal.read(file)["bindings"]["Handball"]["CAM 1"],"10.10.2.51")
+            fake.live=True
+            with self.assertRaises(ValueError):action("reset_obs_calibration",names=["CAM 2"],kinds=["timing"],allow_live=True)
+            self.assertEqual(cal.camera_state(fake,cal.cameras(fake)[1])["delay"],88)
+            fake.live=False
+            fake.filters["CAM 2"].clear()
+            r=action("reset_obs_calibration",names=["CAM 2"],kinds=["timing","color"])
+            self.assertTrue(all(x["ok"] for x in r["results"]))
+            self.assertEqual(fake.filters["CAM 2"],[])
+
+    def test_visca_reset_neutral_automatic_modes_and_safety(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball",**data})
+            action("configure",host="10.10.2.162")
+            action("bind",name="CAM 1",ip="10.10.2.51")
+            rows={1:[[1,0,1,1,3],[2,50,800,400,-1],[3,100000,100000000,10000000,-1],[4,0,1,1,3],[5,-3,3,2,-1]],2:[[6,0,8,4,511],[7,0,1,1,3]]}
+            def read(ip,group):return [r.copy() for r in rows[group]]
+            def write(ip,group,pairs):
+                cal.validate_image(group,rows[group],pairs)
+                for ident,val in pairs:
+                    next(r for r in rows[group] if r[0]==ident)[3]=val
+                return read(ip,group)
+            with patch.object(cal,"image_rows",side_effect=read),patch.object(cal,"set_image",side_effect=write) as set_:
+                r=action("reset_visca",name="CAM 1",ip="10.10.2.51")
+                self.assertTrue(all(g["ok"] for g in r["groups"].values()))
+                self.assertEqual(set_.call_args_list[0].args,("10.10.2.51",1,[[1,0],[4,0],[5,0]]))
+                self.assertEqual(set_.call_args_list[1].args,("10.10.2.51",2,[[6,1],[7,0]]))
+                self.assertEqual(rows[1][1][3],400)
+                self.assertEqual(rows[1][2][3],10000000)
+                self.assertEqual(set_.call_count,2)
+                action("reset_visca",name="CAM 1",ip="10.10.2.51")
+                self.assertEqual(set_.call_count,2) # already neutral
+                fake.live=True
+                with self.assertRaises(ValueError):action("reset_visca",name="CAM 1",ip="10.10.2.51",allow_live=True)
+                fake.live=False
+                action("bind",name="CAM 2",ip="10.10.2.51")
+                with self.assertRaisesRegex(ValueError,"plusieurs sources"):action("reset_visca",name="CAM 1",ip="10.10.2.51")
+            with patch.object(cal,"image_rows",return_value=[[1,1,1,1,2]]),patch.object(cal,"set_image") as set_:
+                with self.assertRaisesRegex(ValueError,"non pris en charge"):cal.reset_native_group("10.10.2.51",1)
+                set_.assert_not_called()
+
     def test_chart_trials_and_restore(self):
         fake=FakeOBS()
         with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
