@@ -86,6 +86,27 @@ class CalibrationTests(unittest.TestCase):
                 mock.assert_called_once_with("10.10.2.51",1,[[1,1]])
             with self.assertRaises(ValueError):action("bind",name="CAM 1",ip="8.8.8.8")
             self.assertEqual(action("delete_profile",id=profile)["profiles"],[])
+    def test_automatic_visca_off_air_and_binding_guard(self):
+        fake=FakeOBS()
+        with tempfile.TemporaryDirectory() as d,patch.object(cal,"OBS",return_value=fake):
+            file=Path(d)/"cal.json"
+            def action(kind,**data):return cal.execute(file,{"action":kind,"collection":"Handball","name":"CAM 1",**data})
+            action("configure",host="10.10.2.162")
+            action("bind",ip="10.10.2.51")
+            fake.active=True  # Multiview can be the program scene, off-air.
+            with patch.object(cal,"image_rows",return_value=[[5,-6,6,0,-1]]) as read,patch.object(cal,"set_image",return_value=[[5,-6,6,-2,-1]]) as write:
+                r=action("camera_auto_read",ip="10.10.2.51")
+                self.assertEqual(set(r["groups"]),{"1","2"})
+                self.assertEqual(action("camera_auto_read",ip="10.10.2.51",group=1)["rows"],[[5,-6,6,0,-1]])
+                action("camera_auto_set",ip="10.10.2.51",group=1,pairs=[[5,-2]])
+                write.assert_called_once_with("10.10.2.51",1,[[5,-2]])
+                for kwargs in (dict(ip="10.10.2.52",group=1),dict(ip="10.10.2.51",group=3)):
+                    with self.assertRaises(ValueError):action("camera_auto_set",pairs=[[5,-2]],**kwargs)
+                fake.live=True
+                for kind in ("camera_auto_read","camera_auto_set"):
+                    with self.assertRaisesRegex(ValueError,"direct actif"):
+                        action(kind,ip="10.10.2.51",group=1,pairs=[[5,-2]],allow_live=True)
+                self.assertEqual(write.call_count,1)
     def test_image_modes_and_payload(self):
         rows=[[1,0,1,0,3],[2,50,800,100,-1],[3,100000,100000000,10000000,-1],[4,0,1,0,3],[5,-3,3,0,-1]]
         self.assertEqual(cal.validate_image(1,rows,[[1,1]]),[[1,1],[2,100],[3,10000000]])

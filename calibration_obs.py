@@ -523,11 +523,31 @@ def execute(path, data, replay_host=""):
                     keys.pop(row["name"],None)
                 production_obs.save(path,state)
                 return public(state)
-            if action in ("camera_read","camera_set"):
+            if action in ("camera_read","camera_set","camera_auto_read","camera_auto_set"):
                 row = choose(rows,[data.get("name")])[0]
                 ip = state["bindings"].get(expected,{}).get(row["name"])
                 if not ip:
                     raise ValueError("Associe une adresse caméra VISCA.")
+                if action.startswith("camera_auto_"):
+                    # Automatic trials may alter the image significantly. Allow
+                    # the active scene off-air, but never stream/record during
+                    # the automatic procedure, even with allow_live checked.
+                    guard(obs,False)
+                    if data.get("ip") != ip:
+                        raise ValueError("Association VISCA modifiée. Relance la calibration.")
+                    if action == "camera_auto_read":
+                        if "group" in data:
+                            group=integer(data["group"],1,2)
+                            return {"group":group,"rows":image_rows(ip,group)}
+                        groups={}
+                        for group in (1,2):
+                            try:
+                                groups[str(group)]=image_rows(ip,group)
+                            except (ValueError,OSError) as exc:
+                                groups[str(group)]={"error":str(exc)}
+                        return {"groups":groups}
+                    group=integer(data.get("group"),1,2)
+                    return {"group":group,"rows":set_image(ip,group,data.get("pairs"))}
                 if action == "camera_read":
                     return {"groups": read_camera(ip)}
                 if data.get("allow_live") is not True and obs.call("GetSourceActive",sourceName=row["name"]).get("videoActive"):

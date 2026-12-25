@@ -51,6 +51,50 @@ assert.equal(mixedStats.dark,1);assert.equal(mixedStats.bright,1);assert.equal(m
 
 console.log("Calibration UI: mire, latences, signal figé, correction grise OK");
 
+/* Native auto calibration is a bounded measured loop, not an OBS-only guess. */
+function makeGray(rgb){
+ const data=new Uint8ClampedArray(16*16*4);
+ for(let i=0;i<data.length;i+=4)data.set([...rgb.map(v=>Math.max(0,Math.min(255,Math.round(v)))),255],i);
+ return c.pixelStats({width:16,height:16,data},[{x:0,y:0},{x:1,y:1}]);
+}
+async function nativeAutoTests(){
+ const descriptors={1:[[1,0,1,0,3],[2,50,800,200,-1],[3,100000,40000000,10000000,-1],[4,0,1,0,3],[5,-12,12,0,-1],[12,0,10000,333,-1]],2:[[6,0,8,1,510],[7,0,1,0,3]]};
+ const simulate=async({base,wbFix=false,frozen=false,stop=false,alreadyValid=false})=>{
+  const groups=JSON.parse(JSON.stringify(descriptors)),writes=[];let abort=false;
+  const capture=()=>makeGray((wbFix&&groups[2][0][3]===8?[120,140,145]:base).map(v=>frozen?v:v*2**(groups[1][4][3]/3)*(groups[1][0][3]===1?groups[1][1][3]/200*groups[1][2][3]/10000000:1)));
+  const result=await c.adjustNativeGray({initial:capture(),groups:JSON.parse(JSON.stringify(groups)),set:async(g,pairs)=>{
+   writes.push([g,JSON.parse(JSON.stringify(pairs))]);
+   for(const [id,v] of pairs){const row=groups[g].find(r=>r[0]===id);assert(row);assert(v>=row[1]&&v<=row[2]);row[3]=v}
+   if(stop)abort=true;
+   return JSON.parse(JSON.stringify(groups[g]));
+  },measure:async()=>capture(),aborted:()=>abort});
+  assert(result.attempts<=18);
+  if(alreadyValid)assert.equal(writes.length,0);
+  return{result,groups,writes};
+ };
+ let r=await simulate({base:[420,400,390]});
+ assert(r.result.ok,r.result.reason);assert(r.groups[1][4][3]<0);assert(c.diagnoseGray(r.result.stats).ok);
+ r=await simulate({base:[8,9,10]});
+ assert(r.result.ok,r.result.reason);assert(r.groups[1][4][3]>0);
+ r=await simulate({base:[0,168,310],wbFix:true});
+ assert(r.result.ok,r.result.reason);assert.equal(r.groups[2][0][3],8);
+ r=await simulate({base:[255,255,255],frozen:true});
+ assert(!r.result.ok);assert(r.result.restored);
+ for(const g of [1,2])assert.deepEqual(c.nativeSnapshot(g,r.groups[g]),c.nativeSnapshot(g,descriptors[g]));
+ r=await simulate({base:[255,255,255],stop:true});
+ assert(!r.result.ok);assert(r.result.stopped);
+ for(const g of [1,2])assert.deepEqual(c.nativeSnapshot(g,r.groups[g]),c.nativeSnapshot(g,descriptors[g]));
+ r=await simulate({base:[130,145,160],alreadyValid:true});
+ assert(r.result.ok);
+ const manual=JSON.parse(JSON.stringify(descriptors[1]));manual[0][3]=1;manual[1][3]=800;
+ const candidate=c.nativeExposureTrial(manual,makeGray([7,9,12]));
+ assert(candidate.some(([id,v])=>id===3&&v<=20000000&&v>10000000));
+ const mixed=new Uint8ClampedArray(16*16*4);for(let i=0;i<mixed.length;i+=4)mixed.set(i<mixed.length/2?[5,5,5,255]:[250,250,250,255],i);
+ assert(!c.autoGrayUniform(c.pixelStats({width:16,height:16,data:mixed},[{x:0,y:0},{x:1,y:1}])));
+ console.log("Calibration VISCA auto: exposition, dominante, validation, limites et restauration OK");
+}
+nativeAutoTests().catch(err=>{console.error(err);process.exitCode=1});
+
 /* Exercise actual admin initialization and live control wiring without a GPU. */
 const fs=require("node:fs"),vm=require("node:vm");
 class Element {
@@ -72,11 +116,11 @@ class Element {
  for(const match of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)){assert(!elements.has(match[2]),"duplicate id "+match[2]);elements.set(match[2],new Element(match[1]))}
  const q=id=>{assert(elements.has(id),"unknown HTML element "+id);return elements.get(id)};
  const row={name:"CAM 1",kind:"ndi_source",delay:0,delay_enabled:false,color_enabled:false,color:{gamma:0,contrast:0,brightness:0,saturation:0,hue_shift:0,color_multiply:0xffffff,color_add:0}};
- const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"}},profiles:[]};
- let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24],timingScenario="",timingRound=0;
+ const config={host:"10.10.2.162",configured:true,bindings:{Handball:{"CAM 1":"10.10.2.51"},"Handball gris":{"CAM 1":"10.10.2.51","CAM 2":"10.10.2.42"}},profiles:[]};
+ let currentCollection="Handball",savedRegions=null,secondRGB=[18,21,24],timingScenario="",timingRound=0,autoEV=0;
  const calls=[],document={visibilityState:"hidden",getElementById:q,createElement:t=>new Element(t),querySelectorAll:()=>[]};
- const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
- fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=name==="CAM 1"?80:240,good=name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+":120":"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
+ const sandbox={document,location:{search:""},URLSearchParams,console,Option:class extends Element{constructor(t,v){super("option");this.textContent=t;this.value=v}},confirm:()=>{throw Error("La confirmation native ne doit plus être utilisée")} ,localStorage:{getItem:()=>savedRegions,setItem(){}},Image:class{constructor(){this.width=this.height=this.naturalWidth=this.naturalHeight=32}set src(v){if(v.startsWith("pattern:")){const [,tick,step]=v.split(":");this.bits=c.patternBits(+tick,+step)}else this.rgb=v.split(",").map(Number)}async decode(){}},performance:{now:()=>timingRound*200},setTimeout:(fn,ms)=>{if(ms<200||ms===1200)Promise.resolve().then(fn);return 0},clearTimeout(){},setInterval(){},
+ fetch:async(url,opts)=>{if(url.endsWith("/mire")){const d=opts?.body?JSON.parse(opts.body):null;if(d)calls.push(d);const reader={reader:"reader",output:"0",label:"Écran de test",available:true};return{ok:true,json:async()=>({readers:[reader],active:d?.action==="start"?{...reader,mode:d.mode,ready:true,remaining:900}:null})}}if(!opts?.body)return{ok:true,json:async()=>config};const d=JSON.parse(opts.body);calls.push(d);let r={};if(d.action==="list")r={...config,collection:currentCollection,cameras:[row,{...row,name:"CAM 2"}],audio:[{name:"UI24"}],live:false};if(d.action==="preview"){if(timingScenario){timingRound++;const tick=100+timingRound*3;r={frames:d.names.map(name=>{const lag=name==="CAM 1"?80:240,good=name==="CAM 1"||(timingScenario==="adaptive"&&timingRound>25);return{name,image:good?"pattern:"+tick+":120":"128,128,128",start:100000+tick*40+lag-10,end:100000+tick*40+lag+10}})}}else r={frames:d.names.map(name=>({name,image:(name==="CAM 1"?[128,128,128]:secondRGB).join(","),start:0,end:1}))}}if(d.action==="camera_read")r={groups:{"1":[[1,0,1,1,3],[2,50,800,200,-1],[3,100000,100000000,20000000,-1]],"2":[[6,0,8,1,511]],"3":[[9,0,3,1,15]]}};if(d.action==="camera_auto_read"){const exposure=[[1,0,1,0,3],[5,-12,12,autoEV,-1],[12,0,10000,333,-1]],wb=[[6,0,8,1,510],[7,0,1,0,3]];r=d.group?{group:d.group,rows:d.group===1?exposure:wb}:{groups:{1:exposure,2:wb}}}if(d.action==="camera_auto_set"){assert.equal(d.name,"CAM 2");assert.equal(d.ip,"10.10.2.42");autoEV=d.pairs.find(p=>p[0]===5)?.[1]??autoEV;secondRGB=autoEV<0?[150,145,140]:[255,255,255];r={group:d.group,rows:[[5,-12,12,autoEV,-1]]}}if(d.action==="apply"){row.color={...row.color,...d.changes[0].color};row.color_enabled=true;r={cameras:[row]}}return{ok:true,json:async()=>r}}};
  vm.runInNewContext(source,sandbox);
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(q("connected").textContent,"OBS CONNECTÉ");assert.equal(q("cameras").children.length,2);const refButton=q("cameras").children[0].children[0].children[1];assert.equal(refButton.className,"camref active");assert.equal(refButton.textContent,"★ RÉFÉRENCE");assert.equal(refButton["aria-pressed"],"true");const second=q("cameras").children[1].children[0].children[1];assert.equal(second.textContent,"☆ RÉF.");second.onclick();assert.equal(q("refName").textContent,"★ CAM 2");assert.equal(q("cameras").children[1].children[0].children[1]["aria-pressed"],"true");q("cameras").children[0].children[0].children[1].onclick();assert.equal(q("refName").textContent,"★ CAM 1");assert.equal(q("cameraIP").value,"10.10.2.51");
@@ -129,6 +173,22 @@ class Element {
  assert.equal(q("applyColor").disabled,true);
  assert.equal(calls.filter(d=>d.action==="apply").length,before);
  console.log("Calibration UI: diagnostic gris par caméra, refus et nouvelle proposition OK");
+ // Cancel before any native control, then consent and verify the actual UI
+ // auto-corrects only the failed source and calculates a separate proposal.
+ let autoBefore=calls.filter(d=>d.action==="camera_auto_set").length;
+ pending=q("autoColor").onclick();assert.equal(q("calConfirm").open,true);
+ q("calConfirmCancel").onclick();await pending;
+ assert.equal(calls.filter(d=>d.action==="camera_auto_set").length,autoBefore);
+ pending=q("autoColor").onclick();assert.equal(q("calConfirm").open,true);
+ q("calConfirmAccept").onclick();await pending;
+ assert(calls.filter(d=>d.action==="camera_auto_set").length>autoBefore);
+ assert.equal(q("grayRows").children[1].children[6].children[0].textContent,"Valide");
+ assert.equal(q("applyColor").disabled,false);
+ assert.equal(q("stopAutoColor").disabled,true);
+ assert.match(q("autoColorInfo").textContent,/CAM 1 : diagnostic déjà valide/);
+ assert.match(q("autoColorInfo").textContent,/CAM 2 : VALIDÉE/);
+ assert.equal(calls.filter(d=>d.action==="apply").length,before);
+ console.log("Calibration UI: bouton auto VISCA, confirmation et proposition OBS indépendante OK");
  // The second camera remains unreadable past the old 14-round limit.
  // Automatic extension must keep measuring and unlock Apply only when both
  // have eight coherent codes. A permanently unreadable camera stays blocked.
