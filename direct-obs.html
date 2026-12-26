@@ -5,16 +5,34 @@
 .scene-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}.tile{height:94px;min-height:94px;max-height:94px;overflow:hidden;grid-template-rows:auto auto auto;align-content:center}.tile strong,.tile small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.tile small{-webkit-line-clamp:1}.tile small[hidden]{display:none}.groups{display:grid;gap:12px}.groupEditor{display:grid;gap:10px;margin-top:12px}.editGroup{border:1px solid #46566b;background:#141e29;border-radius:8px;padding:10px}.editGroup input{background:#263444;border:1px solid #46566b;color:inherit;padding:9px;border-radius:6px;font:inherit;min-width:120px}.editGroup .row button{padding:7px 10px}.editGroup .scene-grid{margin-top:8px;min-height:48px}.editTile{cursor:grab}.editTile.selected{border:2px solid #f6c95d;background:#4b4427}.editGroup.drop{outline:2px dashed #61beff}.editControls{margin:10px 0}.editControls select{max-width:100%}.approval{background:#895313;border-color:#e8ad57;min-height:48px}.approval:not(:disabled){background:#b97214;color:white}.direct-choice{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.direct-choice select{max-width:260px}.actionbar{grid-template-columns:1fr 1fr 2fr}.actionbar button{touch-action:manipulation}dialog{background:#1b2633;color:#eef3f8;border:1px solid #46566b;border-radius:12px;padding:20px;max-width:min(440px,90vw)}dialog::backdrop{background:#0009}
 @media(max-width:1250px){.scene-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:700px){.scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tile{height:86px;min-height:86px;max-height:86px}}
+
+/* Same tile widths in full and half groups; columns collapse on narrow screens. */
+.groups,.groupEditor{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.groups>.panel,.groupEditor>.editGroup{grid-column:span 2;min-width:0;align-content:start}
+.groups>.half,.groupEditor>.half{grid-column:span 1}
+.half .scene-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.editGroup .groupHandle{cursor:grab;background:#31465a;color:#c2d6ea}
+.editGroup.groupDrop{outline:2px solid #61beff;outline-offset:1px}
+.editGroup .groupHeader{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.editGroup .groupHeader input{flex:1;min-width:100px}
+.editGroup .groupHeader select{max-width:100%;padding:7px 9px}
+.state{padding:9px;min-width:0;gap:5px}
+.state .viewImage{display:grid;place-items:center;position:relative;background:#090e15;border:1px solid #273444;border-radius:6px;overflow:hidden;height:clamp(110px,22vh,280px)}
+.state .viewImage img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.state .viewImage span{font-size:13px;color:#a7b5c5;text-align:center;padding:8px}
+.state strong{font-size:clamp(15px,1.35vw,22px)}
+@media(max-width:1250px){.half .scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.groups,.groupEditor{grid-template-columns:1fr}.groups>.panel,.groupEditor>.editGroup{grid-column:span 1}.half .scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.state .viewImage{height:clamp(85px,18vh,180px)}}
 </style></head><body><main>
 <header><div><h1>Pupitre direct</h1><div id="collection" class="muted">Connexion OBS…</div></div><div class="row"><span id="connection" class="pill locked">OBS INDISPONIBLE</span><a href="/production-obs">Production OBS</a><a href="/">Retour à la régie</a><button id="fullscreen">Plein écran</button></div></header>
 <div id="setup" class="panel" hidden>Configure la connexion WebSocket du PC OBS dans <a href="/production-obs/calibration">Calibration OBS</a> puis reviens ici.</div>
-<div class="states"><div class="state program"><small>DIRECT</small><strong id="program">—</strong></div><div class="state preview"><small id="previewLabel">PROCHAINE SCÈNE</small><strong id="pending">—</strong></div></div>
+<div class="states"><div class="state preview"><small id="previewLabel">APERÇU</small><div class="viewImage"><span id="previewImageNote">Aucune scène préparée</span><img id="previewImage" alt="Aperçu de la prochaine scène" hidden></div><strong id="pending">—</strong></div><div class="state program"><small>PROGRAMME · DIRECT</small><div class="viewImage"><span id="programImageNote">Attente du programme</span><img id="programImage" alt="Image de la scène programme" hidden></div><strong id="program">—</strong></div></div>
 <div class="row"><button id="prep" class="mode active">PRÉPARATION</button><button id="instant" class="mode">DIFFUSION DIRECTE</button><label class="direct-choice">Transition en direct <select id="directTransition" aria-label="Transition en diffusion directe"></select></label><button id="cancel">Annuler · Échap</button><span class="grow"></span><span id="transition" class="muted">Transition : —</span><button id="approve" class="approval" disabled>VALIDER REPLAY</button><button id="configure">Configurer les boutons</button></div>
 <div id="message" class="status" role="status" aria-live="polite">Connexion en cours…</div>
 <div class="groups" id="groups"></div>
 <section class="panel configbox" id="configbox" hidden>
 <div class="row"><h2 class="grow">Organisation des boutons · collection active</h2><button id="reset">Réinitialiser la disposition</button><button id="closeConfig">Annuler</button></div>
-<p class="muted small">Glisse les boutons dans un groupe ou touche un bouton puis utilise les commandes de déplacement. Les réglages sont conservés par collection OBS.</p>
+<p class="muted small">Déplace les groupes avec leur poignée ou les flèches. Choisis « Demi-largeur » pour placer deux groupes côte à côte. Glisse les boutons ou utilise les commandes tactiles. La disposition est enregistrée par collection OBS.</p>
 <div class="row"><button id="addGroup" class="take">+ Nouveau groupe</button><button id="save" class="take">Enregistrer</button></div>
 <div class="row editControls"><strong id="editSelected">Aucun bouton sélectionné</strong><select id="moveGroup" aria-label="Groupe de destination"></select><button id="moveButton">Déplacer</button><button id="movePrev">← Avant</button><button id="moveNext">Après →</button></div>
 <div id="groupEditor" class="groupEditor"></div>
@@ -62,35 +80,92 @@ function moveKey(groups,key,destination,before=null){
  const pos=before===null?-1:target.buttons.indexOf(before);
  target.buttons.splice(pos<0?target.buttons.length:pos,0,key);return true;
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={shortcut,defs,createModifierTracker,moveKey};
+function moveGroup(groups,sourceId,targetId){
+ const from=groups.findIndex(g=>g.id===sourceId),to=groups.findIndex(g=>g.id===targetId);
+ if(from<0||to<0||from===to)return false;
+ const [group]=groups.splice(from,1);groups.splice(to,0,group);return true;
+}
+function takeCompletion(wait,next,now=Date.now()){
+ if(!wait)return "none";
+ if(next.locked&&next.lockReason!=="TRANSITION EN COURS")return "cancel";
+ if(!next.locked&&next.program===wait.name)return "confirmed";
+ if(next.program!==wait.previous&&next.program!==wait.name)return "cancel";
+ return now>=wait.until?"timeout":"waiting";
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={shortcut,defs,createModifierTracker,moveKey,moveGroup,takeCompletion};
 if(typeof document!=="undefined"){
 let state=null,selected="",mode="prepare",busy=false,connected=false,configCollection="",awaiting=null,lastPreview="",lastProgram="",pollTimer=null,polling=false,generation=0,notice="",noticeError=false;
-let draftGroups=[],draftSlots={},editKey="",dragKey="",approvingUntil=0;
+let draftGroups=[],draftSlots={},editKey="",dragKey="",dragGroup="",approvingUntil=0,pendingSwap=null,framesBusy=false;
 const liveTile=name=>state?.program===name,allowed=name=>!!name&&state?.scenes.some(s=>s.name===name&&!s.protected);
 function msg(text,error=false){notice=text;noticeError=error;renderMessage()}
 function renderMessage(){const text=!connected?notice||"Connexion OBS indisponible.":state?.locked?state.lockReason:notice||"Prêt";q("message").textContent=text;q("message").className="status "+((!connected||state?.locked||noticeError)?"error":"")}
 async function request(action,data={}){const r=await fetch("/api/production-obs/direct",{...(action==="status"?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...data})}),cache:"no-store"});const result=await r.json();if(!r.ok)throw Error(result.error||"Commande impossible");return result}
 function accept(next,{afterTake=false}={}){
  const change=state?.collection!==next.collection,prevLocked=state?.locked;
- if(change){selected="";awaiting=null;approvingUntil=0;lastPreview="";lastProgram="";q("configbox").hidden=true;q("groups").hidden=false;if(q("resetDialog").open)q("resetDialog").close();}
+ if(change){selected="";awaiting=null;pendingSwap=null;approvingUntil=0;lastPreview="";lastProgram="";q("configbox").hidden=true;q("groups").hidden=false;if(q("resetDialog").open)q("resetDialog").close();}
  state=next;connected=!!next.configured;
  if(!next.replayReady||next.locked||Date.now()>approvingUntil)approvingUntil=0;
- if(!connected){selected="";awaiting=null;render();return}
- if(next.locked&&next.lockReason!=="TRANSITION EN COURS"){selected="";awaiting=null;}
+ if(!connected){selected="";awaiting=null;pendingSwap=null;render();return}
+ if(next.locked&&next.lockReason!=="TRANSITION EN COURS"){selected="";awaiting=null;pendingSwap=null;}
  else if(awaiting){
-   if(next.program===awaiting.name||Date.now()>awaiting.until){selected="";awaiting=null;}
- }else if(!afterTake&&next.studio&&next.preview!==lastPreview&&!prevLocked&&next.program===lastProgram){
+   const outcome=takeCompletion(awaiting,next);
+   if(outcome==="confirmed"){
+     const previous=awaiting.previous;awaiting=null;
+     selected=allowed(previous)&&previous!==next.program?previous:"";
+     if(next.studio&&selected&&next.preview!==selected)
+       pendingSwap={collection:next.collection,program:next.program,preview:next.preview,name:selected};
+   }else if(outcome!=="waiting"){selected="";awaiting=null;pendingSwap=null;}
+ }else if(!afterTake&&next.studio&&(change||prevLocked||next.preview!==lastPreview||next.program!==lastProgram)&&!next.locked){
+   // OBS itself swaps Preview/Program; also reflect external studio switches.
    selected=allowed(next.preview)&&next.preview!==next.program?next.preview:"";
- }else if(next.program!==lastProgram&&lastProgram){selected="";}
+ }else if(next.program!==lastProgram&&lastProgram&&!next.locked){
+   selected=!prevLocked&&allowed(lastProgram)&&lastProgram!==next.program?lastProgram:"";
+ }
  if(selected&&!allowed(selected))selected="";
  lastPreview=next.preview;lastProgram=next.program;render();
+}
+function viewNames(){
+ if(!connected)return {collection:"",program:"",preview:""};
+ return {collection:state.collection,program:state.program,preview:allowed(selected)?selected:""};
+}
+function updateFrameTarget(id,name){
+ const img=q(id),note=q(id+"Note");
+ if(img.dataset.scene!==name||img.dataset.collection!==(state?.collection||"")){
+   img.dataset.scene=name;img.dataset.collection=state?.collection||"";
+   img.removeAttribute("src");img.hidden=true;note.hidden=false;note.textContent=name?"Chargement de l’image…":id==="previewImage"?"Aucune scène préparée":"Attente du programme";
+ }
+}
+function frameResult(id,image){
+ const img=q(id),note=q(id+"Note");
+ if(image){img.src=image;img.hidden=false;note.hidden=true;}
+ else{img.removeAttribute("src");img.hidden=true;note.hidden=false;if(img.dataset.scene)note.textContent="Image de scène indisponible";}
+}
+async function refreshFrames(){
+ if(connected&&!busy&&!framesBusy&&document.visibilityState==="visible"){
+   const expected=viewNames();framesBusy=true;
+   try{
+     const r=await request("frames",expected);
+     if(!r.skipped&&JSON.stringify(viewNames())===JSON.stringify(expected)&&r.collection===expected.collection&&r.program===expected.program&&r.preview===expected.preview){
+       frameResult("programImage",r.programImage);frameResult("previewImage",r.previewImage);
+     }
+   }catch{if(JSON.stringify(viewNames())===JSON.stringify(expected)){frameResult("programImage","");frameResult("previewImage","")}}
+   finally{framesBusy=false}
+ }
+ setTimeout(refreshFrames,1400);
+}
+function maybeSyncPreview(){
+ if(busy||!pendingSwap)return;
+ const swap=pendingSwap;pendingSwap=null;
+ if(!connected||state.locked||awaiting||!state.studio||state.collection!==swap.collection||state.program!==swap.program||state.preview!==swap.preview||selected!==swap.name||!allowed(swap.name))return;
+ void task(async()=>{const r=await request("prepare",{...args(),name:swap.name});accept(r);if(!r.locked&&r.program===swap.program&&r.preview===swap.name){selected=swap.name;render()}});
 }
 function render(){
  q("setup").hidden=!!state?.configured||!state;
  q("connection").textContent=connected?(state.locked?"OBS · VERROUILLÉ":"OBS CONNECTÉ"):"OBS INDISPONIBLE";q("connection").className="pill "+(!connected||state?.locked?"locked":"ok");
  q("collection").textContent=state?.collection?(state.collection+" · "+(state.studio?"Mode studio OBS":"Préparation locale")+(state.replayVerified?" · Protection Replay active":"")):"Connexion WebSocket requise";
  q("program").textContent=connected?state.program:"—";q("pending").textContent=connected?(selected||"—"):"—";
- q("previewLabel").textContent=state?.studio?"PROCHAINE SCÈNE · APERÇU OBS : "+(state.preview||"—"):"PROCHAINE SCÈNE · SÉLECTION LOCALE";
+ q("previewLabel").textContent=state?.studio?"APERÇU · MODE STUDIO":"APERÇU · SÉLECTION LOCALE";
+ const views=viewNames();updateFrameTarget("programImage",views.program);updateFrameTarget("previewImage",views.preview);
  q("transition").textContent="Transition OBS : "+(state?.transition||"—");
  q("prep").classList.toggle("active",mode==="prepare");q("instant").classList.toggle("active",mode==="instant");
  for(const [id,test] of [["take",true],["cut",!!state?.choices?.cut],["fade",!!state?.choices?.fade]])q(id).disabled=!connected||busy||state?.locked||!!awaiting||!q("configbox").hidden||!allowed(selected)||selected===state?.program||!test;
@@ -107,7 +182,7 @@ function render(){
  if(container.dataset.signature!==groupSignature){
    container.dataset.signature=groupSignature;
    container.replaceChildren(...groups.map(g=>{
-     const panel=document.createElement("section");panel.className="panel";
+     const panel=document.createElement("section");panel.className="panel"+(g.width===1?" half":"");
      const h=document.createElement("h2");h.textContent=g.label;
      const grid=document.createElement("div");grid.className="scene-grid";
      for(const key of g.buttons){
@@ -129,9 +204,10 @@ function render(){
  }
  renderMessage()
 }
-async function task(fn){if(busy)return;busy=true;generation++;render();try{await fn()}catch(e){selected="";awaiting=null;msg(e.message,true);try{accept(await request("status"))}catch{connected=false}}finally{busy=false;render()}}
+async function task(fn){if(busy)return;busy=true;generation++;render();try{await fn()}catch(e){selected="";awaiting=null;pendingSwap=null;msg(e.message,true);try{accept(await request("status"))}catch{connected=false}}finally{busy=false;render();maybeSyncPreview()}}
 function args(){return {collection:state.collection,program:state.program,preview:state.preview,studio:state.studio}}
 async function choose(name){if(!connected||busy||state.locked||awaiting||!allowed(name))return;
+ pendingSwap=null;
  if(name===state.program){selected="";render();return}
  if(!q("configbox").hidden)return;
  if(mode==="instant"){selected=name;render();await take("named",state.direct_transition);return}
@@ -139,12 +215,13 @@ async function choose(name){if(!connected||busy||state.locked||awaiting||!allowe
  if(state.studio)await task(async()=>{const r=await request("prepare",{...args(),name});accept(r);if(!r.locked){selected=name;render()}});
 }
 async function take(transition,transition_name){if(!connected||busy||state.locked||awaiting||!allowed(selected)||selected===state.program||!q("configbox").hidden)return;
- const name=selected;await task(async()=>{const r=await request("take",{...args(),name,transition,transition_name});
-   awaiting=r.program===name?null:{name,until:Date.now()+5000};selected="";accept(r,{afterTake:true});msg(r.program===name?"Programme confirmé : "+name:"Transition demandée · vérification du programme OBS…");
+ const name=selected,previous=state.program;pendingSwap=null;
+ await task(async()=>{const r=await request("take",{...args(),name,transition,transition_name});
+   awaiting={name,previous,until:Date.now()+15000};selected="";accept(r,{afterTake:true});msg(!awaiting&&r.program===name?"Programme confirmé : "+name:"Transition demandée · vérification du programme OBS…");
  });
 }
-q("prep").onclick=()=>{mode="prepare";render()};q("instant").onclick=()=>{mode="instant";selected="";render()};
-q("cancel").onclick=()=>{selected="";msg("Sélection annulée.");render()};
+q("prep").onclick=()=>{mode="prepare";render()};q("instant").onclick=()=>{mode="instant";pendingSwap=null;selected="";render()};
+q("cancel").onclick=()=>{pendingSwap=null;selected="";msg("Sélection annulée.");render()};
 q("cut").onclick=()=>take("cut");q("fade").onclick=()=>take("fade");q("take").onclick=()=>take("current");
 q("directTransition").onchange=()=>{const name=q("directTransition").value;task(async()=>{accept(await request("direct_transition",{collection:state.collection,name}));msg("Transition directe : "+name)})};
 q("approve").onclick=()=>task(async()=>{
@@ -174,25 +251,32 @@ function editControls(){
 function renderEditor(){
  reconcileDraft();const parent=q("groupEditor");
  parent.replaceChildren(...draftGroups.map((g,index)=>{
-   const panel=document.createElement("div");panel.className="editGroup";
-   const row=document.createElement("div");row.className="row";
+   const panel=document.createElement("div");panel.className="editGroup"+(g.width===1?" half":"");
+   const row=document.createElement("div");row.className="groupHeader";
    const name=document.createElement("input");name.value=g.label;name.maxLength=60;name.className="grow";name.setAttribute("aria-label","Nom du groupe");name.oninput=()=>{g.label=name.value;editControls()};
    function control(label,fn,disabled=false){const b=document.createElement("button");b.textContent=label;b.disabled=disabled;b.onclick=fn;return b}
-   row.append(name,control("↑",()=>{draftGroups.splice(index,1);draftGroups.splice(index-1,0,g);renderEditor()},index===0),
-    control("↓",()=>{draftGroups.splice(index,1);draftGroups.splice(index+1,0,g);renderEditor()},index===draftGroups.length-1),
+   const handle=control("⠿",()=>{});handle.className="groupHandle";handle.title="Glisser pour déplacer le groupe";handle.draggable=true;
+   handle.ondragstart=e=>{dragGroup=g.id;dragKey="";e.dataTransfer.setData("text/plain",g.id);e.dataTransfer.effectAllowed="move"};
+   handle.ondragend=()=>{dragGroup="";for(const el of parent.querySelectorAll(".groupDrop"))el.classList.remove("groupDrop")};
+   panel.ondragover=e=>{if(dragGroup&&dragGroup!==g.id){e.preventDefault();e.dataTransfer.dropEffect="move";panel.classList.add("groupDrop")}};
+   panel.ondragleave=e=>{if(!panel.contains(e.relatedTarget))panel.classList.remove("groupDrop")};
+   panel.ondrop=e=>{if(!dragGroup)return;e.preventDefault();panel.classList.remove("groupDrop");moveGroup(draftGroups,dragGroup,g.id);dragGroup="";renderEditor()};
+   const width=document.createElement("select");width.setAttribute("aria-label","Largeur du groupe");width.add(new Option("Pleine largeur","2"));width.add(new Option("Demi-largeur","1"));width.value=String(g.width||2);width.onchange=()=>{g.width=Number(width.value);renderEditor()};
+   row.append(handle,name,width,control("← / ↑",()=>{moveGroup(draftGroups,g.id,draftGroups[index-1].id);renderEditor()},index===0),
+    control("↓ / →",()=>{moveGroup(draftGroups,g.id,draftGroups[index+1].id);renderEditor()},index===draftGroups.length-1),
     control("Supprimer",()=>{const dest=draftGroups[index===0?1:index-1];dest.buttons.push(...g.buttons);draftGroups.splice(index,1);renderEditor()},draftGroups.length===1));
    const grid=document.createElement("div");grid.className="scene-grid";
    grid.ondragover=e=>{if(dragKey){e.preventDefault();e.dataTransfer.dropEffect="move";panel.classList.add("drop")}};
    grid.ondragleave=e=>{if(!grid.contains(e.relatedTarget))panel.classList.remove("drop")};
-   grid.ondrop=e=>{e.preventDefault();panel.classList.remove("drop");if(dragKey){moveKey(draftGroups,dragKey,g.id);dragKey="";renderEditor()}};
+   grid.ondrop=e=>{if(!dragKey)return;e.preventDefault();panel.classList.remove("drop");if(dragKey){moveKey(draftGroups,dragKey,g.id);dragKey="";renderEditor()}};
    for(const key of g.buttons){
      const b=document.createElement("button");b.className="tile editTile"+(editKey===key?" selected":"");b.draggable=true;b.title=buttonName(key);
      const strong=document.createElement("strong");strong.textContent=buttonName(key);b.append(strong);
      b.onclick=()=>{editKey=key;renderEditor()};
-     b.ondragstart=e=>{dragKey=key;editKey=key;e.dataTransfer.setData("text/plain",key);e.dataTransfer.effectAllowed="move"};
+     b.ondragstart=e=>{dragGroup="";dragKey=key;editKey=key;e.dataTransfer.setData("text/plain",key);e.dataTransfer.effectAllowed="move"};
      b.ondragend=()=>{dragKey="";for(const el of parent.querySelectorAll(".drop"))el.classList.remove("drop")};
      b.ondragover=e=>{if(dragKey)e.preventDefault()};
-     b.ondrop=e=>{e.stopPropagation();e.preventDefault();if(dragKey){moveKey(draftGroups,dragKey,g.id,key);dragKey="";renderEditor()}};
+     b.ondrop=e=>{if(!dragKey)return;e.stopPropagation();e.preventDefault();if(dragKey){moveKey(draftGroups,dragKey,g.id,key);dragKey="";renderEditor()}};
      grid.append(b)
    }
    panel.append(row,grid);return panel
@@ -204,7 +288,7 @@ q("configure").onclick=()=>{
  q("configRows").replaceChildren(...rows);q("configbox").hidden=false;q("groups").hidden=true;renderEditor();render();q("configbox").scrollIntoView({block:"start",behavior:"smooth"})
 };
 q("closeConfig").onclick=()=>{q("configbox").hidden=true;q("groups").hidden=false;render()};
-q("addGroup").onclick=()=>{if(draftGroups.length>=32)return msg("Maximum 32 groupes.",true);draftGroups.push({id:"g-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),label:"Nouveau groupe",buttons:[]});renderEditor()};
+q("addGroup").onclick=()=>{if(draftGroups.length>=32)return msg("Maximum 32 groupes.",true);draftGroups.push({id:"g-"+Date.now()+"-"+Math.random().toString(36).slice(2,8),label:"Nouveau groupe",buttons:[],width:1});renderEditor()};
 q("moveButton").onclick=()=>{moveKey(draftGroups,editKey,q("moveGroup").value);renderEditor()};
 function stepEdit(delta){const g=draftGroups.find(g=>g.buttons.includes(editKey));if(!g)return;const i=g.buttons.indexOf(editKey),j=i+delta;if(j<0||j>=g.buttons.length)return;[g.buttons[i],g.buttons[j]]=[g.buttons[j],g.buttons[i]];renderEditor()}
 q("movePrev").onclick=()=>stepEdit(-1);q("moveNext").onclick=()=>stepEdit(1);
@@ -225,11 +309,11 @@ async function poll(){
   try{
    const next=await request("status");
    if(g===generation&&!busy){const wasAwaiting=awaiting,wasApproving=approvingUntil;accept(next);if(wasApproving&&!approvingUntil)msg(next.locked?"Replay en cours.":next.replayReady?"Validation non confirmée. Réessaie.":"Proposition Replay terminée.",next.replayReady);if(wasAwaiting&&!awaiting&&!next.locked)msg(next.program===wasAwaiting.name?"Programme confirmé : "+next.program:"Transition non confirmée. Vérifie OBS.",next.program!==wasAwaiting.name);}
-  }catch(e){if(g===generation&&!busy){connected=false;selected="";awaiting=null;msg(e.message,true);render()}}
-  finally{polling=false}
+  }catch(e){if(g===generation&&!busy){connected=false;selected="";awaiting=null;pendingSwap=null;msg(e.message,true);render()}}
+  finally{polling=false;maybeSyncPreview()}
  }
  pollTimer=setTimeout(poll,900)
 }
-render();poll();
+render();poll();refreshFrames();
 }
 </script></body></html>

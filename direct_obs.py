@@ -11,6 +11,7 @@ import calibration_obs
 import production_obs
 
 LOCK = threading.RLock()
+FRAMES_LOCK = threading.Lock()
 APPROVE_HOTKEY = "SoundLiveReplay.Approve"
 SLOTS = [f"cam{i}" for i in range(1,9)] + [
     "waiting","presenter","interview","match","pause","end","wide_interview",
@@ -58,9 +59,9 @@ def group_buttons(scenes, slots):
 
 
 def default_groups(scenes, slots):
-    return [{"id":"cameras","label":"Caméras","buttons":SLOTS[:8]},
-            {"id":"production","label":"Scènes de production","buttons":SLOTS[8:]},
-            {"id":"others","label":"Autres scènes OBS","buttons":group_buttons(scenes,slots)[len(SLOTS):]}]
+    return [{"id":"cameras","label":"Caméras","buttons":SLOTS[:8],"width":2},
+            {"id":"production","label":"Scènes de production","buttons":SLOTS[8:],"width":1},
+            {"id":"others","label":"Autres scènes OBS","buttons":group_buttons(scenes,slots)[len(SLOTS):],"width":1}]
 
 
 def normalize_groups(scenes, slots, groups=None):
@@ -76,6 +77,9 @@ def normalize_groups(scenes, slots, groups=None):
         if not isinstance(group,dict):
             raise ValueError("Groupe invalide.")
         gid,label,buttons=group.get("id"),group.get("label"),group.get("buttons")
+        width=group.get("width",2)  # Existing saved layouts keep their full-width panels.
+        if type(width) is not int or width not in (1,2):
+            raise ValueError("Largeur de groupe invalide.")
         if (not isinstance(gid,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",gid) or gid in ids
                 or not isinstance(label,str) or not 1<=len(label.strip())<=60
                 or not isinstance(buttons,list) or any(not isinstance(k,str) for k in buttons)):
@@ -86,7 +90,7 @@ def normalize_groups(scenes, slots, groups=None):
             if key in available and key not in seen:
                 keys.append(key)
                 seen.add(key)
-        result.append({"id":gid,"label":label.strip(),"buttons":keys})
+        result.append({"id":gid,"label":label.strip(),"buttons":keys,"width":width})
     by_id={g["id"]:g for g in result}
     for key in available:
         if key not in seen:
@@ -212,10 +216,51 @@ def snapshot(obs, host, production, layout_path):
             "replayReady":ready,"replayApprovalSupported":approve_supported}
 
 
+def scene_frames(calibration_path, data):
+    """Two low-resolution scene thumbnails, never a new NDI receiver.
+    Independent connection; if another poll is capturing, skip this refresh.
+    """
+    collection,program,preview=(data.get(k) for k in ("collection","program","preview"))
+    if not all(isinstance(v,str) for v in (collection,program,preview)) or not program:
+        raise ValueError("Aperçu de scènes invalide.")
+    if not FRAMES_LOCK.acquire(blocking=False):
+        return {"collection":collection,"program":program,"preview":preview,"skipped":True}
+    try:
+        cfg=calibration_obs.read(calibration_path)
+        if not cfg.get("host"):
+            raise ValueError("Configure la connexion WebSocket OBS.")
+        with calibration_obs.OBS(cfg["host"],cfg.get("password","")) as obs:
+            calibration_obs.current(obs,collection)
+            listing=obs.call("GetSceneList")
+            if listing.get("currentProgramSceneName")!=program:
+                raise ValueError("Programme modifié : aperçu à actualiser.")
+            names={r.get("sceneName") for r in listing.get("scenes",[])}
+            if program not in names or (preview and (preview not in names or protected(preview))):
+                raise ValueError("Scène d’aperçu indisponible ou réservée.")
+            images={}
+            for name in {program,preview}-{""}:
+                try:
+                    image=obs.call("GetSourceScreenshot",sourceName=name,imageFormat="jpg",
+                                   imageWidth=480,imageCompressionQuality=60).get("imageData","")
+                    if isinstance(image,str) and image.startswith(("data:image/jpeg;base64,","data:image/jpg;base64,")) and len(image)<=300000:
+                        images[name]=image
+                except ValueError:
+                    pass  # A missing thumbnail must not interrupt the switching desk.
+            calibration_obs.current(obs,collection)
+            if obs.call("GetSceneList").get("currentProgramSceneName")!=program:
+                raise ValueError("Programme modifié : aperçu à actualiser.")
+            return {"collection":collection,"program":program,"preview":preview,
+                    "programImage":images.get(program,""),"previewImage":images.get(preview,"")}
+    finally:
+        FRAMES_LOCK.release()
+
+
 def execute(calibration_path, production_path, layout_path, data):
     if not isinstance(data,dict):
         raise ValueError("Commande invalide.")
     action=data.get("action")
+    if action=="frames":
+        return scene_frames(calibration_path,data)
     if action not in ("status","layout","reset_layout","direct_transition","prepare","take","approve_replay"):
         raise ValueError("Commande inconnue.")
     with LOCK:

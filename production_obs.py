@@ -210,6 +210,55 @@ def store_webm(root,name,stream,length):
         finally:
             if staged is not None: staged.unlink(missing_ok=True)
 
+def replay_control(state, command=None):
+    """Authenticated, fixed LAN replay control. Media still travels directly
+    from OBS to the operator's monitor; do not proxy arbitrary URLs or HTML.
+    """
+    from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs): return None
+    r=state.get("replay")
+    if not r: raise ValueError("Enregistre le lien Replay dans Production OBS.")
+    r=replay_link(f'http://{r["host"]}:8775/#{r["token"]}')
+    data=None
+    if command is not None:
+        if not isinstance(command,dict):
+            raise ValueError("Commande Replay invalide.")
+        action,value=command.get("action"),command.get("value",0)
+        if not isinstance(action,str) or len(action)>240 or type(value) is not int:
+            raise ValueError("Commande Replay invalide.")
+        values={"arm":{0,1},"capture":{5,10,15,20,30,45,60},"angle":set(range(8)),
+                "speed":{25,50,75,100},"offset":{-5,-1,1,5},"step":{-1,1},
+                "preview":{0},"air":{0},"restart":{0},"direct":{0},"seek_begin":{0}}
+        if action in values:
+            valid=value in values[action]
+        elif action in ("seek","seek_end"):
+            valid=0<=value<=1000
+        elif action.startswith("sync_step:") and action[10:]:
+            valid=value in {-100,-40,-10,10,40,100}
+        elif action.startswith("sync_set:") and action[9:]:
+            valid=-2000<=value<=2000
+        else:
+            valid=False
+        if not valid:
+            raise ValueError("Commande Replay non autorisée.")
+        data=json.dumps({"action":action,"value":value},ensure_ascii=False).encode("utf-8")
+    request=Request(f'http://{r["host"]}:8775/api/'+("state" if data is None else "action"),data=data,
+                    headers={"Authorization":"Bearer "+r["token"],"Content-Type":"application/json"})
+    try:
+        with build_opener(ProxyHandler({}),NoRedirect()).open(request,timeout=1.8) as response:
+            result=json.loads(response.read(65536))
+    except (OSError,ValueError) as error:
+        raise ValueError("OBS injoignable · vérifie le lien Replay et le réseau.") from error
+    if not isinstance(result,dict) or not isinstance(result.get("angles"),list):
+        raise ValueError("État Replay invalide.")
+    # Return only fields used by the controller; no credentials or arbitrary upstream headers.
+    fields=("armed","air","playing","ready","auto","hasClip","canCapture","angles","angle","angleAvailable",
+            "angleStatus","canSelectAngle","canSeek","canRestart","canPlayback","canAir","returning","scrubbing",
+            "seek","positionMs","durationMs","bufferSeconds","speed","message","info","syncCameras","canSync","syncLimit")
+    return {k:result[k] for k in fields if k in result}
+
+
 def seven_remote(state,action=None,camera=None):
     """Only the fixed, authenticated OBS LAN endpoint; never relay arbitrary URLs."""
     from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler

@@ -59,7 +59,7 @@ from versions_regie import TV_RELEASE, TV_ABIS, tv_cache_path, tv_cached, cache_
 from agent_update import agent_version
 
 ROOT = Path(__file__).resolve().parent
-SOFTWARE_VERSION = "1.4.353"
+SOFTWARE_VERSION = "1.4.354"
 REGIE_LOG = ROOT / "regie.log"
 LOGGER = logging.getLogger("soundlive.regie")
 
@@ -3775,7 +3775,7 @@ class Request(BaseHTTPRequestHandler):
             return self.console_guard(path, write)
         address = self.client_address[0]
         connections = self.server.remote_connections
-        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/production-obs/direct", "/production-obs/calibration", "/sport-control", "/sport-statistics", "/retour", "/audio")
+        page = path in ("/", "/connexion", "/terminal", "/addsshkey", "/setup", "/monitoring", "/monitoring-sources", "/overlays", "/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/replay-web", "/production-obs/multiview", "/production-obs/direct", "/production-obs/calibration", "/sport-control", "/sport-statistics", "/retour", "/audio")
         if connections.is_blocked(address):
             self.refuse_blocked(page)
             return False
@@ -3791,7 +3791,7 @@ class Request(BaseHTTPRequestHandler):
         # Les vues de production se renouvellent tant que leur polling fonctionne.
         # La révocation, le verrouillage et les contrôles d’adresse restent inchangés.
         keepalive = not write and path in ("/api/screens", "/api/operator/screens",
-                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct")
+                                           "/api/monitoring", "/api/monitoring-sources", "/api/retour", "/api/audio", "/api/sport-control", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct", "/api/production-obs/replay-control")
         reason, self.session_remaining = connections.observe(address, self.remote_session, renew=keepalive)
         if not reason:
             self.principal = connections.principal(self.remote_session)
@@ -3819,7 +3819,7 @@ class Request(BaseHTTPRequestHandler):
             return True
         permitted = {"/api/console", "/api/console/unlock", "/api/session/deconnexion",
                      "/api/session/prolonger", "/api/preview", "/api/monitoring/preview"}
-        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
+        if (write and path not in permitted) or (not write and path in ("/terminal", "/setup", "/addsshkey", "/api/users", "/api/media-download", "/api/personal-media/file", "/overlays", "/api/overlays", "/api/overlays/session", "/templates-obs", "/api/templates-obs", "/production-obs", "/production-obs/replay", "/production-obs/replay-web", "/production-obs/multiview", "/api/production-obs", "/api/production-obs/replay-control", "/api/production-obs/webm", "/production-obs/calibration", "/production-obs/calibration.js", "/api/production-obs/calibration", "/api/production-obs/calibration/mire", "/api/production-obs/direct", "/sport-control", "/sport-statistics", "/api/sport-control", "/retour", "/api/retour", "/audio", "/api/audio")):
             self.reply(423, {"code":"console_locked", "error":"Console verrouillée."})
             return False
         return True
@@ -4113,6 +4113,20 @@ class Request(BaseHTTPRequestHandler):
             with LOCK:
                 result = CALIBRATION_MIRE.public(SCREENS, time.time())
             self.reply(200, result)
+            return
+        if path in ("/production-obs/replay-web","/api/production-obs/replay-control"):
+            if getattr(self,"grants",None) is not None:
+                self.reply(403,{"error":"Administration uniquement."})
+                return
+            try:
+                if path=="/production-obs/replay-web":
+                    self.reply(200,(ROOT/"replay-web.html").read_bytes())
+                else:
+                    with PRODUCTION_OBS_LOCK:
+                        production=production_obs.read(PRODUCTION_OBS_FILE)
+                    self.reply(200,production_obs.replay_control(production))
+            except (ValueError,OSError) as error:
+                self.reply(503,{"error":str(error)})
             return
         if path in ("/production-obs/direct","/api/production-obs/direct"):
             if getattr(self,"grants",None) is not None:
@@ -4834,12 +4848,27 @@ class Request(BaseHTTPRequestHandler):
                 except (ValueError,TypeError) as error: self.reply(400,{"error":str(error)})
                 except OSError: self.reply(500,{"error":"Enregistrement impossible."})
                 return
+            if path == "/api/production-obs/replay-control":
+                if getattr(self,"grants",None) is not None:
+                    self.reply(403,{"error":"Administration uniquement."})
+                    return
+                try:
+                    with PRODUCTION_OBS_LOCK:
+                        production=production_obs.read(PRODUCTION_OBS_FILE)
+                    # Frequent seek updates should not flood the register.
+                    self.calibration_preview=True
+                    self.reply(200,production_obs.replay_control(production,value))
+                except (ValueError,OSError) as error:
+                    self.reply(400,{"error":str(error)})
+                return
             if path == "/api/production-obs/direct":
                 if getattr(self,"grants",None) is not None:
                     self.reply(403,{"error":"Administration uniquement."})
                     return
                 try:
-                    if value.get("action") in ("take","prepare"):
+                    if value.get("action")=="frames":
+                        self.calibration_preview=True
+                    if value.get("action") in ("take","prepare","approve_replay"):
                         with SEVEN_CONTROL_LOCK:
                             result=direct_obs.execute(CALIBRATION_OBS_FILE,PRODUCTION_OBS_FILE,DIRECT_OBS_FILE,value)
                     else:

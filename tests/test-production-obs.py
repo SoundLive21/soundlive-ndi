@@ -57,6 +57,23 @@ class ProductionTests(unittest.TestCase):
             with self.assertRaises(ValueError): p.seven_remote(state,"air",2)
             with self.assertRaises(ValueError): p.seven_remote(state,"seven_start",True)
             with self.assertRaises(ValueError): p.seven_remote({"replay":{"host":"8.8.8.8","token":"a"*32}})
+    def test_replay_control_forwarding(self):
+        state={"replay":{"host":"10.10.2.162","token":"a"*32}}
+        response=MagicMock()
+        response.__enter__.return_value.read.return_value=json.dumps({"angles":["CAM1"],"ready":False,"air":False,"token":"private"}).encode()
+        with patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value=response
+            self.assertEqual(p.replay_control(state),{"angles":["CAM1"],"ready":False,"air":False})
+            req=opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.full_url,"http://10.10.2.162:8775/api/state")
+            self.assertEqual(req.get_header("Authorization"),"Bearer "+"a"*32)
+            for cmd in ({"action":"seek","value":750},{"action":"air","value":0},{"action":"sync_step:CAM1","value":40}):
+                p.replay_control(state,cmd)
+                req=opener.return_value.open.call_args.args[0]
+                self.assertEqual(req.full_url,"http://10.10.2.162:8775/api/action")
+                self.assertEqual(json.loads(req.data),cmd)
+            for cmd in ({"action":"seven_start","value":1},{"action":"angle","value":8},{"action":"seek","value":1001},{"action":"air","value":True}):
+                with self.assertRaises(ValueError):p.replay_control(state,cmd)
     def test_webm_storage_download_delete_and_duplicate_names(self):
         media=bytes.fromhex("1a45dfa3874282847765626d1853806780")
         with tempfile.TemporaryDirectory() as d:

@@ -39,6 +39,7 @@ jobs:
           python3 tests/test-production-obs.py
           python3 tests/test-direct-obs.py
           node tests/test-direct-ui.js
+          node tests/test-replay-web.js
           python3 tests/test-calibration-obs.py
           node tests/test-calibration-ui.js
           node tests/test-scoreboard-overlay.js

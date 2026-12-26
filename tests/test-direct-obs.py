@@ -24,6 +24,7 @@ class FakeOBS:
         if kind=="GetSceneList":return {"scenes":[{"sceneName":n} for n in self.names],"currentProgramSceneName":self.program,"currentPreviewSceneName":self.preview if self.studio else None}
         if kind=="GetStudioModeEnabled":return {"studioModeEnabled":self.studio}
         if kind=="GetSceneTransitionList":return {"currentSceneTransitionName":self.transition,"transitions":[{"transitionName":"Coupure","transitionKind":"cut_transition"},{"transitionName":"Fondu","transitionKind":"fade_transition"},{"transitionName":"GO REPLAY","transitionKind":"obs_stinger_transition"},{"transitionName":"JET DE 7 MÈTRES","transitionKind":"obs_stinger_transition"},{"transitionName":"Balayage","transitionKind":"swipe_transition"}]}
+        if kind=="GetSourceScreenshot":return {"imageData":"data:image/jpeg;base64,abc="}
         if kind=="GetHotkeyList":return {"hotkeys":[d.APPROVE_HOTKEY]}
         if kind=="TriggerHotkeyByName":return {}
         if kind=="GetCurrentSceneTransitionCursor":return {"transitionCursor":self.cursor}
@@ -111,10 +112,12 @@ class DirectTests(unittest.TestCase):
         state=self.run_action("status")
         self.assertIn("scene:Sponsor",state["groups"][2]["buttons"])
         self.assertNotIn("GO REPLAY",[r["name"] for r in state["transitions"]])
-        groups=[{"id":"custom","label":"Mes plans","buttons":["cam2","scene:Sponsor","cam1","cam2"]},
-                {"id":"studio","label":"Studio","buttons":["waiting"]}]
+        groups=[{"id":"custom","label":"Mes plans","buttons":["cam2","scene:Sponsor","cam1","cam2"],"width":1},
+                {"id":"studio","label":"Studio","buttons":["waiting"],"width":1}]
         saved=self.command("layout",slots=state["slots"],groups=groups)
         self.assertEqual(saved["groups"][0]["buttons"],["cam2","scene:Sponsor","cam1"])
+        self.assertEqual([g["width"] for g in saved["groups"]],[1,1])
+        with self.assertRaises(ValueError):self.command("layout",slots=state["slots"],groups=[{**groups[0],"width":3}])
         all_buttons=[k for g in saved["groups"] for k in g["buttons"]]
         self.assertEqual(len(all_buttons),len(set(all_buttons)))
         self.assertEqual(set(all_buttons),set(d.group_buttons(state["scenes"],state["slots"])))
@@ -149,6 +152,25 @@ class DirectTests(unittest.TestCase):
         self.guardmock.side_effect=[("",True,True),("",True,False)]
         with self.assertRaises(ValueError):self.command("approve_replay")
         self.assertFalse(any(c=="TriggerHotkeyByName" for c,_ in self.obs.calls))
+    def test_scene_frames_are_read_only_and_protected(self):
+        state=self.run_action("status")
+        self.obs.calls.clear()
+        result=self.run_action("frames",collection=state["collection"],program=self.obs.program,preview=self.obs.preview)
+        self.assertTrue(result["programImage"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(result["previewImage"].startswith("data:image/jpeg;base64,"))
+        self.assertEqual(sum(name=="GetSourceScreenshot" for name,_ in self.obs.calls),2)
+        self.assertFalse(any(name.startswith("Set") or name.startswith("Trigger") for name,_ in self.obs.calls))
+        with self.assertRaises(ValueError):
+            self.run_action("frames",collection=state["collection"],program="Attente",preview="Pause")
+        with self.assertRaises(ValueError):
+            self.run_action("frames",collection=state["collection"],program=self.obs.program,preview="SoundLive Replay")
+        self.obs.program="SoundLive Replay"
+        allowed=self.run_action("frames",collection=state["collection"],program=self.obs.program,preview="")
+        self.assertTrue(allowed["programImage"])
+        self.assertEqual(allowed["previewImage"],"")
+        with d.FRAMES_LOCK:
+            skipped=self.run_action("frames",collection=state["collection"],program=self.obs.program,preview="")
+            self.assertTrue(skipped["skipped"])
     def test_no_link_with_special_scenes_fails_closed(self):
         self.assertTrue(REAL_REPLAY_STATUS({},"10.10.2.162",[{"protected":True}])[0])
         self.assertEqual(REAL_REPLAY_STATUS({},"10.10.2.162",[{"protected":False}]),("",False,False))
