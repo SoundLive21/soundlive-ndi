@@ -13,7 +13,7 @@ arduino-cli core list | grep -Eq '^esp32:esp32[[:space:]]+3\.3\.12([[:space:]]|$
 grep -Eq 'constexpr bool SIMULATION_MODE = false;' "$source_dir/config.h"
 grep -Eq 'constexpr bool CALIBRATION_CONFIRMED = false;' "$source_dir/config.h"
 version=$(sed -n 's/.*reply("VERSION \([0-9][0-9]*\) USB_OTA").*/\1/p' "$source_dir/dock_s21fe.ino")
-test "$version" = 15
+test "$version" = 16
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 arduino-cli compile --fqbn "$fqbn" --output-dir "$tmp" "$source_dir"

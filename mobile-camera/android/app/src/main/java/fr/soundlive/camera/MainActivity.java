@@ -545,13 +545,13 @@ public class MainActivity extends ComponentActivity {
  private final ExecutorService dockIo=Executors.newSingleThreadExecutor();
  private volatile boolean dockForeground=false,autoDock=true;
  private boolean dockPollBusy=false;
- private boolean firmwareBusy=false,calibrationOpen=false;
+ private boolean firmwareBusy=false,calibrationOpen=false,diagnosticOpen=false;
  private int permissionRequestedFor=-1;
  private String dockStatusText="Dock USB : en attente";
  private TextView dockDialogStatus;
  private final Runnable dockPoll=new Runnable(){public void run(){
   if(!dockForeground)return;
-  if(autoDock&&!dockPollBusy&&!firmwareBusy&&!calibrationOpen){dockPollBusy=true;dockIo.execute(()->{
+  if(autoDock&&!dockPollBusy&&!firmwareBusy&&!calibrationOpen&&!diagnosticOpen){dockPollBusy=true;dockIo.execute(()->{
    String message="Dock USB : en attente";
    try{
     if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
@@ -610,7 +610,7 @@ public class MainActivity extends ComponentActivity {
  private void updateDockStatus(String text){
   boolean changed=!java.util.Objects.equals(dockStatusText,text);dockStatusText=text;
   if(dockDialogStatus!=null)dockDialogStatus.setText(text);
-  if(dockArmButton!=null)dockArmButton.setEnabled(!calibrationOpen&&text.startsWith("Dock USB connecté")&&!text.contains("NON CONFIGURÉ")&&!text.contains("STATUS non confirmé")&&!text.contains("ESSAI CALIBRATION"));
+  if(dockArmButton!=null){dockArmButton.setEnabled(!calibrationOpen&&text.startsWith("Dock USB connecté")&&!text.contains("NON CONFIGURÉ")&&!text.contains("STATUS non confirmé")&&!text.contains("ESSAI CALIBRATION")&&!text.contains(" • ARMÉ"));styleButton(dockArmButton,text.contains(" • ARMÉ")?0xff166534:dockArmButton.isEnabled()?0xff344256:0xff60656f);dockArmButton.setText(text.contains(" • ARMÉ")?"Moteurs armés":"Armer les moteurs (alignement confirmé)");}
   refreshViscaButton();if(changed)refreshEspManagementButton();
  }
  private void manualDockConnect(com.hoho.android.usbserial.driver.UsbSerialDriver driver){
@@ -651,12 +651,12 @@ public class MainActivity extends ComponentActivity {
   if(firmwareBusy){Toast.makeText(this,"Mise à jour ESP32 en cours",Toast.LENGTH_SHORT).show();return;}
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(12),dp(20),dp(12));
   TextView state=new TextView(this);state.setText("Vérification des versions…");box.addView(state);
-  Button firm=new Button(this),soft=new Button(this),refresh=new Button(this),calibration=new Button(this);
+  Button firm=new Button(this),soft=new Button(this),refresh=new Button(this),calibration=new Button(this),diagnostic=new Button(this);
   firm.setText("MAJ FIRM");soft.setText("MAJ SOFT");refresh.setText("Actualiser");
-  firm.setEnabled(false);soft.setEnabled(false);calibration.setText("Calibration moteurs");calibration.setEnabled(false);box.addView(firm);box.addView(soft);box.addView(calibration);box.addView(refresh);
+  firm.setEnabled(false);soft.setEnabled(false);calibration.setText("Calibration moteurs");calibration.setEnabled(false);box.addView(firm);box.addView(soft);box.addView(calibration);diagnostic.setText("Diagnostic USB / moteurs");box.addView(diagnostic);box.addView(refresh);
   ScrollView scroll=new ScrollView(this);scroll.addView(box);
   android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Gestion ESP32").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
-  firm.setOnClickListener(v->{dialog.dismiss();showUpdates();});soft.setOnClickListener(v->{dialog.dismiss();showSoftUpdates();});calibration.setOnClickListener(v->{dialog.dismiss();showServoCalibration();});
+  firm.setOnClickListener(v->{dialog.dismiss();showUpdates();});soft.setOnClickListener(v->{dialog.dismiss();showSoftUpdates();});calibration.setOnClickListener(v->{dialog.dismiss();showServoCalibration();});diagnostic.setOnClickListener(v->{dialog.dismiss();showDockDiagnostic();});
   Runnable read=new Runnable(){
    boolean reading=false;
    @Override public void run(){
@@ -696,6 +696,47 @@ public class MainActivity extends ComponentActivity {
   refresh.setOnClickListener(v->{dockIo.execute(()->permissionRequestedFor=-1);read.run();});
   dialog.setOnDismissListener(d->ui.removeCallbacks(read));read.run();
  }
+ private void showDockDiagnostic(){
+  if(firmwareBusy||diagnosticOpen)return;
+  diagnosticOpen=true;
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(12),dp(20),dp(12));
+  TextView link=new TextView(this);link.setText("Vérification USB…");link.setTypeface(null,android.graphics.Typeface.BOLD);box.addView(link);
+  TextView detail=new TextView(this);box.addView(detail);
+  TextView trace=new TextView(this);box.addView(trace);
+  TextView note=new TextView(this);note.setText("\nLecture seule : aucun moteur ne sera actionné par ce diagnostic. Pour vérifier le mouvement réel, utiliser la calibration sur la mécanique sécurisée et désaccouplée.");box.addView(note);
+  Button refresh=new Button(this);refresh.setText("Actualiser / autoriser USB");box.addView(refresh);
+  ScrollView scroll=new ScrollView(this);scroll.addView(box);
+  android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Diagnostic ESP32 en direct").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
+  Runnable read=new Runnable(){
+   boolean reading=false;
+   public void run(){
+    if(reading||!dialog.isShowing()||!dockForeground||firmwareBusy)return;
+    reading=true;ui.removeCallbacks(this);refresh.setEnabled(false);
+    dockIo.execute(()->{
+     int version=-1;String status="",report="",error="";
+     String usb=ptzDock.usbDiagnostic();
+     try{
+      openDockForManagement();version=ptzDock.firmwareVersion();
+      try{status=ptzDock.verify();}catch(Exception ex){error="STATUS non confirmé : "+ex.getMessage();}
+      if(version>=16)report=ptzDock.diagnostic().summary();
+      else report="Firmware antérieur à V16 : état PWM détaillé indisponible. Installer MAJ FIRM.\n"+status;
+     }catch(Exception ex){error+=(error.isEmpty()?"":"\n")+ex.getMessage();}
+     final boolean ok=version>0,confirmed=version>=16&&!report.isEmpty();
+     final String headline=(ok?"ESP32 répond : FIRM V"+version:"ESP32 : réponse non confirmée")+"\n"+usb;
+     final String body=(report.isEmpty()?"État moteurs non confirmé — aucune conclusion sur leur présence.":report)+(error.isEmpty()?"":"\n\n"+error);
+     final String traffic=ptzDock.diagnosticTrace();
+     ui.post(()->{reading=false;if(!dialog.isShowing())return;
+      link.setText(headline);link.setTextColor(ok?0xff168047:0xffc2410c);
+      detail.setText(body);trace.setText("\n"+traffic);refresh.setEnabled(true);
+      if(dockForeground)ui.postDelayed(this,confirmed?1500:2500);
+     });
+    });
+   }
+  };
+  refresh.setOnClickListener(v->{dockIo.execute(()->permissionRequestedFor=-1);read.run();});
+  dialog.setOnDismissListener(d->{diagnosticOpen=false;ui.removeCallbacks(read);});
+  read.run();
+ }
  private EditText calibrationField(String hint){
   EditText field=new EditText(this);field.setSingleLine(true);field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);field.setHint(hint);return field;
  }
@@ -722,6 +763,11 @@ public class MainActivity extends ComponentActivity {
   TextView limits=new TextView(this);limits.setText("Impulsions mesurées aux angles mécaniques. Min/max peuvent être inversés selon le sens de montage.");box.addView(limits);
   EditText panMin=calibrationField("PAN −90° (µs)"),panMax=calibrationField("PAN +90° (µs)"),tiltMin=calibrationField("TILT 0° (µs)"),tiltMax=calibrationField("TILT 60° (µs)");
   for(EditText f:new EditText[]{panMin,panMax,tiltMin,tiltMax})box.addView(f);
+  Button preset=new Button(this),invertPan=new Button(this),invertTilt=new Button(this);
+  preset.setText("Préremplir MG995 mesurés (500 / 1500 / 2500 µs)");box.addView(preset);
+  LinearLayout inversions=new LinearLayout(this);invertPan.setText("Inverser PAN");invertTilt.setText("Inverser TILT");
+  inversions.addView(invertPan,new LinearLayout.LayoutParams(0,-2,1));inversions.addView(invertTilt,new LinearLayout.LayoutParams(0,-2,1));box.addView(inversions);
+  TextView presetNote=new TextView(this);presetNote.setText("Repères mesurés des deux servos : 500 µs horaire, 1500 µs milieu, 2500 µs antihoraire. PAN : 180°. TILT : proposition limitée à 60° autour de 1500 µs. Vérifier le sens et les angles réels du montage avant de confirmer.");box.addView(presetNote);
   CheckBox measured=new CheckBox(this);measured.setText("Les quatre angles ont été mesurés et les courses mécaniques vérifiées sans charge");box.addView(measured);
   Button save=new Button(this);save.setText("Enregistrer calibration dans l’ESP32");box.addView(save);
   ScrollView scroll=new ScrollView(this);scroll.addView(box);
@@ -733,11 +779,21 @@ public class MainActivity extends ComponentActivity {
    prepare.setEnabled(ready[0]&&ack.isChecked()&&!busy[0]&&!live);
    for(Button b:new Button[]{minus,plus,test,memorizeMin,memorizeMax})b.setEnabled(enabled);
    stop.setEnabled(ready[0]&&!busy[0]);save.setEnabled(enabled&&measured.isChecked());
+   for(Button b:new Button[]{preset,invertPan,invertTilt})b.setEnabled(ready[0]&&!busy[0]&&!live);
   };
+  Runnable fillPreset=()->{
+   int[] p=DockServoCalibration.measuredMg995();
+   panMin.setText(String.valueOf(p[0]));panMax.setText(String.valueOf(p[1]));tiltMin.setText(String.valueOf(p[2]));tiltMax.setText(String.valueOf(p[3]));
+   measured.setChecked(false);
+   state.setText("Valeurs proposées pour tes MG995. Désarme, vérifie les limites mécaniques, puis confirme et enregistre dans l’ESP32.");
+  };
+  preset.setOnClickListener(v->fillPreset.run());
+  invertPan.setOnClickListener(v->{String old=panMin.getText().toString();panMin.setText(panMax.getText().toString());panMax.setText(old);});
+  invertTilt.setOnClickListener(v->{String old=tiltMin.getText().toString();tiltMin.setText(tiltMax.getText().toString());tiltMax.setText(old);});
   java.util.function.Consumer<DockServoCalibration> display=c->{
    panMin.setText(c.panMin>0?String.valueOf(c.panMin):"");panMax.setText(c.panMax>0?String.valueOf(c.panMax):"");
    tiltMin.setText(c.tiltMin>0?String.valueOf(c.tiltMin):"");tiltMax.setText(c.tiltMax>0?String.valueOf(c.tiltMax):"");
-   state.setText(c.calibrated?"Calibration enregistrée dans l’ESP32. Désarmer avant tout nouvel essai.":"Aucune calibration enregistrée — ARM verrouillé.");
+   if(c.calibrated)state.setText("Calibration enregistrée dans l’ESP32. Désarmer avant tout nouvel essai.");else fillPreset.run();
   };
   interface CalOperation { void run() throws Exception; }
   java.util.function.BiConsumer<CalOperation,Runnable> perform=(operation,success)->{
@@ -759,7 +815,7 @@ public class MainActivity extends ComponentActivity {
   test.setOnClickListener(v->{
    int us=calibrationNumber(pulse),which=axis.getSelectedItemPosition();
    if(!DockServoCalibration.pulse(us)){state.setText("Impulsion hors plage électrique de garde : 500–2500 µs.");return;}
-   perform.accept(()->ptzDock.calibrationTest(which==0,us),()->{lastTest[0]=which;lastTest[1]=us;state.setText((which==0?"PAN":"TILT")+" : "+us+" µs, PWM coupé automatiquement après 1,8 s.");});
+   perform.accept(()->ptzDock.calibrationTest(which==0,us),()->{lastTest[0]=which;lastTest[1]=us;state.setText("ESP32 : OK CAL_TEST — "+(which==0?"PAN GPIO4":"TILT GPIO5")+" · "+us+" µs.\nPWM accepté, coupure automatique après 1,8 s. Vérifie visuellement le mouvement : pas de retour du servo.");});
   });
   stop.setOnClickListener(v->perform.accept(()->ptzDock.calibrationStop(),()->state.setText("PWM de calibration coupé.")));
   java.util.function.Consumer<Boolean> remember=min->{
@@ -773,7 +829,7 @@ public class MainActivity extends ComponentActivity {
    if(!DockServoCalibration.valid(a,b,c,d)){state.setText("Renseigner les quatre impulsions mesurées (500–2500 µs, écart d'au moins 50 µs par axe).");return;}
    new android.app.AlertDialog.Builder(this).setTitle("Confirmer les fins de course mesurées").setMessage("Enregistrer ces quatre valeurs en mémoire ESP32 ? Cela n’arme pas les moteurs. Après remontage, aligner PAN 0° et TILT 30° avant ARM.").setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(x,y)->{
     if(!ack.isChecked()||!measured.isChecked()||!prepared[0])return;
-    perform.accept(()->{ptzDock.calibrationSave(a,b,c,d);},()->{prepared[0]=false;measured.setChecked(false);state.setText("Calibration confirmée en mémoire ESP32. Remonte et aligne les axes à PAN 0° / TILT 30° avant d’armer.");});
+    perform.accept(()->{ptzDock.calibrationSave(a,b,c,d);},()->{prepared[0]=false;measured.setChecked(false);state.setText("Calibration confirmée en mémoire ESP32 — ARM disponible après fermeture. Remonte et aligne les axes à PAN 0° / TILT 30° avant d’armer.");state.setTextColor(0xff168047);});
    }).show();
   });
   dialog.setOnDismissListener(x->{
@@ -866,7 +922,7 @@ public class MainActivity extends ComponentActivity {
   espManagementButton=firmware;refreshEspManagementButton();
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
-  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected()&&!dockStatusText.contains("NON CONFIGURÉ")&&!dockStatusText.contains("STATUS non confirmé"));
+  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected()&&!dockStatusText.contains("NON CONFIGURÉ")&&!dockStatusText.contains("STATUS non confirmé")&&!dockStatusText.contains("ESSAI CALIBRATION")&&!dockStatusText.contains(" • ARMÉ"));
   dockArmButton=arm;
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
   arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});

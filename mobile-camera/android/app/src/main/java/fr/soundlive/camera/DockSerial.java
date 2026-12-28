@@ -21,6 +21,18 @@ final class DockSerial implements AutoCloseable {
  synchronized boolean motionAuthorized(){return motionAuthorized;}
  private boolean moving,calibrationTesting;
  private int lastPan,lastTilt,lastPs,lastTs;
+ private long sentCount,replyCount,failedCount,lastRoundTripMs=-1;
+ private String lastAction="—",lastActionReply="—";
+ synchronized String diagnosticTrace(){
+  return "Android · commandes écrites : "+sentCount+" · réponses reçues : "+replyCount+" · erreurs : "+failedCount+
+   "\nDernier aller-retour : "+(lastRoundTripMs<0?"—":lastRoundTripMs+" ms")+
+   "\nDernière action : "+lastAction+"\nRéponse : "+lastActionReply;
+ }
+ private boolean isDiagnosticRead(String command){
+  return command.equals("STATUS")||command.equals("VERSION")||command.equals("SOFT_VERSION")||command.equals("SOFT_INFO")||command.equals("CAL_INFO")||command.equals("DIAG");
+ }
+ synchronized DockDiagnostic diagnostic()throws IOException{return DockDiagnostic.parse(exchange("DIAG"));}
+
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
  List<UsbSerialDriver> devices(){
   if(manager==null)return java.util.Collections.emptyList();
@@ -94,18 +106,25 @@ final class DockSerial implements AutoCloseable {
  }
  private String exchange(String command)throws IOException{
   if(port==null)throw new IOException("Dock absent");
+  final boolean action=!isDiagnosticRead(command);
+  final long started=android.os.SystemClock.elapsedRealtime();
+  if(action){lastAction=command.startsWith("OTA_DATA ")?"OTA_DATA":command;lastActionReply="En attente";}
+  try{
   // Drain previous unsolicited messages, then wait for the command-specific reply.
   byte[] buffer=new byte[512];for(int i=0;i<3;i++){if(port.read(buffer,15)==0)break;}
-  port.write((command+"\n").getBytes(StandardCharsets.US_ASCII),300);
+  port.write((command+"\n").getBytes(StandardCharsets.US_ASCII),300);sentCount++;
   StringBuilder line=new StringBuilder();long end=android.os.SystemClock.elapsedRealtime()+(command.startsWith("OTA_")?10000:800);
   while(android.os.SystemClock.elapsedRealtime()<end){
    int n=port.read(buffer,100);
    for(int i=0;i<n;i++){char ch=(char)(buffer[i]&255);if(ch=='\n'){
     String r=line.toString().trim();line.setLength(0);
-    if(command.equals("STATUS")?r.startsWith("STATUS "):command.equals("VERSION")?r.startsWith("VERSION ")||r.startsWith("ERR "):r.startsWith("OK ")||r.startsWith("ERR "))return r;
+    if(command.equals("STATUS")?r.startsWith("STATUS "):command.equals("VERSION")?r.startsWith("VERSION ")||r.startsWith("ERR "):command.equals("DIAG")?r.startsWith("OK DIAG ")||r.startsWith("ERR "):command.equals("CAL_INFO")?r.startsWith("OK CAL_INFO ")||r.startsWith("ERR "):r.startsWith("OK ")||r.startsWith("ERR ")){
+     replyCount++;lastRoundTripMs=android.os.SystemClock.elapsedRealtime()-started;if(action)lastActionReply=r;return r;
+    }
    }else if(ch!='\r'&&line.length()<512)line.append(ch);}
   }
   throw new IOException("Pas de réponse du dock");
+  }catch(IOException|RuntimeException e){failedCount++;if(action)lastActionReply="Échec : "+e.getMessage();throw e;}
  }
  synchronized int softVersion()throws IOException{String s=exchange("SOFT_VERSION");if(!s.matches("OK SOFT_VERSION [0-9]+"))throw new IOException("Installer le firmware V6 au préalable");return Integer.parseInt(s.split(" ")[2]);}
  synchronized void updateSoft(java.util.function.Consumer<String> stage,java.util.function.IntConsumer progress)throws Exception{
@@ -183,7 +202,7 @@ final class DockSerial implements AutoCloseable {
   return check;
  }
  synchronized String status()throws IOException{return exchange("STATUS");}
- synchronized boolean arm()throws IOException{if(!verifiedDock)return false;String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED ")||s.contains("cal_test=1"))return false;boolean ok=exchange("ARM").startsWith("OK ");motionAuthorized=ok;return ok;}
+ synchronized boolean arm()throws IOException{if(!verifiedDock)throw new IOException("STATUS non vérifié");String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED "))throw new IOException("Calibration absente ou invalide");if(s.contains("cal_test=1"))throw new IOException("Essai PWM actif");String r=exchange("ARM");boolean ok=r.equals("OK ARMED_ASSUMED_ALIGNMENT")||r.equals("OK ARMED_SIMULATION_NO_PWM");motionAuthorized=ok;if(!ok)throw new IOException(r);return true;}
  synchronized boolean drive(int pan,int tilt,int ps,int ts){
   if(!verifiedDock)return false;
   try{

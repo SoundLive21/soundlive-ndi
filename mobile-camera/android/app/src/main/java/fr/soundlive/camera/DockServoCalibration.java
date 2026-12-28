@@ -9,6 +9,9 @@ final class DockServoCalibration {
  DockServoCalibration(boolean calibrated,int panMin,int panMax,int tiltMin,int tiltMax,boolean testing){
   this.calibrated=calibrated;this.panMin=panMin;this.panMax=panMax;this.tiltMin=tiltMin;this.tiltMax=tiltMax;this.testing=testing;
  }
+ // Measured servo endpoints 500/1500/2500 µs, with tilt limited to 60°.
+ // Proposed values only: operator must verify the assembled mechanism.
+ static int[] measuredMg995(){return new int[]{500,2500,1167,1833};}
  static boolean pulse(int p){return p>=500&&p<=2500;}
  static boolean pair(int a,int b){return pulse(a)&&pulse(b)&&Math.abs(a-b)>=50;}
  static boolean valid(int a,int b,int c,int d){return pair(a,b)&&pair(c,d);}

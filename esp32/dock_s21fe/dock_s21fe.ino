@@ -21,6 +21,10 @@ bool calibrationConfirmed=CALIBRATION_CONFIRMED;
 int calibrationPin=-1;
 uint32_t calibrationStarted=0;
 constexpr uint32_t CAL_TEST_MS=1800;
+uint32_t receivedCdc=0, receivedMidi=0, repliesGenerated=0;
+const char* lastTestAxis="NONE";
+unsigned lastTestUs=0;
+const char* lastTestResult="NONE";
 
 bool validAxisConfig(const DockConfig::AxisConfig& a);
 void applyCalibration(const ServoCalibration::Record& r);
@@ -30,7 +34,7 @@ void requestMove(const DockMotion::Command& c);
 void handleCommand(const DockMotion::Command& c);
 
 #if ARDUINO_USB_MODE || ARDUINO_USB_CDC_ON_BOOT
-#error "V15 requires USBMode=default and CDCOnBoot=default (disabled)"
+#error "V16 requires USBMode=default and CDCOnBoot=default (disabled)"
 #endif
 USBCDC dockSerial(0);
 USBMIDI dockMidi("SoundLive Dock");
@@ -89,6 +93,7 @@ unsigned txHead = 0, txTail = 0;
 uint32_t txDropped = 0;
 
 void reply(const char* text) {
+  ++repliesGenerated;
   if(midiReply){sendMidi(text);return;}
   const unsigned length = strlen(text);
   const unsigned freeBytes = (txTail + TX_CAPACITY - txHead - 1) % TX_CAPACITY;
@@ -302,14 +307,15 @@ bool calibrationCommand(const char* line) {
   if(!strncmp(line,"CAL_TEST ",9)){
     char axis[5]={},extra;unsigned pulse=0;
     if(sscanf(line+9,"%4s %u %c",axis,&pulse,&extra)!=2||!ServoCalibration::pulse(pulse)||(!(strcmp(axis,"PAN")==0)&&!(strcmp(axis,"TILT")==0))){reply("ERR CAL_TEST_RANGE");return true;}
+    lastTestAxis=!strcmp(axis,"PAN")?"PAN":"TILT";lastTestUs=pulse;
     // One unloaded axis only, for an explicit pulse and a bounded time.
     stopCalibrationPulse();
     int pin=!strcmp(axis,"PAN")?PAN.gpio:TILT.gpio;
-    if(!ledcAttach(pin,PWM_HZ,PWM_BITS)){reply("ERR CAL_PWM_ATTACH");return true;}
+    if(!ledcAttach(pin,PWM_HZ,PWM_BITS)){lastTestResult="ATTACH_ERROR";reply("ERR CAL_PWM_ATTACH");return true;}
     calibrationPin=pin;calibrationStarted=millis();
     uint32_t duty=(uint32_t)(pulse*PWM_HZ*((1u<<PWM_BITS)-1u)/1000000.0+0.5);
-    if(!ledcWrite(pin,duty)){stopCalibrationPulse();reply("ERR CAL_PWM_WRITE");return true;}
-    reply("OK CAL_TEST");return true;
+    if(!ledcWrite(pin,duty)){lastTestResult="WRITE_ERROR";stopCalibrationPulse();reply("ERR CAL_PWM_WRITE");return true;}
+    lastTestResult="OK";reply("OK CAL_TEST");return true;
   }
   stopCalibrationPulse();
   if(!strcmp(line,"CAL_CLEAR")){
@@ -328,7 +334,30 @@ bool calibrationCommand(const char* line) {
   applyCalibration(record);reply(configured?"OK CAL_SAVED":"ERR CAL_CONFIG");return true;
 }
 
+// Read-only LEDC software diagnostic, not physical servo feedback.
+unsigned pwmPulseUs(int pin,bool attached) {
+  if(!attached || SIMULATION_MODE) return 0;
+  const uint32_t duty=ledcRead(pin);
+  const uint32_t hz=ledcReadFreq(pin);
+  if(!hz || !duty)return 0;
+  return (unsigned)(duty*1000000.0/(hz*((1u<<PWM_BITS)-1u))+0.5);
+}
+void diagnostic() {
+  const unsigned pan=pwmPulseUs(PAN.gpio,panAttached || calibrationPin==PAN.gpio);
+  const unsigned tilt=pwmPulseUs(TILT.gpio,tiltAttached || calibrationPin==TILT.gpio);
+  char out[384];
+  snprintf(out,sizeof(out),
+    "OK DIAG uptime_ms=%lu rx_cdc=%lu rx_midi=%lu replies=%lu tx_dropped=%lu ready=%u calibrated=%u armed=%u simulation=%u ota=%u pan_gpio=%d tilt_gpio=%d pan_us=%u tilt_us=%u test=%u last_axis=%s last_us=%u last_result=%s feedback=NONE",
+    (unsigned long)millis(),(unsigned long)receivedCdc,(unsigned long)receivedMidi,
+    (unsigned long)repliesGenerated,(unsigned long)txDropped,
+    configured&&!armed&&calibrationPin<0&&!otaActive?1u:0u,
+    calibrationConfirmed?1u:0u,armed?1u:0u,SIMULATION_MODE?1u:0u,otaActive?1u:0u,
+    PAN.gpio,TILT.gpio,pan,tilt,calibrationPin>=0?1u:0u,lastTestAxis,lastTestUs,lastTestResult);
+  reply(out);
+}
+
 bool otaCommand(const char* line) {
+  if(!strcmp(line,"DIAG")){diagnostic();return true;}
   if(calibrationCommand(line))return true;
   if (!strcmp(line,"SOFT_VERSION")) { char s[48]; snprintf(s,sizeof(s),"OK SOFT_VERSION %u",softVersion); reply(s); return true; }
   if (!strncmp(line,"SOFT_UPDATE ",12)) {
@@ -342,7 +371,7 @@ bool otaCommand(const char* line) {
     if(written!=sizeof(unsigned)) { reply("ERR SOFT_WRITE"); return true; }
     softVersion=version; reply("OK SOFT_MD5_WRITE"); return true;
   }
-  if (!strcmp(line,"VERSION")) { reply("VERSION 15 USB_OTA"); return true; }
+  if (!strcmp(line,"VERSION")) { reply("VERSION 16 USB_OTA"); return true; }
   if (!strcmp(line,"SOFT_INFO")) { reply(softVersion>=3?"OK SOFT V3 PTZ_DIAGNOSTICS_V3":softVersion>=2?"OK SOFT V2 PTZ_DIAGNOSTICS":"OK SOFT V1 BASE"); return true; }
   if (!strcmp(line,"OTA_ABORT")) { if(otaActive) otaAbort(); reply("OK OTA_ABORT"); return true; }
   if (!strncmp(line,"OTA_BEGIN ",10)) {
@@ -396,7 +425,7 @@ void serviceMidi() {
       if(c==0xf0){state=1;len=0;continue;}
       if(state==1){state=c==0x7d?2:0;continue;}
       if(state!=2)continue;
-      if(c==0xf7){line[len]=0;state=0;midiReply=true; Command cmd;
+      if(c==0xf7){line[len]=0;state=0;midiReply=true; ++receivedMidi; Command cmd;
         if(otaCommand(line)){} else if(parseCommand(line,cmd))handleCommand(cmd);else reply("ERR SYNTAX");
         midiReply=false;
       }else if(c>=32&&c<=126&&len<sizeof(line)-1)line[len++]=c;else state=0;
@@ -414,6 +443,7 @@ void serviceRx() {
       if (discardLine) reply("ERR LINE_TOO_LONG_OR_INVALID");
       else if (rxLength) {
         rxLine[rxLength] = '\0';
+        ++receivedCdc;
         Command command;
         if (otaCommand(rxLine)) {}
         else if (parseCommand(rxLine, command)) handleCommand(command);
