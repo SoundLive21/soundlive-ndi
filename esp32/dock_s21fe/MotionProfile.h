@@ -11,17 +11,18 @@ inline double clamp(double value, double lo, double hi) {
 }
 inline double larger(double a, double b) { return a > b ? a : b; }
 
-// Quintique repos -> repos : position, vitesse et acceleration continues.
-// Les plafonds vitesse/acceleration/jerk dimensionnent les trajets normaux.
-// STOP ralentit la phase avec une autre quintique : raccord C2 sans saut.
-// Son freinage est doux et de jerk fini, sans garantie du plafond de jerk
-// normal. Aucune position reelle n'est mesuree ici.
+// Rampe de vitesse cubique, palier puis rampe symetrique : une longue course
+// n'allonge plus la montee en vitesse. Position, vitesse et acceleration
+// continues et plafonds de vitesse/acceleration/jerk conserves en trajet normal.
+// STOP garde le freinage doux existant (raccord C2, freinage non borne en jerk).
+// Aucune position reelle n'est mesuree ici.
 class AxisProfile {
  public:
   AxisProfile() { reset(0.0); }
   void reset(double position) {
     position_ = origin_ = target_ = position;
-    distance_ = 0.0; duration_ = 1.0; phase_ = 0.0;
+    distance_ = 0.0; duration_ = 1.0; time_ = 0.0;
+    ramp_ = 0.04; cruise_ = peak_ = 0.0;
     velocity_ = acceleration_ = 0.0;
     moving_ = braking_ = false;
     brakeElapsed_ = brakeDuration_ = brakeStart_ = 0.0;
@@ -32,48 +33,75 @@ class AxisProfile {
         speed <= 0.0 || accel <= 0.0 || jerk <= 0.0) return false;
     const double d = fabs(target - position_);
     if (!finiteNumber(d)) return false;
-    double seconds = larger(0.08, 1.875 * d / speed);
-    seconds = larger(seconds, sqrt(5.773502691896258 * d / accel));
-    seconds = larger(seconds, cbrt(60.0 * d / jerk));
-    if (!finiteNumber(seconds)) return false;
+    if (d <= 1e-10) { reset(target); return true; }
+    // Une rampe dure T : max |a|=1.5*v/T, max |j|=6*v/T^2.
+    // Les deux rampes parcourent ensemble v*T. Pour un trajet court,
+    // reduire le pic de vitesse par dichotomie plutot que depasser la cible.
+    double v = speed, t = rampTime(v, accel, jerk);
+    if (!finiteNumber(t)) return false;
+    if (v * t > d) {
+      double lo = 0.0, hi = v;
+      for (int i = 0; i < 56; ++i) {
+        const double mid = lo + (hi - lo) * 0.5;
+        if (mid * rampTime(mid, accel, jerk) <= d) lo = mid;
+        else hi = mid;
+      }
+      v = lo; t = rampTime(v, accel, jerk);
+    }
+    if (v <= 0.0 || !finiteNumber(t)) return false;
+    const double cruise = larger(0.0, (d - v * t) / v);
+    const double duration = 2.0 * t + cruise;
+    if (!finiteNumber(duration)) return false;
     origin_ = position_; target_ = target; distance_ = target - origin_;
-    duration_ = seconds; phase_ = 0.0;
+    ramp_ = t; peak_ = v; cruise_ = cruise; duration_ = duration; time_ = 0.0;
     velocity_ = acceleration_ = 0.0;
-    braking_ = false; moving_ = d > 1e-10;
-    if (!moving_) position_ = target_;
+    braking_ = false; moving_ = true;
     return true;
   }
   void stop(double seconds) {
     if (!moving_ || braking_) return;
-    if (phase_ == 0.0) { reset(position_); return; }
-    // L'integrale de la vitesse de phase de freinage vaut Tfrein/(2*T).
-    // Limiter Tfrein evite de depasser l'ancienne cible meme pres de la fin.
-    const double available = 2.0 * (1.0 - phase_) * duration_;
+    if (time_ == 0.0) { reset(position_); return; }
+    const double available = 2.0 * (duration_ - time_);
     brakeDuration_ = seconds < available ? seconds : available;
     if (!finiteNumber(brakeDuration_) || brakeDuration_ <= 0.0) return;
-    brakeElapsed_ = 0.0; brakeStart_ = phase_; braking_ = true;
+    brakeElapsed_ = 0.0; brakeStart_ = time_; braking_ = true;
   }
   void tick(double dt) {
     if (!moving_ || !finiteNumber(dt) || dt <= 0.0) return;
-    double phaseRate = 1.0 / duration_, phaseAccel = 0.0;
+    double rate = 1.0, rateAccel = 0.0;
     bool done = false;
     if (braking_) {
       brakeElapsed_ += dt;
       const double u = clamp(brakeElapsed_ / brakeDuration_, 0.0, 1.0);
       const double u2 = u * u, u3 = u2 * u;
       const double integral = u - 2.5 * u3 * u + 3.0 * u3 * u2 - u3 * u3;
-      phase_ = clamp(brakeStart_ + brakeDuration_ * integral / duration_, 0.0, 1.0);
-      phaseRate *= 1.0 - smooth(u);
-      phaseAccel = -slope(u) / (duration_ * brakeDuration_);
+      time_ = clamp(brakeStart_ + brakeDuration_ * integral, 0.0, duration_);
+      rate = 1.0 - smooth(u);
+      rateAccel = -slope(u) / brakeDuration_;
       done = u >= 1.0;
     } else {
-      phase_ = clamp(phase_ + dt / duration_, 0.0, 1.0);
-      done = phase_ >= 1.0;
+      time_ = clamp(time_ + dt, 0.0, duration_);
+      done = time_ >= duration_;
     }
-    position_ = origin_ + distance_ * smooth(phase_);
-    velocity_ = distance_ * slope(phase_) * phaseRate;
-    acceleration_ = distance_ * (curvature(phase_) * phaseRate * phaseRate +
-                                     slope(phase_) * phaseAccel);
+    double position, speed, accel;
+    if (time_ < ramp_) {
+      const double u = time_ / ramp_;
+      position = peak_ * ramp_ * rampIntegral(u);
+      speed = peak_ * rampSpeed(u);
+      accel = (peak_ / ramp_) * rampSlope(u);
+    } else if (time_ < ramp_ + cruise_) {
+      position = peak_ * (0.5 * ramp_ + time_ - ramp_);
+      speed = peak_; accel = 0.0;
+    } else {
+      const double u = clamp((duration_ - time_) / ramp_, 0.0, 1.0);
+      position = fabs(distance_) - peak_ * ramp_ * rampIntegral(u);
+      speed = peak_ * rampSpeed(u);
+      accel = -(peak_ / ramp_) * rampSlope(u);
+    }
+    const double sign = distance_ < 0.0 ? -1.0 : 1.0;
+    position_ = origin_ + sign * clamp(position, 0.0, fabs(distance_));
+    velocity_ = sign * speed * rate;
+    acceleration_ = sign * (accel * rate * rate + speed * rateAccel);
     if (done) {
       if (!braking_) position_ = target_;
       target_ = position_; moving_ = braking_ = false;
@@ -87,14 +115,17 @@ class AxisProfile {
   bool moving() const { return moving_; }
   bool braking() const { return braking_; }
  private:
+  static double rampTime(double speed, double accel, double jerk) {
+    return larger(0.04, larger(1.5 * speed / accel, sqrt(6.0 * speed / jerk)));
+  }
+  static double rampIntegral(double u) { return u * u * u * (1.0 - 0.5 * u); }
+  static double rampSpeed(double u) { return u * u * (3.0 - 2.0 * u); }
+  static double rampSlope(double u) { return 6.0 * u * (1.0 - u); }
   static double smooth(double u) {
     return clamp(u * u * u * (10.0 + u * (-15.0 + 6.0 * u)), 0.0, 1.0);
   }
-  static double slope(double u) {
-    return 30.0 * u * u * (1.0 - u) * (1.0 - u);
-  }
-  static double curvature(double u) { return 60.0 * u * (1.0 - u) * (1.0 - 2.0 * u); }
-  double position_, origin_, target_, distance_, duration_, phase_;
+  static double slope(double u) { return 30.0 * u * u * (1.0 - u) * (1.0 - u); }
+  double position_, origin_, target_, distance_, duration_, time_, ramp_, cruise_, peak_;
   double velocity_, acceleration_, brakeElapsed_, brakeDuration_, brakeStart_;
   bool moving_, braking_;
 };

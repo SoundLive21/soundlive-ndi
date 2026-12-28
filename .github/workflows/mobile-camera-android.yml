@@ -51,6 +51,10 @@ jobs:
           java -cp /tmp/sl-dock-java fr.soundlive.camera.DockFirmwareInfoTest
           javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockProtocol.java mobile-camera/tests/DockProtocolTest.java
           java -cp /tmp/sl-dock-java fr.soundlive.camera.DockProtocolTest
+      - name: Test responsive dock motion profile
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iesp32/dock_s21fe mobile-camera/tests/DockMotionProfileTest.cpp -o /tmp/sl-motion-profile
+          /tmp/sl-motion-profile
       - name: Test servo calibration limits and readback
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Iesp32/dock_s21fe mobile-camera/tests/ServoCalibrationTest.cpp -o /tmp/sl-servo-cal
@@ -83,7 +87,7 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-      - name: Compile embedded ESP32 V16
+      - name: Compile embedded ESP32 V17
         run: gradle --no-daemon -p mobile-camera/android :app:bundleDockFirmware
       - name: Prepare licensed NDI Android SDK
         shell: bash

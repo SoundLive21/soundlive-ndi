@@ -7,8 +7,8 @@ android {
   applicationId 'fr.soundlive.camera'
   minSdk 26
   targetSdk 35
-  versionCode 57
-  versionName '0.3.54'
+  versionCode 58
+  versionName '0.3.55'
   ndk { abiFilters 'arm64-v8a' }
   externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + ndiSdkDir } }
  }
@@ -93,8 +93,8 @@ dependencies {
     def meta = zip.getInputStream(infoEntry).getText('UTF-8').readLines()
     byte[] firmware = zip.getInputStream(firmwareEntry).bytes
     def md5 = java.security.MessageDigest.getInstance('MD5').digest(firmware).encodeHex().toString()
-    if (meta.size() < 3 || meta[0] != '16' || (firmware[0] & 0xff) != 0xe9 || meta[1] != md5) {
-     throw new GradleException('Invalid ESP32 V16 firmware / MD5 in APK')
+    if (meta.size() < 3 || meta[0] != '17' || (firmware[0] & 0xff) != 0xe9 || meta[1] != md5) {
+     throw new GradleException('Invalid ESP32 V17 firmware / MD5 in APK')
     }
    }
   }

@@ -34,7 +34,7 @@ void requestMove(const DockMotion::Command& c);
 void handleCommand(const DockMotion::Command& c);
 
 #if ARDUINO_USB_MODE || ARDUINO_USB_CDC_ON_BOOT
-#error "V16 requires USBMode=default and CDCOnBoot=default (disabled)"
+#error "V17 requires USBMode=default and CDCOnBoot=default (disabled)"
 #endif
 USBCDC dockSerial(0);
 USBMIDI dockMidi("SoundLive Dock");
@@ -371,7 +371,7 @@ bool otaCommand(const char* line) {
     if(written!=sizeof(unsigned)) { reply("ERR SOFT_WRITE"); return true; }
     softVersion=version; reply("OK SOFT_MD5_WRITE"); return true;
   }
-  if (!strcmp(line,"VERSION")) { reply("VERSION 16 USB_OTA"); return true; }
+  if (!strcmp(line,"VERSION")) { reply("VERSION 17 USB_OTA"); return true; }
   if (!strcmp(line,"SOFT_INFO")) { reply(softVersion>=3?"OK SOFT V3 PTZ_DIAGNOSTICS_V3":softVersion>=2?"OK SOFT V2 PTZ_DIAGNOSTICS":"OK SOFT V1 BASE"); return true; }
   if (!strcmp(line,"OTA_ABORT")) { if(otaActive) otaAbort(); reply("OK OTA_ABORT"); return true; }
   if (!strncmp(line,"OTA_BEGIN ",10)) {
