@@ -59,6 +59,12 @@ jobs:
           /tmp/sl-sender-async
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-sender-sync
           /tmp/sl-sender-sync
+      - name: Test PTZ joystick axes, speeds and directional travel
+        run: |
+          mkdir -p /tmp/sl-ptz-controls
+          javac -d /tmp/sl-ptz-controls mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/JoystickAxis.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/PtzTravel.java mobile-camera/tests/JoystickAxisTest.java mobile-camera/tests/PtzTravelTest.java
+          java -cp /tmp/sl-ptz-controls fr.soundlive.ptz.JoystickAxisTest
+          java -cp /tmp/sl-ptz-controls fr.soundlive.ptz.PtzTravelTest
       - name: Test PTZ relay identity matching
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Imobile-camera/ptz-controller/app/src/main/cpp mobile-camera/tests/RelayMatchTest.cpp -o /tmp/sl-relay-match
