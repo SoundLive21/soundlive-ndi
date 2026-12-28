@@ -11,18 +11,26 @@
 #include <stdio.h>
 #include "config.h"
 #include "MotionProfile.h"
+#include "ServoCalibration.h"
 
 using namespace DockConfig;
 using namespace DockMotion;
 
+AxisConfig PAN=PAN_DEFAULT,TILT=TILT_DEFAULT;
+bool calibrationConfirmed=CALIBRATION_CONFIRMED;
+int calibrationPin=-1;
+uint32_t calibrationStarted=0;
+constexpr uint32_t CAL_TEST_MS=1800;
+
 bool validAxisConfig(const DockConfig::AxisConfig& a);
+void applyCalibration(const ServoCalibration::Record& r);
 uint32_t pulseDuty(const DockConfig::AxisConfig& a, double position);
 bool beginMove(const DockMotion::Command& c);
 void requestMove(const DockMotion::Command& c);
 void handleCommand(const DockMotion::Command& c);
 
 #if ARDUINO_USB_MODE || ARDUINO_USB_CDC_ON_BOOT
-#error "V14 requires USBMode=default and CDCOnBoot=default (disabled)"
+#error "V15 requires USBMode=default and CDCOnBoot=default (disabled)"
 #endif
 USBCDC dockSerial(0);
 USBMIDI dockMidi("SoundLive Dock");
@@ -125,13 +133,33 @@ bool validAxisConfig(const AxisConfig& a) {
 
 bool configurationValid() {
   if (SIMULATION_MODE) return true;
-  return CALIBRATION_CONFIRMED && PWM_HZ > 0 && PWM_HZ <= 1000 &&
+  return calibrationConfirmed && PWM_HZ > 0 && PWM_HZ <= 1000 &&
     PWM_BITS >= 1 && PWM_BITS <= 14 && UPDATE_US >= 1000 &&
     finiteNumber(BRAKE_SECONDS) && BRAKE_SECONDS >= 0.05 && BRAKE_SECONDS <= 5.0 &&
     PAN.gpio != TILT.gpio && validAxisConfig(PAN) && validAxisConfig(TILT);
 }
 
+void stopCalibrationPulse() {
+  if(calibrationPin>=0){ledcWrite(calibrationPin,0);ledcDetach(calibrationPin);pinMode(calibrationPin,OUTPUT);digitalWrite(calibrationPin,LOW);calibrationPin=-1;}
+}
+void applyCalibration(const ServoCalibration::Record& r) {
+  PAN=PAN_DEFAULT;TILT=TILT_DEFAULT;
+  PAN.pulseAtMinUs=r.panMin;PAN.pulseAtMaxUs=r.panMax;
+  TILT.pulseAtMinUs=r.tiltMin;TILT.pulseAtMaxUs=r.tiltMax;
+  calibrationConfirmed=true;configured=configurationValid();
+  panAxis.reset(PAN.initialDeg);tiltAxis.reset(TILT.initialDeg);
+}
+void loadCalibration() {
+  Preferences prefs;
+  ServoCalibration::Record record{};
+  if(prefs.begin("dock-cal",true)){
+    size_t read=prefs.getBytesLength("pwm")==sizeof(record)?prefs.getBytes("pwm",&record,sizeof(record)):0;
+    prefs.end();
+    if(read==sizeof(record)&&ServoCalibration::valid(record))applyCalibration(record);
+  }
+}
 void releaseOutputs() {
+  stopCalibrationPulse();
   if (panAttached) {
     ledcWrite(PAN.gpio, 0); ledcDetach(PAN.gpio);
     pinMode(PAN.gpio, OUTPUT); digitalWrite(PAN.gpio, LOW);
@@ -195,13 +223,13 @@ void status() {
   char out[384];
   snprintf(out, sizeof(out),
     "STATUS mode=%s pan_cmd=%.4f tilt_cmd=%.4f pan_target=%.4f tilt_target=%.4f "
-    "pan_speed_limit=%.3f tilt_speed_limit=%.3f queued=%u tx_dropped=%lu feedback=NONE simulation=%u",
+    "pan_speed_limit=%.3f tilt_speed_limit=%.3f queued=%u tx_dropped=%lu feedback=NONE simulation=%u cal_test=%u calibrated=%u",
     mode, panAxis.position(), tiltAxis.position(),
     pending ? pendingMove.pan : panAxis.target(),
     pending ? pendingMove.tilt : tiltAxis.target(),
     pending ? pendingMove.panSpeed : activePanSpeed,
     pending ? pendingMove.tiltSpeed : activeTiltSpeed,
-    pending ? 1u : 0u, static_cast<unsigned long>(txDropped), SIMULATION_MODE ? 1u : 0u);
+    pending ? 1u : 0u, static_cast<unsigned long>(txDropped), SIMULATION_MODE ? 1u : 0u, calibrationPin>=0?1u:0u, configured?1u:0u);
   reply(out);
 }
 
@@ -216,6 +244,7 @@ void handleCommand(const Command& c) {
   }
   if (!configured) { reply("ERR NOT_CONFIGURED"); return; }
   if (c.kind == CommandKind::Arm) {
+    if(calibrationPin>=0){reply("ERR CAL_TEST_ACTIVE");return;}
     if (armed) { reply("ERR ALREADY_ARMED"); return; }
     // L'operateur doit avoir aligne physiquement initialDeg AVANT ARM.
     panAxis.reset(PAN.initialDeg); tiltAxis.reset(TILT.initialDeg);
@@ -261,10 +290,49 @@ void otaAbort() { Update.abort(); otaActive=false; otaRemaining=0; }
 // Independently versioned application configuration, persisted in NVS.
 Preferences softPrefs;
 unsigned softVersion=1;
+bool calibrationCommand(const char* line) {
+  if(!strcmp(line,"CAL_INFO")){
+    char out[180];snprintf(out,sizeof(out),"OK CAL_INFO calibrated=%u pan_min_us=%u pan_max_us=%u tilt_min_us=%u tilt_max_us=%u test=%u",
+      configured?1u:0u,(unsigned)PAN.pulseAtMinUs,(unsigned)PAN.pulseAtMaxUs,(unsigned)TILT.pulseAtMinUs,(unsigned)TILT.pulseAtMaxUs,calibrationPin>=0?1u:0u);
+    reply(out);return true;
+  }
+  if(!strcmp(line,"CAL_STOP")){stopCalibrationPulse();reply("OK CAL_STOP");return true;}
+  if(strncmp(line,"CAL_TEST ",9)&&strncmp(line,"CAL_SET ",8)&&strcmp(line,"CAL_CLEAR"))return false;
+  if(SIMULATION_MODE||armed||otaActive){reply("ERR CAL_DISARM_REQUIRED");return true;}
+  if(!strncmp(line,"CAL_TEST ",9)){
+    char axis[5]={},extra;unsigned pulse=0;
+    if(sscanf(line+9,"%4s %u %c",axis,&pulse,&extra)!=2||!ServoCalibration::pulse(pulse)||(!(strcmp(axis,"PAN")==0)&&!(strcmp(axis,"TILT")==0))){reply("ERR CAL_TEST_RANGE");return true;}
+    // One unloaded axis only, for an explicit pulse and a bounded time.
+    stopCalibrationPulse();
+    int pin=!strcmp(axis,"PAN")?PAN.gpio:TILT.gpio;
+    if(!ledcAttach(pin,PWM_HZ,PWM_BITS)){reply("ERR CAL_PWM_ATTACH");return true;}
+    calibrationPin=pin;calibrationStarted=millis();
+    uint32_t duty=(uint32_t)(pulse*PWM_HZ*((1u<<PWM_BITS)-1u)/1000000.0+0.5);
+    if(!ledcWrite(pin,duty)){stopCalibrationPulse();reply("ERR CAL_PWM_WRITE");return true;}
+    reply("OK CAL_TEST");return true;
+  }
+  stopCalibrationPulse();
+  if(!strcmp(line,"CAL_CLEAR")){
+    Preferences prefs;if(!prefs.begin("dock-cal",false)){reply("ERR CAL_NVS");return true;}
+    bool ok=!prefs.isKey("pwm")||prefs.remove("pwm");prefs.end();
+    if(!ok){reply("ERR CAL_NVS");return true;}
+    PAN=PAN_DEFAULT;TILT=TILT_DEFAULT;calibrationConfirmed=false;configured=false;
+    panAxis.reset(PAN.initialDeg);tiltAxis.reset(TILT.initialDeg);reply("OK CAL_CLEARED");return true;
+  }
+  unsigned a=0,b=0,c=0,d=0;char extra;
+  if(sscanf(line+8,"%u %u %u %u %c",&a,&b,&c,&d,&extra)!=4||!ServoCalibration::valid(a,b,c,d)){reply("ERR CAL_RANGE");return true;}
+  ServoCalibration::Record record{ServoCalibration::MAGIC,(uint16_t)a,(uint16_t)b,(uint16_t)c,(uint16_t)d};
+  Preferences prefs;if(!prefs.begin("dock-cal",false)){reply("ERR CAL_NVS");return true;}
+  bool ok=prefs.putBytes("pwm",&record,sizeof(record))==sizeof(record);prefs.end();
+  if(!ok){reply("ERR CAL_NVS");return true;}
+  applyCalibration(record);reply(configured?"OK CAL_SAVED":"ERR CAL_CONFIG");return true;
+}
+
 bool otaCommand(const char* line) {
+  if(calibrationCommand(line))return true;
   if (!strcmp(line,"SOFT_VERSION")) { char s[48]; snprintf(s,sizeof(s),"OK SOFT_VERSION %u",softVersion); reply(s); return true; }
   if (!strncmp(line,"SOFT_UPDATE ",12)) {
-    if(armed || otaActive) { reply("ERR SOFT_DISARM_REQUIRED"); return true; }
+    if(armed || otaActive || calibrationPin>=0) { reply("ERR SOFT_DISARM_REQUIRED"); return true; }
     unsigned version=0; char digest[33]={}; char extra;
     if(sscanf(line+12,"%u %32s %c",&version,digest,&extra)!=2 || version!=3 || version<=softVersion) { reply("ERR SOFT_VERSION"); return true; }
     MD5Builder md; md.begin(); md.add("3:PTZ_DIAGNOSTICS_V3"); md.calculate();
@@ -274,11 +342,11 @@ bool otaCommand(const char* line) {
     if(written!=sizeof(unsigned)) { reply("ERR SOFT_WRITE"); return true; }
     softVersion=version; reply("OK SOFT_MD5_WRITE"); return true;
   }
-  if (!strcmp(line,"VERSION")) { reply("VERSION 14 USB_OTA"); return true; }
+  if (!strcmp(line,"VERSION")) { reply("VERSION 15 USB_OTA"); return true; }
   if (!strcmp(line,"SOFT_INFO")) { reply(softVersion>=3?"OK SOFT V3 PTZ_DIAGNOSTICS_V3":softVersion>=2?"OK SOFT V2 PTZ_DIAGNOSTICS":"OK SOFT V1 BASE"); return true; }
   if (!strcmp(line,"OTA_ABORT")) { if(otaActive) otaAbort(); reply("OK OTA_ABORT"); return true; }
   if (!strncmp(line,"OTA_BEGIN ",10)) {
-    if(otaActive || armed) { reply("ERR OTA_DISARM_REQUIRED"); return true; }
+    if(otaActive || armed || calibrationPin>=0) { reply("ERR OTA_DISARM_REQUIRED"); return true; }
     unsigned long size=0; char md5[33]={}; char extra;
     const esp_partition_t* slot=esp_ota_get_next_update_partition(nullptr);
     if(sscanf(line+10,"%lu %32s %c",&size,md5,&extra)!=2 || strlen(md5)!=32 || !size || !slot || size>slot->size) { reply("ERR OTA_ARGUMENT"); return true; }
@@ -388,6 +456,7 @@ void setup() {
   dockSerial.begin(SERIAL_BAUD);
   dockMidi.begin();
   USB.begin();
+  loadCalibration();
   configured = configurationValid();
   panAxis.reset(PAN.initialDeg); tiltAxis.reset(TILT.initialDeg);
   // Aucun ledcAttach et aucune impulsion servo au demarrage.
@@ -396,6 +465,7 @@ void setup() {
 }
 
 void loop() {
+  if(calibrationPin>=0 && millis()-calibrationStarted>=CAL_TEST_MS)stopCalibrationPulse();
 
   if(otaActive && millis()-otaLast>15000) { otaAbort(); reply("ERR OTA_TIMEOUT"); }
   serviceMotion();

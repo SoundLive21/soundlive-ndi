@@ -34,10 +34,10 @@ struct AxisConfig {
 // aucune plage universelle500..2500us n'est supposee pour ce lot de MG995.
 // Sens, zero, montage du palonnier et limites doivent etre verifies sans tel.
 // Les impulsions associees aux angles min/max peuvent etre decroissantes.
-constexpr AxisConfig PAN = {
+constexpr AxisConfig PAN_DEFAULT = {
    4, -90.0, 90.0, 0.0, 0.0, 0.0, 0.0, 15.0, 60.0, 90.0, 360.0
 };
-constexpr AxisConfig TILT = {
+constexpr AxisConfig TILT_DEFAULT = {
    5, 0.0, 60.0, 0.0, 0.0, 30.0, 30.0, 10.0, 45.0, 60.0, 240.0
 };
 } // namespace DockConfig

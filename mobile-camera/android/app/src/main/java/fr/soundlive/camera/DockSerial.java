@@ -19,7 +19,7 @@ final class DockSerial implements AutoCloseable {
  private int deviceId=-1;
  private boolean verifiedDock, maintenanceVerified, motionAuthorized;
  synchronized boolean motionAuthorized(){return motionAuthorized;}
- private boolean moving;
+ private boolean moving,calibrationTesting;
  private int lastPan,lastTilt,lastPs,lastTs;
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
  List<UsbSerialDriver> devices(){
@@ -153,8 +153,37 @@ final class DockSerial implements AutoCloseable {
   Matcher m=Pattern.compile("(?:^| )"+key+"=(-?[0-9]+(?:\\.[0-9]+)?)").matcher(status);
   if(!m.find())throw new IOException("Position inconnue");return Double.parseDouble(m.group(1));
  }
+ synchronized DockServoCalibration calibrationInfo()throws IOException{
+  if(!managementConnected())throw new IOException("Dock absent");
+  return DockServoCalibration.parse(exchange("CAL_INFO"));
+ }
+ synchronized void prepareCalibration()throws IOException{
+  if(!managementConnected()||firmwareVersionWithRetry()<15)throw new IOException("Firmware V15 requis");
+  if(!DockProtocol.disarmConfirmed(exchange("DISARM")))throw new IOException("Désarmement non confirmé");
+  motionAuthorized=false;moving=false;calibrationTesting=false;
+ }
+ synchronized void calibrationTest(boolean pan,int pulse)throws IOException{
+  if(!managementConnected()||motionAuthorized||!DockServoCalibration.pulse(pulse))throw new IOException("Essai non autorisé");
+  String reply=exchange("CAL_TEST "+(pan?"PAN":"TILT")+" "+pulse);
+  if(!reply.equals("OK CAL_TEST"))throw new IOException(reply);
+  calibrationTesting=true;
+ }
+ synchronized void calibrationStop()throws IOException{
+  if(port==null||!managementConnected())return;
+  String reply=exchange("CAL_STOP");
+  if(!reply.equals("OK CAL_STOP"))throw new IOException(reply);
+  calibrationTesting=false;
+ }
+ synchronized DockServoCalibration calibrationSave(int a,int b,int c,int d)throws IOException{
+  if(!managementConnected()||motionAuthorized||!DockServoCalibration.valid(a,b,c,d))throw new IOException("Calibration invalide");
+  String reply=exchange("CAL_SET "+a+" "+b+" "+c+" "+d);
+  calibrationTesting=false;if(!reply.equals("OK CAL_SAVED"))throw new IOException(reply);
+  DockServoCalibration check=calibrationInfo();
+  if(!check.calibrated||check.panMin!=a||check.panMax!=b||check.tiltMin!=c||check.tiltMax!=d||check.testing)throw new IOException("Calibration NVS non confirmée");
+  return check;
+ }
  synchronized String status()throws IOException{return exchange("STATUS");}
- synchronized boolean arm()throws IOException{if(!verifiedDock)return false;String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED "))return false;boolean ok=exchange("ARM").startsWith("OK ");motionAuthorized=ok;return ok;}
+ synchronized boolean arm()throws IOException{if(!verifiedDock)return false;String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED ")||s.contains("cal_test=1"))return false;boolean ok=exchange("ARM").startsWith("OK ");motionAuthorized=ok;return ok;}
  synchronized boolean drive(int pan,int tilt,int ps,int ts){
   if(!verifiedDock)return false;
   try{
@@ -184,5 +213,5 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized boolean home(){if(!verifiedDock||!motionAuthorized)return false;try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
  synchronized void stop(){try{if(port!=null&&verifiedDock)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
- public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;maintenanceVerified=false;motionAuthorized=false;if(connection!=null)connection.close();connection=null;}
+ public synchronized void close(){if(calibrationTesting)try{calibrationStop();}catch(Exception ignored){}calibrationTesting=false;stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;maintenanceVerified=false;motionAuthorized=false;if(connection!=null)connection.close();connection=null;}
 }

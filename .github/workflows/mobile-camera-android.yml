@@ -51,6 +51,12 @@ jobs:
           java -cp /tmp/sl-dock-java fr.soundlive.camera.DockFirmwareInfoTest
           javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockProtocol.java mobile-camera/tests/DockProtocolTest.java
           java -cp /tmp/sl-dock-java fr.soundlive.camera.DockProtocolTest
+      - name: Test servo calibration limits and readback
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iesp32/dock_s21fe mobile-camera/tests/ServoCalibrationTest.cpp -o /tmp/sl-servo-cal
+          /tmp/sl-servo-cal
+          javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockServoCalibration.java mobile-camera/tests/DockServoCalibrationTest.java
+          java -cp /tmp/sl-dock-java fr.soundlive.camera.DockServoCalibrationTest
       - name: Test capture cadence and nonblocking NDI sender
         run: |
           mkdir -p /tmp/sl-cadence
@@ -73,7 +79,7 @@ jobs:
         run: |
           arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-      - name: Compile embedded ESP32 V14
+      - name: Compile embedded ESP32 V15
         run: gradle --no-daemon -p mobile-camera/android :app:bundleDockFirmware
       - name: Prepare licensed NDI Android SDK
         shell: bash
