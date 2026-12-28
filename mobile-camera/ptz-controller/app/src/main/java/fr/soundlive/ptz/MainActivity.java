@@ -173,7 +173,15 @@ public final class MainActivity extends Activity {
   Runnable update=()->info.setText(speedName(bar.getProgress())+" "+bar.getProgress()+"%");
   bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){update.run();}});update.run();
   LinearLayout options=row();for(int percent:new int[]{30,50,100}){Button b=button(speedName(percent)+" "+percent+"%",BLUE,()->bar.setProgress(percent));b.setTextSize(11);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),dp(2),dp(2),dp(2));cell(options,b);}add(fields,options);
-  new AlertDialog.Builder(this).setTitle("Vitesse du preset "+presetName(cam,slot)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{if(g==generation&&(savedPresetMask&(1<<slot))!=0){getPreferences(MODE_PRIVATE).edit().putInt(key+"_speed_percent",bar.getProgress()).apply();notifyMessage("Vitesse du preset enregistrée • "+bar.getProgress()+"%",0xff23794b);}}).show();
+  new AlertDialog.Builder(this).setTitle("Vitesse du preset "+presetName(cam,slot)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{if(g==generation&&(savedPresetMask&(1<<slot))!=0){int speed=bar.getProgress();network.execute(()->{
+    String error=null;int nextMask=-1;
+    try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");
+     int known=getPreferences(MODE_PRIVATE).getInt(key+"_options",-1);int[] remote=null;try{remote=c.presetOptions(slot);}catch(java.io.IOException e){if(known>=0)throw e;}
+     if(remote!=null){if((remote[1]&1)==0)throw new java.io.IOException("Ce preset ne contient pas de PAN/TILT");if(remote[3]==3){c.editPresetSpeed(slot,speed);int[] confirmed=c.presetOptions(slot);if(confirmed[2]!=speed||(confirmed[1]&8)==0)throw new java.io.IOException("Vitesse non confirmée");nextMask=confirmed[1];}}
+     getPreferences(MODE_PRIVATE).edit().putInt(key+"_speed_percent",speed).apply();if(nextMask>=0)getPreferences(MODE_PRIVATE).edit().putInt(key+"_options",nextMask).apply();
+    }catch(Exception e){error=e.getMessage();}
+    final String failure=error;ui.post(()->{if(g==generation)notifyMessage(failure==null?"Vitesse du preset enregistrée • "+speed+"%":failure,failure==null?0xff23794b:RED);});
+   });}}).show();
  }
  private String presetName(int camera,int slot){return camera<0?"P"+(slot+1):getPreferences(MODE_PRIVATE).getString(presetKey(camera,slot)+"_name","P"+(slot+1));}
  private void renamePreset(int slot){final int cam=connectedCamera;if(cam<0)return;EditText e=field("Nom du preset");e.setText(presetName(cam,slot));new AlertDialog.Builder(this).setTitle("Nom du preset P"+(slot+1)).setView(e).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(d,w)->{String n=e.getText().toString().trim();getPreferences(MODE_PRIVATE).edit().putString(presetKey(cam,slot)+"_name",n.isEmpty()?"P"+(slot+1):n.substring(0,Math.min(32,n.length()))).apply();refreshPresets();}).show();}
@@ -189,7 +197,7 @@ public final class MainActivity extends Activity {
   if(opening<0||opening>60)return "Angles indisponibles";
   return legacy.substring(0,tilt.start(2))+String.format(Locale.FRANCE,"%.1f",opening)+legacy.substring(tilt.end(2));
  }
- private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=presetPositionLabel(key);LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));add(box,label(savedSpeedLabel(key),14));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
+ private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=presetPositionLabel(key);LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));add(box,label(presetOptionsLabel(getPreferences(MODE_PRIVATE).getInt(key+"_options",-1)),14));add(box,label(savedSpeedLabel(key),14));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
  private void savePresetPreview(int cam,int slot){if(multiview==null)return;final String key=presetKey(cam,slot);multiview.captureSelected(cam,bitmap->{if(bitmap==null)return;try(java.io.FileOutputStream out=openFileOutput(key+".jpg",MODE_PRIVATE)){bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);}catch(Exception e){android.util.Log.w("SoundLivePTZ","Preset image",e);}finally{bitmap.recycle();}if(cam==connectedCamera)refreshPresets();});}
  private final Button[] presetButtons=new Button[8];
  private final int[] streamStates={-1,-1,-1,-1,-1,-1,-1,-1};
@@ -919,22 +927,80 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   new AlertDialog.Builder(this).setTitle("Preset "+(slot+1)+" • "+cameraName(connectedCamera))
    .setItems(new String[]{"Enregistrer la position actuelle","Renommer","Voir position et aperçu","Modifier la vitesse mémorisée","Effacer le preset"},(d,w)->{
     if(g!=generation)return;
-    if(w==0)new AlertDialog.Builder(this).setTitle("Enregistrer le preset "+(slot+1)+" ?").setMessage("La position mémorisée sera remplacée par le zoom et, si disponibles, les angles PAN/TILT actuels, avec la vitesse "+speedPercent()+"%.").setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",(x,y)->{if(g==generation)memory(1,slot);}).show();
+    if(w==0)choosePresetOptions(slot);
     else if(w==1)renamePreset(slot);else if(w==2)showPresetDetails(slot);else if(w==3)editPresetSpeed(slot);else new AlertDialog.Builder(this).setTitle("Effacer le preset "+(slot+1)+" ?").setNegativeButton("Annuler",null).setPositiveButton("Effacer",(x,y)->{if(g==generation)memory(0,slot);}).show();
    }).setNegativeButton("Annuler",null).show();
  }
- private void memory(int op,int slot){
+ private String presetOptionsLabel(int mask){
+  if(mask<0)return "Ancien preset • options non renseignées";
+  if(mask==0)return "Aucun paramètre mémorisé";
+  java.util.ArrayList<String> values=new java.util.ArrayList<>();
+  if((mask&1)!=0)values.add("PAN/TILT");if((mask&2)!=0)values.add("Zoom");if((mask&4)!=0)values.add("Mise au point");if((mask&8)!=0)values.add("Vitesse");return String.join(" • ",values);
+ }
+ private void choosePresetOptions(int slot){
+  if(connectedCamera<0||connecting||pendingPreset>=0||protectedCamera())return;
+  final int cam=connectedCamera;final long g=generation;final String address=cameraAddress(cam);
+  notifyMessage("Lecture des options du preset…",BLUE);
+  cameraProbes.execute(()->{
+   int[] values=null;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){values=peer.presetOptions(slot);}catch(Exception ignored){}
+   final int[] options=values;
+   ui.post(()->{
+    if(g!=generation||cam!=connectedCamera||!foreground||isDestroyed()||pendingPreset>=0)return;
+    if(options==null){new AlertDialog.Builder(this).setTitle("Sauvegarde classique").setMessage("La sauvegarde sélective et la mise au point nécessitent la dernière version de SoundLive Camera. Tu peux conserver la sauvegarde classique pour cette caméra.").setNegativeButton("Annuler",null).setPositiveButton("Enregistrer classique",(d,w)->{if(g==generation)memory(1,slot);}).show();return;}
+    LinearLayout box=column();box.setPadding(dp(18),dp(10),dp(18),dp(10));box.setBackgroundColor(PANEL);
+    add(box,label("Choisis ce que le preset doit mémoriser. Les options décochées ne seront pas modifiées au rappel.",14));
+    int caps=options[0],stored=options[1],selected=stored==0?caps:stored&caps;
+    if(options[3]==1&&(stored&1)!=0&&positionSpeed(presetKey(cam,slot),-1)>0)selected|=caps&8;
+    String[] labels={"Position PAN / TILT","Zoom","Mise au point (distance actuelle, rappel en manuel)","Vitesse de déplacement ("+speedPercent()+"%)"};
+    CheckBox[] checks=new CheckBox[4];for(int i=0;i<4;i++){int bit=1<<i;CheckBox check=new CheckBox(this);check.setText(labels[i]);check.setTextColor(WHITE);check.setTextSize(15);check.setEnabled((caps&bit)!=0);check.setChecked((selected&bit)!=0);checks[i]=check;add(box,check);}
+    checks[3].setEnabled(checks[0].isChecked()&&(caps&8)!=0);
+    checks[0].setOnCheckedChangeListener((v,checked)->{if(!checked)checks[3].setChecked(false);checks[3].setEnabled(checked&&(caps&8)!=0);});
+    if(!checks[0].isChecked())checks[3].setChecked(false);
+    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Enregistrer • "+presetName(cam,slot)).setView(box).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
+    dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
+     if(g!=generation||cam!=connectedCamera){dialog.dismiss();return;}
+     int mask=0;for(int i=0;i<4;i++)if(checks[i].isChecked()&&checks[i].isEnabled())mask|=1<<i;
+     if((mask&7)==0){notifyMessage("Coche au moins une position, le zoom ou la mise au point",RED);return;}
+     dialog.dismiss();memory(1,slot,mask);
+    }));dialog.show();
+   });
+  });
+ }
+ private void memory(int op,int slot){memory(op,slot,0);}
+ private void memory(int op,int slot,int selectedMask){
   if(connecting||connectedCamera<0||pendingPreset>=0||protectedCamera())return;
-  stopZoomControl();final int cam=connectedCamera;final String meta=presetKey(cam,slot);final int presetPercent=op==2?positionSpeed(meta,speedPercent()):speedPercent();final int pSpeed=JoystickAxis.speedLevel(presetPercent,24),tSpeed=JoystickAxis.speedLevel(presetPercent,20);final long g=generation;pendingPreset=slot;refreshPresets();
+  stopZoomControl();final int cam=connectedCamera;final String meta=presetKey(cam,slot);final int currentSpeed=speedPercent(),presetPercent=op==2?positionSpeed(meta,currentSpeed):currentSpeed;final long g=generation;pendingPreset=slot;refreshPresets();
   notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistrement":op==2?"Rappel":"Suppression")+"…",0xffb66a16);
   network.execute(()->{
    if(g!=generation)return;ViscaClient c=client;
-   String error=null;String angles=null;boolean acceptedSpeed=true;
-   try{if(c==null||motionLocked)throw new java.io.IOException("Caméra indisponible ou protégée");if(op==2){try{c.presetSpeed(pSpeed,tSpeed);}catch(java.io.IOException unsupported){acceptedSpeed=false;/* Older cameras retain their default recall speed. */}}c.command(0x81,1,4,0x3f,op,slot,255);if(op==1)getPreferences(MODE_PRIVATE).edit().putInt(meta+"_speed_percent",presetPercent).apply();else if(op==0)getPreferences(MODE_PRIVATE).edit().remove(meta+"_speed_percent").apply();if(op==1){try{int[] pos=c.position();angles=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",pos[0]/16.0,pos[1]/16.0);}catch(Exception ignored){angles="Angles indisponibles (zoom seul)";}}}catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
-   final String failure=error;final String storedAngles=angles;final boolean confirmedSpeed=acceptedSpeed;
+   String error=null;String angles=null;boolean acceptedSpeed=true;int optionsMask=selectedMask;int recalledSpeed=presetPercent;
+   try{
+    if(c==null||motionLocked)throw new java.io.IOException("Caméra indisponible ou protégée");
+    if(op==1&&selectedMask==0){
+     c.command(0x81,1,4,0x3f,1,slot,255);getPreferences(MODE_PRIVATE).edit().remove(meta+"_options").putInt(meta+"_speed_percent",presetPercent).apply();
+     try{int[] pos=c.position();angles=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",pos[0]/16.0,pos[1]/16.0);}catch(Exception ignored){angles="Angles indisponibles (zoom seul)";}
+     optionsMask=-1;
+    }else if(op==1){
+     int speed=(selectedMask&8)!=0?presetPercent:0;
+     c.savePresetOptions(slot,selectedMask,speed);
+     int[] actual=c.presetOptions(slot);if(actual[1]!=selectedMask||actual[2]!=speed||actual[3]!=3)throw new java.io.IOException("Sauvegarde non confirmée");
+     android.content.SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putInt(meta+"_options",actual[1]);
+     if(speed>0)edit.putInt(meta+"_speed_percent",speed);else edit.remove(meta+"_speed_percent");edit.apply();
+     if((actual[1]&1)!=0)try{int[] pos=c.position();angles=String.format(Locale.FRANCE,"PAN %.1f° • TILT %.1f° (consignes)",pos[0]/16.0,pos[1]/16.0);}catch(Exception ignored){angles="PAN/TILT mémorisés";}
+     else angles="PAN/TILT non mémorisés";
+    }else if(op==2){
+     int chosen=presetPercent;
+     try{int[] remote=c.presetOptions(slot);optionsMask=remote[1];if(remote[2]>0)chosen=remote[2];else if(remote[3]==3)chosen=currentSpeed;
+      if(remote[3]==3){android.content.SharedPreferences.Editor e=getPreferences(MODE_PRIVATE).edit().putInt(meta+"_options",remote[1]);if(remote[2]>0)e.putInt(meta+"_speed_percent",remote[2]);else e.remove(meta+"_speed_percent");e.apply();}}catch(java.io.IOException ignored){}
+     recalledSpeed=chosen;
+     if(optionsMask==0||(optionsMask&1)!=0)try{c.presetSpeed(JoystickAxis.speedLevel(chosen,24),JoystickAxis.speedLevel(chosen,20));}catch(java.io.IOException unsupported){acceptedSpeed=false;}
+     c.recallPreset(slot);
+    }else{c.command(0x81,1,4,0x3f,0,slot,255);getPreferences(MODE_PRIVATE).edit().remove(meta+"_speed_percent").remove(meta+"_options").apply();}
+   }catch(Exception e){error=e.getMessage()==null?"Commande refusée":e.getMessage();}
+   final String failure=error;final String storedAngles=angles;final boolean confirmedSpeed=acceptedSpeed;final int finalOptions=optionsMask,finalSpeed=recalledSpeed;
    ui.post(()->{if(g!=generation||isDestroyed())return;pendingPreset=-1;
     if(failure==null){if(op==1){getPreferences(MODE_PRIVATE).edit().putString(meta+"_position_plateau",storedAngles).remove(meta+"_position").apply();deleteFile(meta+".jpg");savePresetPreview(cam,slot);}else if(op==0){getPreferences(MODE_PRIVATE).edit().remove(meta+"_position_plateau").remove(meta+"_position").remove(meta+"_name").apply();deleteFile(meta+".jpg");}presetErrorMask&=~(1<<slot);knownPresetMask|=1<<slot;if(op==0){savedPresetMask&=~(1<<slot);if(lastPreset==slot)lastPreset=-1;}else{savedPresetMask|=1<<slot;if(op==2)lastPreset=slot;else if(lastPreset==slot)lastPreset=-1;}
-     notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistré • "+presetPercent+"%":op==2?"Rappelé • "+(confirmedSpeed?presetPercent+"%":"vitesse par défaut caméra"):"Effacé"),op==2&&!confirmedSpeed?0xffb66a16:0xff23794b);
+     notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistré • "+(finalOptions<0?"classique • "+presetPercent+"%":presetOptionsLabel(finalOptions)):op==2?"Rappelé"+((finalOptions&1)!=0||finalOptions==0?" • "+(confirmedSpeed?finalSpeed+"%":"vitesse par défaut caméra"):""):"Effacé"),op==2&&!confirmedSpeed?0xffb66a16:0xff23794b);
     }else{presetErrorMask|=1<<slot;if(lastPreset==slot)lastPreset=-1;notifyMessage("Preset "+(slot+1)+" • "+failure,RED);}
     refreshPresets();
    });

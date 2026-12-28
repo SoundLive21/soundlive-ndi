@@ -442,6 +442,22 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         func nibbles(_ v: Int,_ count: Int) -> [UInt8] { (0..<count).map { UInt8((v >> (4*(count-1-$0))) & 15) } }
         let prefs = UserDefaults.standard
         func key(_ slot: Int) -> String { "visca.zoom.\(slot)" }
+        let presetCaps: UInt8 = d.isLockingFocusWithCustomLensPositionSupported && d.isFocusModeSupported(.locked) ? 6 : 2
+        if a == 0x7e && b == 0x65 {
+            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] < 8 {
+                let k = key(Int(p[4]))
+                let mask = (prefs.dictionary(forKey:k)?["mask"] as? NSNumber)?.uint8Value ?? (prefs.object(forKey:k) == nil ? 0 : 2)
+                let version: UInt8 = prefs.dictionary(forKey:k) != nil ? 3 : (prefs.object(forKey:k) == nil ? 0 : 1)
+                return [0x90,0x50,presetCaps,mask,0,version,0xff]
+            }
+            if type == 0x0100 && p[1] == 1 && p.count == 8 && p[4] < 8 && p[6] == 0 {
+                let mask = p[5]
+                guard mask != 0, (mask & ~presetCaps) == 0 else { return error }
+                let data: [String: Any] = ["mask":Int(mask),"zoom":Double(d.videoZoomFactor),"focus":Double(d.lensPosition)]
+                prefs.set(data,forKey:key(Int(p[4]))); return ok
+            }
+            return error
+        }
         if type == 0x0110 && p[1] == 9 {
             if a == 0x7e && b == 0x5b && p.count == 5 {
                 let mode = activePro.manualFocus && d.focusMode == .locked ? "MANUAL" : activePro.afLock && d.focusMode == .locked ? "AF_LOCK" : d.focusMode == .continuousAutoFocus ? "AF_CONTINUOUS" : d.focusMode == .autoFocus ? "AF_AUTO" : "LOCKED"
@@ -487,7 +503,28 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             switch p[4] {
             case 0: prefs.removeObject(forKey:k); return ok
             case 1: prefs.set(Double(d.videoZoomFactor),forKey:k); return ok
-            case 2: guard let z = prefs.object(forKey:k) as? NSNumber else { return error }; zoomToken += 1; return viscaZoom(d,CGFloat(z.doubleValue)) ? ok : error
+            case 2:
+                if let data = prefs.dictionary(forKey:k), let mask = (data["mask"] as? NSNumber)?.uint8Value {
+                    guard mask != 0, (mask & ~presetCaps) == 0 else { return error }
+                    if (mask & 2) != 0 {
+                        guard let z = data["zoom"] as? NSNumber, z.doubleValue.isFinite else { return error }
+                        zoomToken += 1; if !viscaZoom(d,CGFloat(z.doubleValue)) { return error }
+                    }
+                    if (mask & 4) != 0 {
+                        guard let value = data["focus"] as? NSNumber, value.floatValue.isFinite else { return error }
+                        do {
+                            try d.lockForConfiguration(); defer { d.unlockForConfiguration() }
+                            focusToken += 1
+                            let pos = min(1,max(0,value.floatValue))
+                            d.setFocusModeLocked(lensPosition:pos,completionHandler:nil)
+                            activePro.manualFocus = true; activePro.afLock = false; activePro.focus = Double(pos)
+                            publishRemotePro()
+                        } catch { return error }
+                    }
+                    return ok
+                }
+                guard let z = prefs.object(forKey:k) as? NSNumber else { return error }
+                zoomToken += 1; return viscaZoom(d,CGFloat(z.doubleValue)) ? ok : error
             default: return error
             }
         }

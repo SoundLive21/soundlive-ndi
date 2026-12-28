@@ -16,13 +16,16 @@ public final class ScoreboardTransportTest {
   Class<?> serverClass=Class.forName("fr.soundlive.camera.ViscaServer");
   Class<?> controlClass=Class.forName("fr.soundlive.camera.ViscaServer$Control");
   byte[][] state={new byte[71]};state[0][0]=1;
-  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0},screen={0};boolean[] denyScreen={false},ignoreScreen={false};
+  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0},screen={0},selection={0,0};boolean[] denyScreen={false},ignoreScreen={false};
   Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
    switch(method.getName()){
     case "telemetry":return new int[]{3,75,1,365,7200};
     case "scoreboardConfig":return state[0];
     case "scoreboardSet":writes[0]++;if(!acceptWrite[0])return false;if(!ignoreWrite[0])state[0]=((byte[])params[0]).clone();return true;
     case "scoreboardActivity":return activity[0];
+    case "presetOptions":return new int[]{15,selection[0],selection[1],selection[0]==0?0:3};
+    case "savePresetOptions":selection[0]=(Integer)params[1];selection[1]=(Integer)params[2];return true;
+    case "editPresetSpeed":if((selection[0]&1)==0)return false;selection[0]|=8;selection[1]=(Integer)params[1];return true;
     case "screenState":return screen[0];
     case "setScreenBlanked":if(denyScreen[0])return false;if(!ignoreScreen[0])screen[0]=(Boolean)params[0]?1:0;return true;
     case "scoreboardValues":return state[0].length==448?new int[]{23,19,1245,-1,158,31,-1,200,0,45}:new int[]{23,19,1245,-1};
@@ -48,6 +51,12 @@ public final class ScoreboardTransportTest {
     if(!Arrays.equals(one.telemetry(),new int[]{3,75,1,365,7200})||two.scoreboardConfig().length!=71)throw new AssertionError("sequence cache shared between controllers");
    }
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
+   if(client.presetOptions(0)[0]!=15)throw new AssertionError("preset capabilities");
+   client.savePresetOptions(0,4,0);if(client.presetOptions(0)[1]!=4)throw new AssertionError("focus-only preset");
+   try{client.savePresetOptions(0,8,50);throw new AssertionError("speed without motors");}catch(java.io.IOException expected){}
+   try{client.savePresetOptions(0,16,0);throw new AssertionError("invalid options");}catch(java.io.IOException expected){}
+   client.savePresetOptions(0,15,30);if(!Arrays.equals(client.presetOptions(0),new int[]{15,15,30,3}))throw new AssertionError("all preset options");
+   client.editPresetSpeed(0,100);if(client.presetOptions(0)[2]!=100)throw new AssertionError("speed edit");
    if(client.screenState()!=0||client.setScreenBlanked(true)!=1||client.setScreenBlanked(true)!=1||client.setScreenBlanked(false)!=0)throw new AssertionError("screen blackout round trip");
    try{client.command(0x81,1,0x7e,0x64,2,255);throw new AssertionError("invalid screen command");}catch(java.io.IOException expected){}
    denyScreen[0]=true;
@@ -99,7 +108,7 @@ public final class ScoreboardTransportTest {
    for(int i=0;i<preview.pixels.length;i++)if(preview.pixels[i]!=(i&255))throw new AssertionError("detail page "+i);
    detailed[0]=false;preview=client.scoreboardPreview(0);
    if(preview.detailed||preview.width!=32||preview.height!=24||preview.info.length!=15||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=768||preview.pixels[0]!=255)throw new AssertionError("diagnostic");
-   System.out.println("Scoreboard VISCA config / set / values / preview OK");
+   System.out.println("VISCA scoreboard, screen blackout and selective preset options OK");
   }
  }
 }

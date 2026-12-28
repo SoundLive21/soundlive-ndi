@@ -833,6 +833,69 @@ public class MainActivity extends ComponentActivity {
        int mask=0;for(int i=0;i<8;i++)if(prefs.contains("preset_"+i))mask|=1<<i;
        return mask;
       }
+      private int presetCapabilities(){
+       int mask=dock!=null&&dock.connected()?9:0;
+       int optical=cameraUi(()->{
+        if(camera==null)return 0;
+        int available=2;Float max=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+        if(max!=null&&max>0&&hasMode(characteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),CaptureRequest.CONTROL_AF_MODE_OFF))available|=4;
+        return available;
+       },0);return mask|optical;
+      }
+      public int[] presetOptions(int slot){
+       String data=getSharedPreferences("visca_presets",MODE_PRIVATE).getString("preset_"+slot,null);
+       int mask=0,speed=0,version=0;try{if(data!=null){String[] p=data.split(",");if(p.length==7&&p[0].equals("v3")){version=3;mask=Integer.parseInt(p[1]);speed=Integer.parseInt(p[6]);}else if(p.length==3||p.length==4){version=1;mask=2;int index=p.length==4?1:0;if(!p[index].equals("none"))mask|=1;}}}catch(Exception e){return null;}
+       return new int[]{presetCapabilities(),mask,speed,version};
+      }
+      public boolean savePresetOptions(int slot,int mask,int speed){
+       try{
+        if((mask&~presetCapabilities())!=0)return false;
+        double pan=0,tilt=0;
+        if((mask&1)!=0){double[] pos=dock.position();if(pos==null||pos.length<2||!Double.isFinite(pos[0])||!Double.isFinite(pos[1]))return false;pan=pos[0];tilt=pos[1];}
+        final int options=mask;
+        float[] optical=cameraUi(()->{
+         float z=0,distance=0;
+         if((options&2)!=0){z=requestedZoom;if(!Float.isFinite(z)||z<=0)return null;}
+         if((options&4)!=0){distance=manualFocus?focusDistance:observedFocusDistance;if(!Float.isFinite(distance)||distance<0)return null;}
+         return new float[]{z,distance};
+        },null);
+        if(optical==null)return false;
+        String data="v3,"+mask+","+pan+","+tilt+","+optical[0]+","+optical[1]+","+speed;
+        return getSharedPreferences("visca_presets",MODE_PRIVATE).edit().putString("preset_"+slot,data).commit();
+       }catch(Exception e){android.util.Log.w("SoundLivePreset","Selective save failed",e);return false;}
+      }
+      public boolean editPresetSpeed(int slot,int speed){
+       android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);String key="preset_"+slot;
+       String data=prefs.getString(key,null);if(data==null)return false;String[] p=data.split(",");
+       if(p.length!=7||!p[0].equals("v3"))return false;
+       try{int mask=Integer.parseInt(p[1]);if((mask&1)==0)return false;p[1]=Integer.toString(mask|8);p[6]=Integer.toString(speed);return prefs.edit().putString(key,String.join(",",p)).commit();}catch(Exception e){return false;}
+      }
+      private boolean recallSelectedPreset(String[] p)throws Exception{
+       int mask=Integer.parseInt(p[1]),speed=Integer.parseInt(p[6]);double pan=Double.parseDouble(p[2]),tilt=Double.parseDouble(p[3]);
+       float zoom=Float.parseFloat(p[4]),distance=Float.parseFloat(p[5]);
+       if(mask<1||mask>15||(mask&7)==0||(mask&~presetCapabilities())!=0||!Double.isFinite(pan)||!Double.isFinite(tilt)||!Float.isFinite(zoom)||!Float.isFinite(distance)||((mask&2)!=0&&zoom<=0)||((mask&4)!=0&&distance<0)||((mask&8)!=0&&((mask&1)==0||speed<1||speed>100)))return false;
+       if((mask&1)!=0){
+        int ps=(mask&8)!=0?Math.max(1,Math.round(speed*24/100f)):recallPanSpeed;
+        int ts=(mask&8)!=0?Math.max(1,Math.round(speed*20/100f)):recallTiltSpeed;
+        if(!dock.absolute(pan,tilt,ps,ts))return false;
+       }
+       if((mask&2)!=0){
+        FutureTask<ListenableFuture<Void>> task=new FutureTask<>(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);return applyZoom(zoom,true);});
+        ui.post(task);try{ListenableFuture<Void> result=task.get(800,TimeUnit.MILLISECONDS);if(result==null)return false;result.get(900,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return false;}
+       }
+       if((mask&4)!=0){
+        FutureTask<ListenableFuture<Void>> task=new FutureTask<>(()->{
+         if(camera==null)return null;Float max=characteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+         if(max==null||max<=0||!hasMode(characteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),CaptureRequest.CONTROL_AF_MODE_OFF))return null;
+         final Camera current=camera;final long rev=++focusRevision;
+         focusDistance=Math.max(0,Math.min(max,distance));manualFocus=true;afLock=false;remoteFocusMode=0;
+         current.getCameraControl().cancelFocusAndMetering();
+         ListenableFuture<Void> result=applyPro();if(result!=null)result.addListener(()->{if(rev==focusRevision&&camera==current)try{result.get();remoteFocusMode=3;}catch(Exception e){remoteFocusMode=0;}},ContextCompat.getMainExecutor(MainActivity.this));return result;
+        });
+        ui.post(task);try{ListenableFuture<Void> result=task.get(800,TimeUnit.MILLISECONDS);if(result==null)return false;result.get(900,TimeUnit.MILLISECONDS);}catch(Exception e){task.cancel(false);return false;}
+       }
+       return true;
+      }
       public boolean preset(int operation,int number){
        String key="preset_"+number;
        android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
@@ -854,6 +917,7 @@ public class MainActivity extends ComponentActivity {
         if(operation==2){
          String saved=prefs.getString(key,null);if(saved==null){android.util.Log.w("SoundLivePreset","Empty preset "+number);return false;}
          String[] parts=saved.split(",");
+         if(parts.length==7&&parts[0].equals("v3"))return recallSelectedPreset(parts);
          boolean v2=parts.length==4&&parts[0].equals("v2");
          if(!v2&&parts.length!=3)return false;
          int offset=v2?1:0;

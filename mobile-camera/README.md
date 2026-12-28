@@ -190,3 +190,5 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC=1 -Imobile-
 ### Écran noir (Android et iOS)
 
 Le bouton ⏻ de la caméra masque l'affichage en noir et réduit la luminosité sans verrouiller l'appareil ni arrêter NDI, VISCA ou l'agent. Double appui sur l'écran noir pour le rallumer. La même commande est accessible dans Options PTZ de la caméra (état relu automatiquement, extension VISCA privée 0x7e/0x64). Mettre à jour la caméra et le contrôleur PTZ ; aucun changement du firmware ESP32.
+
+Presets sélectifs : depuis un appui long sur P1–P8, choisir les paramètres à mémoriser (PAN/TILT et vitesse si dock connecté, zoom, mise au point si optique compatible). La mise au point mémorise la distance/position actuelle de la lentille, puis la rappelle en mode manuel. Les paramètres décochés ne changent pas au rappel. Les anciens presets restent lisibles. Le stockage sélectif est effectué sur la caméra.

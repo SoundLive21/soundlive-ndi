@@ -79,6 +79,16 @@ final class ViscaClient implements AutoCloseable {
   int[] p=new int[cfg.length+5];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
+ int[] presetOptions(int slot)throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x65,slot,255);
+  if(p.length!=7||u(p[2])>15||u(p[3])>15||u(p[4])>100||!(u(p[5])==0||u(p[5])==1||u(p[5])==3))throw new IOException("Options de preset indisponibles");
+  return new int[]{u(p[2]),u(p[3]),u(p[4]),u(p[5])};
+ }
+ void savePresetOptions(int slot,int mask,int speed)throws IOException{
+  transactWithTimeout(0x0100,3500,0x81,1,0x7e,0x65,slot,mask,speed,255);
+ }
+ void editPresetSpeed(int slot,int speed)throws IOException{command(0x81,1,0x7e,0x65,slot,speed,255);}
+ void recallPreset(int slot)throws IOException{transactWithTimeout(0x0100,4000,0x81,1,4,0x3f,2,slot,255);}
  int screenState()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x64,255);
   if(p.length!=4||u(p[0])!=0x90||u(p[1])!=0x50||u(p[2])>1||u(p[3])!=255)throw new IOException("État écran indisponible");
