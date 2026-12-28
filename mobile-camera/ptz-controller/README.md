@@ -41,3 +41,9 @@ java -cp /tmp/sl-ptz-java fr.soundlive.ptz.ScoreboardTransportTest
 - Le joystick affiche quatre pourcentages de course indépendants : gauche/droite depuis PAN 0°, haut/bas depuis TILT 30°. Les consignes actuelles du dock, et non le déplacement du doigt, alimentent les indicateurs. Bleu dès 33 %, orange dès 66 %, rouge dès 90 %, rouge clignotant uniquement sur la direction ayant atteint 100 %. « — » signifie qu'aucune consigne fiable n'est disponible. Les MG995 ne renvoient pas de position physique mesurée.
 - HOME et P1–P8 mémorisent la vitesse avec la position, séparément par caméra dans le contrôleur. Le rappel utilise la vitesse mémorisée sans modifier le curseur global ; les anciennes positions sans vitesse utilisent le réglage PTZ actuel. Appui long sur un preset → Modifier la vitesse mémorisée permet d'ajuster seulement sa vitesse. Le détail du preset affiche la vitesse.
 - Les boutons DEBUG MOTEURS et DEBUG ZOOM sont respectivement sous STOP et à gauche du curseur zoom.
+
+### Affichage caméra et commandes PTZ
+
+Dans les options de la caméra, le bouton Éteindre l’écran / Rallumer l’écran agit immédiatement et conserve la diffusion. Le double appui local sur l'écran noir rallume aussi la caméra. Le contrôleur relit son état. Nécessite une caméra SoundLive compatible.
+
+Ordre des blocs à droite : Réglages image, Zoom, Positions mémorisées, Mise au point.

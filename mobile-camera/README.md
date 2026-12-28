@@ -186,3 +186,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_HAS_ASYNC_VIDEO_V2=1 -Imo
 g++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC=1 -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/tests/test_android_sender.cpp -o /tmp/sl-android-sender-fallback-test
 /tmp/sl-android-sender-fallback-test
 ```
+
+### Écran noir (Android et iOS)
+
+Le bouton ⏻ de la caméra masque l'affichage en noir et réduit la luminosité sans verrouiller l'appareil ni arrêter NDI, VISCA ou l'agent. Double appui sur l'écran noir pour le rallumer. La même commande est accessible dans Options PTZ de la caméra (état relu automatiquement, extension VISCA privée 0x7e/0x64). Mettre à jour la caméra et le contrôleur PTZ ; aucun changement du firmware ESP32.

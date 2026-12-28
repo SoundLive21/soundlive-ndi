@@ -127,6 +127,8 @@ public class MainActivity extends ComponentActivity {
  private PreviewView view;
  private LinearLayout controls;
  private Button full;
+ private android.app.Dialog blackoutDialog;
+ private volatile boolean screenBlanked;
  private boolean immersive=false;
  private TextView zoomBadge;
  private TextView batteryBadge,agentBadge;
@@ -303,6 +305,7 @@ public class MainActivity extends ComponentActivity {
  thermalIcon=new ThermalIcon();thermalPill.addView(thermalIcon,new LinearLayout.LayoutParams(dp(12),dp(15)));
  thermalBadge=new TextView(this);thermalBadge.setTextSize(12);thermalBadge.setTypeface(null,android.graphics.Typeface.BOLD);thermalBadge.setSingleLine(true);thermalBadge.setPadding(dp(3),0,0,0);thermalPill.addView(thermalBadge,new LinearLayout.LayoutParams(-2,-2));
  LinearLayout.LayoutParams thermalLp=new LinearLayout.LayoutParams(-2,-2);thermalLp.rightMargin=dp(4);topStatus.addView(thermalPill,thermalLp);
+ Button power=new Button(this);power.setText("⏻");power.setContentDescription("Éteindre l’écran");power.setTooltipText("Éteindre l’écran");styleButton(power,0xdd2563eb);power.setTextSize(19);power.setMinWidth(0);power.setMinimumWidth(0);power.setPadding(0,0,0,0);power.setOnClickListener(v->setScreenBlanked(true));topStatus.addView(power,new LinearLayout.LayoutParams(dp(40),dp(40)));
  topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
  FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(12),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
  root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -951,6 +954,8 @@ public class MainActivity extends ComponentActivity {
       public int streamingState(){return live?1:0;}
       public String streamName(){return remoteStreamName();}
       public boolean renameStream(String value){return remoteRename(value);}
+      public int screenState(){return screenBlanked?1:0;}
+      public boolean setScreenBlanked(boolean blank){return cameraUi(()->MainActivity.this.setScreenBlanked(blank),false);}
       public int[] cameraOptions(){return cameraUi(()->readCameraOptions(),null);}
       public int[] telemetry(){return cameraUi(()->{BatteryState b=BatteryState.read(MainActivity.this);int temperature=b.temperatureTenths==null?-1:b.temperatureTenths;return new int[]{live?connections():0,b.percent,temperature== -1?-1:1,temperature,live?(int)Math.min(Integer.MAX_VALUE,(SystemClock.elapsedRealtime()-liveStarted)/1000):0};},null);}
       public int agentState(){return cameraUi(()->!agentEnabled?0:!(live||Scoreboard.enabled())?3:agent.status().startsWith("Agent connecté")?1:agent.status().startsWith("Agent hors ligne")?2:3,-1);}
@@ -1267,6 +1272,35 @@ public class MainActivity extends ComponentActivity {
  android.util.AtomicFile file=new android.util.AtomicFile(new java.io.File(dir,"ndi-config.v1.json"));java.io.FileOutputStream out=file.startWrite();
  try{out.write(root.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));file.finishWrite(out);}catch(Exception e){file.failWrite(out);throw e;}return dir.getAbsolutePath();
  }
+ // Display-only blackout: keep this Activity, camera, NDI and VISCA running.
+ private void hideBlackoutBars(Window window){
+  if(window==null)return;
+  window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+  if(Build.VERSION.SDK_INT>=30){WindowInsetsController c=window.getInsetsController();if(c!=null){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}}
+ }
+ private boolean setScreenBlanked(boolean blank){
+  if(blank==screenBlanked)return true;
+  if(!blank){
+   android.app.Dialog dialog=blackoutDialog;blackoutDialog=null;screenBlanked=false;
+   if(dialog!=null)dialog.dismiss();return true;
+  }
+  if(isFinishing()||isDestroyed())return false;
+  final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Material_NoActionBar_Fullscreen){
+   @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)hideBlackoutBars(getWindow());}
+  };
+  View black=new View(this);black.setBackgroundColor(Color.BLACK);black.setContentDescription("Écran éteint. Appuyez deux fois pour rallumer.");black.setClickable(true);
+  GestureDetector wake=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+   @Override public boolean onDown(MotionEvent e){return true;}
+   @Override public boolean onDoubleTapEvent(MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_UP)setScreenBlanked(false);return true;}
+  });
+  black.setOnTouchListener((v,e)->{wake.onTouchEvent(e);return true;});
+  dialog.setCancelable(false);dialog.setCanceledOnTouchOutside(false);dialog.setContentView(black);
+  Window window=dialog.getWindow();if(window==null)return false;
+  window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_FULLSCREEN);
+  WindowManager.LayoutParams lp=window.getAttributes();lp.screenBrightness=0.01f;if(Build.VERSION.SDK_INT>=28)lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;window.setAttributes(lp);
+  dialog.setOnDismissListener(d->{if(blackoutDialog==dialog){blackoutDialog=null;screenBlanked=false;}});
+  try{dialog.show();window.setLayout(-1,-1);hideBlackoutBars(window);blackoutDialog=dialog;screenBlanked=true;return true;}catch(Exception e){dialog.dismiss();return false;}
+ }
  private void setCameraFullscreen(boolean enabled){
  immersive=enabled;if(cameraNameBadge!=null){updateCameraNameBadge();cameraNameBadge.setVisibility(enabled?View.VISIBLE:View.GONE);}if(batteryBadge!=null)updateBattery();updateAgentBadge();controls.setVisibility(enabled?View.GONE:View.VISIBLE);full.setVisibility(enabled?View.GONE:View.VISIBLE);
  getWindow().getDecorView().setSystemUiVisibility(enabled?(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE):0);
@@ -1455,6 +1489,6 @@ public class MainActivity extends ComponentActivity {
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;liveStarted=0;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
  @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
- @Override protected void onStop(){Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
- @Override protected void onDestroy(){dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
+ @Override protected void onStop(){setScreenBlanked(false);Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
+ @Override protected void onDestroy(){setScreenBlanked(false);dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}
 }

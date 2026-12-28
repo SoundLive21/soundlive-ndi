@@ -457,7 +457,8 @@ public final class MainActivity extends Activity {
   final int cam=connectedCamera;final long g=generation;streamBusy=true;refreshStreamControls();
   network.execute(()->{
    int[] settings=null;String error=null;int live=-1;
-   try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");live=c.streamingState();settings=java.util.Arrays.copyOf(c.cameraOptionsWithOverlays(),13);settings[12]=-1;
+   try{ViscaClient c=client;if(g!=generation||c==null)throw new java.io.IOException("Caméra déconnectée");live=c.streamingState();settings=java.util.Arrays.copyOf(c.cameraOptionsWithOverlays(),14);settings[12]=-1;settings[13]=-1;
+    try{settings[13]=c.screenState();}catch(java.io.IOException ignored){}
     try{settings[12]=c.scoreboardEnabled();}catch(java.io.IOException ignored){}}
    catch(Exception e){error=e.getMessage();}
    final int[] values=settings;final String failure=error;final int state=live;
@@ -467,6 +468,7 @@ public final class MainActivity extends Activity {
  private void showCameraOptions(int cam,long g,int[] old,int state){
   ScrollView scroll=new ScrollView(this);LinearLayout box=column();box.setPadding(dp(18),dp(10),dp(18),dp(10));box.setBackgroundColor(PANEL);scroll.addView(box);
   Button rename=button("Renommer le flux NDI",BLUE,()->{});rename.setEnabled(state==0);add(box,rename);
+  Button screenPower=button("",BLUE,()->{});add(box,screenPower);
   Switch mic=optionSwitch(box,"SON • Microphone NDI",old[0]==1),grid=optionSwitch(box,"GRILLE",old[1]==1);
    Switch histogram=optionSwitch(box,"HISTOGRAMME",old[11]==1);histogram.setEnabled(old[11]>=0);
   Switch ocr=optionSwitch(box,old[12]<0?"RECONNAISSANCE OCR • indisponible":"RECONNAISSANCE OCR",old[12]==1);ocr.setEnabled(old[12]>=0);
@@ -483,13 +485,42 @@ public final class MainActivity extends Activity {
   Switch agent=optionSwitch(box,"AGENT",old[6]==1);
   boolean onAir=cameraTally[cam]==3;res.setEnabled(!onAir);fps.setEnabled(!onAir);orientation.setEnabled(!onAir);facing.setEnabled(!onAir);
   AlertDialog dialog=new AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle("OPTIONS CAMÉRA").setView(scroll).setNegativeButton("Fermer",null).setPositiveButton("Appliquer",null).create();
+  // Read back the live state, including a double tap directly on the camera.
+  final class ScreenPower implements Runnable {
+   int actual=old[13],revision=0;boolean busy=false,polling=false;
+   final String address=cameraAddress(cam);
+   boolean active(){return g==generation&&cam==connectedCamera&&foreground&&!isDestroyed()&&dialog.isShowing();}
+   void render(){
+    screenPower.setText(busy?"ÉCRAN • en cours…":actual==1?"Rallumer l’écran":actual==0?"Éteindre l’écran":"ÉCRAN • indisponible");
+    screenPower.setEnabled(!busy&&actual>=0);screenPower.setAlpha(!busy&&actual>=0?1f:0.55f);
+    screenPower.setBackground(shape(actual==1?0xff23794b:BLUE,12));
+   }
+   void request(boolean change){
+    if(!active()||busy||(!change&&polling))return;
+    final boolean blank=actual==0;if(change&&actual<0)return;
+    if(change){busy=true;revision++;render();}else polling=true;
+    final int rev=revision;
+    cameraProbes.execute(()->{
+     int value=-1;String error=null;
+     try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){value=change?peer.setScreenBlanked(blank):peer.screenState();}catch(Exception e){error=e.getMessage();}
+     final int result=value;final String failure=error;
+     ui.post(()->{if(change)busy=false;else polling=false;if(!active()||rev!=revision)return;actual=result;render();
+      if(change&&result<0)Toast.makeText(MainActivity.this,"Écran : "+(failure==null?"commande non confirmée":failure),Toast.LENGTH_SHORT).show();
+     });
+    });
+   }
+   @Override public void run(){if(!active())return;request(false);ui.postDelayed(this,1500);}
+  }
+  ScreenPower power=new ScreenPower();power.render();
+  screenPower.setOnClickListener(v->power.request(true));
+  dialog.setOnDismissListener(v->ui.removeCallbacks(power));
   rename.setOnClickListener(v->{dialog.dismiss();if(g==generation)renameStream();});
   dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
    if(g!=generation||streamBusy){dialog.dismiss();return;}
    int hi=res.getSelectedItemPosition(),fi=fps.getSelectedItemPosition();if(hi<0||hi>=resolutions.size()||fi<0||fi>=rates.size())return;
    int[] wanted={mic.isChecked()?1:0,grid.isChecked()?1:0,resolutions.get(hi),rates.get(fi),orientation.getSelectedItemPosition(),facing.getSelectedItemPosition(),agent.isChecked()?1:0,0,0,0,0,old[11]<0?-1:histogram.isChecked()?1:0,old[12]<0?-1:ocr.isChecked()?1:0};
    dialog.dismiss();applyCameraOptions(cam,g,old,wanted);
-  }));dialog.show();
+  }));dialog.show();ui.postDelayed(power,1500);
  }
  private void applyCameraOptions(int cam,long g,int[] old,int[] wanted){
   if(g!=generation||streamBusy)return;streamBusy=true;refreshStreamControls();
@@ -962,17 +993,17 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   joyRow.addView(safety,new LinearLayout.LayoutParams(dp(132),dp(252)));add(left,joyRow);refreshAirLock();
   motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
-   add(right,label("POSITIONS MÉMORISÉES",19));
-  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
-  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
-  focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
-  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(72),3));add(right,mfr);
-  focusStatus=label("",12);refreshFocus();
   add(right,label("ZOOM",19));LinearLayout zoomRow=row();
   opticsDebugButton=button("DEBUG\nZOOM",BLUE,()->{opticsDebug=!opticsDebug;refreshOpticsDebug();});opticsDebugButton.setTextSize(11);opticsDebugButton.setMinWidth(0);opticsDebugButton.setMinimumWidth(0);opticsDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(opticsDebugButton,new LinearLayout.LayoutParams(dp(76),dp(44)));
   zoomSlider=new ZoomSlider();zoomRow.addView(zoomSlider,new LinearLayout.LayoutParams(0,dp(72),1));add(right,zoomRow);
   opticsDebugText=label("Lecture caméra…",12);opticsDebugText.setTypeface(Typeface.MONOSPACE);opticsDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));opticsDebugText.setBackground(shape(BG,10));opticsDebugText.setVisibility(View.GONE);add(right,opticsDebugText);
+  add(right,label("POSITIONS MÉMORISÉES",19));
+  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
+  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
+  focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
+  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(72),3));add(right,mfr);
+  focusStatus=label("",12);refreshFocus();
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
   toastView=label("",15);toastView.setTypeface(null,Typeface.BOLD);toastView.setPadding(dp(18),dp(12),dp(18),dp(12));toastView.setMaxWidth(dp(440));toastView.setElevation(dp(8));toastView.setVisibility(View.GONE);toastView.setClickable(false);
   FrameLayout.LayoutParams toastParams=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);toastParams.setMargins(dp(12),dp(64),dp(20),0);toastHost.addView(toastView,toastParams);
