@@ -16,13 +16,15 @@ public final class ScoreboardTransportTest {
   Class<?> serverClass=Class.forName("fr.soundlive.camera.ViscaServer");
   Class<?> controlClass=Class.forName("fr.soundlive.camera.ViscaServer$Control");
   byte[][] state={new byte[71]};state[0][0]=1;
-  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0};
+  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0},screen={0};boolean[] denyScreen={false},ignoreScreen={false};
   Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
    switch(method.getName()){
     case "telemetry":return new int[]{3,75,1,365,7200};
     case "scoreboardConfig":return state[0];
     case "scoreboardSet":writes[0]++;if(!acceptWrite[0])return false;if(!ignoreWrite[0])state[0]=((byte[])params[0]).clone();return true;
     case "scoreboardActivity":return activity[0];
+    case "screenState":return screen[0];
+    case "setScreenBlanked":if(denyScreen[0])return false;if(!ignoreScreen[0])screen[0]=(Boolean)params[0]?1:0;return true;
     case "scoreboardValues":return state[0].length==448?new int[]{23,19,1245,-1,158,31,-1,200,0,45}:new int[]{23,19,1245,-1};
     case "scoreboardPreview":{int[] snapshot=new int[15+768];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=240;return snapshot;}
     case "scoreboardPreviewDetail":{if(!detailed[0])return null;int[] snapshot=new int[18];snapshot[0]=1;snapshot[9]=-1;snapshot[12]=108;snapshot[15]=65;snapshot[16]=49;snapshot[17]=42;return snapshot;}
@@ -46,6 +48,15 @@ public final class ScoreboardTransportTest {
     if(!Arrays.equals(one.telemetry(),new int[]{3,75,1,365,7200})||two.scoreboardConfig().length!=71)throw new AssertionError("sequence cache shared between controllers");
    }
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
+   if(client.screenState()!=0||client.setScreenBlanked(true)!=1||client.setScreenBlanked(true)!=1||client.setScreenBlanked(false)!=0)throw new AssertionError("screen blackout round trip");
+   try{client.command(0x81,1,0x7e,0x64,2,255);throw new AssertionError("invalid screen command");}catch(java.io.IOException expected){}
+   denyScreen[0]=true;
+   try{client.setScreenBlanked(true);throw new AssertionError("rejected screen command");}catch(java.io.IOException expected){}
+   denyScreen[0]=false;ignoreScreen[0]=true;
+   try{client.setScreenBlanked(true);throw new AssertionError("unconfirmed screen state");}catch(java.io.IOException expected){}
+   ignoreScreen[0]=false;screen[0]=-1;
+   try{client.screenState();throw new AssertionError("unsupported screen state");}catch(java.io.IOException expected){}
+   screen[0]=0;
    if(client.scoreboardEnabled()!=0)throw new AssertionError("initial status");
    for(int a=0;a<=3;a++){activity[0]=a;if(client.scoreboardActivity()!=a)throw new AssertionError("adaptive activity "+a);}
    activity[0]=-1;

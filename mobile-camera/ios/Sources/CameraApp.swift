@@ -179,6 +179,18 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     @Published private(set) var remotePro = ProSettings()
     // These callbacks are installed and accessed only on the main thread.
     var readCameraOptions: (() -> [UInt8])?
+    var readScreenState: (() -> UInt8)?
+    var setScreenBlanked: ((Bool) -> Bool)?
+    private func screenCommand(_ type: UInt16, _ p: [UInt8]) -> [UInt8] {
+        let error: [UInt8] = [0x90,0x61,0x41,0xff]
+        guard p.count >= 5, p.first == 0x81, p.last == 0xff else { return error }
+        return DispatchQueue.main.sync {
+            guard self.viscaActive else { return error }
+            if type == 0x0110 && p[1] == 9 && p.count == 5, let state = self.readScreenState?() { return [0x90,0x50,state,0xff] }
+            if type == 0x0100 && p[1] == 1 && p.count == 6 && p[4] <= 1, self.setScreenBlanked?(p[4] == 1) == true { return [0x90,0x51,0xff] }
+            return error
+        }
+    }
     var readOverlayFlags: (() -> UInt8)?
     var readAgentState: (() -> UInt8)?
     private var liveStarted: TimeInterval = 0
@@ -227,6 +239,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                         }
                     }
                     if p.count >= 5 && p[2] == 0x7e && (p[3] == 0x5d || p[3] == 0x5e || p[3] == 0x5f || p[3] == 0x60 || p[3] == 0x61 || p[3] == 0x63) { return Scoreboard.command(type,p) }
+                    if p.count >= 5 && p[2] == 0x7e && p[3] == 0x64 { return self.screenCommand(type,p) }
                     if p.count >= 5 && p[2] == 0x7e && p[3] == 0x59 { return self.cameraOptionsCommand(type,p) }
                     return self.queue.sync { self.viscaCommand(type,p) }
                 }
@@ -1002,7 +1015,62 @@ struct ProPanel: View {
         }
     }
 }
+// A separate window avoids CameraScreen.onDisappear and leaves capture running.
+private final class CameraBlackoutController: UIViewController {
+    var wake: (() -> Void)?
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let tap = UITapGestureRecognizer(target: self, action: #selector(wakeScreen))
+        tap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(tap)
+        view.isAccessibilityElement = true
+        view.accessibilityLabel = "Écran éteint. Double appui pour rallumer."
+    }
+    @objc private func wakeScreen() { wake?() }
+    override func accessibilityActivate() -> Bool { wake?(); return true }
+}
+private final class CameraBlackout: ObservableObject {
+    @Published private(set) var blanked = false
+    private var window: UIWindow?
+    private weak var originalWindow: UIWindow?
+    private weak var screen: UIScreen?
+    private var priorBrightness: CGFloat?
+    @discardableResult func set(_ blank: Bool) -> Bool {
+        guard blank != blanked else { return true }
+        if blank {
+            guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive && $0.windows.contains(where: { $0.isKeyWindow }) }),
+                  let previous = scene.windows.first(where: { $0.isKeyWindow }) else { return false }
+            let controller = CameraBlackoutController()
+            controller.wake = { [weak self] in _ = self?.set(false) }
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
+            w.backgroundColor = .black
+            w.rootViewController = controller
+            originalWindow = previous
+            screen = scene.screen
+            priorBrightness = scene.screen.brightness
+            window = w
+            blanked = true
+            w.makeKeyAndVisible()
+            scene.screen.brightness = 0.01
+        } else {
+            if let value = priorBrightness { screen?.brightness = value }
+            window?.isHidden = true
+            window = nil
+            originalWindow?.makeKey()
+            originalWindow = nil
+            screen = nil
+            priorBrightness = nil
+            blanked = false
+        }
+        return true
+    }
+}
 struct CameraScreen: View {
+    @StateObject private var screenBlackout = CameraBlackout()
     @StateObject private var engine = CameraEngine()
     @StateObject private var agent = MobileAgent()
     @AppStorage("agentEnabled") private var agentEnabled = false
@@ -1170,6 +1238,7 @@ struct CameraScreen: View {
             .accessibilityLabel("VISCA").accessibilityValue(engine.viscaActive ? "Actif" : "Arrêté")
             batteryView.fixedSize()
             thermalView.fixedSize()
+            Button { screenBlackout.set(true) } label: { Image(systemName: "power").padding(4) }.buttonStyle(.bordered).tint(.blue).accessibilityLabel("Éteindre l’écran")
             if !fullscreen {
                 Button { fullscreen = true } label: { Image(systemName:"arrow.up.left.and.arrow.down.right").padding(4) }.buttonStyle(.bordered)
             }
@@ -1279,8 +1348,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
-        .onDisappear { engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readScreenState = { screenBlackout.blanked ? 1 : 0 }; engine.setScreenBlanked = { screenBlackout.set($0) }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onDisappear { screenBlackout.set(false); engine.readScreenState = nil; engine.setScreenBlanked = nil; engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
@@ -1293,7 +1362,7 @@ struct CameraScreen: View {
         .onChange(of: name) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: machineName) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: mic) { engine.setMicrophone($0); engine.updateRemoteIdentity(name: name, machineName: machineName, audio: $0) }
-        .onChange(of: phase) { p in if p == .background { sl_score_clear(); engine.suspend() } else if p == .active { orientation.request(); refresh() } }
+        .onChange(of: phase) { p in if p == .background { screenBlackout.set(false); sl_score_clear(); engine.suspend() } else if p == .active { orientation.request(); refresh() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
         .onChange(of: debugEnabled) { value in agent.setDebug(value) }
         .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }

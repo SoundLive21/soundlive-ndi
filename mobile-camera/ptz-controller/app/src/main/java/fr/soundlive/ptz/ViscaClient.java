@@ -79,6 +79,15 @@ final class ViscaClient implements AutoCloseable {
   int[] p=new int[cfg.length+5];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
+ int screenState()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x64,255);
+  if(p.length!=4||u(p[0])!=0x90||u(p[1])!=0x50||u(p[2])>1||u(p[3])!=255)throw new IOException("État écran indisponible");
+  return u(p[2]);
+ }
+ int setScreenBlanked(boolean blank)throws IOException{
+  int wanted=blank?1:0;command(0x81,1,0x7e,0x64,wanted,255);
+  int actual=screenState();if(actual!=wanted)throw new IOException("État écran non confirmé");return actual;
+ }
  int scoreboardEnabled()throws IOException{return u(scoreboardConfig()[1]);}
  int scoreboardActivity()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x63,255);

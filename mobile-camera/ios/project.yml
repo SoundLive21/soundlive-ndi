@@ -26,9 +26,9 @@ targets:
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: "0.3.45"
+        MARKETING_VERSION: "0.3.46"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: "43"
+        CURRENT_PROJECT_VERSION: "44"
     info:
       path: Info.plist
       properties:
