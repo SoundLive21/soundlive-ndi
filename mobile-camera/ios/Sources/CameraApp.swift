@@ -519,7 +519,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                             d.setFocusModeLocked(lensPosition:pos,completionHandler:nil)
                             activePro.manualFocus = true; activePro.afLock = false; activePro.focus = Double(pos)
                             publishRemotePro()
-                        } catch { return error }
+                        } catch { return [0x90,0x61,0x41,0xff] }
                     }
                     return ok
                 }
