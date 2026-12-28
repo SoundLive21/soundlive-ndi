@@ -649,6 +649,36 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
    }
   }
  }
+ private void homeAction(boolean save){
+  final int cam=connectedCamera;
+  if(cam<0||connecting||!cameraOnline[cam]){notifyMessage("Sélectionne une caméra disponible",RED);return;}
+  if(protectedCamera())return;
+  if(pendingPreset>=0||directionX!=0||directionY!=0){notifyMessage("HOME • termine le déplacement en cours",RED);return;}
+  final long g=generation;
+  final String key="home_position_"+cameraAddress(cam);
+  final android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+  if(save){
+   run(c->{
+    int[] pos=c.position();
+    if(pos[0]< -90*16||pos[0]>90*16||pos[1]<0||pos[1]>60*16)throw new java.io.IOException("Position HOME hors limites");
+    if(g!=generation)return;
+    if(!prefs.edit().putInt(key+"_pan",pos[0]).putInt(key+"_tilt",pos[1]).commit())throw new java.io.IOException("Enregistrement HOME impossible");
+    final String message=String.format(Locale.FRANCE,"HOME enregistré • PAN %.1f° • TILT %.1f°",pos[0]/16.0,pos[1]/16.0);
+    ui.post(()->{if(g==generation)notifyMessage(message,0xff23794b);});
+   });
+  }else{
+   final int pSpeed=ps(),tSpeed=ts();
+   clearActivePreset();
+   run(c->{
+    if(motionLocked)throw new java.io.IOException("Caméra protégée • verrouillage antenne");
+    if(prefs.contains(key+"_pan")&&prefs.contains(key+"_tilt")){
+     int pan=prefs.getInt(key+"_pan",0),tilt=prefs.getInt(key+"_tilt",0);
+     if(pan< -90*16||pan>90*16||tilt<0||tilt>60*16)throw new java.io.IOException("Position HOME hors limites • réenregistre-la");
+     c.absolute(pan,tilt,pSpeed,tSpeed);
+    }else c.command(0x81,1,6,4,255);
+   },"HOME • commande acceptée");
+  }
+ }
  private void showAbsolutePosition(){
   if(connectedCamera<0||connecting||!cameraOnline[connectedCamera]){notifyMessage("Sélectionne une caméra disponible",RED);return;}
   final long g=generation;
@@ -815,7 +845,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   add(left,streamRow);streamStatus=label("Sélectionne une caméra",12);add(left,streamStatus);refreshStreamControls();
   slowMode=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false);airLock=getPreferences(MODE_PRIVATE).getBoolean("air_lock",true);
   speedLabel=label("Vitesse : 12 / 24",14);add(left,speedLabel);speed=new SeekBar(this);speed.setMax(24);speed.setProgress(12);speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int v,boolean user){speedLabel.setText("Vitesse : "+Math.max(1,v)+" / 24");}});add(left,speed);
-  LinearLayout modes=row();slowButton=button(slowMode?"LENT : ON":"LENT : OFF",slowMode?0xff23794b:BLUE,()->{slowMode=!slowMode;getPreferences(MODE_PRIVATE).edit().putBoolean("slow_mode",slowMode).apply();slowButton.setText(slowMode?"LENT : ON":"LENT : OFF");slowButton.setBackground(shape(slowMode?0xff23794b:BLUE,12));});cell(modes,slowButton);cell(modes,button("HOME",BLUE,()->command(0x81,1,6,4,255)));cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition));add(left,modes);
+  LinearLayout modes=row();slowButton=button(slowMode?"LENT : ON":"LENT : OFF",slowMode?0xff23794b:BLUE,()->{slowMode=!slowMode;getPreferences(MODE_PRIVATE).edit().putBoolean("slow_mode",slowMode).apply();slowButton.setText(slowMode?"LENT : ON":"LENT : OFF");slowButton.setBackground(shape(slowMode?0xff23794b:BLUE,12));});cell(modes,slowButton);Button home=button("HOME",BLUE,()->homeAction(false));home.setOnLongClickListener(v->{homeAction(true);return true;});home.setContentDescription("HOME • appui court : rappeler la position • appui long : enregistrer la position");cell(modes,home);cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition));add(left,modes);
   add(left,label("PAN / TILT",19));
   LinearLayout axisRow=row();
   for(JoystickAxis axis:JoystickAxis.values()){
