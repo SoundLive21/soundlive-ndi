@@ -16,7 +16,7 @@ public final class ScoreboardTransportTest {
   Class<?> serverClass=Class.forName("fr.soundlive.camera.ViscaServer");
   Class<?> controlClass=Class.forName("fr.soundlive.camera.ViscaServer$Control");
   byte[][] state={new byte[71]};state[0][0]=1;
-  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0},screen={0},selection={0,0};boolean[] denyScreen={false},ignoreScreen={false};
+  boolean[] detailed={true},acceptWrite={true},ignoreWrite={false};int[] writes={0},activity={0},screen={0},selection={0,0},dockState={4,271,0,0,0};boolean[] denyScreen={false},ignoreScreen={false};
   Object control=java.lang.reflect.Proxy.newProxyInstance(controlClass.getClassLoader(),new Class<?>[]{controlClass},(proxy,method,params)->{
    switch(method.getName()){
     case "telemetry":return new int[]{3,75,1,365,7200};
@@ -26,6 +26,8 @@ public final class ScoreboardTransportTest {
     case "presetOptions":return new int[]{15,selection[0],selection[1],selection[0]==0?0:3};
     case "savePresetOptions":selection[0]=(Integer)params[1];selection[1]=(Integer)params[2];return true;
     case "editPresetSpeed":if((selection[0]&1)==0)return false;selection[0]|=8;selection[1]=(Integer)params[1];return true;
+    case "remoteDockState":return dockState.clone();
+    case "remoteDockCommand":{int operation=(Integer)params[0],device=(Integer)params[1],token=(Integer)params[2];if(operation==2&&device!=dockState[1])return false;dockState[0]=operation==2?5:4;dockState[2]=token;dockState[3]=2;return true;}
     case "screenState":return screen[0];
     case "setScreenBlanked":if(denyScreen[0])return false;if(!ignoreScreen[0])screen[0]=(Boolean)params[0]?1:0;return true;
     case "scoreboardValues":return state[0].length==448?new int[]{23,19,1245,-1,158,31,-1,200,0,45}:new int[]{23,19,1245,-1};
@@ -51,6 +53,12 @@ public final class ScoreboardTransportTest {
     if(!Arrays.equals(one.telemetry(),new int[]{3,75,1,365,7200})||two.scoreboardConfig().length!=71)throw new AssertionError("sequence cache shared between controllers");
    }
    byte[] cfg=client.scoreboardConfig();if(cfg.length!=71||cfg[0]!=1)throw new AssertionError("config");
+   if(!Arrays.equals(client.remoteDockState(),new int[]{4,271,0,0,0}))throw new AssertionError("dock state");
+   client.remoteDockCommand(1,-1,1234567);if(!Arrays.equals(client.remoteDockState(),new int[]{4,271,1234567,2,0}))throw new AssertionError("dock reconnect result");
+   try{client.remoteDockCommand(2,272,1234568);throw new AssertionError("wrong USB device");}catch(java.io.IOException expected){}
+   try{client.remoteDockCommand(0,271,1234568);throw new AssertionError("invalid dock op");}catch(java.io.IOException expected){}
+   try{client.remoteDockCommand(2,271,0);throw new AssertionError("invalid dock token");}catch(java.io.IOException expected){}
+   client.remoteDockCommand(2,271,1234569);if(!Arrays.equals(client.remoteDockState(),new int[]{5,271,1234569,2,0}))throw new AssertionError("dock arm result");
    if(client.presetOptions(0)[0]!=15)throw new AssertionError("preset capabilities");
    client.savePresetOptions(0,4,0);if(client.presetOptions(0)[1]!=4)throw new AssertionError("focus-only preset");
    try{client.savePresetOptions(0,8,50);throw new AssertionError("speed without motors");}catch(java.io.IOException expected){}
@@ -108,7 +116,7 @@ public final class ScoreboardTransportTest {
    for(int i=0;i<preview.pixels.length;i++)if(preview.pixels[i]!=(i&255))throw new AssertionError("detail page "+i);
    detailed[0]=false;preview=client.scoreboardPreview(0);
    if(preview.detailed||preview.width!=32||preview.height!=24||preview.info.length!=15||preview.info[9]!=-1||preview.info[12]!=108||preview.pixels.length!=768||preview.pixels[0]!=255)throw new AssertionError("diagnostic");
-   System.out.println("VISCA scoreboard, screen blackout and selective preset options OK");
+   System.out.println("VISCA scoreboard, screen blackout, presets and dock recovery OK");
   }
  }
 }

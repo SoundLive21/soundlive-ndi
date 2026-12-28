@@ -548,13 +548,80 @@ public class MainActivity extends ComponentActivity {
  private final ExecutorService dockIo=Executors.newSingleThreadExecutor();
  private volatile boolean dockForeground=false,autoDock=true;
  private boolean dockPollBusy=false;
- private boolean firmwareBusy=false;
+ private volatile boolean firmwareBusy=false;
  private int permissionRequestedFor=-1;
+ private final Object remoteDockLock=new Object();
+ private volatile boolean remoteDockBusy=false,remoteDockReading=false;
+ private volatile int[] remoteDockSnapshot={2,-1},remoteDockJob={0,0,0};
+ private long remoteDockLastRead=0;
+ private boolean remoteDockMaintenance(){return firmwareBusy;}
+ private java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> remoteDockCandidates(){
+  return ptzDock.candidates(getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001));
+ }
+ private void publishRemoteDockStatus(String status){
+  remoteDockSnapshot=new int[]{DockProtocol.remoteState(status,ptzDock.motionAuthorized()),ptzDock.deviceId()};
+  final String message=describeDock(status);ui.post(()->{if(dockForeground)updateDockStatus(message);});
+ }
+ private void refreshRemoteDock(){
+  int[] result={2,-1};
+  try{
+   int id=ptzDock.deviceId();if(id>=0&&!ptzDock.attached(id)){ptzDock.close();permissionRequestedFor=-1;id=-1;}
+   if(ptzDock.hasOpenPort()){
+    try{publishRemoteDockStatus(ptzDock.verify());return;}catch(Exception e){ptzDock.invalidateMotion();result=new int[]{2,id};}
+   }else{
+    var list=remoteDockCandidates();
+    if(list.isEmpty())result=new int[]{0,-1};else if(list.size()>1)result=new int[]{9,-1};
+    else{var driver=list.get(0);result=new int[]{ptzDock.hasPermission(driver)?2:1,driver.getDevice().getDeviceId()};}
+   }
+  }catch(Exception ignored){}
+  remoteDockSnapshot=result;
+ }
+ private int[] readRemoteDock(){
+  synchronized(remoteDockLock){
+   int[] job=remoteDockJob;
+   if(!dockForeground||remoteDockMaintenance())return new int[]{7,-1,job[0],job[1],job[2]};
+   long now=android.os.SystemClock.elapsedRealtime();
+   if(!remoteDockBusy&&!remoteDockReading&&now-remoteDockLastRead>=900){
+    remoteDockReading=true;remoteDockLastRead=now;
+    try{dockIo.execute(()->{try{if(dockForeground&&!remoteDockMaintenance()&&!remoteDockBusy)refreshRemoteDock();}finally{synchronized(remoteDockLock){remoteDockReading=false;}}});}
+    catch(RejectedExecutionException e){remoteDockReading=false;}
+   }
+   int[] s=remoteDockSnapshot;return new int[]{s[0],s[1],job[0],job[1],job[2]};
+  }
+ }
+ private boolean queueRemoteDock(int op,int device,int token){
+  synchronized(remoteDockLock){
+   if(!dockForeground||remoteDockMaintenance()||token<=0)return false;
+   if(remoteDockJob[0]==token)return true;if(remoteDockBusy)return false;
+   int[] snapshot=remoteDockSnapshot;if(op==2&&(device<0||snapshot[1]!=device||snapshot[0]!=4))return false;
+   remoteDockBusy=true;remoteDockJob=new int[]{token,1,0};
+   try{dockIo.execute(()->{
+    int failure=0;boolean success=false;
+    try{
+     if(!dockForeground||remoteDockMaintenance()){failure=7;throw new java.io.IOException("Gestion ESP32 occupée");}
+     if(op==1){
+      int old=ptzDock.deviceId();var list=remoteDockCandidates();com.hoho.android.usbserial.driver.UsbSerialDriver selected=null;
+      for(var driver:list)if(driver.getDevice().getDeviceId()==old)selected=driver;
+      if(selected==null){if(list.size()!=1){failure=list.isEmpty()?1:6;throw new java.io.IOException("Dock absent ou ambigu");}selected=list.get(0);}
+      if(device>=0&&selected.getDevice().getDeviceId()!=device){failure=8;throw new java.io.IOException("Dock remplacé");}
+      ptzDock.close();permissionRequestedFor=selected.getDevice().getDeviceId();
+      if(!ptzDock.connect(selected)){failure=2;throw new java.io.IOException("Autorisation USB requise");}
+      if(!dockForeground||remoteDockMaintenance()){failure=7;throw new java.io.IOException("Caméra inactive ou gestion ESP32 occupée");}
+      publishRemoteDockStatus(ptzDock.verifyWithRetry());success=true;
+     }else{
+      if(!dockForeground||remoteDockMaintenance()||ptzDock.deviceId()!=device||!ptzDock.attached(device)){failure=8;throw new java.io.IOException("Dock déconnecté ou remplacé");}
+      publishRemoteDockStatus(ptzDock.armRemote(device));success=true;
+     }
+    }catch(Exception e){if(failure==0)failure=op==1?3:4;if(op==1&&failure==3)ptzDock.invalidateMotion();android.util.Log.w("SoundLiveDock","Remote operation failed",e);if(dockForeground&&!remoteDockMaintenance())refreshRemoteDock();}
+    finally{if(!dockForeground)ptzDock.close();synchronized(remoteDockLock){remoteDockJob=new int[]{token,success?2:3,failure};remoteDockBusy=false;remoteDockLastRead=android.os.SystemClock.elapsedRealtime();}}
+   });return true;}catch(RejectedExecutionException e){remoteDockBusy=false;remoteDockJob=new int[]{token,3,7};return false;}
+  }
+ }
  private String dockStatusText="Dock USB : en attente";
  private TextView dockDialogStatus;
  private final Runnable dockPoll=new Runnable(){public void run(){
   if(!dockForeground)return;
-  if(autoDock&&!dockPollBusy&&!firmwareBusy){dockPollBusy=true;dockIo.execute(()->{
+  if(autoDock&&!dockPollBusy&&!remoteDockBusy&&!remoteDockReading&&!firmwareBusy){dockPollBusy=true;dockIo.execute(()->{
    String message="Dock USB : en attente";
    try{
     if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
@@ -617,6 +684,7 @@ public class MainActivity extends ComponentActivity {
   refreshViscaButton();if(changed)refreshEspManagementButton();
  }
  private void manualDockConnect(com.hoho.android.usbserial.driver.UsbSerialDriver driver){
+  if(remoteDockBusy)return;
   dockIo.execute(()->{String result;try{
    var d=driver.getDevice();permissionRequestedFor=d.getDeviceId();
    getPreferences(MODE_PRIVATE).edit().putInt("dockVendor",d.getVendorId()).putInt("dockProduct",d.getProductId()).apply();
@@ -753,6 +821,7 @@ public class MainActivity extends ComponentActivity {
   }catch(Exception e){ui.post(()->log.setText("Vérification impossible : "+e.getMessage()));}});
  }
  private void manualDockArm(int confirmedDevice){
+  if(remoteDockBusy)return;
   if(firmwareBusy)return;
   dockIo.execute(()->{String result;try{
    if(!dockForeground||!ptzDock.connected()||ptzDock.deviceId()!=confirmedDevice||!ptzDock.attached(confirmedDevice))throw new java.io.IOException("Dock déconnecté ou remplacé");
@@ -797,13 +866,15 @@ public class MainActivity extends ComponentActivity {
     if(visca!=null){visca.close();visca=null;}
     final DockSerial dock=ptzDock;
     visca=new ViscaServer(bind,allowed,new ViscaServer.Control(){
-     public boolean drive(int p,int t,int ps,int ts){return dock!=null&&dock.drive(p,t,ps,ts);}
-     public boolean home(){return dock!=null&&dock.absolute(0,30,12,10);}
+     public int[] remoteDockState(){return readRemoteDock();}
+     public boolean remoteDockCommand(int op,int device,int token){return queueRemoteDock(op,device,token);}
+     public boolean drive(int p,int t,int ps,int ts){return dock!=null&&(!remoteDockBusy||(p==0&&t==0))&&dock.drive(p,t,ps,ts);}
+     public boolean home(){return !remoteDockBusy&&dock!=null&&dock.absolute(0,30,12,10);}
      public boolean zoom(int value){ui.post(()->{int direction=value==0?0:(value==2||(value&0xf0)==0x20)?1:-1;int rate=value<16?3:value&7;boolean running=zoomDirection!=0;zoomDirection=direction;zoomSpeed=rate;zoomDeadline=android.os.SystemClock.elapsedRealtime()+1500;if(direction==0){ui.removeCallbacks(viscaZoomTick);}else if(!running){ui.removeCallbacks(viscaZoomTick);ui.post(viscaZoomTick);}});return true;}
      public boolean zoomDirect(int value){ui.post(()->{zoomDirection=0;ui.removeCallbacks(viscaZoomTick);if(camera!=null){ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z!=null)applyZoom(z.getMinZoomRatio()+(z.getMaxZoomRatio()-z.getMinZoomRatio())*value/16384f,true);}});return true;}
      public int zoomPosition(){return viscaZoomPosition;}
      // Provisional VISCA coordinate profile: 16 units per degree; tilt zero is optical horizontal.
-     public boolean absolute(int p,int t,int ps,int ts){return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
+     public boolean absolute(int p,int t,int ps,int ts){if(remoteDockBusy)return false;return dock!=null&&dock.absolute(p/16.0,t/16.0+10.0,ps,ts);}
      public String opticsStatus(){return cameraUi(()->readOpticsStatus(),null);}
       public String motorStatus(){try{return dock!=null&&dock.connected()?dock.status():null;}catch(Exception e){return null;}}
       public int[] position(){try{if(dock==null)return null;double[] pos=dock.position();return new int[]{(int)Math.round(pos[0]*16),(int)Math.round((pos[1]-10)*16)};}catch(Exception e){return null;}}
@@ -896,7 +967,7 @@ public class MainActivity extends ComponentActivity {
        }
        return true;
       }
-      public boolean preset(int operation,int number){
+      public boolean preset(int operation,int number){if(remoteDockBusy&&operation==2)return false;
        String key="preset_"+number;
        android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
        try{

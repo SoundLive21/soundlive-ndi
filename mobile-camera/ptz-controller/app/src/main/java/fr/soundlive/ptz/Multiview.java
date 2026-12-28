@@ -31,6 +31,12 @@ final class Multiview extends Presentation {
  private int selected=-1;
  private final int[] overlays=new int[8];
  private final int[][] cameraTelemetry=new int[8][];
+ private int hudSlot=-1;private String hudAddress="",hudZoom="—",hudPreset="—";
+ private long hudZoomAt,hudTravelAt;private PtzTravel hudTravel;
+ void setPtzHud(int slot,String address,String zoom,long zoomAt,String preset,PtzTravel travel,long travelAt){
+  hudSlot=slot;hudAddress=address;hudZoom=zoom;hudZoomAt=zoomAt;hudPreset=preset;hudTravel=travel;hudTravelAt=travelAt;
+  if(main!=null)main.updatePtzHud();
+ }
  // Same read-only VISCA sample already used by the PTZ camera buttons; no new NDI receiver.
  void setTelemetry(int slot,String address,int[] values){if(slot>=0&&slot<8&&ips[slot].equals(address))cameraTelemetry[slot]=values!=null&&values.length==5?values.clone():null;}
  void setOverlays(int slot,String address,int flags){if(slot>=0&&slot<8&&ips[slot].equals(address)&&overlays[slot]!=flags){overlays[slot]=flags;if(tiles.size()>slot+1)tiles.get(slot+1).update();if(main!=null&&selected==slot)main.update();}}
@@ -155,7 +161,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();for(int i=0;i<8;i++){if(pins[i]!=0)NdiReceiver.close(pins[i]);pins[i]=0;}super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;int audioL=-1,audioR=-1;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;LinearLayout ptzHud;TextView hudZoomText,hudPresetText;View hudTravelView;int audioL=-1,audioR=-1;
   long handle=0,assignmentRevision=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -227,6 +233,33 @@ final class Multiview extends Presentation {
     FrameLayout.LayoutParams nameParams=new FrameLayout.LayoutParams(-2,dp(30),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);nameParams.setMargins(dp(10),0,dp(10),dp(10));videoOverlay.addView(caption,nameParams);
     tallyLabel.setPadding(dp(12),0,dp(12),0);
     FrameLayout.LayoutParams tallyParams=new FrameLayout.LayoutParams(-2,dp(30),Gravity.TOP|Gravity.LEFT);tallyParams.setMargins(dp(10),dp(10),dp(10),0);videoOverlay.addView(tallyLabel,tallyParams);
+    // Compact HD telemetry in the upper-right, below the tally / warning row.
+    ptzHud=new LinearLayout(getContext());ptzHud.setOrientation(VERTICAL);ptzHud.setPadding(dp(6),dp(4),dp(6),dp(4));ptzHud.setBackground(overlayBadge(0xbb101820));
+    hudZoomText=text("ZOOM —",15);hudZoomText.setTypeface(null,android.graphics.Typeface.BOLD);hudZoomText.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);ptzHud.addView(hudZoomText,new LinearLayout.LayoutParams(-1,dp(22)));
+    hudPresetText=text("PRESET —",12);hudPresetText.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);ptzHud.addView(hudPresetText,new LinearLayout.LayoutParams(-1,dp(20)));
+    hudTravelView=new View(getContext()){
+     final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+     void badge(android.graphics.Canvas c,float x,float y,float w,float h,int direction,String arrow,PtzTravel travel,boolean blink){
+      int value=travel==null?-1:travel.percent(direction);
+      int color;
+      switch(PtzTravel.zone(value)){case 1:color=0xff24456b;break;case 2:color=0xff2563b8;break;case 3:color=0xffc06a14;break;case 4:color=0xffc22938;break;case 5:color=blink?0xffef3345:0xff581b27;break;default:color=0xff344256;}
+      paint.setColor(color);c.drawRoundRect(x,y,x+w,y+h,dp(4),dp(4),paint);paint.setColor(Color.WHITE);paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);paint.setTextSize(dp(12));paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+      c.drawText(arrow+" "+(value<0?"—":value+"%"),x+w/2,y+h/2-(paint.ascent()+paint.descent())/2,paint);
+     }
+     @Override protected void onDraw(android.graphics.Canvas c){
+      boolean valid=hudSlot==slot&&hudAddress.equals(address)&&android.os.SystemClock.elapsedRealtime()-hudTravelAt<2500;
+      PtzTravel travel=valid?hudTravel:null;boolean blink=android.os.SystemClock.elapsedRealtime()/350%2==0;
+      float w=getWidth(),h=getHeight(),gap=dp(3),bw=(w-gap*2)/3f,bh=(h-gap*2)/3f;
+      badge(c,bw+gap,0,bw,bh,PtzTravel.TOP,"↑",travel,blink);
+      badge(c,0,bh+gap,bw,bh,PtzTravel.LEFT,"←",travel,blink);
+      badge(c,2*(bw+gap),bh+gap,bw,bh,PtzTravel.RIGHT,"→",travel,blink);
+      badge(c,bw+gap,2*(bh+gap),bw,bh,PtzTravel.BOTTOM,"↓",travel,blink);
+      paint.setTextSize(dp(10));paint.setColor(0xffcbd5e1);paint.setTypeface(android.graphics.Typeface.DEFAULT);paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+      c.drawText("PAN/TILT",w/2,bh+gap+bh/2-(paint.ascent()+paint.descent())/2,paint);
+      if(travel!=null&&travel.limit())postInvalidateDelayed(175);
+     }
+    };hudTravelView.setContentDescription("Position PAN TILT : consignes de déplacement, non mesurées");ptzHud.addView(hudTravelView,new LinearLayout.LayoutParams(-1,dp(63)));
+    FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(198),-2,Gravity.TOP|Gravity.RIGHT);hp.setMargins(0,dp(74),dp(46),0);videoOverlay.addView(ptzHud,hp);ptzHud.setVisibility(View.GONE);
     warning.bringToFront();
     FrameLayout.LayoutParams alertParams=(FrameLayout.LayoutParams)warning.getLayoutParams();alertParams.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;alertParams.topMargin=dp(45);warning.setLayoutParams(alertParams);
    }else{addView(caption,new LinearLayout.LayoutParams(-1,dp(22)));addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
@@ -301,6 +334,15 @@ final class Multiview extends Presentation {
   }
   void start(){if(!ended&&valid&&handle==0&&videoConfigured(address,source)&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),videoIp(address),videoName(source),high,receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
+  void updatePtzHud(){
+   if(!high||ptzHud==null)return;
+   boolean configured=slot>=0&&!address.isEmpty()&&slot==selected;
+   ptzHud.setVisibility(configured?View.VISIBLE:View.GONE);if(!configured)return;
+   boolean matching=hudSlot==slot&&address.equals(hudAddress);
+   String z=matching&&android.os.SystemClock.elapsedRealtime()-hudZoomAt<2500?hudZoom:"—";
+   hudZoomText.setText("ZOOM "+z);hudPresetText.setText("PRESET "+(matching?hudPreset:"—"));
+   hudTravelView.invalidate();
+  }
   void update(){
    boolean active=slot>=0&&slot==selected;
    int state=handle==0?0:NdiReceiver.status(handle);
@@ -329,7 +371,7 @@ final class Multiview extends Presentation {
    if(alert&&tally==3){warning.setBackgroundColor(android.os.SystemClock.elapsedRealtime()/500%2==0?0xffb72834:0xff7c2d12);}
    else warning.setBackgroundColor(0xdd7c2d12);
    String info=slot<0||empty?"":!NdiReceiver.AVAILABLE?" • SDK indisponible":!relayHost.isEmpty()&&source.isEmpty()?" • Nom NDI requis":state==1?(NdiReceiver.quality(handle)==1?" • HD":" • LOW")+(NdiReceiver.consumers(handle)>1?" partagé":""):state==-2?" • Plusieurs sources : préciser le nom NDI":state==-1?" • Erreur NDI":phase==3?" • Format vidéo non pris en charge":phase==1?" • Attente images":relayHost.isEmpty()?" • Recherche NDI":" • Recherche relais OBS";
-   caption.setText(high?label:label+info);
+   caption.setText(high?label:label+info);if(high)updatePtzHud();
    {tally=empty||slot<0?-1:tallyStates[slot];
     String status=empty?"—":tally==3?"● À L’ANTENNE":tally==2?"● PRÉVISUALISATION":tally==1?"● DISPONIBLE":tally==0?"● ARRÊT":"TALLY —";
     int color=tally==3?0xffb72834:tally==2?0xff23794b:tally==1?0xff2563b8:0xff303a47;

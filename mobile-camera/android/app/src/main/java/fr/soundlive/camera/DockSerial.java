@@ -155,6 +155,18 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized String status()throws IOException{return exchange("STATUS");}
  synchronized boolean arm()throws IOException{if(!verifiedDock)return false;String s=verify();if(s.startsWith("STATUS mode=NOT_CONFIGURED "))return false;boolean ok=exchange("ARM").startsWith("OK ");motionAuthorized=ok;return ok;}
+ // Reauthorize an already armed idle board without resetting its origin.
+ synchronized String armRemote(int confirmedDevice)throws IOException{
+  if(!connected()||deviceId!=confirmedDevice||!attached(confirmedDevice))throw new IOException("Dock déconnecté ou remplacé");
+  String before=verify();
+  if(!DockProtocol.remoteArmAllowed(before))throw new IOException("Dock non configuré, en mouvement ou en calibration");
+  try{
+   if(before.startsWith("STATUS mode=DISARMED ")){if(!arm())throw new IOException("Armement refusé");}
+   else motionAuthorized=true;
+   String after=verify();int state=DockProtocol.remoteState(after,motionAuthorized);
+   if(state!=5&&state!=6)throw new IOException("Armement non confirmé");return after;
+  }catch(IOException|RuntimeException e){invalidateMotion();throw e;}
+ }
  synchronized boolean drive(int pan,int tilt,int ps,int ts){
   if(!verifiedDock)return false;
   try{

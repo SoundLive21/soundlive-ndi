@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); default int scoreboardActivity(){return -1;} default int[] presetOptions(int slot){return null;} default boolean savePresetOptions(int slot,int mask,int speed){return false;} default boolean editPresetSpeed(int slot,int speed){return false;} default int screenState(){return -1;} default boolean setScreenBlanked(boolean blank){return false;} int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); default int[] telemetry(){return null;} boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); default int scoreboardActivity(){return -1;} default int[] presetOptions(int slot){return null;} default boolean savePresetOptions(int slot,int mask,int speed){return false;} default boolean editPresetSpeed(int slot,int speed){return false;} default int[] remoteDockState(){return null;} default boolean remoteDockCommand(int operation,int device,int token){return false;} default int screenState(){return -1;} default boolean setScreenBlanked(boolean blank){return false;} int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); default int[] telemetry(){return null;} boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final java.util.Set<InetAddress> allowed;
  private final DatagramSocket socket;
@@ -53,6 +53,12 @@ final class ViscaServer implements AutoCloseable {
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
+  // Async USB recovery; result is verified via the request token.
+  if(a==0x7e&&b==0x66){
+   if(type==0x0110&&c==9&&p.length==5){int[] v=control.remoteDockState();if(v==null||v.length!=5)return bytes(0x90,0x60,0x41,255);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();out.write(0x90);out.write(0x50);out.write(v[0]);out.write(v[3]);out.write(v[4]);writeInt(out,v[1]);writeInt(out,v[2]);out.write(255);return out.toByteArray();}
+   if(type==0x0100&&c==1&&p.length==22){int op=u(p[4]);try{int device=readInt(p,5),token=readInt(p,13);if((op!=1&&op!=2)||device< -1||(op==2&&device<0)||token<=0)return bytes(0x90,0x60,2,255);return control.remoteDockCommand(op,device,token)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);}catch(IllegalArgumentException e){return bytes(0x90,0x60,2,255);}}
+   return bytes(0x90,0x60,2,255);
+  }
   // Selective preset extension: capabilities and stored options, or explicit save/edit.
   if(a==0x7e&&b==0x65){
    if(type==0x0110&&c==9&&p.length==6&&u(p[4])<8){int[] v=control.presetOptions(u(p[4]));return v!=null&&v.length==4?bytes(0x90,0x50,v[0],v[1],v[2],v[3],255):bytes(0x90,0x60,0x41,255);}
@@ -183,7 +189,7 @@ final class ViscaServer implements AutoCloseable {
    byte[] raw=Arrays.copyOf(buf,packet.getLength());int type=word(raw,0),size=word(raw,2);
    if(size<1||size!=raw.length-8)continue;
    if(size>115&&!((size==201||size==453)&&type==0x0100&&u(raw[8])==0x81&&u(raw[9])==1&&u(raw[10])==0x7e&&u(raw[11])==0x5d))continue;
-   if(size>16&&!(type==0x0110&&size==21&&u(raw[8])==0x81&&u(raw[9])==9&&u(raw[10])==0x7e&&u(raw[11])==0x61)&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
+   if(size>16&&!(type==0x0100&&size==22&&u(raw[8])==0x81&&u(raw[9])==1&&u(raw[10])==0x7e&&u(raw[11])==0x66)&&!(type==0x0110&&size==21&&u(raw[8])==0x81&&u(raw[9])==9&&u(raw[10])==0x7e&&u(raw[11])==0x61)&&(type!=0x0100||u(raw[8])!=0x81||u(raw[9])!=1||u(raw[10])!=0x7e||(u(raw[11])!=0x53&&u(raw[11])!=0x57&&u(raw[11])!=0x5d)))continue;
    if(type==0x0200&&size==1&&u(raw[8])==1){cache.keySet().removeIf(k->k.address().equals(packet.getAddress())&&k.port()==packet.getPort());send(packet,raw,0x0201,bytes(1));continue;}
    if(type!=0x0100&&type!=0x0110)continue;
    RequestKey seq=new RequestKey(packet.getAddress(),packet.getPort(),number(raw,4));byte[] result=cache.get(seq);
