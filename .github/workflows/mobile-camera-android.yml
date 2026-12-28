@@ -48,6 +48,8 @@ jobs:
           mkdir -p /tmp/sl-dock-java
           javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockFirmwareInfo.java mobile-camera/tests/DockFirmwareInfoTest.java
           java -cp /tmp/sl-dock-java fr.soundlive.camera.DockFirmwareInfoTest
+          javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockProtocol.java mobile-camera/tests/DockProtocolTest.java
+          java -cp /tmp/sl-dock-java fr.soundlive.camera.DockProtocolTest
       - name: Test capture cadence and nonblocking NDI sender
         run: |
           mkdir -p /tmp/sl-cadence

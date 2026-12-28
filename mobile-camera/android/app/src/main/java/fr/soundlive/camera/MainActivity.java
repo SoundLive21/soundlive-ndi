@@ -555,7 +555,7 @@ public class MainActivity extends ComponentActivity {
    String message="Dock USB : en attente";
    try{
     if(ptzDock.deviceId()>=0&&!ptzDock.attached(ptzDock.deviceId())){ptzDock.close();permissionRequestedFor=-1;}
-    if(ptzDock.connected()){message=describeDock(dockForeground&&autoDock?ptzDock.autoArmSimulation():ptzDock.verify());}
+    if(ptzDock.hasOpenPort()){message=inspectDock(dockForeground&&autoDock);}
     else{
      int vendor=getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),product=getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001);
      var candidates=ptzDock.candidates(vendor,product);
@@ -565,7 +565,7 @@ public class MainActivity extends ComponentActivity {
       var driver=candidates.get(0);int id=driver.getDevice().getDeviceId();
       if(ptzDock.hasPermission(driver)||permissionRequestedFor!=id){
        permissionRequestedFor=id;
-       if(ptzDock.connect(driver)){if(dockForeground&&autoDock)message=describeDock(ptzDock.autoArmSimulation());else ptzDock.close();}
+       if(ptzDock.connect(driver)){if(dockForeground&&autoDock)message=inspectDock(true);else ptzDock.close();}
        else message="Dock USB : autorisation Android requise";
       }else message="Dock USB : autorisation Android requise (bouton Connecter pour réessayer)";
      }
@@ -575,6 +575,33 @@ public class MainActivity extends ComponentActivity {
   });}
   ui.postDelayed(this,2000);
  }};
+ // A firmware VERSION is sufficient to manage a board, but never to arm it.
+ private String inspectDock(boolean allowSimulationArm)throws java.io.IOException{
+  try{return describeDock(allowSimulationArm?ptzDock.autoArmSimulation():ptzDock.verifyWithRetry());}
+  catch(java.io.IOException e){
+   ptzDock.invalidateMotion();
+   int firmware=ptzDock.firmwareVersionWithRetry();
+   return "Dock USB connecté • FIRM V"+firmware+" • STATUS non confirmé : "+e.getMessage();
+  }
+ }
+ // The management dialog is an explicit connection request even if automatic
+ // discovery is turned off. This runs on the same serial executor as PTZ.
+ private void openDockForManagement()throws java.io.IOException{
+  if(!dockForeground)throw new java.io.IOException("Caméra en arrière-plan");
+  int id=ptzDock.deviceId();
+  if(id>=0&&!ptzDock.attached(id)){ptzDock.close();permissionRequestedFor=-1;}
+  if(ptzDock.hasOpenPort())return;
+  int vendor=getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),product=getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001);
+  var candidates=ptzDock.candidates(vendor,product);
+  if(candidates.isEmpty())throw new java.io.IOException("Aucun port série du dock. "+ptzDock.usbDiagnostic());
+  if(candidates.size()!=1)throw new java.io.IOException("Plusieurs ports USB : sélectionner le dock dans le menu PTZ / VISCA.");
+  var driver=candidates.get(0);int selected=driver.getDevice().getDeviceId();
+  if(!ptzDock.hasPermission(driver)){
+   if(permissionRequestedFor!=selected){permissionRequestedFor=selected;ptzDock.connect(driver);}
+   throw new java.io.IOException("ESP32 détecté — autorisation USB Android requise. Accepter puis actualiser.");
+  }
+  if(!ptzDock.connect(driver))throw new java.io.IOException("Autorisation USB requise");
+ }
  private String describeDock(String s){
   boolean sim=s.matches(".* simulation=1( |$).*");
   boolean armed=s.matches("STATUS mode=(IDLE|MOVING|BRAKING) .*");
@@ -583,14 +610,14 @@ public class MainActivity extends ComponentActivity {
  private void updateDockStatus(String text){
   boolean changed=!java.util.Objects.equals(dockStatusText,text);dockStatusText=text;
   if(dockDialogStatus!=null)dockDialogStatus.setText(text);
-  if(dockArmButton!=null)dockArmButton.setEnabled(text.startsWith("Dock USB connecté")&&!text.contains("NON CONFIGURÉ"));
+  if(dockArmButton!=null)dockArmButton.setEnabled(text.startsWith("Dock USB connecté")&&!text.contains("NON CONFIGURÉ")&&!text.contains("STATUS non confirmé"));
   refreshViscaButton();if(changed)refreshEspManagementButton();
  }
  private void manualDockConnect(com.hoho.android.usbserial.driver.UsbSerialDriver driver){
   dockIo.execute(()->{String result;try{
    var d=driver.getDevice();permissionRequestedFor=d.getDeviceId();
    getPreferences(MODE_PRIVATE).edit().putInt("dockVendor",d.getVendorId()).putInt("dockProduct",d.getProductId()).apply();
-   if(ptzDock.connect(driver)){if(!dockForeground){ptzDock.close();return;}String s=autoDock?ptzDock.autoArmSimulation():ptzDock.verify();result=describeDock(s);}
+   if(ptzDock.connect(driver)){if(!dockForeground){ptzDock.close();return;}result=inspectDock(autoDock);}
    else result="Autorisation USB requise — accepter pour connecter le dock";
   }catch(Exception e){ptzDock.close();result="Dock USB : "+e.getMessage();}
   final String message=result;ui.post(()->{if(dockForeground)updateDockStatus(message);});});
@@ -612,8 +639,8 @@ public class MainActivity extends ComponentActivity {
   final Button firmware=espManagementButton;if(firmware==null)return;
   dockIo.execute(()->{
    DockFirmwareInfo pack=bundledDockFirmware();int installed=-1,soft=-1;
-   boolean connected=ptzDock.connected();
-   if(connected){try{installed=ptzDock.firmwareVersion();}catch(Exception ignored){}try{soft=ptzDock.softVersion();}catch(Exception ignored){}}
+   boolean connected=ptzDock.managementConnected();
+   if(connected){try{installed=ptzDock.firmwareVersionWithRetry();}catch(Exception ignored){}try{soft=ptzDock.softVersion();}catch(Exception ignored){}}
    boolean fp=DockFirmwareInfo.firmPending(pack,installed),sp=DockFirmwareInfo.softPending(pack,installed,soft);
    final String label=installed<0?(connected?"Version inconnue":"Non connecté"):fp?"MAJ FIRM V"+pack.version+" disponible":sp?"MAJ SOFT disponible":pack==null?"FIRM V"+installed+" • fichier MAJ absent":soft<0?"FIRM V"+installed+" • SOFT inconnue":"À jour · FIRM V"+installed+" / SOFT V"+soft;
    final int color=fp||sp?0xffb45309:installed>0&&pack!=null&&soft>=3?0xff166534:0xff344256;
@@ -630,28 +657,44 @@ public class MainActivity extends ComponentActivity {
   ScrollView scroll=new ScrollView(this);scroll.addView(box);
   android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Gestion ESP32").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
   firm.setOnClickListener(v->{dialog.dismiss();showUpdates();});soft.setOnClickListener(v->{dialog.dismiss();showSoftUpdates();});
-  Runnable read=()->{
-   state.setText("Vérification des versions…");firm.setEnabled(false);soft.setEnabled(false);refresh.setEnabled(false);
-   dockIo.execute(()->{
-    DockFirmwareInfo pack=bundledDockFirmware();int installed=-1,detectedSoft=-1;String error="";
-    boolean connected=ptzDock.connected();
-    if(connected){try{installed=ptzDock.firmwareVersion();}catch(Exception e){error="\nLecture FIRM : "+e.getMessage();}
-     try{detectedSoft=ptzDock.softVersion();}catch(Exception e){error+="\nLecture SOFT : "+e.getMessage();}
-    }else error="\nESP32 non connecté : vérifier le câble, autoriser USB et connecter le dock.";
-    final int fv=installed,sv=detectedSoft;final String message=error;
-    final boolean fp=DockFirmwareInfo.firmPending(pack,fv),sp=DockFirmwareInfo.softPending(pack,fv,sv);
-    ui.post(()->{if(!dialog.isShowing())return;
-     state.setText("FIRM — Firmware\nVersion actuelle : "+(fv>0?"V"+fv:"Non détectée")+
-      "\n"+(pack==null?"Aucun fichier firmware valide dans cet APK":fv<0?"Firmware embarqué : V"+pack.version:fp?"Nouvelle version disponible : V"+pack.version:"Firmware à jour (embarqué V"+pack.version+")")+
-      "\n\nSOFT — Logiciel embarqué\nVersion actuelle : "+(sv<0?"Non détectée":"V"+sv)+
-      "\n"+(sv<0?"Version cible : V3":sv<3?"Nouvelle version disponible : V3":"Logiciel à jour")+
-      (fp?"\nMAJ FIRM prioritaire : MAJ SOFT verrouillée":"")+
-      (pack!=null&&pack.uncalibrated?"\nFirmware embarqué : mode réel, calibration moteurs à terminer.":"")+
-      (live?"\nArrêter la diffusion NDI pour effectuer une mise à jour.":"")+message);
-     firm.setEnabled(fp&&!live);soft.setEnabled(sp&&!live);refresh.setEnabled(true);
+  Runnable read=new Runnable(){
+   boolean reading=false;
+   @Override public void run(){
+    if(reading||!dialog.isShowing()||firmwareBusy)return;
+    reading=true;ui.removeCallbacks(this);
+    state.setText("Vérification USB et versions…");firm.setEnabled(false);soft.setEnabled(false);refresh.setEnabled(false);
+    dockIo.execute(()->{
+     DockFirmwareInfo pack=bundledDockFirmware();int installed=-1,detectedSoft=-1;String error="",dockMessage="";
+     try{
+      openDockForManagement();
+      installed=ptzDock.firmwareVersionWithRetry();
+      try{dockMessage=describeDock(ptzDock.verifyWithRetry());}
+      catch(Exception e){ptzDock.invalidateMotion();dockMessage="Dock USB connecté • FIRM V"+installed+" • STATUS non confirmé : "+e.getMessage();error+="\nCommandes moteur non autorisées : STATUS non confirmé.";}
+      try{detectedSoft=ptzDock.softVersion();}catch(Exception e){error+="\nLecture SOFT : "+e.getMessage();}
+     }catch(Exception e){
+      error="\n"+(ptzDock.hasOpenPort()?"USB série ouverte — réponse VERSION non confirmée : ":"")+e.getMessage()+"\n"+ptzDock.usbDiagnostic();
+      if(ptzDock.hasOpenPort()&&!ptzDock.connected()){ptzDock.invalidateMotion();ptzDock.close();}
+     }
+     final String message=error,dockResult=dockMessage;
+     final int fv=installed,sv=detectedSoft;
+     final boolean fp=DockFirmwareInfo.firmPending(pack,fv),sp=DockFirmwareInfo.softPending(pack,fv,sv);
+     ui.post(()->{reading=false;if(!dialog.isShowing())return;
+      if(!dockResult.isEmpty()&&dockForeground)updateDockStatus(dockResult);
+      state.setText((fv>0?"USB connecté — firmware identifié":"Connexion ESP32 à vérifier")+"\n\nFIRM — Firmware\nVersion actuelle : "+(fv>0?"V"+fv:"Non détectée")+
+       "\n"+(pack==null?"Aucun fichier firmware valide dans cet APK":fv<0?"Firmware embarqué : V"+pack.version:fp?"Nouvelle version disponible : V"+pack.version:"Firmware à jour (embarqué V"+pack.version+")")+
+       "\n\nSOFT — Logiciel embarqué\nVersion actuelle : "+(sv<0?"Non détectée":"V"+sv)+
+       "\n"+(sv<0?"Version cible : V3":sv<3?"Nouvelle version disponible : V3":"Logiciel à jour")+
+       (fp?"\nMAJ FIRM prioritaire : MAJ SOFT verrouillée":"")+
+       (pack!=null&&pack.uncalibrated?"\nFirmware embarqué : mode réel, calibration moteurs à terminer.":"")+
+       (live?"\nArrêter la diffusion NDI pour effectuer une mise à jour.":"")+message);
+      firm.setEnabled(fp&&!live);soft.setEnabled(sp&&!live);refresh.setEnabled(true);
+      if(fv<0&&dockForeground)ui.postDelayed(this,2500);
+     });
     });
-   });
-  };refresh.setOnClickListener(v->read.run());read.run();
+   }
+  };
+  refresh.setOnClickListener(v->{dockIo.execute(()->permissionRequestedFor=-1);read.run();});
+  dialog.setOnDismissListener(d->ui.removeCallbacks(read));read.run();
  }
  private void showSoftUpdates(){
   if(firmwareBusy)return;
@@ -663,7 +706,7 @@ public class MainActivity extends ComponentActivity {
   android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Mise à jour SOFT ESP32").setView(scroll).setNegativeButton("Fermer",null).create();dialog.show();
   dialog.setOnDismissListener(d->{if(!firmwareBusy)showUpdateChoice();});
   dockIo.execute(()->{try{DockFirmwareInfo pack=bundledDockFirmware();int firmware=ptzDock.firmwareVersion();if(DockFirmwareInfo.firmPending(pack,firmware))throw new java.io.IOException("MAJ FIRM prioritaire");int installed=ptzDock.softVersion();ui.post(()->{version.setText("Installée : V"+installed+"\nDisponible : V3");update.setEnabled(installed<3&&!live);if(installed>=3)log.setText("Logiciel à jour.");});}catch(Exception e){ui.post(()->log.setText("Firmware V6 requis : "+e.getMessage()));}});
-  update.setOnClickListener(v->{if(firmwareBusy||live||!dockForeground||!ptzDock.connected())return;firmwareBusy=true;update.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
+  update.setOnClickListener(v->{if(firmwareBusy||live||!dockForeground||!ptzDock.managementConnected())return;firmwareBusy=true;update.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
    dockIo.execute(()->{String result;boolean ok=false;try{ptzDock.updateSoft(s->ui.post(()->log.append(s+"\n")),p->ui.post(()->bar.setProgress(p)));ok=true;result="Mise à jour SOFT réussie";}catch(Exception e){result="Échec : "+e.getMessage();}
     final boolean success=ok;final String message=result;ui.post(()->{firmwareBusy=false;refreshEspManagementButton();log.append(message);if(success)version.setText("Installée : V3\nDisponible : V3");dialog.setCancelable(true);dialog.getButton(-2).setEnabled(true);});});
   });
@@ -681,12 +724,12 @@ public class MainActivity extends ComponentActivity {
   dockIo.execute(()->{try{
    DockFirmwareInfo pack=bundledDockFirmware();if(pack==null)throw new java.io.IOException("Aucun fichier firmware valide dans cet APK");
    int target=pack.version;String md5=pack.md5;String commit=pack.commit;
-   int installed=ptzDock.connected()?ptzDock.firmwareVersion():-1;
+   int installed=ptzDock.managementConnected()?ptzDock.firmwareVersionWithRetry():-1;
    ui.post(()->{versions.setText("FIRMWARE ESP32\nInstallée : "+(installed<0?"dock non connecté":"V"+installed)+"\nDisponible : V"+target+"\nMD5 : "+md5+"\nGit : "+commit.substring(0,12));
     upgrade.setEnabled(installed>=0&&installed<target&&!live);
     if(installed>=target)log.setText("Firmware à jour ou plus récent.");else if(live)log.setText("Arrêter la diffusion avant la mise à jour.");
     upgrade.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("Confirmer la mise à jour").setMessage("Débrancher l’alimentation des servos et soutenir le plateau. Ne pas débrancher le câble USB pendant le transfert."+(pack.uncalibrated?" Le firmware V"+target+" est en mode réel, mais l’armement reste bloqué tant que la calibration des moteurs n’est pas terminée.":"")).setNegativeButton("Annuler",null).setPositiveButton("Mettre à jour",(d,w)->{
-     if(firmwareBusy||live||!dockForeground||!ptzDock.connected())return;
+     if(firmwareBusy||live||!dockForeground||!ptzDock.managementConnected())return;
      firmwareBusy=true;upgrade.setEnabled(false);dialog.setCancelable(false);dialog.getButton(-2).setEnabled(false);log.setText("");
      dockIo.execute(()->{String result;boolean confirmed=false;try{
       ptzDock.updateFirmware(updateAsset("dock_s21fe.ino.bin"),target,md5,p->ui.post(()->bar.setProgress(p)),s->ui.post(()->log.append(s+"\n")));
@@ -696,7 +739,7 @@ public class MainActivity extends ComponentActivity {
        Thread.sleep(1000);
        int vendor=getPreferences(MODE_PRIVATE).getInt("dockVendor",0x303a),product=getPreferences(MODE_PRIVATE).getInt("dockProduct",0x1001);
         var devices=ptzDock.candidates(vendor,product);if(devices.size()!=1)continue;
-       try{if(ptzDock.connect(devices.get(0))){ptzDock.verify();confirmed=ptzDock.firmwareVersion()==target;if(!confirmed)ptzDock.close();}}catch(Exception ignored){ptzDock.close();}
+       try{if(ptzDock.connect(devices.get(0))){confirmed=ptzDock.firmwareVersionWithRetry()==target;if(confirmed){try{ptzDock.verifyWithRetry();}catch(Exception ignored){ptzDock.invalidateMotion();}}else ptzDock.close();}}catch(Exception ignored){ptzDock.close();}
       }
       result=confirmed?"8. Version V"+target+" confirmée — mise à jour réussie":"Transfert accepté, version après redémarrage non confirmée. Reconnecter le dock.";
      }catch(Exception e){result="Échec : "+e.getMessage();}
@@ -737,7 +780,7 @@ public class MainActivity extends ComponentActivity {
   espManagementButton=firmware;refreshEspManagementButton();
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
-  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected()&&!dockStatusText.contains("NON CONFIGURÉ"));
+  Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected()&&!dockStatusText.contains("NON CONFIGURÉ")&&!dockStatusText.contains("STATUS non confirmé"));
   dockArmButton=arm;
   connect.setOnClickListener(v->{if(list.isEmpty()){updateDockStatus("Aucun port USB détecté — rouvrir le menu ou attendre la détection automatique");return;}manualDockConnect(list.get(devices.getSelectedItemPosition()));});
   arm.setOnClickListener(v->{final int confirmedDevice=ptzDock.deviceId();new android.app.AlertDialog.Builder(this).setTitle("Confirmer l’alignement physique").setMessage("La calibration doit être terminée, les axes alignés sur leur position initiale et le téléphone sécurisé. Armer maintenant ?").setNegativeButton("Annuler",null).setPositiveButton("Armer",(d,w)->manualDockArm(confirmedDevice)).show();});

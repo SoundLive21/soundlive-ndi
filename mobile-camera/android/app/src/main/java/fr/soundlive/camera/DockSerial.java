@@ -17,7 +17,7 @@ final class DockSerial implements AutoCloseable {
  private UsbSerialPort port;
  private UsbDeviceConnection connection;
  private int deviceId=-1;
- private boolean verifiedDock, motionAuthorized;
+ private boolean verifiedDock, maintenanceVerified, motionAuthorized;
  synchronized boolean motionAuthorized(){return motionAuthorized;}
  private boolean moving;
  private int lastPan,lastTilt,lastPs,lastTs;
@@ -47,7 +47,7 @@ final class DockSerial implements AutoCloseable {
   return preferred.isEmpty()?esp:preferred;
  }
  synchronized boolean connect(UsbSerialDriver driver)throws IOException{
-  UsbDevice d=driver.getDevice();if(port!=null&&verifiedDock&&deviceId==d.getDeviceId())return true;close();
+  UsbDevice d=driver.getDevice();if(port!=null&&deviceId==d.getDeviceId()&&attached(deviceId))return true;close();
   if(!manager.hasPermission(d)){
    Intent i=new Intent(context.getPackageName()+".PTZ_USB_PERMISSION").setPackage(context.getPackageName());
    manager.requestPermission(d,PendingIntent.getBroadcast(context,0,i,PendingIntent.FLAG_IMMUTABLE));return false;
@@ -59,14 +59,36 @@ final class DockSerial implements AutoCloseable {
   deviceId=d.getDeviceId();return true;
  }
  synchronized boolean connected(){return port!=null&&verifiedDock;}
+ // VERSION ... USB_OTA identifies the dock for maintenance only; it never
+ // grants motor-control authority. The full STATUS remains mandatory for ARM.
+ synchronized boolean managementConnected(){return port!=null&&(verifiedDock||maintenanceVerified);}
+ synchronized boolean hasOpenPort(){return port!=null;}
+ synchronized void invalidateMotion(){if(verifiedDock&&motionAuthorized)stop();verifiedDock=false;motionAuthorized=false;moving=false;}
+ String usbDiagnostic(){
+  if(manager==null)return "Service USB Android indisponible";
+  java.util.ArrayList<String> entries=new java.util.ArrayList<>();
+  try{for(UsbDevice d:manager.getDeviceList().values())entries.add(String.format(Locale.US,"%04x:%04x (%s)",d.getVendorId(),d.getProductId(),manager.hasPermission(d)?"autorisé":"non autorisé"));}
+  catch(RuntimeException e){return "Lecture USB impossible : "+e.getMessage();}
+  return entries.isEmpty()?"Aucun périphérique USB vu par Android":"USB détectés : "+String.join(" · ",entries);
+ }
  synchronized int deviceId(){return deviceId;}
  boolean hasPermission(UsbSerialDriver driver){return manager.hasPermission(driver.getDevice());}
  boolean attached(int id){for(UsbDevice d:manager.getDeviceList().values())if(d.getDeviceId()==id)return true;return false;}
  synchronized String verify()throws IOException{
-  String s=status();if(!s.matches("STATUS mode=(DISARMED|NOT_CONFIGURED|IDLE|MOVING|BRAKING) .*")||!s.contains(" pan_cmd=")||!s.contains(" tilt_cmd=")||!s.matches(".* simulation=[01]( |$).*"))throw new IOException("Protocole dock non reconnu");verifiedDock=true;if(s.startsWith("STATUS mode=DISARMED ")||s.startsWith("STATUS mode=NOT_CONFIGURED "))motionAuthorized=false;return s;
+  String s=status();if(!DockProtocol.validStatus(s))throw new IOException("Protocole dock non reconnu");verifiedDock=true;if(s.startsWith("STATUS mode=DISARMED ")||s.startsWith("STATUS mode=NOT_CONFIGURED "))motionAuthorized=false;return s;
+ }
+ synchronized String verifyWithRetry()throws IOException{
+  IOException failure=null;
+  for(int i=0;i<3;i++){try{return verify();}catch(IOException e){failure=e;if(i<2)android.os.SystemClock.sleep(120);}}
+  throw failure;
+ }
+ synchronized int firmwareVersionWithRetry()throws IOException{
+  IOException failure=null;
+  for(int i=0;i<3;i++){try{return firmwareVersion();}catch(IOException e){failure=e;if(i<2)android.os.SystemClock.sleep(120);}}
+  throw failure;
  }
  synchronized String autoArmSimulation()throws IOException{
-  String s=verify();if(s.matches(".* simulation=1( |$).*")&&s.startsWith("STATUS mode=DISARMED ")){
+  String s=verifyWithRetry();if(s.matches(".* simulation=1( |$).*")&&s.startsWith("STATUS mode=DISARMED ")){
    String reply=exchange("ARM");if(!reply.equals("OK ARMED_SIMULATION_NO_PWM"))throw new IOException("Armement simulation refusé : "+reply);s=verify();
   }if(s.matches(".* simulation=1( |$).*")&&s.matches("STATUS mode=(IDLE|MOVING|BRAKING) .*"))motionAuthorized=true;return s;
  }
@@ -87,24 +109,24 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized int softVersion()throws IOException{String s=exchange("SOFT_VERSION");if(!s.matches("OK SOFT_VERSION [0-9]+"))throw new IOException("Installer le firmware V6 au préalable");return Integer.parseInt(s.split(" ")[2]);}
  synchronized void updateSoft(java.util.function.Consumer<String> stage,java.util.function.IntConsumer progress)throws Exception{
-  if(!verifiedDock||softVersion()>=3)throw new IOException("Logiciel déjà à jour ou dock absent");
+  if(!managementConnected()||firmwareVersionWithRetry()<6||softVersion()>=3)throw new IOException("Logiciel déjà à jour ou dock absent");
   stage.accept("1. Version logicielle vérifiée");progress.accept(15);
   StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest("3:PTZ_DIAGNOSTICS_V3".getBytes(StandardCharsets.US_ASCII)))hash.append(String.format(Locale.US,"%02x",b&255));
   stage.accept("2. MD5 local : "+hash);progress.accept(30);
-  if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");motionAuthorized=false;moving=false;
+  if(!DockProtocol.disarmConfirmed(exchange("DISARM")))throw new IOException("Désarmement refusé ou non confirmé");motionAuthorized=false;moving=false;
   stage.accept("3. Moteurs désarmés");progress.accept(50);
   if(!exchange("SOFT_UPDATE 3 "+hash).equals("OK SOFT_MD5_WRITE"))throw new IOException("Validation ou écriture logicielle refusée");
   stage.accept("4. MD5 accepté et profil enregistré en NVS");progress.accept(80);
   if(softVersion()!=3||!exchange("SOFT_INFO").equals("OK SOFT V3 PTZ_DIAGNOSTICS_V3"))throw new IOException("Version ou diagnostic non confirmé");
   stage.accept("5. Version SOFT V3 et diagnostic confirmés");progress.accept(100);
  }
- synchronized int firmwareVersion()throws IOException{String v=exchange("VERSION");if(!v.matches("VERSION [0-9]+ USB_OTA"))throw new IOException("Version OTA inconnue");return Integer.parseInt(v.split(" ")[1]);}
+ synchronized int firmwareVersion()throws IOException{int version=DockProtocol.firmwareVersion(exchange("VERSION"));maintenanceVerified=true;return version;}
  synchronized void updateFirmware(byte[] image, int target, String expectedMd5, java.util.function.IntConsumer progress, java.util.function.Consumer<String> stage)throws Exception{
-  if(!verifiedDock||image.length<1024||image.length>8*1024*1024||(image[0]&255)!=0xe9)throw new IOException("Image ou dock invalide");
+  if(!managementConnected()||image.length<1024||image.length>8*1024*1024||(image[0]&255)!=0xe9)throw new IOException("Image ou dock invalide");
   int current=firmwareVersion();if(current>=target)throw new IOException("Firmware déjà à jour ou plus récent");
   stage.accept("1. Version installée vérifiée : V"+current);
-  verify();
-  if(!exchange("DISARM").startsWith("OK "))throw new IOException("Désarmement refusé");
+  // Maintenance requires a fresh VERSION and explicit DISARM confirmation, not motion status.
+  if(!DockProtocol.disarmConfirmed(exchange("DISARM")))throw new IOException("Désarmement refusé ou non confirmé");
   motionAuthorized=false;moving=false;
   StringBuilder hash=new StringBuilder();for(byte b:java.security.MessageDigest.getInstance("MD5").digest(image))hash.append(String.format(Locale.US,"%02x",b&255));
   if(!hash.toString().equalsIgnoreCase(expectedMd5))throw new IOException("MD5 du fichier incorrect");
@@ -162,5 +184,5 @@ final class DockSerial implements AutoCloseable {
  }
  synchronized boolean home(){if(!verifiedDock||!motionAuthorized)return false;try{moving=false;return exchange("HOME").startsWith("OK ");}catch(IOException e){return false;}}
  synchronized void stop(){try{if(port!=null&&verifiedDock)exchange("STOP");}catch(IOException|RuntimeException ignored){}moving=false;}
- public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;motionAuthorized=false;if(connection!=null)connection.close();connection=null;}
+ public synchronized void close(){stop();if(port!=null)try{port.close();}catch(IOException ignored){}port=null;deviceId=-1;verifiedDock=false;maintenanceVerified=false;motionAuthorized=false;if(connection!=null)connection.close();connection=null;}
 }
