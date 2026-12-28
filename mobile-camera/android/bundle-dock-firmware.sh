@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-source_dir="$PWD/dock-firmware/dock_s21fe"
+source_dir="$(cd ../../esp32/dock_s21fe && pwd)"
 out="${1:-$PWD/app/src/main/assets}"
 commit=55019406fd3090c7d86cabd6f9bcff67cb568444
 fqbn='esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=16M,PartitionScheme=default'

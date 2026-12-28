@@ -43,7 +43,7 @@ dependencies {
  def dockAssetDir = file('src/main/assets')
  def dockBundle = tasks.register('bundleDockFirmware', Exec) {
   inputs.file(rootProject.file('bundle-dock-firmware.sh'))
-  inputs.dir(rootProject.file('dock-firmware/dock_s21fe'))
+  inputs.dir(rootProject.file('../../esp32/dock_s21fe'))
   outputs.files(new File(dockAssetDir, 'dock-firmware.txt'), new File(dockAssetDir, 'dock_s21fe.ino.bin'))
   workingDir rootProject.projectDir
   commandLine 'bash', rootProject.file('bundle-dock-firmware.sh').absolutePath, dockAssetDir.absolutePath

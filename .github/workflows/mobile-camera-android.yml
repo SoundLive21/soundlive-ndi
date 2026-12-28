@@ -2,11 +2,12 @@ name: SoundLive Camera Android
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/mobile-camera, feature/scoreboard-camera]
+    branches: [main, feature/mobile-camera, feature/scoreboard-camera, feature/esp32-firmware]
     paths:
       - 'mobile-camera/android/**'
       - 'mobile-camera/ptz-controller/**'
       - 'mobile-camera/native/**'
+      - 'esp32/**'
       - '.github/workflows/mobile-camera-android.yml'
 permissions:
   contents: read
