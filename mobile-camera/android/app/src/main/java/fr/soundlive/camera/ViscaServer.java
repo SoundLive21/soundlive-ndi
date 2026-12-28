@@ -7,7 +7,7 @@ import java.io.IOException;
 
 /** Sony framed UDP VISCA, explicit controller address allowlist. */
 final class ViscaServer implements AutoCloseable {
- interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); default int scoreboardActivity(){return -1;} default int screenState(){return -1;} default boolean setScreenBlanked(boolean blank){return false;} int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); default int[] telemetry(){return null;} boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
+ interface Control { boolean drive(int pan,int tilt,int ps,int ts); boolean home(); boolean zoom(int value); boolean zoomDirect(int value); int zoomPosition(); boolean absolute(int pan,int tilt,int ps,int ts); int[] position(); String motorStatus(); String opticsStatus(); boolean preset(int operation,int slot); int presetMask(); boolean presetSpeed(int pan,int tilt); int tallyState(); boolean streaming(boolean start); int streamingState(); String streamName(); boolean renameStream(String name); int[] cameraOptions(); int overlayFlags(); byte[] scoreboardConfig(); boolean scoreboardSet(byte[] cfg); int[] scoreboardValues(); default int scoreboardActivity(){return -1;} default int[] presetOptions(int slot){return null;} default boolean savePresetOptions(int slot,int mask,int speed){return false;} default boolean editPresetSpeed(int slot,int speed){return false;} default int screenState(){return -1;} default boolean setScreenBlanked(boolean blank){return false;} int[] scoreboardPreview(int slot); int[] scoreboardPreviewDetail(int slot); byte[] scoreboardPreviewDetailPage(int token,int offset); int agentState(); default int[] telemetry(){return null;} boolean cameraOption(int id,int value,int extra); boolean focus(int mode); int focusMode(); int[][] imageSettings(int group); boolean imageSet(int group,int[][] values); void stop(); }
  private final Control control;
  private final java.util.Set<InetAddress> allowed;
  private final DatagramSocket socket;
@@ -53,6 +53,17 @@ final class ViscaServer implements AutoCloseable {
  private byte[] execute(byte[] p,int type){
   if(p.length<4||u(p[0])!=0x81||u(p[p.length-1])!=255)return bytes(0x90,0x60,2,255);
   int c=u(p[1]),a=u(p[2]),b=p.length>4?u(p[3]):-1;
+  // Selective preset extension: capabilities and stored options, or explicit save/edit.
+  if(a==0x7e&&b==0x65){
+   if(type==0x0110&&c==9&&p.length==6&&u(p[4])<8){int[] v=control.presetOptions(u(p[4]));return v!=null&&v.length==4?bytes(0x90,0x50,v[0],v[1],v[2],v[3],255):bytes(0x90,0x60,0x41,255);}
+   if(type==0x0100&&c==1&&p.length==8&&u(p[4])<8){
+    int slot=u(p[4]),mask=u(p[5]),speed=u(p[6]);boolean valid=mask>0&&mask<=15&&(mask&7)!=0&&((mask&8)==0?speed==0:(mask&1)!=0&&speed>=1&&speed<=100);
+    if(!valid)return bytes(0x90,0x60,2,255);
+    return control.savePresetOptions(slot,mask,speed)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+   }
+   if(type==0x0100&&c==1&&p.length==7&&u(p[4])<8&&u(p[5])>=1&&u(p[5])<=100)return control.editPresetSpeed(u(p[4]),u(p[5]))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+   return bytes(0x90,0x60,2,255);
+  }
   // Private SoundLive display blackout extension. Explicit desired state, not a toggle.
   if(a==0x7e&&b==0x64){
    if(type==0x0110&&c==9&&p.length==5){int state=control.screenState();return state==0||state==1?bytes(0x90,0x50,state,255):bytes(0x90,0x60,0x41,255);}

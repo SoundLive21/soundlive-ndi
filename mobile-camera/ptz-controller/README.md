@@ -47,3 +47,5 @@ java -cp /tmp/sl-ptz-java fr.soundlive.ptz.ScoreboardTransportTest
 Dans les options de la caméra, le bouton Éteindre l’écran / Rallumer l’écran agit immédiatement et conserve la diffusion. Le double appui local sur l'écran noir rallume aussi la caméra. Le contrôleur relit son état. Nécessite une caméra SoundLive compatible.
 
 Ordre des blocs à droite : Réglages image, Zoom, Positions mémorisées, Mise au point.
+
+L'appui long sur un preset ouvre « Enregistrer la position actuelle » : cases à cocher PAN/TILT, zoom, mise au point et vitesse (selon les possibilités de la caméra). Une mise au point mémorisée rappelle la distance en manuel ; une option décochée reste inchangée. Les presets existants sont conservés.
