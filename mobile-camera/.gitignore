@@ -8,3 +8,5 @@
 **/*.so
 **/*.a
 **/*.xcframework/
+/android/app/src/main/assets/dock-firmware.txt
+/android/app/src/main/assets/dock_s21fe.ino.bin

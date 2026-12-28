@@ -7,8 +7,8 @@ android {
   applicationId 'fr.soundlive.camera'
   minSdk 26
   targetSdk 35
-  versionCode 53
-  versionName '0.3.50'
+  versionCode 54
+  versionName '0.3.51'
   ndk { abiFilters 'arm64-v8a' }
   externalNativeBuild { cmake { arguments "-DNDI_SDK_DIR=" + ndiSdkDir } }
  }
@@ -38,6 +38,19 @@ dependencies {
  }
  android.sourceSets.main.res.srcDir(generatedIcons)
  tasks.named('preBuild').configure { dependsOn('generateSoundLiveIcons') }
+
+ // Compile the pinned firmware when packaging assets, including a clean checkout.
+ def dockAssetDir = file('src/main/assets')
+ def dockBundle = tasks.register('bundleDockFirmware', Exec) {
+  inputs.file(rootProject.file('bundle-dock-firmware.sh'))
+  inputs.dir(rootProject.file('dock-firmware/dock_s21fe'))
+  outputs.files(new File(dockAssetDir, 'dock-firmware.txt'), new File(dockAssetDir, 'dock_s21fe.ino.bin'))
+  workingDir rootProject.projectDir
+  commandLine 'bash', rootProject.file('bundle-dock-firmware.sh').absolutePath, dockAssetDir.absolutePath
+ }
+ tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
+  dependsOn(dockBundle)
+ }
 
  // Stage the licensed runtime explicitly: CMake's imported dependency is not
  // reliably included in the APK by the existing build configuration.
@@ -71,6 +84,17 @@ dependencies {
      if (entry == null || entry.size <= 0) {
       throw new GradleException("Missing native library in APK: ${path}")
      }
+    }
+    def firmwareEntry = zip.getEntry('assets/dock_s21fe.ino.bin')
+    def infoEntry = zip.getEntry('assets/dock-firmware.txt')
+    if (firmwareEntry == null || infoEntry == null || firmwareEntry.size < 1024) {
+     throw new GradleException('Missing ESP32 firmware or metadata in APK')
+    }
+    def meta = zip.getInputStream(infoEntry).getText('UTF-8').readLines()
+    byte[] firmware = zip.getInputStream(firmwareEntry).bytes
+    def md5 = java.security.MessageDigest.getInstance('MD5').digest(firmware).encodeHex().toString()
+    if (meta.size() < 3 || meta[0] != '14' || (firmware[0] & 0xff) != 0xe9 || meta[1] != md5) {
+     throw new GradleException('Invalid ESP32 V14 firmware / MD5 in APK')
     }
    }
   }

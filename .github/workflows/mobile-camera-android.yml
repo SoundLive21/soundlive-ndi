@@ -43,6 +43,11 @@ jobs:
           mkdir -p /tmp/sl-score-java
           javac -d /tmp/sl-score-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/ViscaServer.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/ViscaClient.java mobile-camera/tests/ScoreboardTransportTest.java
           java -cp /tmp/sl-score-java fr.soundlive.ptz.ScoreboardTransportTest
+      - name: Test ESP32 firmware metadata and update priority
+        run: |
+          mkdir -p /tmp/sl-dock-java
+          javac -d /tmp/sl-dock-java mobile-camera/android/app/src/main/java/fr/soundlive/camera/DockFirmwareInfo.java mobile-camera/tests/DockFirmwareInfoTest.java
+          java -cp /tmp/sl-dock-java fr.soundlive.camera.DockFirmwareInfoTest
       - name: Test capture cadence and nonblocking NDI sender
         run: |
           mkdir -p /tmp/sl-cadence
@@ -60,6 +65,13 @@ jobs:
         run: |
           gradle --no-daemon -p mobile-camera/android :app:compileDebugJavaWithJavac
           gradle --no-daemon -p mobile-camera/ptz-controller :app:compileDebugJavaWithJavac
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 firmware toolchain
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.12 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+      - name: Compile embedded ESP32 V14
+        run: gradle --no-daemon -p mobile-camera/android :app:bundleDockFirmware
       - name: Prepare licensed NDI Android SDK
         shell: bash
         run: |
@@ -83,6 +95,8 @@ jobs:
           apk=mobile-camera/android/app/build/outputs/apk/debug/app-debug.apk
           unzip -l "$apk" | grep 'lib/arm64-v8a/libndi.so'
           unzip -l "$apk" | grep 'lib/arm64-v8a/libsoundlive_jni.so'
+          unzip -l "$apk" | grep 'assets/dock_s21fe.ino.bin'
+          unzip -p "$apk" assets/dock-firmware.txt
           cp "$apk" "$RUNNER_TEMP/SoundLive-Camera.apk"
       - name: Build PTZ controller debug APK
         working-directory: mobile-camera/ptz-controller

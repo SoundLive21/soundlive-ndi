@@ -22,7 +22,30 @@ final class DockSerial implements AutoCloseable {
  private boolean moving;
  private int lastPan,lastTilt,lastPs,lastTs;
  DockSerial(Context c){context=c;manager=(UsbManager)c.getSystemService(Context.USB_SERVICE);}
- List<UsbSerialDriver> devices(){if(manager==null)return java.util.Collections.emptyList();try{return UsbSerialProber.getDefaultProber().findAllDrivers(manager);}catch(RuntimeException e){return java.util.Collections.emptyList();}}
+ List<UsbSerialDriver> devices(){
+  if(manager==null)return java.util.Collections.emptyList();
+  java.util.ArrayList<UsbSerialDriver> found=new java.util.ArrayList<>();
+  try{found.addAll(UsbSerialProber.getDefaultProber().findAllDrivers(manager));}catch(RuntimeException ignored){}
+  // ESP32-S3 TinyUSB CDC + MIDI: probe CDC interfaces if not detected by the library.
+  try{for(UsbDevice d:manager.getDeviceList().values()){
+   if(d.getVendorId()!=0x303a||found.stream().anyMatch(x->x.getDevice().getDeviceId()==d.getDeviceId()))continue;
+   boolean control=false,data=false;for(int i=0;i<d.getInterfaceCount();i++){
+    int cls=d.getInterface(i).getInterfaceClass();control|=cls==UsbConstants.USB_CLASS_COMM;data|=cls==UsbConstants.USB_CLASS_CDC_DATA;
+   }
+   if(control&&data)found.add(new CdcAcmSerialDriver(d));
+  }}catch(RuntimeException ignored){}
+  return found;
+ }
+ List<UsbSerialDriver> candidates(int vendor,int product){
+  java.util.ArrayList<UsbSerialDriver> preferred=new java.util.ArrayList<>(),esp=new java.util.ArrayList<>();
+  for(UsbSerialDriver driver:devices()){
+   UsbDevice d=driver.getDevice();
+   if(d.getVendorId()==vendor&&d.getProductId()==product)preferred.add(driver);
+   if(d.getVendorId()==0x303a)esp.add(driver);
+  }
+  // Accept a changed ESP32 product ID only via a verified STATUS response.
+  return preferred.isEmpty()?esp:preferred;
+ }
  synchronized boolean connect(UsbSerialDriver driver)throws IOException{
   UsbDevice d=driver.getDevice();if(port!=null&&verifiedDock&&deviceId==d.getDeviceId())return true;close();
   if(!manager.hasPermission(d)){
