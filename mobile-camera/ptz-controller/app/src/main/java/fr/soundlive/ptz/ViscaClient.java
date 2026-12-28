@@ -79,6 +79,15 @@ final class ViscaClient implements AutoCloseable {
   int[] p=new int[cfg.length+5];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x5d;
   for(int i=0;i<cfg.length;i++)p[4+i]=u(cfg[i]);p[p.length-1]=255;command(p);
  }
+ int[] remoteDockState()throws IOException{
+  byte[] p=transact(0x0110,0x81,9,0x7e,0x66,255);
+  if(p.length!=22||u(p[2])>9||u(p[3])>3||u(p[4])>8)throw new IOException("État ESP32 invalide");
+  return new int[]{u(p[2]),imageInt(p,5),imageInt(p,13),u(p[3]),u(p[4])};
+ }
+ void remoteDockCommand(int op,int device,int token)throws IOException{
+  int[] p=new int[22];p[0]=0x81;p[1]=1;p[2]=0x7e;p[3]=0x66;p[4]=op;
+  for(int i=0;i<8;i++){p[5+i]=(device>>>(28-4*i))&15;p[13+i]=(token>>>(28-4*i))&15;}p[21]=255;command(p);
+ }
  int[] presetOptions(int slot)throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x65,slot,255);
   if(p.length!=7||u(p[2])>15||u(p[3])>15||u(p[4])>100||!(u(p[5])==0||u(p[5])==1||u(p[5])==3))throw new IOException("Options de preset indisponibles");

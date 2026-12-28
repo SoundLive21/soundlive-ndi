@@ -46,6 +46,10 @@ java -cp /tmp/sl-ptz-java fr.soundlive.ptz.ScoreboardTransportTest
 
 Dans les options de la caméra, le bouton Éteindre l’écran / Rallumer l’écran agit immédiatement et conserve la diffusion. Le double appui local sur l'écran noir rallume aussi la caméra. Le contrôleur relit son état. Nécessite une caméra SoundLive compatible.
 
-Ordre des blocs à droite : Réglages image, Zoom, Positions mémorisées, Mise au point.
+Ordre des blocs à droite : Réglages image, Positions mémorisées, Mise au point, Zoom.
 
 L'appui long sur un preset ouvre « Enregistrer la position actuelle » : cases à cocher PAN/TILT, zoom, mise au point et vitesse (selon les possibilités de la caméra). Une mise au point mémorisée rappelle la distance en manuel ; une option décochée reste inchangée. Les presets existants sont conservés.
+
+Dans Options caméra : l'état ESP32 et les boutons « Reconnecter ESP32 » / « Réarmer les moteurs » fonctionnent avec les caméras Android SoundLive compatibles. L'armement réel nécessite la confirmation de calibration et d'alignement physique ; le résultat est relu sur la caméra. Les commandes ne coupent pas la diffusion NDI.
+
+Le gros plan HDMI affiche la valeur de zoom réelle lue via VISCA, le rappel de preset de la console et les quatre valeurs de course PAN/TILT (consignes, pas de retour encodeur). Les indicateurs utilisent les mêmes seuils de couleur que le joystick, avec clignotement à 100 %. Aucune nouvelle réception NDI. Le titre PAN/TILT précède les boutons Vitesse, Home et Position absolue.
