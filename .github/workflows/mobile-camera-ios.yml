@@ -5,7 +5,7 @@ on:
       runner:
         description: "Machine macOS de compilation"
         required: true
-        default: macos-15-intel
+        default: macos-15
         type: choice
         options:
           - macos-15-intel
@@ -21,7 +21,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 30
     env:
       SDK_URL: ${{ secrets.NDI_APPLE_SDK_URL }}
@@ -41,6 +41,8 @@ jobs:
         run: |
           swiftc mobile-camera/ios/Sources/FrameCadence.swift mobile-camera/tests/FrameCadenceTest.swift -o /tmp/sl-ios-cadence
           /tmp/sl-ios-cadence
+          swiftc mobile-camera/ios/Sources/PreviewHistogram.swift mobile-camera/tests/PreviewHistogramTest.swift -o /tmp/sl-ios-histogram
+          /tmp/sl-ios-histogram
           c++ -std=c++17 -Wall -Wextra -Werror -pthread -DSL_NDI_MOCK_NO_ASYNC -Imobile-camera/tests/sender-mock -Imobile-camera/native mobile-camera/native/sender.cpp mobile-camera/native/queued_sender.cpp mobile-camera/tests/test_queued_sender.cpp -o /tmp/sl-ios-sender
           /tmp/sl-ios-sender
       - name: Install build tools

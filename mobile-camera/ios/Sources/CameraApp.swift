@@ -157,8 +157,31 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
     private var device: AVCaptureDevice?
     private var captureOrientation: AVCaptureVideoOrientation = .portrait
     private var activePro = ProSettings()
-    private var imageCorrection = ImageCorrection()
+    private var imageCorrection = ImageCorrection(histogram: UserDefaults.standard.bool(forKey: "imageHistogram"))
+    @Published private(set) var gridEnabled = UserDefaults.standard.bool(forKey: "gridEnabled")
+    @Published private(set) var histogramEnabled = UserDefaults.standard.bool(forKey: "imageHistogram")
     @Published private(set) var histBins: [UInt32] = []
+    private var previewHistogramAt: TimeInterval = 0
+    // Main-thread state shared by SwiftUI controls and VISCA. Only the image-processing
+    // copy is touched on the capture queue; no stored SwiftUI view snapshot is needed.
+    func setGridEnabled(_ enabled: Bool) {
+        gridEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "gridEnabled")
+    }
+    func setHistogramEnabled(_ enabled: Bool) {
+        guard histogramEnabled != enabled else { return }
+        histogramEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "imageHistogram")
+        histBins = []
+        queue.async {
+            self.imageCorrection.histogram = enabled
+            self.previewHistogramAt = 0
+            self.applyImageOnQueue()
+        }
+    }
+    private var overlayFlags: UInt8 {
+        (gridEnabled ? UInt8(1) : 0) | (histogramEnabled ? UInt8(2) : 0)
+    }
     @Published private(set) var capabilities = ProCapabilities()
     @Published private(set) var zoom: CGFloat = 1
     @Published private(set) var tally: CameraTally = .off
@@ -191,7 +214,6 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             return error
         }
     }
-    var readOverlayFlags: (() -> UInt8)?
     var readAgentState: (() -> UInt8)?
     private var liveStarted: TimeInterval = 0
     var applyCameraOption: ((Int, Int, Int) -> Bool)?
@@ -200,7 +222,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         guard p.count >= 5, p.first == 0x81, p.last == 0xff else { return error }
         return DispatchQueue.main.sync {
             guard self.viscaActive else { return error }
-            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] == 7, let flags = self.readOverlayFlags?() { return [0x90,0x50,flags,0xff] }
+            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] == 7 { return [0x90,0x50,self.overlayFlags,0xff] }
             if type == 0x0110 && p[1] == 9 && p.count == 5,
                let values = self.readCameraOptions?(), values.count == 11 {
                 return [0x90,0x50,1] + values + [0xff]
@@ -729,7 +751,16 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         restoreSensorRate()
         try? AVAudioSession.sharedInstance().setActive(false)
     }
-    func applyImage(_ settings: ImageCorrection) { queue.async { self.imageCorrection = settings; self.applyImageOnQueue() } }
+    func applyImage(_ settings: ImageCorrection) {
+        queue.async {
+            var next = settings
+            // The independently controlled histogram flag must not be overwritten by a
+            // delayed image-settings update.
+            next.histogram = self.imageCorrection.histogram
+            self.imageCorrection = next
+            self.applyImageOnQueue()
+        }
+    }
     private func applyImageOnQueue() {
         let p = imageCorrection
         if let s = sender { sl_queued_image_controls(s, Float(p.brightness), Float(p.contrast), Float(p.saturation), Float(p.gamma), p.histogram ? 1 : 0) }
@@ -745,7 +776,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let next: CameraTally = (bits & 2) != 0 ? .program : (bits & 1) != 0 ? .preview : .available
             DispatchQueue.main.async {
                 guard self.live else { return }
-                self.tally = next; self.receivers = Int(count); self.histBins = valid ? bins : []
+                self.tally = next; self.receivers = Int(count); self.histBins = self.histogramEnabled && valid ? bins : []
                 self.status = "Source NDI active • \(count) récepteur(s)"
             }
         }
@@ -839,7 +870,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         if output === videoOutput && sender != nil { dropCount += 1 }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard sender != nil || Scoreboard.enabled else { return }
+        guard sender != nil || Scoreboard.enabled || (output === videoOutput && imageCorrection.histogram) else { return }
         if output === videoOutput {
             let tracking = sender != nil
             if tracking { captureCount += 1 }
@@ -847,7 +878,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let timestamp = seconds.isFinite && seconds >= 0 && seconds < 9_000_000_000 ? Int64((seconds*1e9).rounded()) : -1
             let sendFrame = tracking && cadence.accept(timestampNs: timestamp, fps: fps)
             if tracking && !sendFrame { pacedCount += 1 }
-            guard sendFrame || Scoreboard.enabled else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let samplePreview = !tracking && imageCorrection.histogram && now - previewHistogramAt >= 0.25
+            guard sendFrame || Scoreboard.enabled || samplePreview else { return }
             guard let image = CMSampleBufferGetImageBuffer(sample),
                   CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return }
             defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
@@ -855,6 +888,13 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
             let w = Int32(CVPixelBufferGetWidth(image)), h = Int32(CVPixelBufferGetHeight(image)), stride = Int32(CVPixelBufferGetBytesPerRow(image))
             let uyvy = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_422YpCbCr8
             let bytes = p.assumingMemoryBound(to: UInt8.self)
+            if samplePreview && (uyvy || CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA) {
+                previewHistogramAt = now
+                let bins = PreviewHistogram.sample(bytes, width: Int(w), height: Int(h), stride: Int(stride), uyvy: uyvy)
+                DispatchQueue.main.async {
+                    if self.histogramEnabled && !self.live { self.histBins = bins }
+                }
+            }
             defer {
                 if Scoreboard.enabled {
                     let started = ProcessInfo.processInfo.systemUptime
@@ -991,14 +1031,18 @@ struct CameraGrid: View {
         GeometryReader { geo in
             let width = min(geo.size.width, geo.size.height * aspect)
             let height = width / aspect
-            Path { p in
+            let lines = Path { p in
                 let x = (geo.size.width - width) / 2, y = (geo.size.height - height) / 2
                 for i in 1...2 {
                     let dx = width * CGFloat(i) / 3, dy = height * CGFloat(i) / 3
                     p.move(to: CGPoint(x: x + dx, y: y)); p.addLine(to: CGPoint(x: x + dx, y: y + height))
                     p.move(to: CGPoint(x: x, y: y + dy)); p.addLine(to: CGPoint(x: x + width, y: y + dy))
                 }
-            }.stroke(.white.opacity(0.65), lineWidth: 1)
+            }
+            ZStack {
+                lines.stroke(Color.black.opacity(0.65), lineWidth: 3)
+                lines.stroke(Color.white.opacity(0.95), lineWidth: 1.2)
+            }
         }.allowsHitTesting(false)
     }
 }
@@ -1125,14 +1169,12 @@ struct CameraScreen: View {
     @AppStorage("tallyText") private var tallyText = true
     @AppStorage("tallyVibrate") private var tallyVibrate = false
     @AppStorage("tallyWidth") private var tallyWidth = 4
-    @AppStorage("gridEnabled") private var grid = false
     @AppStorage("fastYuv") private var fastYuv = true
     @AppStorage("imageBrightness") private var brightness = 0.0
     @AppStorage("imageContrast") private var contrast = 1.0
     @AppStorage("imageSaturation") private var saturation = 1.0
     @AppStorage("imageGamma") private var gamma = 1.0
-    @AppStorage("imageHistogram") private var histogram = false
-    private var correction: ImageCorrection { ImageCorrection(brightness: brightness,contrast: contrast,saturation: saturation,gamma: gamma,histogram: histogram) }
+    private var correction: ImageCorrection { ImageCorrection(brightness: brightness,contrast: contrast,saturation: saturation,gamma: gamma) }
     @State private var showImage = false
     @AppStorage("ndiCameraName") private var name = "SoundLive " + UIDevice.current.model
     @AppStorage("ndiMachineName") private var machineName = ""
@@ -1183,11 +1225,12 @@ struct CameraScreen: View {
         mask |= 1 << (h * 4 + f)
         let orientationValue = CameraOrientation(rawValue: orientationRaw)?.rawValue ?? 0
         let microphoneValue: UInt8 = (engine.live ? engine.audioActive : mic) ? 1 : 0
-        let values: [UInt8] = [microphoneValue, grid ? 1 : 0, UInt8(h), UInt8(f), UInt8(orientationValue), front ? 1 : 0, agentEnabled ? 1 : 0]
+        let values: [UInt8] = [microphoneValue, engine.gridEnabled ? 1 : 0, UInt8(h), UInt8(f), UInt8(orientationValue), front ? 1 : 0, agentEnabled ? 1 : 0]
         return values + [UInt8((mask >> 12) & 15), UInt8((mask >> 8) & 15), UInt8((mask >> 4) & 15), UInt8(mask & 15)]
     }
     private func setCameraOption(_ id: Int, _ value: Int, _ extra: Int) -> Bool {
-        guard phase == .active else { return false }
+        // The callback may have been installed during an earlier SwiftUI scene phase.
+        guard UIApplication.shared.applicationState == .active else { return false }
         switch id {
         case 1:
             guard (0...1).contains(value) else { return false }
@@ -1197,11 +1240,10 @@ struct CameraScreen: View {
             if engine.live { engine.setMicrophone(mic) }
         case 2:
             guard (0...1).contains(value) else { return false }
-            grid = value == 1
+            engine.setGridEnabled(value == 1)
         case 7:
             guard (0...1).contains(value) else { return false }
-            histogram = value == 1
-            engine.applyImage(correction)
+            engine.setHistogramEnabled(value == 1)
         case 3:
             guard engine.tally != .program, (0...3).contains(value), (0...3).contains(extra) else { return false }
             let heights = [720,1080,1440,2160], rates = [25,30,50,60]
@@ -1329,7 +1371,7 @@ struct CameraScreen: View {
                 Button("−") { engine.setZoom(engine.zoom / 1.12); revealZoom() }
                 Button("1×") { engine.setZoom(1); revealZoom() }
                 Button("+") { engine.setZoom(engine.zoom * 1.12); revealZoom() }
-                Button("Grille") { grid.toggle() }.tint(grid ? .green : .white)
+                Button("Grille") { engine.setGridEnabled(!engine.gridEnabled) }.tint(engine.gridEnabled ? .green : .white)
             }.buttonStyle(.bordered).font(.caption.bold())
             HStack {
                 Button("Tally") { showTally = true }
@@ -1365,7 +1407,8 @@ struct CameraScreen: View {
         GeometryReader { geo in
             ZStack {
                 CameraPreview(engine: engine, orientation: orientation, toggleFullscreen: { fullscreen.toggle() }, showZoom: revealZoom)
-                if grid { CameraGrid(aspect: engine.videoAspect) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay { if engine.gridEnabled { CameraGrid(aspect: engine.videoAspect) } }
                 if engine.live && engine.audioActive { HStack { Spacer(); CameraAudioMeter(peaks: engine.audioPeaks) }.padding(.trailing,10).allowsHitTesting(false) }
                 if tallyEnabled { Rectangle().strokeBorder(engine.tally.color, lineWidth: CGFloat(tallyWidth)).allowsHitTesting(false) }
                 VStack {
@@ -1376,7 +1419,15 @@ struct CameraScreen: View {
                             HStack { tallyIndicator; Spacer(minLength:0) }
                         }
                     }.padding(8)
-                    if histogram && engine.live && !engine.histBins.isEmpty { HStack { ImageHistogramView(bins: engine.histBins); Spacer() }.padding(.horizontal,10) }
+                    if engine.histogramEnabled {
+                        HStack {
+                            ImageHistogramView(bins: engine.histBins)
+                                .overlay { if engine.histBins.isEmpty { Text("Histogramme · attente").font(.caption2).foregroundStyle(.white) } }
+                                .accessibilityLabel(engine.live ? "Histogramme du flux transmis" : "Histogramme de l’aperçu caméra")
+                                .fixedSize()
+                            Spacer()
+                        }.padding(.horizontal,10).layoutPriority(1).allowsHitTesting(false)
+                    }
                     if now < zoomUntil { Text(String(format: "%.1f×", Double(engine.zoom))).font(.headline).padding(10).background(.black.opacity(0.7), in: Capsule()).allowsHitTesting(false) }
                     Spacer()
                     if fullscreen {
@@ -1392,8 +1443,8 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readScreenState = { screenBlackout.blanked ? 1 : 0 }; engine.setScreenBlanked = { screenBlackout.set($0) }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh(); restoreVisca() }
-        .onDisappear { screenBlackout.set(false); engine.readScreenState = nil; engine.setScreenBlanked = nil; engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
+        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readScreenState = { screenBlackout.blanked ? 1 : 0 }; engine.setScreenBlanked = { screenBlackout.set($0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh(); restoreVisca() }
+        .onDisappear { screenBlackout.set(false); engine.readScreenState = nil; engine.setScreenBlanked = nil; engine.readAgentState = nil; engine.readCameraOptions = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
         .onChange(of: resolution) { _ in refresh() }
@@ -1498,8 +1549,8 @@ struct CameraScreen: View {
                         Text(String(format: "Contraste : %.2f×", contrast)); Slider(value: $contrast,in: 0.5...1.5,step: 0.01)
                         Text(String(format: "Saturation : %.2f×", saturation)); Slider(value: $saturation,in: 0...2,step: 0.01)
                         Text(String(format: "Gamma : %.2f", gamma)); Slider(value: $gamma,in: 0.5...2,step: 0.01)
-                        Toggle("Histogramme du flux transmis",isOn: $histogram)
-                        Text("Les corrections modifient le flux NDI, pas l’aperçu caméra natif. L’histogramme mesure le flux corrigé pendant la diffusion.").font(.caption)
+                        Toggle("Histogramme",isOn: Binding(get: { engine.histogramEnabled }, set: { engine.setHistogramEnabled($0) }))
+                        Text("Les corrections modifient le flux NDI, pas l’aperçu caméra natif. L’histogramme mesure le flux corrigé en diffusion et l’aperçu caméra hors diffusion.").font(.caption)
                     }
                 }.navigationTitle("Qualité d’image")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { showImage = false } } }
