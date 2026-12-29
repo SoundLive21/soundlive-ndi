@@ -46,5 +46,23 @@ int main(){
  assert(created==4&&activeReceivers==1);
  Java_fr_soundlive_ptz_NdiReceiver_close(&env,nullptr,preview);Java_fr_soundlive_ptz_NdiReceiver_close(&env,nullptr,fallback);
  until([&]{return activeReceivers==0&&a.refs==0;});
- std::cout<<"PTZ: 20 selections, two persistent receivers, OCR, blocked surface and LOW fallback OK\n";
+ // HD big view must coexist with LOW previews; only same-quality sessions are shared.
+ noLow=false;
+ auto lowA=Java_fr_soundlive_ptz_NdiReceiver_pin(&env,nullptr,"10.10.2.42","Camera",false);
+ auto lowB=Java_fr_soundlive_ptz_NdiReceiver_pin(&env,nullptr,"10.10.2.51","Camera2",false);
+ auto small=Java_fr_soundlive_ptz_NdiReceiver_open(&env,nullptr,&a,"10.10.2.42","Camera",false,false);
+ auto hd=Java_fr_soundlive_ptz_NdiReceiver_open(&env,nullptr,&main,"10.10.2.42","Camera",true,true);
+ auto id=[](jlong h){return Java_fr_soundlive_ptz_NdiReceiver_sessionId(nullptr,nullptr,h);};
+ until([&]{return activeReceivers==3&&Java_fr_soundlive_ptz_NdiReceiver_renderStatus(&env,nullptr,hd)==1&&Java_fr_soundlive_ptz_NdiReceiver_renderStatus(&env,nullptr,small)==1;});
+ assert(id(lowA)==id(small)&&id(lowA)!=id(hd));
+ assert(Java_fr_soundlive_ptz_NdiReceiver_quality(&env,nullptr,small)==0&&Java_fr_soundlive_ptz_NdiReceiver_quality(&env,nullptr,hd)==1);
+ assert(Java_fr_soundlive_ptz_NdiReceiver_rebind(&env,nullptr,hd,"10.10.2.51","Camera2",true));
+ until([&]{return activeReceivers==3&&main.lastPixel==51&&Java_fr_soundlive_ptz_NdiReceiver_renderStatus(&env,nullptr,hd)==1;});
+ assert(id(hd)!=id(lowB)&&id(small)==id(lowA));
+ assert(Java_fr_soundlive_ptz_NdiReceiver_rebind(&env,nullptr,hd,"10.10.2.51","Camera2",false));
+ until([&]{return activeReceivers==2&&id(hd)==id(lowB)&&Java_fr_soundlive_ptz_NdiReceiver_renderStatus(&env,nullptr,hd)==1;});
+ assert(Java_fr_soundlive_ptz_NdiReceiver_quality(&env,nullptr,hd)==0);
+ for(auto h:{hd,small,lowA,lowB})Java_fr_soundlive_ptz_NdiReceiver_close(&env,nullptr,h);
+ until([&]{return activeReceivers==0&&main.refs==0&&a.refs==0;});
+ std::cout<<"PTZ: shared LOW, independent HD, camera switching and LOW fallback OK\n";
 }
