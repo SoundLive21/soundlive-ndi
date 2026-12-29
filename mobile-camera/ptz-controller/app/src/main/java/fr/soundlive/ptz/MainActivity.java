@@ -1104,13 +1104,21 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   speedLabel=label("",15);speedLabel.setTypeface(null,Typeface.BOLD);add(left,speedLabel);
   int oldSpeed=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false)?30:Math.round(getPreferences(MODE_PRIVATE).getInt("ptz_speed",12)*100f/24);
   speed=new SeekBar(this);speed.setMin(1);speed.setMax(100);speed.setProgress(Math.max(1,Math.min(100,getPreferences(MODE_PRIVATE).getInt("ptz_speed_percent",oldSpeed))));
-  speed.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563b8));speed.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff60a5fa));
+  // Larger speed track and thumb, without changing its range or listeners.
+  GradientDrawable speedTrack=shape(0xff475970,5),speedFill=shape(0xff2563b8,5);
+  android.graphics.drawable.ClipDrawable speedProgress=new android.graphics.drawable.ClipDrawable(speedFill,Gravity.LEFT,android.graphics.drawable.ClipDrawable.HORIZONTAL);
+  android.graphics.drawable.LayerDrawable speedLayers=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{speedTrack,speedProgress});
+  speedLayers.setId(0,android.R.id.background);speedLayers.setId(1,android.R.id.progress);
+  for(int i=0;i<2;i++){speedLayers.setLayerHeight(i,dp(10));speedLayers.setLayerGravity(i,Gravity.FILL_HORIZONTAL|Gravity.CENTER_VERTICAL);}
+  speed.setProgressDrawable(speedLayers);
+  GradientDrawable speedThumb=new GradientDrawable();speedThumb.setShape(GradientDrawable.OVAL);speedThumb.setSize(dp(36),dp(36));speedThumb.setColor(0xff60a5fa);speed.setThumb(speedThumb);
+  speed.setPadding(dp(20),dp(6),dp(20),dp(6));
   speed.setContentDescription("Vitesse de déplacement PAN / TILT");refreshSpeedLabel();
   speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    public void onStartTrackingTouch(SeekBar s){}
    public void onStopTrackingTouch(SeekBar s){saveSpeed();}
    public void onProgressChanged(SeekBar s,int v,boolean user){refreshSpeedLabel();if(user){saveSpeed();sendDriveIfChanged();}}
-  });add(left,speed);
+  });LinearLayout.LayoutParams speedLp=new LinearLayout.LayoutParams(-1,dp(60));speedLp.setMargins(0,dp(4),0,dp(4));left.addView(speed,speedLp);
   LinearLayout axisRow=row();
   for(JoystickAxis axis:JoystickAxis.values()){
    Button b=button(axis.label,BLUE,()->{if(axis==JoystickAxis.CUSTOM)showCustomAxisDialog();else selectJoystickAxis(axis);});b.setTextSize(axis==JoystickAxis.CUSTOM?12:15);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),0,dp(2),0);axisButtons[axis.ordinal()]=b;cell(axisRow,b);
