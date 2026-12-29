@@ -368,7 +368,8 @@ public final class MainActivity extends Activity {
  private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
  private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
  private void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));l.addView(v,p);}
- private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
+ private void cell(LinearLayout l,View v){cell(l,v,48);}
+ private void cell(LinearLayout l,View v,int height){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(height),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
  private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
  private void report(String text){ui.post(()->{if(!isDestroyed())notifyMessage(text,RED);});}
  private void run(Job job){run(job,null);}
@@ -740,17 +741,17 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float position=0;boolean held=false;
   FocusSlider(){super(MainActivity.this);setContentDescription("Netteté manuelle progressive : près à gauche, loin à droite");}
   void reset(){position=0;held=false;invalidate();}
-  float left(){return dp(35);}
-  float right(){return Math.max(left()+1,getWidth()-dp(35));}
+  float left(){return Math.min(dp(26),getWidth()/4f);}
+  float right(){return Math.max(left()+1,getWidth()-left());}
   @Override protected void onDraw(Canvas c){
    super.onDraw(c);float l=left(),r=right(),mid=(l+r)/2,y=getHeight()/2f,half=(r-l)/2;
-   p.setColor(0xff475970);p.setStrokeWidth(dp(6));p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(l,y,r,y,p);
+   p.setColor(0xff475970);p.setStrokeWidth(dp(10));p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(l,y,r,y,p);
    p.setColor(isEnabled()?RED:0xff707985);c.drawLine(mid,y,mid+position*half,y,p);
-   p.setColor(0xff9aaabd);p.setStrokeWidth(dp(2));c.drawLine(mid,y-dp(10),mid,y+dp(10),p);
-   p.setColor(isEnabled()?RED:0xff707985);c.drawCircle(mid+position*half,y,dp(15),p);
-   p.setColor(WHITE);p.setTextSize(dp(11));p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
-   c.drawText("PRÈS",dp(17),y+dp(4),p);c.drawText("LOIN",getWidth()-dp(17),y+dp(4),p);
-   c.drawText(position==0?"STOP":(position<0?"PRÈS":"LOIN")+" "+(focusLevel+1)+"/8",mid,dp(13),p);
+   p.setColor(0xff9aaabd);p.setStrokeWidth(dp(3));c.drawLine(mid,y-dp(15),mid,y+dp(15),p);
+   p.setColor(isEnabled()?RED:0xff707985);c.drawCircle(mid+position*half,y,dp(21),p);
+   p.setColor(WHITE);p.setTextSize(dp(14));p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
+   c.drawText("PRÈS",l,y+dp(39),p);c.drawText("LOIN",r,y+dp(39),p);
+   c.drawText(position==0?"STOP":(position<0?"PRÈS":"LOIN")+" "+(focusLevel+1)+"/8",mid,y-dp(30),p);
   }
   @Override public boolean onTouchEvent(MotionEvent e){
    switch(e.getActionMasked()){
@@ -804,17 +805,17 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float position=0;boolean held=false;
   ZoomSlider(){super(MainActivity.this);setContentDescription("Zoom progressif, retour au centre pour arrêter");}
   void reset(){position=0;held=false;invalidate();}
-  float left(){return dp(28);}
-  float right(){return Math.max(left()+1,getWidth()-dp(28));}
+  float left(){return Math.min(dp(26),getWidth()/4f);}
+  float right(){return Math.max(left()+1,getWidth()-left());}
   @Override protected void onDraw(Canvas c){
    super.onDraw(c);float l=left(),r=right(),mid=(l+r)/2,y=getHeight()/2f,half=(r-l)/2;
-   p.setColor(0xff475970);p.setStrokeWidth(dp(6));p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(l,y,r,y,p);
+   p.setColor(0xff475970);p.setStrokeWidth(dp(10));p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(l,y,r,y,p);
    p.setColor(0xffb72834);c.drawLine(mid,y,mid+position*half,y,p);
-   p.setColor(0xff9aaabd);p.setStrokeWidth(dp(2));c.drawLine(mid,y-dp(10),mid,y+dp(10),p);
-   p.setColor(0xffb72834);c.drawCircle(mid+position*half,y,dp(15),p);
-   p.setColor(WHITE);p.setTextSize(dp(14));p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
-   c.drawText("−",dp(10),y+dp(5),p);c.drawText("+",getWidth()-dp(10),y+dp(5),p);
-   p.setTextSize(dp(11));c.drawText(position==0?"STOP":(position>0?"+":"−")+Math.min(8,1+(int)((Math.abs(position)-.12f)/.88f*8)),mid,dp(13),p);
+   p.setColor(0xff9aaabd);p.setStrokeWidth(dp(3));c.drawLine(mid,y-dp(15),mid,y+dp(15),p);
+   p.setColor(0xffb72834);c.drawCircle(mid+position*half,y,dp(21),p);
+   p.setColor(WHITE);p.setTextSize(dp(20));p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
+   c.drawText("−",l,y+dp(39),p);c.drawText("+",r,y+dp(39),p);
+   p.setTextSize(dp(14));c.drawText(position==0?"STOP":(position>0?"+":"−")+Math.min(8,1+(int)((Math.abs(position)-.12f)/.88f*8)),mid,y-dp(30),p);
   }
   @Override public boolean onTouchEvent(MotionEvent e){
    switch(e.getActionMasked()){
@@ -1094,17 +1095,18 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   customAxisAngle=getPreferences(MODE_PRIVATE).getFloat("ptz_custom_axis",JoystickAxis.DEFAULT_ANGLE);if(!JoystickAxis.validAngle(customAxisAngle))customAxisAngle=JoystickAxis.DEFAULT_ANGLE;
   add(left,label("PAN / TILT",19));
   LinearLayout modes=row();
-  speedModeButton=button("MODÉRÉ 50% ▾",0xff2563b8,this::showSpeedMenu);speedModeButton.setTextSize(12);speedModeButton.setMinWidth(0);speedModeButton.setMinimumWidth(0);speedModeButton.setPadding(dp(3),dp(2),dp(3),dp(2));speedModeButton.setMaxLines(2);cell(modes,speedModeButton);
+  speedModeButton=button("MODÉRÉ 50% ▾",0xff2563b8,this::showSpeedMenu);speedModeButton.setTextSize(14);speedModeButton.setMinWidth(0);speedModeButton.setMinimumWidth(0);speedModeButton.setPadding(dp(3),dp(2),dp(3),dp(2));speedModeButton.setMaxLines(2);cell(modes,speedModeButton,60);
   Button home=button("HOME",0xff2563b8,()->homeAction(false));home.setLongClickable(true);
   // Prevent a parent ScrollView from intercepting a held finger.
   home.setOnTouchListener((v,e)->{int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN)v.getParent().requestDisallowInterceptTouchEvent(true);else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL)v.getParent().requestDisallowInterceptTouchEvent(false);return false;});
   home.setOnLongClickListener(v->{homeAction(true);return true;});
-  home.setContentDescription("HOME • appui court : rappeler la position • appui long : enregistrer la position");cell(modes,home);
-  cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition));add(left,modes);
+  home.setContentDescription("HOME • appui court : rappeler la position • appui long : enregistrer la position");cell(modes,home,60);
+  cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition),60);add(left,modes);
   speedLabel=label("",15);speedLabel.setTypeface(null,Typeface.BOLD);add(left,speedLabel);
   int oldSpeed=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false)?30:Math.round(getPreferences(MODE_PRIVATE).getInt("ptz_speed",12)*100f/24);
   speed=new SeekBar(this);speed.setMin(1);speed.setMax(100);speed.setProgress(Math.max(1,Math.min(100,getPreferences(MODE_PRIVATE).getInt("ptz_speed_percent",oldSpeed))));
-  speed.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563b8));speed.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff60a5fa));
+  speed.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563b8));
+  GradientDrawable speedThumb=new GradientDrawable();speedThumb.setShape(GradientDrawable.OVAL);speedThumb.setSize(dp(36),dp(36));speedThumb.setColor(0xff60a5fa);speed.setThumb(speedThumb);speed.setMinimumHeight(dp(56));speed.setPadding(dp(20),dp(6),dp(20),dp(6));
   speed.setContentDescription("Vitesse de déplacement PAN / TILT");refreshSpeedLabel();
   speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    public void onStartTrackingTouch(SeekBar s){}
@@ -1113,28 +1115,28 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   });add(left,speed);
   LinearLayout axisRow=row();
   for(JoystickAxis axis:JoystickAxis.values()){
-   Button b=button(axis.label,BLUE,()->{if(axis==JoystickAxis.CUSTOM)showCustomAxisDialog();else selectJoystickAxis(axis);});b.setTextSize(axis==JoystickAxis.CUSTOM?12:15);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),0,dp(2),0);axisButtons[axis.ordinal()]=b;cell(axisRow,b);
+   Button b=button(axis.label,BLUE,()->{if(axis==JoystickAxis.CUSTOM)showCustomAxisDialog();else selectJoystickAxis(axis);});b.setTextSize(axis==JoystickAxis.CUSTOM?13:18);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),0,dp(2),0);axisButtons[axis.ordinal()]=b;cell(axisRow,b,60);
   }
   add(left,axisRow);
-  LinearLayout joyRow=row();joystick=new Joystick();joyRow.addView(joystick,new LinearLayout.LayoutParams(0,dp(252),1));refreshAxisButtons();
+  LinearLayout joyRow=row();joystick=new Joystick();joyRow.addView(joystick,new LinearLayout.LayoutParams(0,dp(340),1));refreshAxisButtons();
   LinearLayout safety=column();safety.setGravity(Gravity.CENTER_VERTICAL);safety.setPadding(dp(6),0,0,0);
   lockButton=button("Protection antenne",BLUE,()->{airLock=!airLock;getPreferences(MODE_PRIVATE).edit().putBoolean("air_lock",airLock).apply();refreshAirLock();});  lockButton.setTextSize(12);lockButton.setMinWidth(0);lockButton.setMinimumWidth(0);lockButton.setPadding(dp(4),dp(2),dp(4),dp(2));
-  safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(64)));
-  Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;joystickEpoch++;if(joystick!=null)joystick.cancelGesture();stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(56));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
-  motorDebugButton=button("DEBUG\nMOTEURS",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});motorDebugButton.setTextSize(11);motorDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));LinearLayout.LayoutParams debugLp=new LinearLayout.LayoutParams(-1,dp(40));debugLp.topMargin=dp(6);safety.addView(motorDebugButton,debugLp);
-  joyRow.addView(safety,new LinearLayout.LayoutParams(dp(132),dp(252)));add(left,joyRow);refreshAirLock();
+  safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(72)));
+  Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;joystickEpoch++;if(joystick!=null)joystick.cancelGesture();stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});stopButton.setTextSize(20);LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(68));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
+  motorDebugButton=button("DEBUG\nMOTEURS",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});motorDebugButton.setTextSize(11);motorDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));LinearLayout.LayoutParams debugLp=new LinearLayout.LayoutParams(-1,dp(48));debugLp.topMargin=dp(6);safety.addView(motorDebugButton,debugLp);
+  joyRow.addView(safety,new LinearLayout.LayoutParams(dp(120),dp(340)));add(left,joyRow);refreshAirLock();
   motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
-  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
+  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce,60);cell(afr,focusAuto,60);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
-  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(72),3));add(right,mfr);
+  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(60),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(100),3));add(right,mfr);
   focusStatus=label("",12);refreshFocus();
   add(right,label("ZOOM",19));LinearLayout zoomRow=row();
   opticsDebugButton=button("DEBUG\nZOOM",BLUE,()->{opticsDebug=!opticsDebug;refreshOpticsDebug();});opticsDebugButton.setTextSize(11);opticsDebugButton.setMinWidth(0);opticsDebugButton.setMinimumWidth(0);opticsDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(opticsDebugButton,new LinearLayout.LayoutParams(dp(76),dp(44)));
-  zoomSlider=new ZoomSlider();zoomRow.addView(zoomSlider,new LinearLayout.LayoutParams(0,dp(72),1));add(right,zoomRow);
+  zoomSlider=new ZoomSlider();zoomRow.addView(zoomSlider,new LinearLayout.LayoutParams(0,dp(100),1));add(right,zoomRow);
   opticsDebugText=label("Lecture caméra…",12);opticsDebugText.setTypeface(Typeface.MONOSPACE);opticsDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));opticsDebugText.setBackground(shape(BG,10));opticsDebugText.setVisibility(View.GONE);add(right,opticsDebugText);
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
   toastView=label("",15);toastView.setTypeface(null,Typeface.BOLD);toastView.setPadding(dp(18),dp(12),dp(18),dp(12));toastView.setMaxWidth(dp(440));toastView.setElevation(dp(8));toastView.setVisibility(View.GONE);toastView.setClickable(false);
@@ -1146,8 +1148,8 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   Joystick(){super(MainActivity.this);setContentDescription("Joystick panoramique et inclinaison");}
   void cancelGesture(){pointer=-1;x=y=0;if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);invalidate();}
   private float outerRadius(){return Math.min(getWidth(),getHeight())*.455f;}
-  private float bandWidth(){return Math.min(dp(28),outerRadius()*.29f);}
-  private float driveRadius(){return Math.max(1,(outerRadius()-bandWidth()-dp(3))/1.22f);}
+  private float bandWidth(){return Math.min(dp(34),outerRadius()*.29f);}
+  private float driveRadius(){return Math.max(1,(outerRadius()-bandWidth()-dp(3))/1.30f);}
   private int travelColor(int percent,boolean blinkOn){
    switch(PtzTravel.zone(percent)){case 1:return 0xff24456b;case 2:return 0xff2563b8;case 3:return 0xffc06a14;case 4:return 0xffc22938;case 5:return blinkOn?0xffef3345:0xff581b27;default:return 0xff344256;}
   }
@@ -1160,7 +1162,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
     int percent=travel==null?-1:travel.percent(dir);
     p.setColor(travelColor(percent,blinkOn));c.drawArc(arc,centers[dir]-29,58,false,p);
    }
-   p.setStrokeCap(Paint.Cap.BUTT);p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(dp(12));p.setColor(WHITE);
+   p.setStrokeCap(Paint.Cap.BUTT);p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(Math.min(dp(14),width*.52f));p.setColor(WHITE);
    float textOffset=-(p.ascent()+p.descent())/2;
    for(int dir=0;dir<4;dir++){
     int percent=travel==null?-1:travel.percent(dir);double a=Math.toRadians(centers[dir]);
@@ -1175,7 +1177,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
    p.setStyle(Paint.Style.FILL);p.setColor(0xff151b25);c.drawCircle(cx,cy,r,p);p.setColor(0xff475970);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawCircle(cx,cy,r,p);
    c.drawLine(cx-r,cy,cx+r,cy,p);c.drawLine(cx,cy-r,cx,cy+r,p);
    if(joystickAxis!=JoystickAxis.FREE){p.setColor(0xff4ade80);p.setStrokeWidth(dp(3));float dx=joystickAxis.axisX(customAxisAngle)*r,dy=joystickAxis.axisY(customAxisAngle)*r;c.drawLine(cx-dx,cy-dy,cx+dx,cy+dy,p);}
-   p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.22f,p);
+   p.setStyle(Paint.Style.FILL);p.setColor(RED);c.drawCircle(cx+x*r,cy+y*r,r*0.30f,p);
   }
   @Override public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked();
