@@ -305,7 +305,7 @@ public class MainActivity extends ComponentActivity {
  thermalIcon=new ThermalIcon();thermalPill.addView(thermalIcon,new LinearLayout.LayoutParams(dp(12),dp(15)));
  thermalBadge=new TextView(this);thermalBadge.setTextSize(12);thermalBadge.setTypeface(null,android.graphics.Typeface.BOLD);thermalBadge.setSingleLine(true);thermalBadge.setPadding(dp(3),0,0,0);thermalPill.addView(thermalBadge,new LinearLayout.LayoutParams(-2,-2));
  LinearLayout.LayoutParams thermalLp=new LinearLayout.LayoutParams(-2,-2);thermalLp.rightMargin=dp(4);topStatus.addView(thermalPill,thermalLp);
- Button power=new Button(this);power.setText("⏻");power.setContentDescription("Éteindre l’écran");power.setTooltipText("Éteindre l’écran");styleButton(power,0xdd2563eb);power.setTextSize(19);power.setMinWidth(0);power.setMinimumWidth(0);power.setPadding(0,0,0,0);power.setOnClickListener(v->setScreenBlanked(true));topStatus.addView(power,new LinearLayout.LayoutParams(dp(40),dp(40)));
+ ImageButton power=new ImageButton(this);power.setImageResource(R.drawable.ic_screen_power);power.setScaleType(ImageView.ScaleType.CENTER_INSIDE);power.setContentDescription("Éteindre l’écran");power.setTooltipText("Éteindre l’écran");power.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),round(0xdd2563eb,12),null));power.setPadding(dp(9),dp(9),dp(9),dp(9));power.setOnClickListener(v->setScreenBlanked(true));topStatus.addView(power,new LinearLayout.LayoutParams(dp(40),dp(40)));
  topStatus.addView(full,new LinearLayout.LayoutParams(dp(36),dp(40)));
  FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);top.setMargins(dp(8),dp(12),dp(8),0);root.addView(topStatus,top);updateAgentBadge();
  root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -604,8 +604,10 @@ public class MainActivity extends ComponentActivity {
       for(var driver:list)if(driver.getDevice().getDeviceId()==old)selected=driver;
       if(selected==null){if(list.size()!=1){failure=list.isEmpty()?1:6;throw new java.io.IOException("Dock absent ou ambigu");}selected=list.get(0);}
       if(device>=0&&selected.getDevice().getDeviceId()!=device){failure=8;throw new java.io.IOException("Dock remplacé");}
-      ptzDock.close();permissionRequestedFor=selected.getDevice().getDeviceId();
-      if(!ptzDock.connect(selected)){failure=2;throw new java.io.IOException("Autorisation USB requise");}
+      // A remote request cannot grant Android USB access or open a permission dialog.
+      if(!ptzDock.hasPermission(selected)){failure=2;throw new java.io.IOException("USB non autorisé : choisir SoundLive Camera comme application USB par défaut");}
+      ptzDock.close();
+      if(!ptzDock.connect(selected,false)){failure=2;throw new java.io.IOException("Autorisation USB requise");}
       if(!dockForeground||remoteDockMaintenance()){failure=7;throw new java.io.IOException("Caméra inactive ou gestion ESP32 occupée");}
       publishRemoteDockStatus(ptzDock.verifyWithRetry());success=true;
      }else{
@@ -851,6 +853,7 @@ public class MainActivity extends ComponentActivity {
    Button firmware=new Button(this);firmware.setText("Gestion ESP32");styleButton(firmware,0xff344256);box.addView(firmware);firmware.setOnClickListener(v->showUpdateChoice());
   espManagementButton=firmware;refreshEspManagementButton();
    Switch automatic=new Switch(this);automatic.setText("Connexion USB automatique / armement simulation");automatic.setChecked(autoDock);box.addView(automatic);automatic.setOnCheckedChangeListener((v,checked)->{autoDock=checked;getPreferences(MODE_PRIVATE).edit().putBoolean("autoDock",checked).apply();if(checked){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}});
+  TextView usbDefault=new TextView(this);usbDefault.setText("Pour les reconnexions à distance, branche le dock puis choisis SoundLive Camera comme application USB par défaut (Toujours utiliser). Android exige une première autorisation locale.");box.addView(usbDefault);
   Spinner devices=new Spinner(this);java.util.List<com.hoho.android.usbserial.driver.UsbSerialDriver> list=ptzDock.devices();java.util.List<String> labels=new java.util.ArrayList<>();for(var d:list)labels.add(d.getDevice().getDeviceName()+" • "+String.format(java.util.Locale.US,"%04x:%04x",d.getDevice().getVendorId(),d.getDevice().getProductId()));if(labels.isEmpty())labels.add("Aucun port USB détecté");devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));box.addView(devices);
   Button connect=new Button(this),arm=new Button(this);connect.setText("Connecter le dock USB");arm.setText("Armer les moteurs (alignement confirmé)");styleButton(connect,0xff344256);styleButton(arm,0xff344256);box.addView(connect);box.addView(arm);connect.setEnabled(!list.isEmpty());arm.setEnabled(ptzDock.connected()&&!dockStatusText.contains("NON CONFIGURÉ")&&!dockStatusText.contains("STATUS non confirmé"));
   dockArmButton=arm;
@@ -1481,6 +1484,7 @@ public class MainActivity extends ComponentActivity {
  if(micThread!=null){try{micThread.join();}catch(InterruptedException e){Thread.currentThread().interrupt();}micThread=null;}
  if(recorder!=null){recorder.release();recorder=null;}}
  private void stop(){if(live)agent.event("Arrêt diffusion NDI");live=false;liveStarted=0;histBins=null;applyImageControls();agent.stop();activeSource="";updateTally(0);stopMic();close();if(multicast!=null&&multicast.isHeld())multicast.release();start.setText("▶  Démarrer NDI");styleButton(start,0xff167d57);name.setEnabled(true);machineButton.setEnabled(true);status.setText("Hors diffusion");}
+ @Override protected void onNewIntent(android.content.Intent intent){super.onNewIntent(intent);setIntent(intent);if(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())&&dockForeground&&autoDock){ui.removeCallbacks(dockPoll);ui.post(dockPoll);}}
  @Override protected void onStart(){super.onStart();dockForeground=true;ui.removeCallbacks(dockPoll);ui.post(dockPoll);android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);String r=prefs.getString("viscaRemote","");if(visca==null&&!r.isEmpty()&&prefs.getBoolean("viscaAutoStart",true))startVisca(r);}
  @Override protected void onStop(){setScreenBlanked(false);Scoreboard.clear();dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());stop();super.onStop();}
  @Override protected void onDestroy(){setScreenBlanked(false);dockForeground=false;ui.removeCallbacks(dockPoll);stopVisca();dockIo.execute(()->ptzDock.close());dockIo.shutdown();agent.destroy();if(displayManager!=null)displayManager.unregisterDisplayListener(rotationListener);ui.removeCallbacks(monitor);ui.removeCallbacks(hideZoom);if(provider!=null)provider.unbindAll();frames.shutdown();super.onDestroy();}

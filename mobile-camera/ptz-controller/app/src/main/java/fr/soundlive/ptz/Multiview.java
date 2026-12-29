@@ -32,9 +32,9 @@ final class Multiview extends Presentation {
  private final int[] overlays=new int[8];
  private final int[][] cameraTelemetry=new int[8][];
  private int hudSlot=-1;private String hudAddress="",hudZoom="—",hudPreset="—";
- private long hudZoomAt,hudTravelAt;private PtzTravel hudTravel;
- void setPtzHud(int slot,String address,String zoom,long zoomAt,String preset,PtzTravel travel,long travelAt){
-  hudSlot=slot;hudAddress=address;hudZoom=zoom;hudZoomAt=zoomAt;hudPreset=preset;hudTravel=travel;hudTravelAt=travelAt;
+ private long hudZoomAt,hudFocusAt,hudTravelAt;private int hudFocusMode;private PtzTravel hudTravel;
+ void setPtzHud(int slot,String address,String zoom,long zoomAt,int focusMode,long focusAt,String preset,PtzTravel travel,long travelAt){
+  hudSlot=slot;hudAddress=address;hudZoom=zoom;hudZoomAt=zoomAt;hudFocusMode=focusMode;hudFocusAt=focusAt;hudPreset=preset;hudTravel=travel;hudTravelAt=travelAt;
   if(main!=null)main.updatePtzHud();
  }
  // Same read-only VISCA sample already used by the PTZ camera buttons; no new NDI receiver.
@@ -90,6 +90,7 @@ final class Multiview extends Presentation {
   if(next!=lowFps){lowFps=next;for(Tile t:tiles)if(!t.high&&t.handle!=0)NdiReceiver.previewFps(t.handle,lowFps);}
  }
  private long networkTime=0;
+ private double appRxMbps=-1;
  private long[] networkPrevious={-1,-1,-1,-1};
  private final String[] networkRates={"—","—","—","—"};
  private void sampleNetwork(){
@@ -97,7 +98,27 @@ final class Multiview extends Presentation {
   int uid=android.os.Process.myUid();
   long[] current={android.net.TrafficStats.getUidRxBytes(uid),android.net.TrafficStats.getUidTxBytes(uid),android.net.TrafficStats.getTotalRxBytes(),android.net.TrafficStats.getTotalTxBytes()};
   for(int i=0;i<current.length;i++)networkRates[i]=networkTime>0&&networkPrevious[i]>=0&&current[i]>=networkPrevious[i]?String.format(java.util.Locale.FRANCE,"%.1f Mbit/s",(current[i]-networkPrevious[i])*0.008/(now-networkTime)):"—";
+  appRxMbps=networkTime>0&&networkPrevious[0]>=0&&current[0]>=networkPrevious[0]&&now>networkTime?(current[0]-networkPrevious[0])*0.008/(now-networkTime):-1;
   networkPrevious=current;networkTime=now;sampleDevice(now);
+ }
+ // The SDK exposes decoded byte rates per receiver, not network bytes per receiver.
+ // Estimate a share of the measured app RX; count each physical NDI session only once,
+ // even when a pin, the HD preview and a thumbnail share the same decoder.
+ private static final class FlowSummary {
+  int hd,low;long decodedBps;boolean complete=true;
+ }
+ private FlowSummary activeFlows(){
+  FlowSummary result=new FlowSummary();
+  java.util.HashSet<java.util.List<String>> seen=new java.util.HashSet<>();
+  for(int i=0;i<8;i++){
+   long h=pins[i];if(h==0&&tiles.size()>i+1)h=tiles.get(i+1).handle;if(h==0&&main!=null&&main.slot==i)h=main.handle;
+   if(h==0||NdiReceiver.status(h)!=1)continue;
+   int[] monitor=NdiReceiver.monitor(h);if(monitor==null||monitor.length!=4||monitor[2]<0||monitor[2]>1500)continue;
+   if(!seen.add(java.util.Arrays.asList(videoIp(ips[i]),videoName(sources[i]))))continue;
+   if(NdiReceiver.quality(h)==1)result.hd++;else result.low++;
+   long[] data=NdiReceiver.stats(h);if(data==null||data.length!=4||data[2]<=0)result.complete=false;else result.decodedBps+=data[2];
+  }
+  return result;
  }
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;sampleNetwork();for(Tile t:tiles)t.update();updateHeading();ui.postDelayed(this,500);}};
  Multiview(Context context,Display display,boolean receiveHigh,String relayHost){super(context,display);this.receiveHigh=receiveHigh;this.relayHost=relayHost;java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
@@ -161,7 +182,7 @@ final class Multiview extends Presentation {
  }
  @Override protected void onStop(){ended=true;ui.removeCallbacks(tick);for(Tile t:tiles)t.release();for(int i=0;i<8;i++){if(pins[i]!=0)NdiReceiver.close(pins[i]);pins[i]=0;}super.onStop();}
  private final class Tile extends LinearLayout implements SurfaceHolder.Callback{
-  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;LinearLayout ptzHud;TextView hudZoomText,hudPresetText;View hudTravelView;int audioL=-1,audioR=-1;
+  final boolean high;final SurfaceView video;final TextView caption;final FrameLayout frame;FrameLayout videoPanel,videoOverlay;LinearLayout standby,statsPanel;LinearLayout placeholder;TextView signal,identity,tallyLabel,tabletStatus;TextView[] metrics;View audioMeter,gridView,histogramView;int[] histogramBins;TextView warning;LinearLayout ptzHud;TextView hudZoomText,hudFocusText,hudPresetText;View hudTravelView;int audioL=-1,audioR=-1;
   long handle=0,assignmentRevision=0;int slot=-1;String address="",source="";boolean valid;double aspect=16.0/9.0;
   Tile(boolean high){
    super(Multiview.this.getContext());this.high=high;setOrientation(VERTICAL);setPadding(dp(2),dp(2),dp(2),dp(2));setBackgroundColor(0xff394b61);
@@ -218,11 +239,12 @@ final class Multiview extends Presentation {
     LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.5f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
     identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","Réception PTZ (tous flux)","Images perdues (SDK)","Qualité","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
     metrics=new TextView[labels.length];
     tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12,13});
-    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,15,16,17});
+    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,15,16,17});metrics[3].setTextSize(12);metrics[5].setTextSize(11);
+    metrics[3].setContentDescription("Réception estimée du flux sélectionné à partir du débit total et des débits vidéo décodés");
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
@@ -236,6 +258,7 @@ final class Multiview extends Presentation {
     // Compact HD telemetry in the upper-right, below the tally / warning row.
     ptzHud=new LinearLayout(getContext());ptzHud.setOrientation(VERTICAL);ptzHud.setPadding(dp(6),dp(4),dp(6),dp(4));ptzHud.setBackground(overlayBadge(0xbb101820));
     hudZoomText=text("ZOOM —",15);hudZoomText.setTypeface(null,android.graphics.Typeface.BOLD);hudZoomText.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);ptzHud.addView(hudZoomText,new LinearLayout.LayoutParams(-1,dp(22)));
+    hudFocusText=text("FOCUS —",12);hudFocusText.setTypeface(null,android.graphics.Typeface.BOLD);hudFocusText.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);ptzHud.addView(hudFocusText,new LinearLayout.LayoutParams(-1,dp(20)));
     hudPresetText=text("PRESET —",12);hudPresetText.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);ptzHud.addView(hudPresetText,new LinearLayout.LayoutParams(-1,dp(20)));
     hudTravelView=new View(getContext()){
      final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -259,7 +282,7 @@ final class Multiview extends Presentation {
       if(travel!=null&&travel.limit())postInvalidateDelayed(175);
      }
     };hudTravelView.setContentDescription("Position PAN TILT : consignes de déplacement, non mesurées");ptzHud.addView(hudTravelView,new LinearLayout.LayoutParams(-1,dp(63)));
-    FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(198),-2,Gravity.TOP|Gravity.RIGHT);hp.setMargins(0,dp(74),dp(46),0);videoOverlay.addView(ptzHud,hp);ptzHud.setVisibility(View.GONE);
+    FrameLayout.LayoutParams hp=new FrameLayout.LayoutParams(dp(198),-2,Gravity.TOP|Gravity.RIGHT);hp.setMargins(0,dp(8),dp(8),0);videoOverlay.addView(ptzHud,hp);ptzHud.setVisibility(View.GONE);
     warning.bringToFront();
     FrameLayout.LayoutParams alertParams=(FrameLayout.LayoutParams)warning.getLayoutParams();alertParams.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;alertParams.topMargin=dp(45);warning.setLayoutParams(alertParams);
    }else{addView(caption,new LinearLayout.LayoutParams(-1,dp(22)));addView(tallyLabel,new LinearLayout.LayoutParams(-1,dp(18)));}
@@ -340,7 +363,12 @@ final class Multiview extends Presentation {
    ptzHud.setVisibility(configured?View.VISIBLE:View.GONE);if(!configured)return;
    boolean matching=hudSlot==slot&&address.equals(hudAddress);
    String z=matching&&android.os.SystemClock.elapsedRealtime()-hudZoomAt<2500?hudZoom:"—";
-   hudZoomText.setText("ZOOM "+z);hudPresetText.setText("PRESET "+(matching?hudPreset:"—"));
+   int focus=matching&&android.os.SystemClock.elapsedRealtime()-hudFocusAt<4000?hudFocusMode:0;
+   String focusLabel=focus==1?"AF ponctuel • verrouillé":focus==2?"AF continu":focus==3?"Manuel":focus==4?"AF • recherche…":"—";
+   hudZoomText.setText("ZOOM "+z);hudFocusText.setText("FOCUS "+focusLabel);hudFocusText.setTextColor(focus==4?0xfffbbf24:focus!=0?0xff86efac:Color.WHITE);hudPresetText.setText("PRESET "+(matching?hudPreset:"—"));
+   // Stay in the upper-right except when the signal warning or audio meter occupies that area.
+   FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)ptzHud.getLayoutParams();int top=dp(warning.getVisibility()==View.VISIBLE?74:8),right=dp(audioMeter.getVisibility()==View.VISIBLE?46:8);
+   if(params.topMargin!=top||params.rightMargin!=right){params.topMargin=top;params.rightMargin=right;ptzHud.setLayoutParams(params);}
    hudTravelView.invalidate();
   }
   void update(){
@@ -382,7 +410,8 @@ final class Multiview extends Presentation {
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
     signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":relayHost.isEmpty()?"●  Recherche de la source NDI":"●  Recherche du relais OBS");
     signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
-    String[] values={"—","—","—",networkRates[0],"—","—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
+    FlowSummary flows=activeFlows();
+    String[] values={"—","—","—","—","—",flows.hd+" HD · "+flows.low+" LOW",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
     int[] camera=slot>=0&&!empty?cameraTelemetry[slot]:null;
     if(camera!=null){
      values[14]=camera[0]>=0?Integer.toString(camera[0]):"—";
@@ -396,8 +425,9 @@ final class Multiview extends Presentation {
      if(data!=null&&data.length==4){
       values[2]=String.format(java.util.Locale.FRANCE,"%.1f / %.1f",data[0]/1000.0,data[1]/1000.0);
       values[4]=Long.toString(data[3]);
+      if(!stalled&&monitor!=null&&monitor.length==4&&monitor[2]>=0&&monitor[2]<=1500&&flows.complete&&flows.decodedBps>0&&data[2]>0&&data[2]<=flows.decodedBps&&appRxMbps>=0){double estimate=appRxMbps*((double)data[2]/flows.decodedBps);values[3]=String.format(java.util.Locale.FRANCE,"≈ %.1f Mb/s",estimate);}
      }
-     values[5]=(relayHost.isEmpty()?"NDI ":"OBS RELAIS ")+(NdiReceiver.quality(handle)==1?"HD":"LOW")+" · "+NdiReceiver.consumers(handle)+" vue(s)";
+     metrics[5].setContentDescription("Flux actifs : "+flows.hd+" HD et "+flows.low+" LOW. Flux sélectionné : "+(NdiReceiver.quality(handle)==1?"HD":"LOW"));
     }
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");

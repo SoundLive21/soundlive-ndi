@@ -46,9 +46,11 @@ final class DockSerial implements AutoCloseable {
   // Accept a changed ESP32 product ID only via a verified STATUS response.
   return preferred.isEmpty()?esp:preferred;
  }
- synchronized boolean connect(UsbSerialDriver driver)throws IOException{
+ synchronized boolean connect(UsbSerialDriver driver)throws IOException{return connect(driver,true);}
+ synchronized boolean connect(UsbSerialDriver driver,boolean requestPermission)throws IOException{
   UsbDevice d=driver.getDevice();if(port!=null&&deviceId==d.getDeviceId()&&attached(deviceId))return true;close();
   if(!manager.hasPermission(d)){
+   if(!requestPermission)return false;
    Intent i=new Intent(context.getPackageName()+".PTZ_USB_PERMISSION").setPackage(context.getPackageName());
    manager.requestPermission(d,PendingIntent.getBroadcast(context,0,i,PendingIntent.FLAG_IMMUTABLE));return false;
   }

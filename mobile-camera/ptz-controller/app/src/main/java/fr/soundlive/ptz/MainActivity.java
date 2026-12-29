@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
  }
  private AlertDialog absoluteDialog;
  private boolean opticsDebug=false,opticsDebugBusy=false;
- private String hdZoom="—";private long hdZoomAt;
+ private String hdZoom="—";private long hdZoomAt,hdFocusAt;private int hdOpticsFocus;
  private final int[] lastCalledPresets={-1,-1,-1,-1,-1,-1,-1,-1};
  private final String[] lastCalledAddresses=new String[8];
  private int pendingPresetRecall=-1;
@@ -51,25 +51,35 @@ public final class MainActivity extends Activity {
    else if(lastPreset>=0)preset="P"+(lastPreset+1)+" · "+presetName(cam,lastPreset);
    else if(lastCalledPresets[cam]>=0&&java.util.Objects.equals(lastCalledAddresses[cam],cameraAddress(cam)))preset="Dernier P"+(lastCalledPresets[cam]+1)+" · "+presetName(cam,lastCalledPresets[cam]);
   }
-  multiview.setPtzHud(cam,cam>=0?cameraAddress(cam):"",hdZoom,hdZoomAt,preset,currentMotorTravel(),motorTravelAt);
+  boolean confirmed=SystemClock.elapsedRealtime()-hdFocusAt<2500&&hdFocusAt>0;
+  multiview.setPtzHud(cam,cam>=0?cameraAddress(cam):"",hdZoom,hdZoomAt,confirmed?focusMode:hdOpticsFocus,confirmed?hdFocusAt:hdZoomAt,preset,currentMotorTravel(),motorTravelAt);
  }
  private Button opticsDebugButton;
  private TextView opticsDebugText;
  private String opticsValue(String status,String key,String suffix){
   try{double v=Double.parseDouble(motorField(status,key));return Double.isFinite(v)?String.format(Locale.FRANCE,"%.3f",v)+suffix:"—";}catch(Exception e){return "—";}
  }
+ private int opticsFocusMode(String telemetry){
+  if(telemetry==null)return 0;
+  String mode=motorField(telemetry,"mode"),af=motorField(telemetry,"af");
+  if("AF_CONTINUOUS".equals(mode))return 2;
+  if("MANUAL".equals(mode))return 3;
+  if("AF_LOCK".equals(mode))return 1;
+  if("AF_AUTO".equals(mode)&&("ACTIVE_SCAN".equals(af)||"PASSIVE_SCAN".equals(af)||"ADJUSTING".equals(af)))return 4;
+  return 0;
+ }
  private void opticsMessage(String value,int color){if(opticsDebugText!=null){opticsDebugText.setText(value);opticsDebugText.setTextColor(color);}}
  private final Runnable opticsDebugPoll=new Runnable(){public void run(){
   if(!foreground||(!opticsDebug&&multiview==null))return;
   final int cam=connectedCamera;final long g=generation;
-  if(cam<0||connecting){hdZoom="—";hdZoomAt=0;syncPtzHud();if(opticsDebug)opticsMessage("Sélectionne une caméra",WHITE);}
+  if(cam<0||connecting){hdZoom="—";hdZoomAt=0;hdOpticsFocus=0;syncPtzHud();if(opticsDebug)opticsMessage("Sélectionne une caméra",WHITE);}
   else if(!opticsDebugBusy){
    opticsDebugBusy=true;final String address=cameraAddress(cam);
    cameraProbes.execute(()->{
     String status=null,error=null;try{status=ViscaClient.readOpticsStatus(address);}catch(Exception e){error=e.getMessage();}
     final String telemetry=status,failure=error;
     ui.post(()->{opticsDebugBusy=false;if(!foreground||isDestroyed()||g!=generation||cam!=connectedCamera)return;
-     hdZoom=telemetry==null?"—":opticsValue(telemetry,"zoom","×");hdZoomAt=SystemClock.elapsedRealtime();syncPtzHud();if(!opticsDebug)return;
+     hdZoom=telemetry==null?"—":opticsValue(telemetry,"zoom","×");hdZoomAt=SystemClock.elapsedRealtime();hdOpticsFocus=opticsFocusMode(telemetry);syncPtzHud();if(!opticsDebug)return;
      if(telemetry==null){opticsMessage("TÉLÉMÉTRIE OPTIQUE INDISPONIBLE • "+(failure==null?"Sans réponse":failure)+"\nVérifier VISCA et version caméra.",0xfff87171);return;}
      String unit=motorField(telemetry,"unit"),suffix="D".equals(unit)?" D":"normalized".equals(unit)?" (0–1)":" (relatif)";
      String text="ZOOM "+opticsValue(telemetry,"zoom","×")+" • cible "+opticsValue(telemetry,"target","×")
@@ -433,7 +443,7 @@ public final class MainActivity extends Activity {
   String name=cameraName(slot);
   if(slot==selectedCamera||slot==connectedCamera){
    resetZoomControl();stopFocusRepeat();ui.removeCallbacks(repeat);directionX=directionY=0;
-   ++generation;setMotorTravel(null);selectedCamera=-1;connectedCamera=-1;connecting=false;streamBusy=false;setOcrState(-1);if(joystick!=null)joystick.cancelGesture();motionLocked=false;focusMode=0;focusBusy=false;
+   ++generation;hdFocusAt=0;setMotorTravel(null);selectedCamera=-1;connectedCamera=-1;connecting=false;streamBusy=false;setOcrState(-1);if(joystick!=null)joystick.cancelGesture();motionLocked=false;focusMode=0;focusBusy=false;
    lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;
    if(absoluteDialog!=null)absoluteDialog.dismiss();
    network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}});
@@ -640,7 +650,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;hdZoom="—";hdZoomAt=0;pendingPresetRecall=-1;motorTravelFailures=0;setMotorTravel(null);motionLocked=false;connecting=true;streamBusy=false;if(joystick!=null)joystick.cancelGesture();setOcrState(-1);focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;hdZoom="—";hdZoomAt=hdFocusAt=0;hdOpticsFocus=0;pendingPresetRecall=-1;motorTravelFailures=0;setMotorTravel(null);motionLocked=false;connecting=true;streamBusy=false;if(joystick!=null)joystick.cancelGesture();setOcrState(-1);focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
   refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);if(absoluteDialog!=null)absoluteDialog.dismiss();if(motorDebug)motorDebugMessage("Lecture du dock…",WHITE);if(opticsDebug)opticsMessage("Lecture caméra…",WHITE);
   network.execute(()->{
    ViscaClient old=client;client=null;
@@ -703,10 +713,11 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   focusOnce.setBackground(shape(focusMode==1?0xff23794b:focusMode==4?0xffb66a16:BLUE,12));
   focusAuto.setBackground(shape(focusMode==2?0xff23794b:BLUE,12));
   focusManual.setBackground(shape(focusMode==3?0xff23794b:BLUE,12));
+  syncPtzHud();
   focusStatus.setText(focusBusy?"Mise au point • commande en cours…":focusMode==1?"AF ponctuel • verrouillé":focusMode==2?"AF continu • actif":focusMode==3?"Mise au point manuelle • active":focusMode==4?"AF ponctuel • recherche…":"Mise au point • état non confirmé");
  }
  private void applyFocusFeedback(int mode){
-  int previous=focusMode;focusMode=mode;if(previous==mode)return;
+  int previous=focusMode;focusMode=mode;hdFocusAt=SystemClock.elapsedRealtime();if(previous==mode)return;
   if(mode==1)notifyMessage("AF ponctuel • verrouillé",0xff23794b);
   else if(mode==2)notifyMessage("AF continu • actif",0xff23794b);
   else if(mode==3)notifyMessage("Mise au point manuelle • active",0xff23794b);
