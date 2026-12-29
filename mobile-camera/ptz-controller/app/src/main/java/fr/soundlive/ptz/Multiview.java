@@ -31,6 +31,8 @@ final class Multiview extends Presentation {
  private int selected=-1;
  private final int[] overlays=new int[8];
  private final int[][] cameraTelemetry=new int[8][];
+ private final boolean[] expectedObsHd=new boolean[8];
+ void setExpectedObsHd(int slot,String address,boolean expected){if(slot>=0&&slot<8&&ips[slot].equals(address))expectedObsHd[slot]=expected;}
  private int hudSlot=-1;private String hudAddress="",hudZoom="—",hudPreset="—";
  private long hudZoomAt,hudFocusAt,hudTravelAt;private int hudFocusMode;private PtzTravel hudTravel;
  void setPtzHud(int slot,String address,String zoom,long zoomAt,int focusMode,long focusAt,String preset,PtzTravel travel,long travelAt){
@@ -248,12 +250,15 @@ final class Multiview extends Presentation {
     LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.5f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
     identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités PTZ","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités caméra","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion","Non classés","OBS HD (estim.)"};
     metrics=new TextView[labels.length];
     tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12,13});
-    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,15,16,17});metrics[3].setTextSize(12);metrics[5].setTextSize(11);
+    addMetrics(ndi,labels,new int[]{0,1,2,3,4,14,5,18,15,16,17,19});metrics[3].setTextSize(12);metrics[5].setTextSize(11);metrics[18].setTextSize(12);metrics[19].setTextSize(12);
     metrics[3].setContentDescription("Réception estimée du flux sélectionné à partir du débit total et des débits vidéo décodés");
+    metrics[18].setTooltipText("Connexions caméra dont la qualité HD/LOW n’est pas identifiée après décompte du PTZ et de l’OBS déclaré.");
+    metrics[19].setTooltipText("Estimation : au plus une connexion supplémentaire est considérée OBS HD selon le réglage de la caméra. Le SDK NDI ne confirme pas son identité.");
+    metrics[5].setTooltipText("HD/LOW de la caméra et au plus un client OBS HD estimé selon sa configuration.");
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
    frame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
@@ -420,8 +425,11 @@ final class Multiview extends Presentation {
     signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":relayHost.isEmpty()?"●  Recherche de la source NDI":"●  Recherche du relais OBS");
     signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
     FlowSummary flows=activeFlows(slot);
-    String[] values={"—","—","—","—","—",slot>=0&&!empty?flows.hd+" HD · "+flows.low+" LOW":"—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
     int[] camera=slot>=0&&!empty?cameraTelemetry[slot]:null;
+    boolean direct=relayHost.isEmpty();
+    NdiConnectionBreakdown breakdown=NdiConnectionBreakdown.of(camera==null?-1:camera[0],flows.hd,flows.low,direct,slot>=0&&!empty&&expectedObsHd[slot]);
+    String quality=slot>=0&&!empty&&(direct||camera!=null&&camera[0]>=0)?breakdown.hd+" HD · "+breakdown.low+" LOW":"—";
+    String[] values={"—","—","—","—","—",quality,networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—",breakdown.unclassified>=0?Integer.toString(breakdown.unclassified):"—",breakdown.assumedObsHd>=0?Integer.toString(breakdown.assumedObsHd):"—"};
     if(camera!=null){
      values[14]=camera[0]>=0?Integer.toString(camera[0]):"—";
      values[15]=camera[1]>=0&&camera[1]<=100?camera[1]+" %":"—";
@@ -437,7 +445,9 @@ final class Multiview extends Presentation {
       if(!stalled&&monitor!=null&&monitor.length==4&&monitor[2]>=0&&monitor[2]<=1500&&flows.complete&&flows.decodedBps>0&&data[2]>0&&data[2]<=flows.decodedBps&&appRxMbps>=0){double estimate=appRxMbps*((double)data[2]/flows.decodedBps);values[3]=String.format(java.util.Locale.FRANCE,"≈ %.1f Mb/s",estimate);}
      }
     }
-    metrics[5].setContentDescription(slot>=0&&!empty?"Flux de cette caméra reçus par ce PTZ : "+flows.hd+" HD et "+flows.low+" LOW":"Aucune caméra sélectionnée");
+    metrics[5].setContentDescription(slot>=0&&!empty?"Qualités caméra : "+quality+" ; OBS HD estimé : "+values[19]+" ; réception "+(direct?"PTZ directe":"PTZ via relais")+" : "+flows.hd+" HD et "+flows.low+" LOW":"Aucune caméra sélectionnée");
+    metrics[18].setContentDescription("Connexions NDI de la caméra dont la qualité reste inconnue : "+values[18]);
+    metrics[19].setContentDescription("Client OBS HD estimé, non identifié par le SDK : "+values[19]);
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");
     tabletStatus.setTextColor(healthColor(healthLevel));
