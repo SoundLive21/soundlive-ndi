@@ -1,6 +1,15 @@
 name: SoundLive Camera iOS
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Machine macOS de compilation"
+        required: true
+        default: macos-15-intel
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
   push:
     branches: [main, feature/mobile-camera, feature/scoreboard-camera]
     paths:
@@ -12,7 +21,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
     env:
       SDK_URL: ${{ secrets.NDI_APPLE_SDK_URL }}
