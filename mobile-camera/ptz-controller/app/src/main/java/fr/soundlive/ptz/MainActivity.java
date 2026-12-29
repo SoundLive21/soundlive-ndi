@@ -368,8 +368,7 @@ public final class MainActivity extends Activity {
  private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
  private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
  private void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));l.addView(v,p);}
- private void cell(LinearLayout l,View v){cell(l,v,48);}
- private void cell(LinearLayout l,View v,int height){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(height),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
+ private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
  private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
  private void report(String text){ui.post(()->{if(!isDestroyed())notifyMessage(text,RED);});}
  private void run(Job job){run(job,null);}
@@ -1095,18 +1094,17 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   customAxisAngle=getPreferences(MODE_PRIVATE).getFloat("ptz_custom_axis",JoystickAxis.DEFAULT_ANGLE);if(!JoystickAxis.validAngle(customAxisAngle))customAxisAngle=JoystickAxis.DEFAULT_ANGLE;
   add(left,label("PAN / TILT",19));
   LinearLayout modes=row();
-  speedModeButton=button("MODÉRÉ 50% ▾",0xff2563b8,this::showSpeedMenu);speedModeButton.setTextSize(14);speedModeButton.setMinWidth(0);speedModeButton.setMinimumWidth(0);speedModeButton.setPadding(dp(3),dp(2),dp(3),dp(2));speedModeButton.setMaxLines(2);cell(modes,speedModeButton,60);
+  speedModeButton=button("MODÉRÉ 50% ▾",0xff2563b8,this::showSpeedMenu);speedModeButton.setTextSize(12);speedModeButton.setMinWidth(0);speedModeButton.setMinimumWidth(0);speedModeButton.setPadding(dp(3),dp(2),dp(3),dp(2));speedModeButton.setMaxLines(2);cell(modes,speedModeButton);
   Button home=button("HOME",0xff2563b8,()->homeAction(false));home.setLongClickable(true);
   // Prevent a parent ScrollView from intercepting a held finger.
   home.setOnTouchListener((v,e)->{int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN)v.getParent().requestDisallowInterceptTouchEvent(true);else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL)v.getParent().requestDisallowInterceptTouchEvent(false);return false;});
   home.setOnLongClickListener(v->{homeAction(true);return true;});
-  home.setContentDescription("HOME • appui court : rappeler la position • appui long : enregistrer la position");cell(modes,home,60);
-  cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition),60);add(left,modes);
+  home.setContentDescription("HOME • appui court : rappeler la position • appui long : enregistrer la position");cell(modes,home);
+  cell(modes,button("Position absolue",BLUE,this::showAbsolutePosition));add(left,modes);
   speedLabel=label("",15);speedLabel.setTypeface(null,Typeface.BOLD);add(left,speedLabel);
   int oldSpeed=getPreferences(MODE_PRIVATE).getBoolean("slow_mode",false)?30:Math.round(getPreferences(MODE_PRIVATE).getInt("ptz_speed",12)*100f/24);
   speed=new SeekBar(this);speed.setMin(1);speed.setMax(100);speed.setProgress(Math.max(1,Math.min(100,getPreferences(MODE_PRIVATE).getInt("ptz_speed_percent",oldSpeed))));
-  speed.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563b8));
-  GradientDrawable speedThumb=new GradientDrawable();speedThumb.setShape(GradientDrawable.OVAL);speedThumb.setSize(dp(36),dp(36));speedThumb.setColor(0xff60a5fa);speed.setThumb(speedThumb);speed.setMinimumHeight(dp(56));speed.setPadding(dp(20),dp(6),dp(20),dp(6));
+  speed.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff2563b8));speed.setThumbTintList(android.content.res.ColorStateList.valueOf(0xff60a5fa));
   speed.setContentDescription("Vitesse de déplacement PAN / TILT");refreshSpeedLabel();
   speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
    public void onStartTrackingTouch(SeekBar s){}
@@ -1115,24 +1113,24 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   });add(left,speed);
   LinearLayout axisRow=row();
   for(JoystickAxis axis:JoystickAxis.values()){
-   Button b=button(axis.label,BLUE,()->{if(axis==JoystickAxis.CUSTOM)showCustomAxisDialog();else selectJoystickAxis(axis);});b.setTextSize(axis==JoystickAxis.CUSTOM?13:18);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),0,dp(2),0);axisButtons[axis.ordinal()]=b;cell(axisRow,b,60);
+   Button b=button(axis.label,BLUE,()->{if(axis==JoystickAxis.CUSTOM)showCustomAxisDialog();else selectJoystickAxis(axis);});b.setTextSize(axis==JoystickAxis.CUSTOM?12:15);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(2),0,dp(2),0);axisButtons[axis.ordinal()]=b;cell(axisRow,b);
   }
   add(left,axisRow);
   LinearLayout joyRow=row();joystick=new Joystick();joyRow.addView(joystick,new LinearLayout.LayoutParams(0,dp(340),1));refreshAxisButtons();
   LinearLayout safety=column();safety.setGravity(Gravity.CENTER_VERTICAL);safety.setPadding(dp(6),0,0,0);
   lockButton=button("Protection antenne",BLUE,()->{airLock=!airLock;getPreferences(MODE_PRIVATE).edit().putBoolean("air_lock",airLock).apply();refreshAirLock();});  lockButton.setTextSize(12);lockButton.setMinWidth(0);lockButton.setMinimumWidth(0);lockButton.setPadding(dp(4),dp(2),dp(4),dp(2));
-  safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(72)));
-  Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;joystickEpoch++;if(joystick!=null)joystick.cancelGesture();stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});stopButton.setTextSize(20);LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(68));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
-  motorDebugButton=button("DEBUG\nMOTEURS",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});motorDebugButton.setTextSize(11);motorDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));LinearLayout.LayoutParams debugLp=new LinearLayout.LayoutParams(-1,dp(48));debugLp.topMargin=dp(6);safety.addView(motorDebugButton,debugLp);
-  joyRow.addView(safety,new LinearLayout.LayoutParams(dp(120),dp(340)));add(left,joyRow);refreshAirLock();
+  safety.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(64)));
+  Button stopButton=button("STOP",RED,()->{resetZoomControl();ui.removeCallbacks(repeat);directionX=directionY=0;joystickEpoch++;if(joystick!=null)joystick.cancelGesture();stopFocusRepeat();run(c->{c.drive(0,0,1,1);c.command(0x81,1,4,7,0,255);},"STOP • commandes acceptées");});LinearLayout.LayoutParams stopLp=new LinearLayout.LayoutParams(-1,dp(56));stopLp.topMargin=dp(8);safety.addView(stopButton,stopLp);
+  motorDebugButton=button("DEBUG\nMOTEURS",BLUE,()->{motorDebug=!motorDebug;refreshMotorDebug();});motorDebugButton.setTextSize(11);motorDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));LinearLayout.LayoutParams debugLp=new LinearLayout.LayoutParams(-1,dp(40));debugLp.topMargin=dp(6);safety.addView(motorDebugButton,debugLp);
+  joyRow.addView(safety,new LinearLayout.LayoutParams(dp(132),dp(252)));add(left,joyRow);refreshAirLock();
   motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
   add(right,label("POSITIONS MÉMORISÉES",19));
   for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
-  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce,60);cell(afr,focusAuto,60);add(right,afr);
+  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
-  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(60),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(100),3));add(right,mfr);
+  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(100),3));add(right,mfr);
   focusStatus=label("",12);refreshFocus();
   add(right,label("ZOOM",19));LinearLayout zoomRow=row();
   opticsDebugButton=button("DEBUG\nZOOM",BLUE,()->{opticsDebug=!opticsDebug;refreshOpticsDebug();});opticsDebugButton.setTextSize(11);opticsDebugButton.setMinWidth(0);opticsDebugButton.setMinimumWidth(0);opticsDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(opticsDebugButton,new LinearLayout.LayoutParams(dp(76),dp(44)));
