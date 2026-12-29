@@ -247,15 +247,16 @@ final class Multiview extends Presentation {
     statsPanel=new LinearLayout(getContext());statsPanel.setOrientation(VERTICAL);
     LinearLayout tablet=infoBox("TABLETTE"),ndi=infoBox("INFORMATIONS NDI");
     statsPanel.addView(tablet,new LinearLayout.LayoutParams(-1,0,1f));
-    LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.5f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
+    LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.75f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
     identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion","TX caméra (estim.)"};
     metrics=new TextView[labels.length];
     tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12,13});
-    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,15,16,17});metrics[3].setTextSize(12);metrics[5].setTextSize(11);
+    addMetrics(ndi,labels,new int[]{0,1,2,3,4,5,14,18,15,16,17});metrics[3].setTextSize(12);metrics[5].setTextSize(11);metrics[18].setTextSize(11);
     metrics[5].setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+    metrics[18].setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
     metrics[3].setContentDescription("Réception estimée du flux sélectionné à partir du débit total et des débits vidéo décodés");
     frame.addView(statsPanel,new FrameLayout.LayoutParams(dp(160),-1,Gravity.RIGHT));
    }
@@ -428,7 +429,9 @@ final class Multiview extends Presentation {
     NdiConnectionBreakdown breakdown=NdiConnectionBreakdown.of(camera==null?-1:camera[0],flows.hd,flows.low,direct,slot>=0&&!empty&&expectedObsHd[slot]);
     boolean qualityAvailable=slot>=0&&!empty&&(direct||camera!=null&&camera[0]>=0);
     String quality=qualityAvailable?"HD "+breakdown.hd+", LOW "+breakdown.low:"—";
-    String[] values={"—","—","—","—","—",quality,networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
+    long cameraMbps=breakdown.estimatedCameraMbps();
+    String cameraTx=qualityAvailable&&cameraMbps>=0?"≈ "+cameraMbps+(breakdown.unclassified>0?"+?":"")+" Mb/s":"—";
+    String[] values={"—","—","—","—","—",quality,networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—",cameraTx};
     if(camera!=null){
      values[14]=camera[0]>=0?Integer.toString(camera[0]):"—";
      values[15]=camera[1]>=0&&camera[1]<=100?camera[1]+" %":"—";
@@ -447,6 +450,9 @@ final class Multiview extends Presentation {
     String details=qualityAvailable?"Qualités caméra : "+quality+" ; OBS HD estimé : "+(breakdown.assumedObsHd>=0?breakdown.assumedObsHd:"—")+" ; non classés : "+(breakdown.unclassified>=0?breakdown.unclassified:"—"):"Qualités indisponibles";
     metrics[5].setContentDescription(details);
     if(!android.text.TextUtils.equals(metrics[5].getTooltipText(),details))metrics[5].setTooltipText(details);
+    String txDetails="Émission totale estimée de la caméra : "+NdiConnectionBreakdown.ESTIMATED_HD_MBPS+" Mb/s par client HD, "+NdiConnectionBreakdown.ESTIMATED_LOW_MBPS+" Mb/s par client LOW. "+(breakdown.unclassified>0?"Débit des "+breakdown.unclassified+" clients non classés inconnu.":cameraMbps<0?"Total des clients indisponible.":"Tous les clients sont classés.")+" Valeur non mesurée.";
+    metrics[18].setContentDescription(txDetails);
+    if(!android.text.TextUtils.equals(metrics[18].getTooltipText(),txDetails))metrics[18].setTooltipText(txDetails);
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");
     tabletStatus.setTextColor(healthColor(healthLevel));
