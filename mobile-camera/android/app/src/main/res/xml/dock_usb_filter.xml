@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Espressif USB serial/JTAG and CDC control interface (TinyUSB). -->
+    <usb-device vendor-id="12346" product-id="4097" />
+    <usb-device vendor-id="12346" class="2" />
+</resources>

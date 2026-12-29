@@ -1154,6 +1154,13 @@ struct CameraScreen: View {
     @State private var ocrActivity = 0
     @State private var showOcrSetup = false
     @AppStorage("viscaController") private var viscaController = ""
+    // Existing saved controller addresses migrate in the same way as Android.
+    @AppStorage("viscaAutoStart") private var viscaAutoStart = true
+    private func restoreVisca() {
+        let controller = viscaController.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard viscaAutoStart, phase != .background, IOSViscaServer.privateIPs(controller) != nil else { return }
+        engine.startVisca(controller)
+    }
     @State private var showTally = false
     @State private var pro = ProSettings()
     @State private var zoomUntil = Date.distantPast
@@ -1385,7 +1392,7 @@ struct CameraScreen: View {
                 }
             }.background(.black)
         }.preferredColorScheme(.dark).statusBarHidden(fullscreen).persistentSystemOverlays(fullscreen ? .hidden : .automatic)
-        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readScreenState = { screenBlackout.blanked ? 1 : 0 }; engine.setScreenBlanked = { screenBlackout.set($0) }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh() }
+        .onAppear { refreshOcrState(); engine.readAgentState = { !agentEnabled ? 0 : !(engine.live || Scoreboard.enabled) ? 3 : agent.status.hasPrefix("Agent connecté") ? 1 : agent.status.hasPrefix("Agent hors ligne") ? 2 : 3 }; engine.readCameraOptions = { cameraOptions() }; engine.readScreenState = { screenBlackout.blanked ? 1 : 0 }; engine.setScreenBlanked = { screenBlackout.set($0) }; engine.readOverlayFlags = { (grid ? UInt8(1) : 0) | (histogram ? UInt8(2) : 0) }; engine.applyCameraOption = { id, value, extra in setCameraOption(id,value,extra) }; agent.setDebug(debugEnabled); if machineName.isEmpty { machineName = "CAM-" + String(UUID().uuidString.prefix(8)).uppercased() }; UIDevice.current.isBatteryMonitoringEnabled = true; UIApplication.shared.isIdleTimerDisabled = true; orientation.request(); engine.applyImage(correction); refresh(); restoreVisca() }
         .onDisappear { screenBlackout.set(false); engine.readScreenState = nil; engine.setScreenBlanked = nil; engine.readAgentState = nil; engine.readCameraOptions = nil; engine.readOverlayFlags = nil; engine.applyCameraOption = nil; engine.suspend(); UIApplication.shared.isIdleTimerDisabled = false; UIDevice.current.isBatteryMonitoringEnabled = false }
         .onChange(of: orientationRaw) { _ in orientation.request() }
         .onChange(of: front) { _ in lens = "wide"; pro = ProSettings(); engine.applyPro(pro); refresh() }
@@ -1399,7 +1406,7 @@ struct CameraScreen: View {
         .onChange(of: name) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: machineName) { _ in engine.updateRemoteIdentity(name: name, machineName: machineName, audio: mic) }
         .onChange(of: mic) { engine.setMicrophone($0); engine.updateRemoteIdentity(name: name, machineName: machineName, audio: $0) }
-        .onChange(of: phase) { p in if p == .background { screenBlackout.set(false); sl_score_clear(); engine.suspend() } else if p == .active { orientation.request(); refresh() } }
+        .onChange(of: phase) { p in if p == .background { screenBlackout.set(false); sl_score_clear(); engine.suspend() } else if p == .active { orientation.request(); refresh(); restoreVisca() } }
         .onChange(of: engine.tally) { state in if state == .program && tallyEnabled && tallyVibrate { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } }
         .onChange(of: debugEnabled) { value in agent.setDebug(value) }
         .onChange(of: engine.live) { live in if !live { agent.event("Arrêt diffusion NDI"); agent.stop() } else { agent.event("Démarrage NDI · nom configuré="+machineName+" · source réelle="+engine.sourceName) }; lastAgent = .distantPast; lastDebug = .distantPast }
@@ -1514,8 +1521,8 @@ struct CameraScreen: View {
                             Text("Non connecté").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {engine.stopVisca()} }
-                    else { Button("Activer VISCA") {engine.startVisca(viscaController.trimmingCharacters(in:.whitespacesAndNewlines));showVisca=false}.disabled(IOSViscaServer.privateIPs(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
+                    if engine.viscaActive { Button("Arrêter VISCA",role:.destructive) {viscaAutoStart = false; engine.stopVisca()} }
+                    else { Button("Activer VISCA") {viscaAutoStart = true; restoreVisca(); showVisca=false}.disabled(IOSViscaServer.privateIPs(viscaController.trimmingCharacters(in:.whitespacesAndNewlines)) == nil) }
                 }.navigationTitle("PTZ / VISCA").toolbar {ToolbarItem(placement:.confirmationAction){Button("Fermer"){showVisca=false}}}
             }
         }
