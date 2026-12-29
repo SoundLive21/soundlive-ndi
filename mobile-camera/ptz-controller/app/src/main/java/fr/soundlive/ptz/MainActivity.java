@@ -369,6 +369,7 @@ public final class MainActivity extends Activity {
  private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
  private void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));l.addView(v,p);}
  private void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(4),dp(3),dp(4),dp(3));l.addView(v,p);}
+ private void addTight(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(1),0,dp(1));l.addView(v,p);}
  private EditText field(String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setTextColor(WHITE);e.setHintTextColor(0xff9aaabd);return e;}
  private void report(String text){ui.post(()->{if(!isDestroyed())notifyMessage(text,RED);});}
  private void run(Job job){run(job,null);}
@@ -1134,15 +1135,31 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   motorDebugText=label("Lecture du dock…",12);motorDebugText.setTypeface(Typeface.MONOSPACE);motorDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));motorDebugText.setBackground(shape(BG,10));motorDebugText.setVisibility(View.GONE);add(left,motorDebugText);
 
   add(right,label("RÉGLAGES IMAGE",19));LinearLayout imageMenus=row();cell(imageMenus,imageMenuButton("Exposition",1,()->openImageMenu(1)));cell(imageMenus,imageMenuButton("Balance blancs",2,()->openImageMenu(2)));cell(imageMenus,imageMenuButton("Image",3,()->openImageMenu(3)));add(right,imageMenus);
-  add(right,label("POSITIONS MÉMORISÉES",19));
-  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}add(right,pr);}refreshPresets();
-  add(right,label("MISE AU POINT",19));LinearLayout afr=row();focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));cell(afr,focusOnce);cell(afr,focusAuto);add(right,afr);
+  // Keep the right-hand controls together at the bottom of the longer column.
+  // Both panels have MATCH_PARENT height inside the horizontal scroll content,
+  // so this spacer absorbs only the height difference, not another scroll area.
+  View controlSpacer=new View(this);controlSpacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+  right.addView(controlSpacer,new LinearLayout.LayoutParams(-1,0,1));
+  LinearLayout opticsControls=column();
+  addTight(opticsControls,label("POSITIONS MÉMORISÉES",19));
+  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}addTight(opticsControls,pr);}refreshPresets();
+  // Inline the section label with the AF buttons to save a full row, keeping
+  // the existing touch heights of the buttons and the enlarged focus slider.
+  LinearLayout afr=row();TextView focusHeading=label("MISE AU POINT",16);focusHeading.setMaxLines(2);focusHeading.setTypeface(null,Typeface.BOLD);afr.addView(focusHeading,new LinearLayout.LayoutParams(0,-2,1.15f));
+  focusOnce=button("AF ponctuel",BLUE,()->focusCommand(0x81,1,4,0x18,1,255));focusAuto=button("AF continu",BLUE,()->focusCommand(0x81,1,4,0x38,2,255));
+  for(Button b:new Button[]{focusOnce,focusAuto}){b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(4),dp(2),dp(4),dp(2));b.setMaxLines(2);b.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);cell(afr,b);}
+  addTight(opticsControls,afr);
   focusManual=button("Manuel",BLUE,()->focusCommand(0x81,1,4,0x38,3,255));
-  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(100),3));add(right,mfr);
+  LinearLayout mfr=row();LinearLayout.LayoutParams manualLp=new LinearLayout.LayoutParams(0,dp(48),1);manualLp.setMargins(dp(4),dp(3),dp(4),dp(3));mfr.addView(focusManual,manualLp);focusSlider=new FocusSlider();mfr.addView(focusSlider,new LinearLayout.LayoutParams(0,dp(100),3));addTight(opticsControls,mfr);
   focusStatus=label("",12);refreshFocus();
-  add(right,label("ZOOM",19));LinearLayout zoomRow=row();
-  opticsDebugButton=button("DEBUG\nZOOM",BLUE,()->{opticsDebug=!opticsDebug;refreshOpticsDebug();});opticsDebugButton.setTextSize(11);opticsDebugButton.setMinWidth(0);opticsDebugButton.setMinimumWidth(0);opticsDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));zoomRow.addView(opticsDebugButton,new LinearLayout.LayoutParams(dp(76),dp(44)));
-  zoomSlider=new ZoomSlider();zoomRow.addView(zoomSlider,new LinearLayout.LayoutParams(0,dp(100),1));add(right,zoomRow);
+  // The zoom label and its debug button share the left side of the slider.
+  LinearLayout zoomRow=row(),zoomSide=column();zoomSide.setGravity(Gravity.CENTER);
+  TextView zoomHeading=label("ZOOM",18);zoomHeading.setGravity(Gravity.CENTER);zoomSide.addView(zoomHeading,new LinearLayout.LayoutParams(-1,-2));
+  opticsDebugButton=button("DEBUG\nZOOM",BLUE,()->{opticsDebug=!opticsDebug;refreshOpticsDebug();});opticsDebugButton.setTextSize(11);opticsDebugButton.setMinWidth(0);opticsDebugButton.setMinimumWidth(0);opticsDebugButton.setPadding(dp(3),dp(2),dp(3),dp(2));
+  LinearLayout.LayoutParams opticsDebugLp=new LinearLayout.LayoutParams(-1,dp(44));opticsDebugLp.topMargin=dp(4);zoomSide.addView(opticsDebugButton,opticsDebugLp);
+  zoomRow.addView(zoomSide,new LinearLayout.LayoutParams(dp(76),-2));
+  zoomSlider=new ZoomSlider();zoomRow.addView(zoomSlider,new LinearLayout.LayoutParams(0,dp(100),1));addTight(opticsControls,zoomRow);
+  right.addView(opticsControls,new LinearLayout.LayoutParams(-1,-2));
   opticsDebugText=label("Lecture caméra…",12);opticsDebugText.setTypeface(Typeface.MONOSPACE);opticsDebugText.setPadding(dp(8),dp(8),dp(8),dp(8));opticsDebugText.setBackground(shape(BG,10));opticsDebugText.setVisibility(View.GONE);add(right,opticsDebugText);
   toastHost=new FrameLayout(this);toastHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
   toastView=label("",15);toastView.setTypeface(null,Typeface.BOLD);toastView.setPadding(dp(18),dp(12),dp(18),dp(12));toastView.setMaxWidth(dp(440));toastView.setElevation(dp(8));toastView.setVisibility(View.GONE);toastView.setClickable(false);
