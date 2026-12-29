@@ -35,6 +35,7 @@ public final class MainActivity extends Activity {
  private void refreshConnectionStatus(){
   if(status==null)return;
   status.setText(connecting?"Connexion…":connectedCamera>=0&&cameraOnline[connectedCamera]?"Connecté • "+cameraName(connectedCamera):"Hors connexion");
+  refreshDockRecovery();
  }
  private AlertDialog absoluteDialog;
  private boolean opticsDebug=false,opticsDebugBusy=false;
@@ -186,7 +187,90 @@ public final class MainActivity extends Activity {
  private final int[] cameraTally={-1,-1,-1,-1,-1,-1,-1,-1};
  private volatile boolean motionLocked=false;
  private boolean protectedCamera(){if(motionLocked){notifyMessage("Caméra protégée • verrouillage antenne",RED);return true;}return false;}
- private void refreshAirLock(){boolean next=airLock&&connectedCamera>=0&&cameraTally[connectedCamera]==3;if(next&&!motionLocked){cancelJoystick();stopFocusRepeat();stopZoomControl();}motionLocked=next;refreshFocus();if(lockButton!=null){lockButton.setText(next?"ANTENNE VERROUILLÉE":airLock?"Protection antenne : ON":"Protection antenne : OFF");lockButton.setBackground(shape(next?RED:airLock?0xff23794b:BLUE,12));}refreshPresets();}
+ private void refreshAirLock(){boolean next=airLock&&connectedCamera>=0&&cameraTally[connectedCamera]==3;if(next&&!motionLocked){cancelJoystick();stopFocusRepeat();stopZoomControl();}motionLocked=next;refreshFocus();if(lockButton!=null){lockButton.setText(next?"ANTENNE VERROUILLÉE":airLock?"Protection antenne : ON":"Protection antenne : OFF");lockButton.setBackground(shape(next?RED:airLock?0xff23794b:BLUE,12));}refreshPresets();refreshDockRecovery();}
+ private TextView dockStateText;
+ private Button reconnectDockButton,armDockButton;
+ private DockRecovery dockRecovery;
+ private void renderDockIdle(){
+  if(dockStateText==null)return;
+  dockStateText.setText(connecting?"ESP32 • connexion caméra…":"ESP32 • sélectionne une caméra");
+  dockStateText.setTextColor(WHITE);
+  reconnectDockButton.setEnabled(false);armDockButton.setEnabled(false);
+  reconnectDockButton.setAlpha(0.55f);armDockButton.setAlpha(0.55f);armDockButton.setBackground(shape(BLUE,12));
+ }
+ private void stopDockRecovery(){
+  DockRecovery previous=dockRecovery;dockRecovery=null;
+  if(previous!=null)ui.removeCallbacks(previous);
+  renderDockIdle();
+ }
+ private void refreshDockRecovery(){
+  if(dockStateText==null)return;
+  int cam=connectedCamera;
+  if(!foreground||isDestroyed()||connecting||cam<0){stopDockRecovery();return;}
+  if(dockRecovery!=null&&dockRecovery.active()){dockRecovery.render();return;}
+  stopDockRecovery();dockRecovery=new DockRecovery(cam,generation);
+  dockRecovery.render();ui.post(dockRecovery);
+ }
+ private void requestDockRecovery(int op){
+  if(dockRecovery!=null)dockRecovery.request(op);
+ }
+ private final class DockRecovery implements Runnable{
+  final int cam;final long g;final String address;
+  final String[] states={"ESP32 absent","Autorisation USB Android requise","Connexion USB / STATUS non confirmé","Calibration requise","Connecté • armement requis","Connecté • moteurs armés","Connecté • simulation armée","Gestion ESP32 occupée","Attendre l’arrêt des moteurs","Plusieurs docks détectés"};
+  final String[] errors={"","ESP32 absent","Autorisation USB Android requise","Connexion ou STATUS non confirmé","Armement refusé ou non confirmé","","Plusieurs docks : sélectionner localement","Gestion ESP32 occupée","Dock déconnecté ou remplacé"};
+  int[] actual=null;int pending=0;long deadline=0;boolean reading=false,sending=false;String message="";
+  DockRecovery(int cam,long g){this.cam=cam;this.g=g;this.address=cameraAddress(cam);}
+  boolean active(){return dockRecovery==this&&g==generation&&cam==connectedCamera&&!connecting&&foreground&&!isDestroyed()&&address.equals(cameraAddress(cam));}
+  boolean busy(){return pending!=0||sending||(actual!=null&&actual[3]==1);}
+  boolean allowed(){return active()&&!busy()&&!motionLocked&&cameraOnline[cam]&&actual!=null&&actual[0]>=0&&actual[0]!=7;}
+  void render(){
+   if(!active())return;
+   int state=actual==null?-1:actual[0];boolean busy=busy();
+   String text=state<0?"ESP32 • indisponible":"ESP32 • "+states[state];
+   if(reading&&actual==null)text="ESP32 • lecture…";
+   if(busy)text+=" • commande en cours…";if(!message.isEmpty())text+="\n"+message;
+   dockStateText.setText(text);dockStateText.setTextColor(state==5||state==6?0xff86efac:state==0||state==2||state==3?0xfff87171:state<0?WHITE:0xfffbbf24);
+   boolean enabled=allowed();reconnectDockButton.setEnabled(enabled);armDockButton.setEnabled(enabled&&state==4&&actual[1]>=0);
+   reconnectDockButton.setAlpha(reconnectDockButton.isEnabled()?1f:0.55f);armDockButton.setAlpha(armDockButton.isEnabled()?1f:0.55f);
+   armDockButton.setBackground(shape(state==5||state==6?0xff23794b:BLUE,12));
+  }
+  void request(int op){
+   if(!allowed()||protectedCamera())return;if(op==2&&(actual[0]!=4||actual[1]<0))return;
+   final int device=actual[1],token=java.util.concurrent.ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE);
+   String title=op==1?"Reconnecter l’ESP32 ?":"Confirmer l’alignement physique";
+   String note=op==1?"La liaison USB sera fermée puis rouverte avec une commande STOP avant fermeture. La diffusion NDI reste active.":"Vérifie que la calibration est terminée, les axes physiquement alignés sur PAN 0° / TILT 30° et le téléphone sécurisé. Si l’ESP32 est déjà armé, seul le droit de pilotage est restauré.";
+   new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(note).setNegativeButton("Annuler",null).setPositiveButton(op==1?"Reconnecter":"Armer",(d,w)->{
+    if(!allowed()||protectedCamera()||(op==2&&(actual[0]!=4||actual[1]!=device)))return;
+    stopAll();message="";sending=true;pending=token;deadline=SystemClock.elapsedRealtime()+20000;render();
+    cameraProbes.execute(()->{
+     String error=null;
+     try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){
+      if(!foreground||g!=generation||cam!=connectedCamera||motionLocked)throw new java.io.IOException("Caméra changée ou protégée");
+      peer.remoteDockCommand(op,device,token);
+     }catch(Exception e){error=e.getMessage();}
+     final String failure=error;ui.post(()->{sending=false;if(!active())return;if(failure!=null)message="Confirmation en attente ("+failure+")";render();read();});
+    });
+   }).show();
+  }
+  void read(){
+   if(!active()||reading)return;reading=true;if(actual==null)render();
+   cameraProbes.execute(()->{
+    int[] value=null;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){value=peer.remoteDockState();}catch(Exception ignored){}
+    final int[] result=value;ui.post(()->{reading=false;if(!active())return;actual=result;
+     if(pending!=0&&result!=null&&result[2]==pending&&(result[3]==2||result[3]==3)){
+      message=result[3]==2?"Commande confirmée":"Échec • "+(result[4]<errors.length&&!errors[result[4]].isEmpty()?errors[result[4]]:"commande non confirmée");pending=0;
+     }else if(pending!=0&&!sending&&SystemClock.elapsedRealtime()>deadline){pending=0;message="Résultat non confirmé — vérifier l’état avant de réessayer";}
+     render();
+    });
+   });
+  }
+  @Override public void run(){
+   if(!active())return;
+   // Dock recovery polling is read-only and must not queue movement commands.
+   if(pending!=0||directionX==0&&directionY==0)read();
+   ui.postDelayed(this,pending!=0?800:actual==null?3500:1500);
+  }
+ }
  private String presetKey(int camera,int slot){return "preset_meta_"+cameraAddress(camera)+"_"+slot;}
  private int positionSpeed(String key,int fallback){int saved=getPreferences(MODE_PRIVATE).getInt(key+"_speed_percent",-1);return saved>=1&&saved<=100?saved:fallback;}
  private String savedSpeedLabel(String key){int percent=positionSpeed(key,-1);return percent<0?"Vitesse : réglage PTZ actuel":"Vitesse mémorisée : "+speedName(percent)+" "+percent+"%";}
@@ -508,8 +592,6 @@ public final class MainActivity extends Activity {
   ScrollView scroll=new ScrollView(this);LinearLayout box=column();box.setPadding(dp(18),dp(10),dp(18),dp(10));box.setBackgroundColor(PANEL);scroll.addView(box);
   Button rename=button("Renommer le flux NDI",BLUE,()->{});rename.setEnabled(state==0);add(box,rename);
   Button screenPower=button("",BLUE,()->{});add(box,screenPower);
-  TextView dockState=label("ESP32 • lecture…",14);add(box,dockState);
-  LinearLayout dockActions=row();Button reconnectDock=button("Reconnecter ESP32",BLUE,()->{}),armDock=button("Réarmer les moteurs",BLUE,()->{});cell(dockActions,reconnectDock);cell(dockActions,armDock);add(box,dockActions);
   Switch mic=optionSwitch(box,"SON • Microphone NDI",old[0]==1),grid=optionSwitch(box,"GRILLE",old[1]==1);
    Switch histogram=optionSwitch(box,"HISTOGRAMME",old[11]==1);histogram.setEnabled(old[11]>=0);
   Switch ocr=optionSwitch(box,old[12]<0?"RECONNAISSANCE OCR • indisponible":"RECONNAISSANCE OCR",old[12]==1);ocr.setEnabled(old[12]>=0);
@@ -554,49 +636,14 @@ public final class MainActivity extends Activity {
   }
   ScreenPower power=new ScreenPower();power.render();
   screenPower.setOnClickListener(v->power.request(true));
-  final class DockRecovery implements Runnable{
-   final String address=cameraAddress(cam);
-   final String[] states={"ESP32 absent","Autorisation USB Android requise","Connexion USB / STATUS non confirmé","Calibration requise","Connecté • armement requis","Connecté • moteurs armés","Connecté • simulation armée","Gestion ESP32 occupée","Attendre l’arrêt des moteurs","Plusieurs docks détectés"};
-   final String[] errors={"","ESP32 absent","Autorisation USB Android requise","Connexion ou STATUS non confirmé","Armement refusé ou non confirmé","","Plusieurs docks : sélectionner localement","Gestion ESP32 occupée","Dock déconnecté ou remplacé"};
-   int[] actual=null;int pending=0;long deadline=0;boolean reading=false,sending=false;String message="";
-   boolean active(){return g==generation&&cam==connectedCamera&&foreground&&!isDestroyed()&&dialog.isShowing();}
-   void render(){
-    int state=actual==null?-1:actual[0];boolean busy=pending!=0||sending||(actual!=null&&actual[3]==1);
-    String text=state<0?"ESP32 • indisponible":"ESP32 • "+states[state];if(busy)text+=" • commande en cours…";if(!message.isEmpty())text+="\n"+message;
-    dockState.setText(text);dockState.setTextColor(state==5||state==6?0xff86efac:state==0||state==2||state==3?0xfff87171:state<0?WHITE:0xfffbbf24);
-    boolean allowed=!busy&&!motionLocked&&state>=0&&state!=7;reconnectDock.setEnabled(allowed);armDock.setEnabled(allowed&&state==4&&actual[1]>=0);
-    reconnectDock.setAlpha(reconnectDock.isEnabled()?1f:0.55f);armDock.setAlpha(armDock.isEnabled()?1f:0.55f);armDock.setBackground(shape(state==5||state==6?0xff23794b:BLUE,12));
-   }
-   void request(int op){
-    if(!active()||pending!=0||sending||actual==null||protectedCamera())return;if(op==2&&(actual[0]!=4||actual[1]<0))return;
-    final int device=actual[1],token=java.util.concurrent.ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE);
-    String title=op==1?"Reconnecter l’ESP32 ?":"Confirmer l’alignement physique";
-    String note=op==1?"La liaison USB sera fermée puis rouverte avec une commande STOP avant fermeture. La diffusion NDI reste active.":"Vérifie que la calibration est terminée, les axes physiquement alignés sur PAN 0° / TILT 30° et le téléphone sécurisé. Si l’ESP32 est déjà armé, seul le droit de pilotage est restauré.";
-    new AlertDialog.Builder(MainActivity.this).setTitle(title).setMessage(note).setNegativeButton("Annuler",null).setPositiveButton(op==1?"Reconnecter":"Armer",(d,w)->{
-     if(!active()||protectedCamera()||pending!=0||sending||actual==null||(op==2&&(actual[0]!=4||actual[1]!=device)))return;
-     stopAll();message="";sending=true;pending=token;deadline=SystemClock.elapsedRealtime()+20000;render();
-     cameraProbes.execute(()->{String error=null;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){peer.remoteDockCommand(op,device,token);}catch(Exception e){error=e.getMessage();}
-      final String failure=error;ui.post(()->{sending=false;if(!active())return;if(failure!=null)message="Confirmation en attente ("+failure+")";render();read();});});
-    }).show();
-   }
-   void read(){
-    if(!active()||reading)return;reading=true;
-    cameraProbes.execute(()->{int[] value=null;try(ViscaClient peer=ViscaClient.scoreboardPeer(address)){value=peer.remoteDockState();}catch(Exception ignored){}
-     final int[] result=value;ui.post(()->{reading=false;if(!active())return;actual=result;
-      if(pending!=0&&result!=null&&result[2]==pending&&(result[3]==2||result[3]==3)){message=result[3]==2?"Commande confirmée":"Échec • "+(result[4]<errors.length&&!errors[result[4]].isEmpty()?errors[result[4]]:"commande non confirmée");pending=0;}
-      else if(pending!=0&&!sending&&SystemClock.elapsedRealtime()>deadline){pending=0;message="Résultat non confirmé — vérifier l’état avant de réessayer";}render();});});
-   }
-   @Override public void run(){if(!active())return;read();ui.postDelayed(this,1000);}
-  }
-  DockRecovery recovery=new DockRecovery();recovery.render();reconnectDock.setOnClickListener(v->recovery.request(1));armDock.setOnClickListener(v->recovery.request(2));
-  dialog.setOnDismissListener(v->{ui.removeCallbacks(power);ui.removeCallbacks(recovery);});
+  dialog.setOnDismissListener(v->ui.removeCallbacks(power));
   rename.setOnClickListener(v->{dialog.dismiss();if(g==generation)renameStream();});
   dialog.setOnShowListener(v->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{
    if(g!=generation||streamBusy){dialog.dismiss();return;}
    int hi=res.getSelectedItemPosition(),fi=fps.getSelectedItemPosition();if(hi<0||hi>=resolutions.size()||fi<0||fi>=rates.size())return;
    int[] wanted={mic.isChecked()?1:0,grid.isChecked()?1:0,resolutions.get(hi),rates.get(fi),orientation.getSelectedItemPosition(),facing.getSelectedItemPosition(),agent.isChecked()?1:0,0,0,0,0,old[11]<0?-1:histogram.isChecked()?1:0,old[12]<0?-1:ocr.isChecked()?1:0};
    dialog.dismiss();applyCameraOptions(cam,g,old,wanted);
-  }));dialog.show();ui.postDelayed(power,1500);ui.post(recovery);
+  }));dialog.show();ui.postDelayed(power,1500);
  }
  private void applyCameraOptions(int cam,long g,int[] old,int[] wanted){
   if(g!=generation||streamBusy)return;streamBusy=true;refreshStreamControls();
@@ -1105,6 +1152,9 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   add(right,streamRow);streamStatus=label("Sélectionne une caméra",12);add(right,streamStatus);refreshStreamControls();
   airLock=getPreferences(MODE_PRIVATE).getBoolean("air_lock",true);
   customAxisAngle=getPreferences(MODE_PRIVATE).getFloat("ptz_custom_axis",JoystickAxis.DEFAULT_ANGLE);if(!JoystickAxis.validAngle(customAxisAngle))customAxisAngle=JoystickAxis.DEFAULT_ANGLE;
+  add(left,label("ESP32 / MOTEURS",19));
+  dockStateText=label("ESP32 • sélectionne une caméra",14);add(left,dockStateText);
+  LinearLayout dockActions=row();reconnectDockButton=button("Reconnecter ESP32",BLUE,()->requestDockRecovery(1));armDockButton=button("Réarmer les moteurs",BLUE,()->requestDockRecovery(2));cell(dockActions,reconnectDockButton);cell(dockActions,armDockButton);add(left,dockActions);renderDockIdle();
   add(left,label("PAN / TILT",19));
   LinearLayout modes=row();
   speedModeButton=button("MODÉRÉ 50% ▾",0xff2563b8,this::showSpeedMenu);speedModeButton.setTextSize(12);speedModeButton.setMinWidth(0);speedModeButton.setMinimumWidth(0);speedModeButton.setPadding(dp(3),dp(2),dp(3),dp(2));speedModeButton.setMaxLines(2);cell(modes,speedModeButton);
@@ -1233,7 +1283,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
    return true;
   }
  }
- @Override protected void onResume(){super.onResume();applyFullscreen();foreground=true;refreshMotorDebug();refreshOpticsDebug();refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);restartOcrPoll();}
- @Override protected void onPause(){foreground=false;setMotorTravel(null);ui.removeCallbacks(ocrPoll);setOcrState(-1);ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(opticsDebugPoll);ui.removeCallbacks(hideToast);hideToast.run();stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
- @Override protected void onDestroy(){foreground=false;ui.removeCallbacks(ocrPoll);ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(opticsDebugPoll);ui.removeCallbacks(hideToast);stopCameraPoll();cameraProbes.shutdownNow();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
+ @Override protected void onResume(){super.onResume();applyFullscreen();foreground=true;refreshDockRecovery();refreshMotorDebug();refreshOpticsDebug();refreshHdmi();ui.removeCallbacks(focusPoll);ui.post(focusPoll);ui.removeCallbacks(cameraPoll);ui.post(cameraPoll);restartOcrPoll();}
+ @Override protected void onPause(){foreground=false;stopDockRecovery();setMotorTravel(null);ui.removeCallbacks(ocrPoll);setOcrState(-1);ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(opticsDebugPoll);ui.removeCallbacks(hideToast);hideToast.run();stopCameraPoll();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();stopAll();super.onPause();}
+ @Override protected void onDestroy(){foreground=false;stopDockRecovery();ui.removeCallbacks(ocrPoll);ui.removeCallbacks(motorDebugPoll);ui.removeCallbacks(opticsDebugPoll);ui.removeCallbacks(hideToast);stopCameraPoll();cameraProbes.shutdownNow();stopFocusRepeat();ui.removeCallbacks(focusPoll);closeHdmi();if(displays!=null)displays.unregisterDisplayListener(displayListener);ui.removeCallbacks(repeat);network.execute(()->{if(client!=null)client.close();client=null;});network.shutdown();super.onDestroy();}
 }
