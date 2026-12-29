@@ -80,6 +80,8 @@ jobs:
           javac -d /tmp/sl-ptz-controls mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/JoystickAxis.java mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/PtzTravel.java mobile-camera/tests/JoystickAxisTest.java mobile-camera/tests/PtzTravelTest.java
           java -cp /tmp/sl-ptz-controls fr.soundlive.ptz.JoystickAxisTest
           java -cp /tmp/sl-ptz-controls fr.soundlive.ptz.PtzTravelTest
+          javac -d /tmp/sl-ptz-controls mobile-camera/ptz-controller/app/src/main/java/fr/soundlive/ptz/NdiConnectionBreakdown.java mobile-camera/tests/NdiConnectionBreakdownTest.java
+          java -cp /tmp/sl-ptz-controls fr.soundlive.ptz.NdiConnectionBreakdownTest
       - name: Test PTZ relay identity matching
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Imobile-camera/ptz-controller/app/src/main/cpp mobile-camera/tests/RelayMatchTest.cpp -o /tmp/sl-relay-match

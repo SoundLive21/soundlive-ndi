@@ -382,7 +382,7 @@ public final class MainActivity extends Activity {
   if(multiview==null)return;
   String[] addresses=new String[8],names=new String[8],ndi=new String[8];
   for(int i=0;i<8;i++){addresses[i]=cameraAddress(i);names[i]=cameraName(i);ndi[i]=cameraSource(i);}
-  multiview.configure(addresses,names,ndi,selectedCamera);for(int i=0;i<8;i++){multiview.setOverlays(i,addresses[i],overlayFlags[i]);multiview.setTelemetry(i,addresses[i],cameraTelemetry[i]);}syncPtzHud();
+  multiview.configure(addresses,names,ndi,selectedCamera);for(int i=0;i<8;i++){multiview.setOverlays(i,addresses[i],overlayFlags[i]);multiview.setTelemetry(i,addresses[i],cameraTelemetry[i]);multiview.setExpectedObsHd(i,addresses[i],getPreferences(MODE_PRIVATE).getBoolean("obs_hd"+i,true));}syncPtzHud();
  }
  private void closeHdmi(){
   if(multiview!=null){Multiview old=multiview;multiview=null;old.dismiss();}
@@ -429,6 +429,8 @@ public final class MainActivity extends Activity {
  private void editCamera(int slot){
   LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),dp(8));
   EditText name=field("Nom de la caméra"),address=field("Adresse IPv4"),ndiName=field("Nom NDI exact (facultatif)");ndiName.setText(cameraSource(slot));name.setText(cameraName(slot));address.setText(cameraAddress(slot));address.setInputType(android.text.InputType.TYPE_CLASS_PHONE);add(fields,name);add(fields,address);add(fields,ndiName);
+  CheckBox obsHd=new CheckBox(this);obsHd.setText("Estimer 1 client OBS en HD");obsHd.setTextColor(WHITE);obsHd.setChecked(getPreferences(MODE_PRIVATE).getBoolean("obs_hd"+slot,true));add(fields,obsHd);
+  add(fields,label("Une connexion NDI supplémentaire peut être comptée comme OBS HD. Les autres restent non classées.",12));
   AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Configurer caméra "+(slot+1)).setView(fields).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null);
   if(!cameraAddress(slot).isEmpty())builder.setNeutralButton("Supprimer",(dialog,which)->new AlertDialog.Builder(this).setTitle("Supprimer "+cameraName(slot)+" ?").setMessage("La caméra sera retirée du PTZ et du multiview. Sa diffusion NDI et ses presets sur la caméra seront conservés.").setNegativeButton("Annuler",null).setPositiveButton("Supprimer",(x,y)->removeCamera(slot)).show());
   AlertDialog d=builder.create();
@@ -437,7 +439,7 @@ public final class MainActivity extends Activity {
    if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")){address.setError("Adresse IPv4 requise");return;}
    String[] parts=ip.split("\\.");for(String p:parts)if(Integer.parseInt(p)>255){address.setError("Adresse IPv4 invalide");return;}
    int first=Integer.parseInt(parts[0]),second=Integer.parseInt(parts[1]);if(!(first==10||first==172&&second>=16&&second<=31||first==192&&second==168)){address.setError("Adresse privée requise");return;}
-   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).apply();resetCameraProbe(slot);d.dismiss();connect(slot);
+   getPreferences(MODE_PRIVATE).edit().putString("ip"+slot,ip).putString("name"+slot,n.isEmpty()?"Caméra "+(slot+1):n).putString("ndi"+slot,ndiName.getText().toString().trim()).putBoolean("obs_hd"+slot,obsHd.isChecked()).apply();resetCameraProbe(slot);d.dismiss();connect(slot);
   }));d.show();
  }
  private void removeCamera(int slot){
@@ -449,7 +451,7 @@ public final class MainActivity extends Activity {
    if(absoluteDialog!=null)absoluteDialog.dismiss();
    network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}});
   }
-  getPreferences(MODE_PRIVATE).edit().remove("ip"+slot).remove("name"+slot).remove("ndi"+slot).apply();
+  getPreferences(MODE_PRIVATE).edit().remove("ip"+slot).remove("name"+slot).remove("ndi"+slot).remove("obs_hd"+slot).apply();
   streamNames[slot]="";resetCameraProbe(slot);
   refreshAirLock();refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();refreshFocus();refreshPresets();syncMultiview();
   notifyMessage(name+" • supprimée",0xff23794b);
