@@ -466,13 +466,13 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
         func key(_ slot: Int) -> String { "visca.zoom.\(slot)" }
         let presetCaps: UInt8 = d.isLockingFocusWithCustomLensPositionSupported && d.isFocusModeSupported(.locked) ? 6 : 2
         if a == 0x7e && b == 0x65 {
-            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] < 8 {
+            if type == 0x0110 && p[1] == 9 && p.count == 6 && p[4] < 12 {
                 let k = key(Int(p[4]))
                 let mask = (prefs.dictionary(forKey:k)?["mask"] as? NSNumber)?.uint8Value ?? (prefs.object(forKey:k) == nil ? 0 : 2)
                 let version: UInt8 = prefs.dictionary(forKey:k) != nil ? 3 : (prefs.object(forKey:k) == nil ? 0 : 1)
                 return [0x90,0x50,presetCaps,mask,0,version,0xff]
             }
-            if type == 0x0100 && p[1] == 1 && p.count == 8 && p[4] < 8 && p[6] == 0 {
+            if type == 0x0100 && p[1] == 1 && p.count == 8 && p[4] < 12 && p[6] == 0 {
                 let mask = p[5]
                 guard mask != 0, (mask & ~presetCaps) == 0 else { return error }
                 let data: [String: Any] = ["mask":Int(mask),"zoom":Double(d.videoZoomFactor),"focus":Double(d.lensPosition)]
@@ -491,9 +491,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSa
                 let z = range > 0 ? Int(((d.videoZoomFactor-d.minAvailableVideoZoomFactor)/range*16384).rounded()) : 0
                 return [0x90,0x50]+nibbles(max(0,min(16384,z)),4)+[0xff]
             }
-            if a == 0x7e && b == 0x51 && p.count == 5 {
-                let mask = (0..<8).reduce(0) { $0 | (prefs.object(forKey:key($1)) == nil ? 0 : (1 << $1)) }
-                return [0x90,0x50]+nibbles(mask,2)+[0xff]
+            if a == 0x7e && b == 0x51 {
+                // Older PTZ clients still receive the original 8-bit response.
+                let count = p.count == 5 ? 8 : (p.count == 6 && p[4] == 12 ? 12 : 0)
+                guard count > 0 else { return error }
+                let mask = (0..<count).reduce(0) { $0 | (prefs.object(forKey:key($1)) == nil ? 0 : (1 << $1)) }
+                return [0x90,0x50]+nibbles(mask,count/4)+[0xff]
             }
             if a == 0x7e && b == 0x54 && p.count == 5 {
                 guard let sender = sender else { return [0x90,0x50,0,0xff] }

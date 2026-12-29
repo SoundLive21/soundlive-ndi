@@ -61,13 +61,13 @@ final class ViscaServer implements AutoCloseable {
   }
   // Selective preset extension: capabilities and stored options, or explicit save/edit.
   if(a==0x7e&&b==0x65){
-   if(type==0x0110&&c==9&&p.length==6&&u(p[4])<8){int[] v=control.presetOptions(u(p[4]));return v!=null&&v.length==4?bytes(0x90,0x50,v[0],v[1],v[2],v[3],255):bytes(0x90,0x60,0x41,255);}
-   if(type==0x0100&&c==1&&p.length==8&&u(p[4])<8){
+   if(type==0x0110&&c==9&&p.length==6&&u(p[4])<12){int[] v=control.presetOptions(u(p[4]));return v!=null&&v.length==4?bytes(0x90,0x50,v[0],v[1],v[2],v[3],255):bytes(0x90,0x60,0x41,255);}
+   if(type==0x0100&&c==1&&p.length==8&&u(p[4])<12){
     int slot=u(p[4]),mask=u(p[5]),speed=u(p[6]);boolean valid=mask>0&&mask<=15&&(mask&7)!=0&&((mask&8)==0?speed==0:(mask&1)!=0&&speed>=1&&speed<=100);
     if(!valid)return bytes(0x90,0x60,2,255);
     return control.savePresetOptions(slot,mask,speed)?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
    }
-   if(type==0x0100&&c==1&&p.length==7&&u(p[4])<8&&u(p[5])>=1&&u(p[5])<=100)return control.editPresetSpeed(u(p[4]),u(p[5]))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
+   if(type==0x0100&&c==1&&p.length==7&&u(p[4])<12&&u(p[5])>=1&&u(p[5])<=100)return control.editPresetSpeed(u(p[4]),u(p[5]))?bytes(0x90,0x51,255):bytes(0x90,0x61,0x41,255);
    return bytes(0x90,0x60,2,255);
   }
   // Private SoundLive display blackout extension. Explicit desired state, not a toggle.
@@ -132,8 +132,13 @@ final class ViscaServer implements AutoCloseable {
    int[] v=control.cameraOptions();if(v==null||v.length!=11)return bytes(0x90,0x60,0x41,255);
    byte[] out=new byte[15];out[0]=(byte)0x90;out[1]=0x50;out[2]=1;for(int i=0;i<11;i++)out[3+i]=(byte)v[i];out[14]=(byte)255;return out;
   }
-  // SoundLive private inquiry: 8 saved slots, encoded as two nibbles.
-  if(type==0x0110&&c==9&&a==0x7e&&b==0x51&&p.length==5){int m=control.presetMask();return bytes(0x90,0x50,(m>>4)&15,m&15,255);}
+  // Legacy discovery stays byte-compatible (P1–P8). Explicit extended
+  // inquiry requests a three-nibble mask for P1–P12.
+  if(type==0x0110&&c==9&&a==0x7e&&b==0x51){
+   int m=control.presetMask();
+   if(p.length==5)return bytes(0x90,0x50,(m>>4)&15,m&15,255);
+   if(p.length==6&&u(p[4])==12)return bytes(0x90,0x50,(m>>8)&15,(m>>4)&15,m&15,255);
+  }
   if(type==0x0110&&c==9&&a==0x7e&&b==0x52&&p.length==5)return bytes(0x90,0x50,control.focusMode(),255);
   if(type==0x0110&&c==9&&a==4&&b==0x47&&p.length==5){int z=control.zoomPosition();return bytes(0x90,0x50,(z>>12)&15,(z>>8)&15,(z>>4)&15,z&15,255);}
   // Read-only optical telemetry, independent of the USB dock.
