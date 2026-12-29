@@ -102,23 +102,32 @@ final class Multiview extends Presentation {
   networkPrevious=current;networkTime=now;sampleDevice(now);
  }
  // The SDK exposes decoded byte rates per receiver, not network bytes per receiver.
- // Estimate a share of the measured app RX; count each physical NDI session only once,
- // even when a pin, the HD preview and a thumbnail share the same decoder.
+ // Estimate a share of the measured app RX using every active session as denominator.
+ // Count HD/LOW only for the selected camera, once per physical NDI session.
  private static final class FlowSummary {
   int hd,low;long decodedBps;boolean complete=true;
  }
- private FlowSummary activeFlows(){
+ private FlowSummary activeFlows(int cameraSlot){
   FlowSummary result=new FlowSummary();
-  java.util.HashSet<java.util.List<String>> seen=new java.util.HashSet<>();
+  java.util.List<String> cameraKey=cameraSlot>=0&&cameraSlot<ips.length&&!ips[cameraSlot].isEmpty()?java.util.Arrays.asList(videoIp(ips[cameraSlot]),videoName(sources[cameraSlot])):null;
+  java.util.HashSet<Long> seen=new java.util.HashSet<>();
   for(int i=0;i<8;i++){
-   long h=pins[i];if(h==0&&tiles.size()>i+1)h=tiles.get(i+1).handle;if(h==0&&main!=null&&main.slot==i)h=main.handle;
-   if(h==0||NdiReceiver.status(h)!=1)continue;
-   int[] monitor=NdiReceiver.monitor(h);if(monitor==null||monitor.length!=4||monitor[2]<0||monitor[2]>1500)continue;
-   if(!seen.add(java.util.Arrays.asList(videoIp(ips[i]),videoName(sources[i]))))continue;
-   if(NdiReceiver.quality(h)==1)result.hd++;else result.low++;
-   long[] data=NdiReceiver.stats(h);if(data==null||data.length!=4||data[2]<=0)result.complete=false;else result.decodedBps+=data[2];
+   long h=pins[i];if(h==0&&tiles.size()>i+1)h=tiles.get(i+1).handle;
+   addActiveFlow(result,seen,h,java.util.Arrays.asList(videoIp(ips[i]),videoName(sources[i])),cameraKey);
+  }
+  // The selected HD stream is an additional receiver; in LOW mode it shares
+  // the existing preview session. Native identity avoids counting either twice.
+  if(main!=null&&main.slot>=0&&main.slot<ips.length){
+   addActiveFlow(result,seen,main.handle,java.util.Arrays.asList(videoIp(main.address),videoName(main.source)),cameraKey);
   }
   return result;
+ }
+ private void addActiveFlow(FlowSummary result,java.util.HashSet<Long> seen,long h,java.util.List<String> key,java.util.List<String> cameraKey){
+  if(h==0||NdiReceiver.status(h)!=1)return;
+  int[] monitor=NdiReceiver.monitor(h);if(monitor==null||monitor.length!=4||monitor[2]<0||monitor[2]>1500)return;
+  long session=NdiReceiver.sessionId(h);if(session==0||!seen.add(session))return;
+  if(key.equals(cameraKey)){if(NdiReceiver.quality(h)==1)result.hd++;else result.low++;}
+  long[] data=NdiReceiver.stats(h);if(data==null||data.length!=4||data[2]<=0)result.complete=false;else result.decodedBps+=data[2];
  }
  private final Runnable tick=new Runnable(){public void run(){if(ended)return;sampleNetwork();for(Tile t:tiles)t.update();updateHeading();ui.postDelayed(this,500);}};
  Multiview(Context context,Display display,boolean receiveHigh,String relayHost){super(context,display);this.receiveHigh=receiveHigh;this.relayHost=relayHost;java.util.Arrays.fill(ips,"");java.util.Arrays.fill(names,"");java.util.Arrays.fill(sources,"");}
@@ -146,7 +155,7 @@ final class Multiview extends Presentation {
   for(int i=0;i<8;i++){
    if(Objects.equals(pinnedIps[i],ips[i])&&Objects.equals(pinnedNames[i],sources[i])&&(pins[i]!=0||ips[i].isEmpty()))continue;
    long old=pins[i];
-   pins[i]=!videoConfigured(ips[i],sources[i])||!NdiReceiver.AVAILABLE?0:NdiReceiver.pin(videoIp(ips[i]),videoName(sources[i]),receiveHigh);
+   pins[i]=!videoConfigured(ips[i],sources[i])||!NdiReceiver.AVAILABLE?0:NdiReceiver.pin(videoIp(ips[i]),videoName(sources[i]),false);
    pinnedIps[i]=ips[i];pinnedNames[i]=sources[i];
    if(old!=0)NdiReceiver.close(old);
   }
@@ -166,7 +175,7 @@ final class Multiview extends Presentation {
  private void updateHeading(){
   int online=0,configured=0;for(int i=0;i<8;i++)if(!ips[i].isEmpty())configured++;
   for(Tile t:tiles)if(!t.high&&t.handle!=0&&NdiReceiver.status(t.handle)==1)online++;
-  heading.setText("SoundLive | MULTIVIEW"+(relayHost.isEmpty()?"":" · RELAIS OBS "+relayHost)+"   •   "+online+"/8 flux actifs   •   "+configured+" configurés   •   "+clockFormat.format(new java.util.Date()));
+  heading.setText("SoundLive | MULTIVIEW"+(relayHost.isEmpty()?"":" · RELAIS OBS "+relayHost)+"   •   "+online+"/8 aperçus actifs   •   "+configured+" configurés   •   Gros plan "+(receiveHigh?"HD":"LOW")+"   •   "+clockFormat.format(new java.util.Date()));
  }
  void captureSelected(int slot,java.util.function.Consumer<android.graphics.Bitmap> callback){
   if(main==null||main.slot!=slot||main.handle==0||NdiReceiver.status(main.handle)!=1||NdiReceiver.renderStatus(main.handle)!=1||!main.video.getHolder().getSurface().isValid()){callback.accept(null);return;}
@@ -239,7 +248,7 @@ final class Multiview extends Presentation {
     LinearLayout.LayoutParams ndiParams=new LinearLayout.LayoutParams(-1,0,1.5f);ndiParams.topMargin=dp(5);statsPanel.addView(ndi,ndiParams);
     identity=detail("",12,0xffaebdcc,false);ndi.addView(identity,new LinearLayout.LayoutParams(-1,-2));
     signal=detail("",14,0xff4ade80,true);ndi.addView(signal,new LinearLayout.LayoutParams(-1,-2));
-    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
+    String[] labels={"Résolution reçue","Orientation","FPS reçus / nominaux","RX PTZ (estim.)","Images perdues (SDK)","Qualités PTZ","Tablette RX (total)","Tablette TX (total)","CPU PTZ / capacité","RAM tablette","Temp. batterie","État thermique","Rendu LOW","Batterie","Clients NDI (total)","Batterie caméra","Temp. / état caméra","Durée diffusion"};
     metrics=new TextView[labels.length];
     tabletStatus=detail("●  Mesure en cours",14,0xff9caab9,true);tablet.addView(tabletStatus,new LinearLayout.LayoutParams(-1,-2));
     addMetrics(tablet,labels,new int[]{8,9,10,11,6,7,12,13});
@@ -351,11 +360,11 @@ final class Multiview extends Presentation {
    String ip=i>=0&&i<8?ips[i]:"",n=i>=0&&i<8?sources[i]:"";
    if(slot==i&&Objects.equals(address,ip)&&Objects.equals(source,n)){start();update();return;}
    // Reuse the main display surface and its renderer on every selection.
-   // Native rebind attaches it to the already pinned source without reconnecting NDI.
-   if(handle!=0&&(!videoConfigured(ip,n)||!NdiReceiver.rebind(handle,videoIp(ip),videoName(n),receiveHigh)))release();
+   // LOW views reuse the pinned preview session; the selected HD view uses its own receiver.
+   if(handle!=0&&(!videoConfigured(ip,n)||!NdiReceiver.rebind(handle,videoIp(ip),videoName(n),high&&receiveHigh)))release();
    assignmentRevision++;histogramBins=null;aspect=16.0/9.0;slot=i;address=ip;source=n;fit();start();update();
   }
-  void start(){if(!ended&&valid&&handle==0&&videoConfigured(address,source)&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),videoIp(address),videoName(source),high,receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
+  void start(){if(!ended&&valid&&handle==0&&videoConfigured(address,source)&&NdiReceiver.AVAILABLE){handle=NdiReceiver.open(video.getHolder().getSurface(),videoIp(address),videoName(source),high,high&&receiveHigh);if(!high&&handle!=0)NdiReceiver.previewFps(handle,lowFps);fit();}}
   void release(){if(handle!=0){NdiReceiver.close(handle);handle=0;}}
   void updatePtzHud(){
    if(!high||ptzHud==null)return;
@@ -410,8 +419,8 @@ final class Multiview extends Presentation {
     identity.setText(label+(address.isEmpty()?"":"  •  "+address));
     signal.setText(state==1?(displayIssue?"●  Flux reçu · affichage en attente":stalled?"●  Signal interrompu":still?"●  Image statique ?":"●  Signal actif"):slot<0||empty?"●  Aucune caméra":state==-2?"●  Plusieurs sources : préciser le nom":state==-1?"●  Erreur NDI":phase==3?"●  Format vidéo non pris en charge":phase==1?"●  Source trouvée · attente images":relayHost.isEmpty()?"●  Recherche de la source NDI":"●  Recherche du relais OBS");
     signal.setTextColor(state==1?(stalled||displayIssue?0xfff87171:still?0xfffbbf24:0xff4ade80):slot<0||empty?0xff9caab9:0xfff87171);
-    FlowSummary flows=activeFlows();
-    String[] values={"—","—","—","—","—",flows.hd+" HD · "+flows.low+" LOW",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
+    FlowSummary flows=activeFlows(slot);
+    String[] values={"—","—","—","—","—",slot>=0&&!empty?flows.hd+" HD · "+flows.low+" LOW":"—",networkRates[2],networkRates[3],deviceStats[0],deviceStats[1],deviceStats[2],deviceStats[3],lowFps+" FPS max",batteryStatus,"—","—","—","—"};
     int[] camera=slot>=0&&!empty?cameraTelemetry[slot]:null;
     if(camera!=null){
      values[14]=camera[0]>=0?Integer.toString(camera[0]):"—";
@@ -427,8 +436,8 @@ final class Multiview extends Presentation {
       values[4]=Long.toString(data[3]);
       if(!stalled&&monitor!=null&&monitor.length==4&&monitor[2]>=0&&monitor[2]<=1500&&flows.complete&&flows.decodedBps>0&&data[2]>0&&data[2]<=flows.decodedBps&&appRxMbps>=0){double estimate=appRxMbps*((double)data[2]/flows.decodedBps);values[3]=String.format(java.util.Locale.FRANCE,"≈ %.1f Mb/s",estimate);}
      }
-     metrics[5].setContentDescription("Flux actifs : "+flows.hd+" HD et "+flows.low+" LOW. Flux sélectionné : "+(NdiReceiver.quality(handle)==1?"HD":"LOW"));
     }
+    metrics[5].setContentDescription(slot>=0&&!empty?"Flux de cette caméra reçus par ce PTZ : "+flows.hd+" HD et "+flows.low+" LOW":"Aucune caméra sélectionnée");
     for(int i=0;i<metrics.length;i++)metrics[i].setText(values[i]);
     tabletStatus.setText(healthLevel==2?"●  Charge critique":healthLevel==1?"●  Charge élevée":healthLevel==0?"●  Fonctionnement normal":"●  Mesure en cours");
     tabletStatus.setTextColor(healthColor(healthLevel));

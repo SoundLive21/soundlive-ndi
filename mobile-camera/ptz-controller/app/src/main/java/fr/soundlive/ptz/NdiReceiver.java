@@ -10,6 +10,7 @@ final class NdiReceiver {
  static native boolean rebind(long handle,String ip,String name,boolean receiveHigh);
  static native int status(long handle);
  static native int consumers(long handle);
+ static native long sessionId(long handle);
  static native int quality(long handle);
  static native int phase(long handle);
  static native int renderStatus(long handle);

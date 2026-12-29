@@ -15,6 +15,7 @@
 #include <map>
 #include <vector>
 #include <utility>
+#include <tuple>
 #include <string>
 #include <thread>
 
@@ -249,23 +250,30 @@ bool Target::post(const Frame& f){
  return valid&&result==0;
 }
 
-// The registry is keyed by exact IP and NDI name, to avoid merging distinct
-// senders on one host. It holds weak references: the last window closes NDI.
+// The registry is keyed by exact IP, NDI name AND requested bandwidth.
+// A LOW thumbnail and HD program view of the same source may coexist,
+// while all views of the same bandwidth continue to share a single receiver.
 struct Handle {
  std::shared_ptr<Receiver> source;
  std::shared_ptr<Target> target;
  ~Handle(){if(target){if(source)source->detach(target);target->stop();}}
 };
 std::mutex registryMutex;
-std::map<std::pair<std::string,std::string>,std::weak_ptr<Receiver>> registry;
+std::map<std::tuple<std::string,std::string,bool>,std::weak_ptr<Receiver>> registry;
 Handle* handle(jlong h){return reinterpret_cast<Handle*>(h);}
 std::shared_ptr<Receiver> acquire(const std::string& address,const std::string& name,bool receiveHigh){
  std::lock_guard<std::mutex> g(registryMutex);
  for(auto it=registry.begin();it!=registry.end();){if(it->second.expired())it=registry.erase(it);else ++it;}
- const auto key=std::make_pair(address,name);
+ const auto key=std::make_tuple(address,name,receiveHigh);
  auto it=registry.find(key);
  if(it!=registry.end())if(auto source=it->second.lock())return source;
- auto source=std::make_shared<Receiver>(address,name,receiveHigh);
+ // Closing the previous HD receiver can wait inside the SDK. Never block
+ // the UI thread when the camera selection changes. The worker's raw pointer
+ // remains valid until its destructor has joined the receive thread.
+ auto source=std::shared_ptr<Receiver>(new Receiver(address,name,receiveHigh),[](Receiver* r){
+  r->stop.store(true);
+  try{std::thread([r]{delete r;}).detach();}catch(...){delete r;}
+ });
  registry[key]=source;
  auto* r=source.get();r->worker=std::thread([r]{r->run();});
  return source;
@@ -318,6 +326,7 @@ extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_renderStatus
  if(last>0&&Receiver::millis()-last<=1500)return 1;
  return t->renderFailed.load()?-1:last>0?-2:0;
 }
+extern "C" JNIEXPORT jlong JNICALL Java_fr_soundlive_ptz_NdiReceiver_sessionId(JNIEnv*,jclass,jlong h){return h?reinterpret_cast<jlong>(handle(h)->source.get()):0;}
 extern "C" JNIEXPORT jint JNICALL Java_fr_soundlive_ptz_NdiReceiver_consumers(JNIEnv*,jclass,jlong h){return h?handle(h)->source->targetCount():0;}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_previewFps(JNIEnv*,jclass,jlong h,jint fps){if(h)handle(h)->target->previewFps.store(std::max(1,std::min(10,int(fps))));}
 extern "C" JNIEXPORT void JNICALL Java_fr_soundlive_ptz_NdiReceiver_viewport(JNIEnv*,jclass,jlong h,jint w,jint v){if(h&&w>0&&v>0)handle(h)->target->viewport.store((uint64_t(uint32_t(w))<<32)|uint32_t(v));}

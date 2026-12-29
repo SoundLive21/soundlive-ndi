@@ -309,7 +309,7 @@ public final class MainActivity extends Activity {
  private void selectMultiviewQuality(){
   int current=(relayHost().isEmpty()?0:2)+(multiviewHigh()?1:0);
   new AlertDialog.Builder(this).setTitle("Origine vidéo du PTZ")
-   .setSingleChoiceItems(new String[]{"CAMÉRAS DIRECT · NDI LOW","CAMÉRAS DIRECT · NDI HD","RELAIS OBS · LOW (recommandé)","RELAIS OBS · HD"},current,(dialog,choice)->{
+   .setSingleChoiceItems(new String[]{"CAMÉRAS DIRECT · GROS PLAN LOW","CAMÉRAS DIRECT · GROS PLAN HD","RELAIS OBS · GROS PLAN LOW (recommandé)","RELAIS OBS · GROS PLAN HD"},current,(dialog,choice)->{
     dialog.dismiss();
     if(choice<2){configurePreview("",choice==1);return;}
     EditText ip=field("Adresse IPv4 du PC OBS");
