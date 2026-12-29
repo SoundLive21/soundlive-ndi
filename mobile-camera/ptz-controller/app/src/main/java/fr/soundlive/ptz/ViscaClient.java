@@ -246,6 +246,15 @@ final class ViscaClient implements AutoCloseable {
   for(int i=0;i<bytes.length;i++)p[4+i]=bytes[i]&255;p[p.length-1]=255;command(p);
  }
  void presetSpeed(int pan,int tilt)throws IOException{command(0x81,1,0x7e,0x55,pan,tilt,255);}
+ // Ask for P1–P12 first. Older cameras reject the optional extra parameter,
+ // so keep the original mask inquiry as fallback and expose their capacity.
+ int[] presetState()throws IOException{
+  try{
+   byte[] p=transactWithTimeout(0x0110,1000,0x81,9,0x7e,0x51,12,255);
+   if(p.length==6&&u(p[2])<=15&&u(p[3])<=15&&u(p[4])<=15)return new int[]{(u(p[2])<<8)|(u(p[3])<<4)|u(p[4]),12};
+  }catch(IOException ignored){}
+  return new int[]{presetMask(),8};
+ }
  int presetMask()throws IOException{
   byte[] p=transact(0x0110,0x81,9,0x7e,0x51,255);
   if(p.length!=5||u(p[2])>15||u(p[3])>15)throw new IOException("État presets invalide");

@@ -904,7 +904,7 @@ public class MainActivity extends ComponentActivity {
      public boolean presetSpeed(int p,int t){recallPanSpeed=p;recallTiltSpeed=t;return true;}
      public int presetMask(){
        android.content.SharedPreferences prefs=getSharedPreferences("visca_presets",MODE_PRIVATE);
-       int mask=0;for(int i=0;i<8;i++)if(prefs.contains("preset_"+i))mask|=1<<i;
+       int mask=0;for(int i=0;i<12;i++)if(prefs.contains("preset_"+i))mask|=1<<i;
        return mask;
       }
       private int presetCapabilities(){

@@ -225,7 +225,9 @@ public final class MainActivity extends Activity {
  }
  private void showPresetDetails(int slot){int cam=connectedCamera;if(cam<0)return;String key=presetKey(cam,slot);String pos=presetPositionLabel(key);LinearLayout box=column();box.setPadding(dp(16),dp(10),dp(16),dp(10));add(box,label(pos,15));add(box,label(presetOptionsLabel(getPreferences(MODE_PRIVATE).getInt(key+"_options",-1)),14));add(box,label(savedSpeedLabel(key),14));java.io.File f=new java.io.File(getFilesDir(),key+".jpg");if(f.isFile()){ImageView image=new ImageView(this);image.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));image.setAdjustViewBounds(true);box.addView(image,new LinearLayout.LayoutParams(-1,dp(180)));}new AlertDialog.Builder(this).setTitle(presetName(cam,slot)).setView(box).setPositiveButton("Fermer",null).show();}
  private void savePresetPreview(int cam,int slot){if(multiview==null)return;final String key=presetKey(cam,slot);multiview.captureSelected(cam,bitmap->{if(bitmap==null)return;try(java.io.FileOutputStream out=openFileOutput(key+".jpg",MODE_PRIVATE)){bitmap.compress(Bitmap.CompressFormat.JPEG,85,out);}catch(Exception e){android.util.Log.w("SoundLivePTZ","Preset image",e);}finally{bitmap.recycle();}if(cam==connectedCamera)refreshPresets();});}
- private final Button[] presetButtons=new Button[8];
+ private static final int PRESET_COUNT=12;
+ private int cameraPresetCount=8;
+ private final Button[] presetButtons=new Button[PRESET_COUNT];
  private final int[] streamStates={-1,-1,-1,-1,-1,-1,-1,-1};
  private final String[] streamNames=new String[8];
  private Button streamButton,streamRenameButton,ocrButton;private TextView streamStatus;private boolean streamBusy=false;
@@ -447,7 +449,7 @@ public final class MainActivity extends Activity {
   if(slot==selectedCamera||slot==connectedCamera){
    resetZoomControl();stopFocusRepeat();ui.removeCallbacks(repeat);directionX=directionY=0;
    ++generation;hdFocusAt=0;setMotorTravel(null);selectedCamera=-1;connectedCamera=-1;connecting=false;streamBusy=false;setOcrState(-1);if(joystick!=null)joystick.cancelGesture();motionLocked=false;focusMode=0;focusBusy=false;
-   lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;
+   lastPreset=-1;pendingPreset=-1;cameraPresetCount=8;savedPresetMask=knownPresetMask=presetErrorMask=0;
    if(absoluteDialog!=null)absoluteDialog.dismiss();
    network.execute(()->{ViscaClient old=client;client=null;if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}});
   }
@@ -653,16 +655,16 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   stopFocusRepeat();
   ui.removeCallbacks(repeat);directionX=directionY=0;
   final long g=++generation;final String address=cameraAddress(slot);
-  selectedCamera=slot;connectedCamera=-1;hdZoom="—";hdZoomAt=hdFocusAt=0;hdOpticsFocus=0;pendingPresetRecall=-1;motorTravelFailures=0;setMotorTravel(null);motionLocked=false;connecting=true;streamBusy=false;if(joystick!=null)joystick.cancelGesture();setOcrState(-1);focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
+  selectedCamera=slot;connectedCamera=-1;hdZoom="—";hdZoomAt=hdFocusAt=0;hdOpticsFocus=0;pendingPresetRecall=-1;motorTravelFailures=0;setMotorTravel(null);motionLocked=false;connecting=true;streamBusy=false;if(joystick!=null)joystick.cancelGesture();setOcrState(-1);focusMode=0;focusBusy=false;refreshFocus();lastPreset=-1;pendingPreset=-1;cameraPresetCount=8;savedPresetMask=knownPresetMask=presetErrorMask=0;refreshPresets();refreshCameraButtons();syncMultiview();
   refreshConnectionStatus();notifyMessage("Connexion • "+cameraName(slot),0xffb66a16);if(absoluteDialog!=null)absoluteDialog.dismiss();if(motorDebug)motorDebugMessage("Lecture du dock…",WHITE);if(opticsDebug)opticsMessage("Lecture caméra…",WHITE);
   network.execute(()->{
    ViscaClient old=client;client=null;
    if(old!=null){try{old.drive(0,0,1,1);}catch(Exception ignored){}try{old.command(0x81,1,4,7,0,255);}catch(Exception ignored){}old.close();}
    if(g!=generation)return;
    ViscaClient fresh=null;try{fresh=new ViscaClient(address,52381);fresh.reset();if(g!=generation){fresh.close();return;}client=fresh;
-    int mask=-1,stream=-1;try{mask=fresh.presetMask();}catch(java.io.IOException ignored){}try{stream=fresh.streamingState();}catch(java.io.IOException ignored){}String source="";try{source=fresh.streamName();}catch(java.io.IOException ignored){}final String initialSource=source;
-    final int initialMask=mask,initialStream=stream;
-    ui.post(()->{if(g!=generation||isDestroyed())return;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:255;streamStates[slot]=initialStream;if(!initialSource.isEmpty())saveCameraSource(slot,initialSource);connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshAirLock();refreshPresets();refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();notifyMessage("Connecté • "+cameraName(slot),0xff23794b);refreshMotorDebug();refreshOpticsDebug();restartOcrPoll();queryFocus();});
+    int mask=-1,capacity=8,stream=-1;try{int[] presets=fresh.presetState();mask=presets[0];capacity=presets[1];}catch(java.io.IOException ignored){}try{stream=fresh.streamingState();}catch(java.io.IOException ignored){}String source="";try{source=fresh.streamName();}catch(java.io.IOException ignored){}final String initialSource=source;
+    final int initialMask=mask,initialCapacity=capacity,initialStream=stream;
+    ui.post(()->{if(g!=generation||isDestroyed())return;cameraPresetCount=initialCapacity;savedPresetMask=initialMask<0?0:initialMask;knownPresetMask=initialMask<0?0:(1<<initialCapacity)-1;streamStates[slot]=initialStream;if(!initialSource.isEmpty())saveCameraSource(slot,initialSource);connectedCamera=slot;connecting=false;cameraOnline[slot]=true;cameraMisses[slot]=0;refreshAirLock();refreshPresets();refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();notifyMessage("Connecté • "+cameraName(slot),0xff23794b);refreshMotorDebug();refreshOpticsDebug();restartOcrPoll();queryFocus();});
    }catch(Exception e){if(fresh!=null)fresh.close();ui.post(()->{if(g!=generation||isDestroyed())return;connectedCamera=-1;connecting=false;cameraOnline[slot]=false;cameraMisses[slot]=2;streamStates[slot]=-1;refreshPresets();refreshCameraButtons();refreshConnectionStatus();refreshStreamControls();notifyMessage("Connexion impossible • "+e.getMessage(),RED);});}
   });
  }
@@ -889,7 +891,13 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  private void refreshPresets(){
   boolean enabled=connectedCamera>=0&&!connecting&&pendingPreset<0&&!motionLocked;
-  for(int i=0;i<8;i++){Button b=presetButtons[i];if(b==null)continue;b.setText(presetName(connectedCamera,i));b.setTextSize(14);b.setEnabled(enabled);b.setAlpha(enabled||i==pendingPreset?1f:0.6f);b.setBackground(shape(i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));b.setContentDescription("Preset "+(i+1)+(i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));}
+  for(int i=0;i<PRESET_COUNT;i++){
+   Button b=presetButtons[i];if(b==null)continue;boolean supported=i<cameraPresetCount;
+   b.setText(presetName(connectedCamera,i));b.setTextSize(14);b.setEnabled(enabled&&supported);b.setAlpha(enabled&&supported||i==pendingPreset?1f:0.6f);
+   b.setBackground(shape(!supported?0xff434b57:i==pendingPreset?0xffb66a16:((presetErrorMask&(1<<i))!=0||(knownPresetMask&(1<<i))==0)?RED:i==lastPreset?0xff23794b:(savedPresetMask&(1<<i))!=0?0xff2563b8:0xff434b57,12));
+   b.setContentDescription("Preset "+(i+1)+(!supported?" • nécessite la mise à jour de la caméra":i==pendingPreset?" en cours":(presetErrorMask&(1<<i))!=0?" problème":(knownPresetMask&(1<<i))==0?" état inconnu":i==lastPreset?" actif":(savedPresetMask&(1<<i))!=0?" disponible":" non enregistré"));
+   b.setTooltipText(supported?null:"Mets à jour SoundLive Camera pour utiliser P9 à P12.");
+  }
   syncPtzHud();
  }
  private String imageTitle(int group){return group==1?"Exposition":group==2?"Balance des blancs":"Traitement image";}
@@ -990,7 +998,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  private void clearActivePreset(){if(lastPreset>=0){lastPreset=-1;refreshPresets();}}
  private void presetMenu(int slot){
-  if(connectedCamera<0||connecting||pendingPreset>=0)return;
+  if(connectedCamera<0||connecting||pendingPreset>=0||slot<0||slot>=cameraPresetCount)return;
   final long g=generation;
   new AlertDialog.Builder(this).setTitle("Preset "+(slot+1)+" • "+cameraName(connectedCamera))
    .setItems(new String[]{"Enregistrer la position actuelle","Renommer","Voir position et aperçu","Modifier la vitesse mémorisée","Effacer le preset"},(d,w)->{
@@ -1036,7 +1044,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
  }
  private void memory(int op,int slot){memory(op,slot,0);}
  private void memory(int op,int slot,int selectedMask){
-  if(connecting||connectedCamera<0||pendingPreset>=0||protectedCamera())return;
+  if(connecting||connectedCamera<0||pendingPreset>=0||protectedCamera()||slot<0||slot>=cameraPresetCount)return;
   stopZoomControl();final int cam=connectedCamera;final String meta=presetKey(cam,slot);final int currentSpeed=speedPercent(),presetPercent=op==2?positionSpeed(meta,currentSpeed):currentSpeed;final long g=generation;pendingPreset=slot;pendingPresetRecall=op==2?slot:-1;refreshPresets();
   if(op==2&&multiview!=null){ui.removeCallbacks(opticsDebugPoll);ui.post(opticsDebugPoll);}
   notifyMessage("Preset "+(slot+1)+" • "+(op==1?"Enregistrement":op==2?"Rappel":"Suppression")+"…",0xffb66a16);
@@ -1081,7 +1089,9 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   LinearLayout shortcuts=row();for(int i=0;i<8;i++){final int slot=i;Button b=button("",BLUE,()->selectCamera(slot));b.setTextSize(12);b.setMaxLines(6);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(3),dp(2),dp(3),dp(2));b.setOnLongClickListener(v->{editCamera(slot);return true;});cameraButtons[i]=b;LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(118),1);cp.setMargins(dp(3),0,dp(3),0);shortcuts.addView(b,cp);}add(root,shortcuts);refreshCameraButtons();
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout body=row();body.setGravity(Gravity.TOP);scroll.addView(body);
   LinearLayout left=column(),right=column();for(LinearLayout p:new LinearLayout[]{left,right}){p.setBackground(shape(PANEL,16));p.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.setMargins(dp(5),dp(4),dp(5),dp(4));body.addView(p,lp);}
-  add(left,label("DIFFUSION CAMÉRA",19));
+  // Both control columns meet at the bottom, even when the right-hand settings are taller.
+  left.setGravity(Gravity.BOTTOM|Gravity.START);
+  add(right,label("DIFFUSION CAMÉRA",19));
   LinearLayout streamRow=row();
   streamButton=button("ÉTAT INDISPONIBLE",RED,this::toggleStream);
   ocrButton=button("RECONNAISSANCE\nOCR",BLUE,this::openScoreboard);
@@ -1092,7 +1102,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
    b.setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),streamWeights[i]);lp.setMargins(dp(3),dp(3),dp(3),dp(3));streamRow.addView(b,lp);
   }
-  add(left,streamRow);streamStatus=label("Sélectionne une caméra",12);add(left,streamStatus);refreshStreamControls();
+  add(right,streamRow);streamStatus=label("Sélectionne une caméra",12);add(right,streamStatus);refreshStreamControls();
   airLock=getPreferences(MODE_PRIVATE).getBoolean("air_lock",true);
   customAxisAngle=getPreferences(MODE_PRIVATE).getFloat("ptz_custom_axis",JoystickAxis.DEFAULT_ANGLE);if(!JoystickAxis.validAngle(customAxisAngle))customAxisAngle=JoystickAxis.DEFAULT_ANGLE;
   add(left,label("PAN / TILT",19));
@@ -1144,7 +1154,7 @@ private void selectCamera(int slot){if(cameraAddress(slot).isEmpty())editCamera(
   right.addView(controlSpacer,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout opticsControls=column();
   addTight(opticsControls,label("POSITIONS MÉMORISÉES",19));
-  for(int line=0;line<2;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}addTight(opticsControls,pr);}refreshPresets();
+  for(int line=0;line<PRESET_COUNT/4;line++){LinearLayout pr=row();for(int i=0;i<4;i++){final int slot=line*4+i;Button b=button("P"+(slot+1),BLUE,()->memory(2,slot));b.setTextSize(20);b.setOnLongClickListener(v->{presetMenu(slot);return true;});presetButtons[slot]=b;cell(pr,b);}addTight(opticsControls,pr);}refreshPresets();
   // Inline the section label with the AF buttons to save a full row, keeping
   // the existing touch heights of the buttons and the enlarged focus slider.
   LinearLayout afr=row();TextView focusHeading=label("MISE AU POINT",16);focusHeading.setMaxLines(2);focusHeading.setTypeface(null,Typeface.BOLD);afr.addView(focusHeading,new LinearLayout.LayoutParams(0,-2,1.15f));
